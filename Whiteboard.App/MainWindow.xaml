@@ -198,6 +198,10 @@
                             <ComboBoxItem Content="5" Tag="5" />
                             <ComboBoxItem Content="8" Tag="8" />
                         </ComboBox>
+                        <Button x:Name="TeachingHighlighterButton" Content="荧光笔" MinWidth="78" Padding="12,10"
+                                Margin="2" Background="Transparent" Foreground="White" BorderThickness="0"
+                                Click="TeachingHighlighter_Click"
+                                ToolTip="使用半透明黄色宽笔迹进行标注" />
                         <Button x:Name="TeachingEraserButton" Content="橡皮" MinWidth="64" Padding="12,10"
                                 Margin="2" Background="Transparent" Foreground="White" BorderThickness="0"
                                 Click="TeachingEraser_Click" />

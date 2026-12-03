@@ -20,6 +20,8 @@ namespace Whiteboard.App
 {
     public partial class MainWindow : Window
     {
+        private const string HighlighterColor = "#80FFD84A";
+        private const double HighlighterThickness = 18;
         private const long MaximumPdfPagePixels = 40000000;
         private const int TeachingNavigationPageCapacity = 12;
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
@@ -721,6 +723,11 @@ namespace Whiteboard.App
             SetActiveTool(BoardTool.Pen);
         }
 
+        private void TeachingHighlighter_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Highlighter);
+        }
+
         private void TeachingPenColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             var item = TeachingPenColorCombo.SelectedItem as ComboBoxItem;
@@ -765,6 +772,7 @@ namespace Whiteboard.App
             Brush inactive = Brushes.Transparent;
             TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
             TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
+            TeachingHighlighterButton.Background = _activeTool == BoardTool.Highlighter ? selected : inactive;
             TeachingEraserButton.Background = _activeTool == BoardTool.Eraser ? selected : inactive;
             TeachingPenColorCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
             TeachingPenThicknessCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
@@ -1473,6 +1481,7 @@ namespace Whiteboard.App
             PenToolButton.Foreground = tool == BoardTool.Pen ? (Brush)FindResource("AccentBrush") : inactiveForeground;
             EraserToolButton.Background = tool == BoardTool.Eraser ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
             EraserToolButton.Foreground = tool == BoardTool.Eraser ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            UpdateTeachingToolbarState();
         }
 
         private void UpdateCanvasInputMode()
@@ -2285,9 +2294,12 @@ namespace Whiteboard.App
             _inputGestureFromStylus = fromStylus;
             _lastInputPoint = ClampToCanvas(point);
 
-            if (_activeTool == BoardTool.Pen)
+            if (_activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter)
             {
-                _activeStroke = BoardStroke.Create(_activePenColor, _activePenThickness);
+                bool isHighlighter = _activeTool == BoardTool.Highlighter;
+                _activeStroke = BoardStroke.Create(
+                    isHighlighter ? HighlighterColor : _activePenColor,
+                    isHighlighter ? HighlighterThickness : _activePenThickness);
                 AddStrokePoint(_lastInputPoint);
                 _activeStrokeVisual = CreateStrokeVisual(_activeStroke);
                 Panel.SetZIndex(_activeStrokeVisual, int.MaxValue);
@@ -2307,7 +2319,7 @@ namespace Whiteboard.App
         {
             if (!_inputGesture) return;
             Point current = ClampToCanvas(point);
-            if (_activeTool == BoardTool.Pen)
+            if (_activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter)
             {
                 AddStrokePoint(current);
             }
@@ -2374,7 +2386,8 @@ namespace Whiteboard.App
 
             if (stroke != null && stroke.Points.Count > 0)
             {
-                _history.Execute(new UndoableCommand("书写笔迹",
+                string commandName = _activeTool == BoardTool.Highlighter ? "荧光笔标注" : "书写笔迹";
+                _history.Execute(new UndoableCommand(commandName,
                     () => page.Strokes.Add(stroke),
                     () => page.Strokes.RemoveAll(item => item.Id == stroke.Id)));
             }
@@ -4186,6 +4199,7 @@ namespace Whiteboard.App
         {
             Select,
             Pen,
+            Highlighter,
             Eraser
         }
 
