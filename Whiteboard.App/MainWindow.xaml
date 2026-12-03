@@ -162,6 +162,7 @@
             </Grid>
 
             <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1,0,0,0" Padding="18">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock Style="{StaticResource PanelHeader}" Text="属性" />
                     <TextBlock x:Name="SelectedElementTypeText" Text="页面属性" FontSize="12" FontWeight="SemiBold"
@@ -190,6 +191,50 @@
                              VerticalScrollBarVisibility="Auto" MinHeight="100" MaxHeight="220" Padding="8"
                              ToolTip="表格单元格用 | 分隔，每行代表一行单元格。"
                              TextChanged="SelectedTextBox_TextChanged" LostKeyboardFocus="SelectedTextBox_LostKeyboardFocus" />
+                    <StackPanel x:Name="ElementAppearancePanel" Visibility="Collapsed" Margin="0,14,0,0">
+                        <TextBlock Text="外观" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,8" />
+                        <StackPanel x:Name="ElementFillColorRow" Margin="0,0,0,8">
+                            <TextBlock Text="填充颜色" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox x:Name="ElementFillColorCombo" Padding="5"
+                                      SelectionChanged="ElementFillColor_SelectionChanged">
+                                <ComboBoxItem Content="浅蓝" Tag="#FFB7D9F5" />
+                                <ComboBoxItem Content="白色" Tag="#FFFFFFFF" />
+                                <ComboBoxItem Content="浅灰" Tag="#FFE5E9EF" />
+                                <ComboBoxItem Content="浅黄" Tag="#FFFFE7A8" />
+                                <ComboBoxItem Content="浅绿" Tag="#FFBFE8D1" />
+                                <ComboBoxItem Content="浅红" Tag="#FFFFC9C9" />
+                                <ComboBoxItem Content="透明" Tag="#00FFFFFF" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel x:Name="ElementTextColorRow" Margin="0,0,0,8">
+                            <TextBlock Text="文字颜色" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox x:Name="ElementTextColorCombo" Padding="5"
+                                      SelectionChanged="ElementTextColor_SelectionChanged">
+                                <ComboBoxItem Content="深灰" Tag="#FF202733" />
+                                <ComboBoxItem Content="黑色" Tag="#FF000000" />
+                                <ComboBoxItem Content="蓝色" Tag="#FF2878D0" />
+                                <ComboBoxItem Content="红色" Tag="#FFD64545" />
+                                <ComboBoxItem Content="绿色" Tag="#FF27865B" />
+                                <ComboBoxItem Content="白色" Tag="#FFFFFFFF" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel x:Name="ElementFontSizeRow">
+                            <TextBlock Text="字号" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox x:Name="ElementFontSizeCombo" Padding="5"
+                                      SelectionChanged="ElementFontSize_SelectionChanged">
+                                <ComboBoxItem Content="14" Tag="14" />
+                                <ComboBoxItem Content="18" Tag="18" />
+                                <ComboBoxItem Content="22" Tag="22" />
+                                <ComboBoxItem Content="28" Tag="28" />
+                                <ComboBoxItem Content="36" Tag="36" />
+                                <ComboBoxItem Content="48" Tag="48" />
+                            </ComboBox>
+                        </StackPanel>
+                    </StackPanel>
                     <TextBlock Text="位置与尺寸" FontSize="12" FontWeight="SemiBold"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,16,0,8" />
                     <Grid x:Name="ElementGeometryPanel" IsEnabled="False">
@@ -232,6 +277,7 @@
                                TextWrapping="Wrap" FontSize="12" LineHeight="19"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,20,0,0" />
                 </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
 

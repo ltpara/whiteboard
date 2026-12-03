@@ -702,6 +702,58 @@ namespace Whiteboard.App
                 () => page.BackgroundColor = oldColor));
         }
 
+        private void ElementFillColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            var element = FindElement(_selectedElementId);
+            var item = ElementFillColorCombo.SelectedItem as ComboBoxItem;
+            string newColor = item == null ? null : item.Tag as string;
+            if (element == null || string.IsNullOrWhiteSpace(newColor) ||
+                string.Equals(element.FillColor, newColor, StringComparison.OrdinalIgnoreCase)) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            string oldColor = element.FillColor;
+            _history.Execute(new UndoableCommand("更改填充颜色",
+                () => SetElementFillColor(page, elementId, newColor),
+                () => SetElementFillColor(page, elementId, oldColor)));
+        }
+
+        private void ElementTextColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            var element = FindElement(_selectedElementId);
+            var item = ElementTextColorCombo.SelectedItem as ComboBoxItem;
+            string newColor = item == null ? null : item.Tag as string;
+            if (element == null || string.IsNullOrWhiteSpace(newColor) ||
+                string.Equals(element.TextColor, newColor, StringComparison.OrdinalIgnoreCase)) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            string oldColor = element.TextColor;
+            _history.Execute(new UndoableCommand("更改文字颜色",
+                () => SetElementTextColor(page, elementId, newColor),
+                () => SetElementTextColor(page, elementId, oldColor)));
+        }
+
+        private void ElementFontSize_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            var element = FindElement(_selectedElementId);
+            var item = ElementFontSizeCombo.SelectedItem as ComboBoxItem;
+            double newSize;
+            if (element == null || item == null ||
+                !double.TryParse(item.Tag as string, NumberStyles.Float, CultureInfo.InvariantCulture, out newSize) ||
+                newSize <= 0 || Math.Abs(element.FontSize - newSize) < 0.01) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            double oldSize = element.FontSize;
+            _history.Execute(new UndoableCommand("更改字号",
+                () => SetElementFontSize(page, elementId, newSize),
+                () => SetElementFontSize(page, elementId, oldSize)));
+        }
+
         private void ReorderPage(string pageId, int insertionIndex)
         {
             var page = _document.Pages.FirstOrDefault(item => item.Id == pageId);
@@ -1802,6 +1854,24 @@ namespace Whiteboard.App
             element.Height = height;
         }
 
+        private static void SetElementFillColor(BoardPage page, string elementId, string color)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.FillColor = color;
+        }
+
+        private static void SetElementTextColor(BoardPage page, string elementId, string color)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.TextColor = color;
+        }
+
+        private static void SetElementFontSize(BoardPage page, string elementId, double fontSize)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.FontSize = fontSize;
+        }
+
         private void SetElementText(BoardPage page, string elementId, string text)
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
@@ -1968,7 +2038,8 @@ namespace Whiteboard.App
                 {
                     List<TextBlock> thumbnailCells;
                     thumbnail = CreateTableGrid(element.Content, element.Width * scale, element.Height * scale,
-                        Math.Max(2, 14 * scale), Math.Max(0.2, 0.8 * scale), out thumbnailCells);
+                        Math.Max(2, element.FontSize * scale), Math.Max(0.2, 0.8 * scale),
+                        element.TextColor, out thumbnailCells);
                     _thumbnailTableCellVisuals[element.Id] = thumbnailCells;
                 }
                 else if (element.Type == BoardElementType.Text)
@@ -2069,7 +2140,7 @@ namespace Whiteboard.App
         }
 
         private static Grid CreateTableGrid(string content, double width, double height,
-            double fontSize, double lineThickness, out List<TextBlock> cellTexts)
+            double fontSize, double lineThickness, string textColor, out List<TextBlock> cellTexts)
         {
             List<string[]> rows = ParseTableContent(content);
             int columnCount = Math.Max(1, rows.Max(row => row.Length));
@@ -2095,7 +2166,7 @@ namespace Whiteboard.App
                     {
                         Text = value,
                         FontSize = fontSize,
-                        Foreground = (Brush)Application.Current.FindResource("PrimaryTextBrush"),
+                        Foreground = ToBrush(textColor, Brushes.Black),
                         TextWrapping = TextWrapping.Wrap,
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -2164,7 +2235,7 @@ namespace Whiteboard.App
                 {
                     List<TextBlock> cellTexts;
                     Grid table = CreateTableGrid(element.Content, element.Width, element.Height,
-                        element.FontSize > 0 ? element.FontSize : 14, 0.7, out cellTexts);
+                        element.FontSize > 0 ? element.FontSize : 14, 0.7, element.TextColor, out cellTexts);
                     _tableCellVisuals[element.Id] = cellTexts;
                     visual = new Border
                     {
@@ -2264,6 +2335,10 @@ namespace Whiteboard.App
                 ElementWidthTextBox.Text = string.Empty;
                 ElementHeightTextBox.Text = string.Empty;
                 DeleteSelectedButton.IsEnabled = false;
+                ElementAppearancePanel.Visibility = Visibility.Collapsed;
+                ElementFillColorCombo.SelectedItem = null;
+                ElementTextColorCombo.SelectedItem = null;
+                ElementFontSizeCombo.SelectedItem = null;
                 _textEditOriginal = null;
                 _textEditPage = null;
                 _textEditElementId = null;
@@ -2278,10 +2353,26 @@ namespace Whiteboard.App
                     : element.Type == BoardElementType.Ellipse ? "椭圆对象" : "矩形对象";
                 bool isText = element.Type == BoardElementType.Text;
                 bool isTable = element.Type == BoardElementType.Table;
+                bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
                 SelectedTextLabel.Text = isText ? "文本内容"
                     : isTable ? "表格内容（单元格用 | 分隔）" : "此对象没有可编辑文本";
                 SelectedTextBox.IsEnabled = isText || isTable;
                 SelectedTextBox.Text = isText || isTable ? (element.Content ?? string.Empty) : string.Empty;
+                ElementAppearancePanel.Visibility = isShape || isText || isTable
+                    ? Visibility.Visible : Visibility.Collapsed;
+                ElementFillColorRow.Visibility = isShape ? Visibility.Visible : Visibility.Collapsed;
+                ElementTextColorRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
+                ElementFontSizeRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
+                ElementFillColorCombo.SelectedItem = ElementFillColorCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, element.FillColor,
+                        StringComparison.OrdinalIgnoreCase));
+                ElementTextColorCombo.SelectedItem = ElementTextColorCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, element.TextColor,
+                        StringComparison.OrdinalIgnoreCase));
+                string fontSizeTag = element.FontSize.ToString("0.##", CultureInfo.InvariantCulture);
+                ElementFontSizeCombo.SelectedItem = ElementFontSizeCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, fontSizeTag,
+                        StringComparison.OrdinalIgnoreCase));
                 ElementGeometryPanel.IsEnabled = true;
                 ElementXTextBox.Text = element.Left.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementYTextBox.Text = element.Top.ToString("0.##", CultureInfo.CurrentCulture);
