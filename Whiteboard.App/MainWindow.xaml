@@ -35,6 +35,7 @@
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource ToolbarButton}" Content="打开" Click="OpenDocument_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="保存" Click="SaveDocument_Click" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="导出 PNG" Click="ExportPage_Click" />
                     <Button x:Name="UndoButton" Style="{StaticResource ToolbarButton}" Content="撤销" IsEnabled="False" Click="Undo_Click" />
                     <Button x:Name="RedoButton" Style="{StaticResource ToolbarButton}" Content="重做" IsEnabled="False" Click="Redo_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="预览" IsEnabled="False" ToolTip="当前版本尚未开放" />
@@ -89,18 +90,25 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Border Grid.Row="0" Background="#E9EDF2" CornerRadius="8" Padding="24">
-                    <Viewbox Stretch="Uniform">
-                        <Border Width="960" Height="540" Background="White" BorderBrush="#DDE2E8" BorderThickness="1">
+                <Border Grid.Row="0" Background="#E9EDF2" CornerRadius="8" ClipToBounds="True">
+                    <ScrollViewer x:Name="BoardScrollViewer" Padding="24"
+                                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                  SizeChanged="BoardViewport_SizeChanged">
+                        <Border x:Name="BoardPageFrame" Width="960" Height="540" Background="White"
+                                BorderBrush="#DDE2E8" BorderThickness="1" ClipToBounds="True">
                             <Canvas x:Name="BoardCanvas" Width="960" Height="540" Background="White"
                                     ClipToBounds="True" MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown" />
                         </Border>
-                    </Viewbox>
+                    </ScrollViewer>
                 </Border>
                 <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                    <Button Style="{StaticResource ToolbarButton}" Content="−" IsEnabled="False" />
-                    <TextBlock Text="适合页面" VerticalAlignment="Center" Margin="8,0" Foreground="{StaticResource SecondaryTextBrush}" />
-                    <Button Style="{StaticResource ToolbarButton}" Content="＋" IsEnabled="False" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="−" Click="ZoomOut_Click" ToolTip="缩小画布" />
+                    <Button x:Name="FitPageButton" Style="{StaticResource ToolbarButton}" Content="适合页面"
+                            Click="ZoomToFit_Click" Margin="4,0" />
+                    <TextBlock x:Name="ZoomLevelText" Text="100%" VerticalAlignment="Center" Margin="8,0"
+                               Foreground="{StaticResource SecondaryTextBrush}" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="＋" Click="ZoomIn_Click" ToolTip="放大画布" />
                 </StackPanel>
             </Grid>
 

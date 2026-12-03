@@ -36,6 +36,7 @@ namespace Whiteboard.App
         private Point _dragStartPointer;
         private double _dragStartLeft;
         private double _dragStartTop;
+        private double _zoom = 1.0;
 
         public MainWindow()
         {
@@ -111,6 +112,85 @@ namespace Whiteboard.App
         private void SaveDocument_Click(object sender, RoutedEventArgs e)
         {
             SaveCurrentDocument();
+        }
+
+        private void ExportPage_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出当前页面为 PNG",
+                Filter = "PNG 图片 (*.png)|*.png",
+                DefaultExt = ".png",
+                AddExtension = true,
+                FileName = MakeSafeFileName(ActivePage.Title) + ".png"
+            };
+
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                BoardCanvas.UpdateLayout();
+                int width = (int)Math.Ceiling(_document.CanvasWidth);
+                int height = (int)Math.Ceiling(_document.CanvasHeight);
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(BoardCanvas);
+
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using (var stream = new FileStream(dialog.FileName, FileMode.Create, FileAccess.Write, FileShare.None))
+                    encoder.Save(stream);
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "导出 PNG 失败。\n\n" + exception.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void BoardViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateZoomTransform();
+        }
+
+        private void ZoomOut_Click(object sender, RoutedEventArgs e)
+        {
+            SetZoom(_zoom / 1.2);
+        }
+
+        private void ZoomIn_Click(object sender, RoutedEventArgs e)
+        {
+            SetZoom(_zoom * 1.2);
+        }
+
+        private void ZoomToFit_Click(object sender, RoutedEventArgs e)
+        {
+            SetZoom(1.0);
+            BoardScrollViewer.ScrollToHome();
+        }
+
+        private void SetZoom(double zoom)
+        {
+            _zoom = Math.Max(0.4, Math.Min(2.4, zoom));
+            UpdateZoomTransform();
+        }
+
+        private void UpdateZoomTransform()
+        {
+            if (_document == null || BoardScrollViewer.ActualWidth <= 0 || BoardScrollViewer.ActualHeight <= 0)
+                return;
+
+            double availableWidth = Math.Max(1, BoardScrollViewer.ActualWidth -
+                BoardScrollViewer.Padding.Left - BoardScrollViewer.Padding.Right);
+            double availableHeight = Math.Max(1, BoardScrollViewer.ActualHeight -
+                BoardScrollViewer.Padding.Top - BoardScrollViewer.Padding.Bottom);
+            double fitScale = Math.Min(availableWidth / _document.CanvasWidth,
+                availableHeight / _document.CanvasHeight);
+            if (double.IsNaN(fitScale) || double.IsInfinity(fitScale) || fitScale <= 0)
+                return;
+
+            BoardPageFrame.Width = _document.CanvasWidth;
+            BoardPageFrame.Height = _document.CanvasHeight;
+            BoardPageFrame.LayoutTransform = new ScaleTransform(fitScale * _zoom, fitScale * _zoom);
+            ZoomLevelText.Text = Math.Round(_zoom * 100).ToString("0") + "%";
         }
 
         private bool SaveCurrentDocument()
@@ -682,6 +762,8 @@ namespace Whiteboard.App
             var page = ActivePage;
             BoardCanvas.Width = _document.CanvasWidth;
             BoardCanvas.Height = _document.CanvasHeight;
+            BoardPageFrame.Width = _document.CanvasWidth;
+            BoardPageFrame.Height = _document.CanvasHeight;
             BoardCanvas.Background = ToBrush(page.BackgroundColor, Brushes.White);
             BoardCanvas.Children.Clear();
             _textVisuals.Clear();
@@ -765,6 +847,8 @@ namespace Whiteboard.App
                 visual.MouseLeftButtonUp += Element_MouseLeftButtonUp;
                 BoardCanvas.Children.Add(visual);
             }
+
+            UpdateZoomTransform();
         }
 
         private void UpdateSelectionPanel()

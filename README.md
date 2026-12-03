@@ -9,11 +9,12 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Add and switch pages, duplicate pages from the page context menu, and undo page changes.
 - Add text, rectangle, and ellipse objects; select and drag objects on the canvas.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
+- Zoom the canvas, fit the page to the work area, and export the current page as a PNG image.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Preview, presentation mode, table insertion, handwriting, zoom controls, and export are not implemented yet. Their toolbar entries are disabled until the corresponding work is ready.
+Preview and presentation mode, table insertion, handwriting, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
 
 ## Requirements
 
