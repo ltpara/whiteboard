@@ -4,6 +4,8 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 
 ## Implemented
 
+- Start at a local courseware home with recent documents, a searchable local library, and new/open actions.
+- Return from the editor to the home screen without closing the application; new documents default to the local library folder.
 - Create, open, and save local `.wboard` documents.
 - Store versioned document data in a ZIP package, with validation and replace-safe saves.
 - Add, switch, duplicate, and reorder pages by dragging their thumbnails; page changes support undo and redo.
@@ -20,7 +22,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Preview and presentation mode, table insertion, handwriting, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
+Preview, classroom activities, mind maps, subject tools, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
 
 ## Requirements
 
@@ -37,7 +39,7 @@ dotnet build .\Whiteboard.sln
 dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, replacement saves, data validation, and undo/redo branching.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, replacement saves, recent-document ordering and limits, data validation, and undo/redo branching.
 
 ## Document package
 

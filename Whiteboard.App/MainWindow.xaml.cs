@@ -22,6 +22,7 @@ namespace Whiteboard.App
     {
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecoveryStore _recoveryStore = new RecoveryStore();
+        private readonly RecentDocumentStore _recentDocumentStore;
         private readonly CommandHistory _history = new CommandHistory();
         private readonly DispatcherTimer _autoSaveTimer = new DispatcherTimer
         {
@@ -66,6 +67,8 @@ namespace Whiteboard.App
         private bool _isRecoveredDocument;
         private DateTime? _lastAutoSaveTime;
         private bool _isTeachingMode;
+        private bool _skipCloseConfirmation;
+        private HomeWindow _homeWindow;
         private WindowStyle _previousWindowStyle;
         private ResizeMode _previousResizeMode;
         private WindowState _previousWindowState;
@@ -77,10 +80,24 @@ namespace Whiteboard.App
         private CornerRadius _previousViewportCornerRadius;
 
         public MainWindow()
+            : this(null, null, null, null)
+        {
+        }
+
+        internal MainWindow(HomeWindow homeWindow, BoardDocument document, string documentPath,
+            RecentDocumentStore recentDocumentStore)
         {
             InitializeComponent();
+            _homeWindow = homeWindow;
+            _recentDocumentStore = recentDocumentStore ?? new RecentDocumentStore();
             _history.Changed += History_Changed;
-            _document = BoardDocument.CreateNew();
+            _document = document ?? BoardDocument.CreateNew();
+            _documentPath = documentPath;
+            if (document != null)
+            {
+                foreach (var pair in LoadDocumentImages(document))
+                    _imageSources.Add(pair.Key, pair.Value);
+            }
             _activePageId = _document.Pages[0].Id;
             RenderAll();
             _autoSaveTimer.Tick += AutoSaveTimer_Tick;
@@ -104,7 +121,11 @@ namespace Whiteboard.App
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            if (!_recoveryStore.Exists) return;
+            if (!_recoveryStore.Exists)
+            {
+                RememberCurrentDocument();
+                return;
+            }
 
             BoardDocument recovered;
             try
@@ -115,6 +136,7 @@ namespace Whiteboard.App
             {
                 MessageBox.Show(this, "上次自动保存的恢复副本无法读取，原文件仍保留在本机恢复区。\n\n" + exception.Message,
                     "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                RememberCurrentDocument();
                 return;
             }
 
@@ -129,6 +151,7 @@ namespace Whiteboard.App
                     MessageBox.Show(this, "无法删除恢复副本。\n\n" + exception.Message,
                         "恢复区清理失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
+                RememberCurrentDocument();
                 return;
             }
 
@@ -152,6 +175,7 @@ namespace Whiteboard.App
             {
                 MessageBox.Show(this, "恢复课件失败，恢复副本仍保留在本机。\n\n" + exception.Message,
                     "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                RememberCurrentDocument();
             }
         }
 
@@ -234,6 +258,7 @@ namespace Whiteboard.App
                 ResetHistory();
                 _isDirty = false;
                 RenderAll();
+                RememberCurrentDocument();
             }
             catch (Exception exception)
             {
@@ -466,6 +491,8 @@ namespace Whiteboard.App
                     Filter = "白板课件 (*.wboard)|*.wboard",
                     DefaultExt = ".wboard",
                     AddExtension = true,
+                    InitialDirectory = Directory.Exists(_recentDocumentStore.LibraryDirectory)
+                        ? _recentDocumentStore.LibraryDirectory : null,
                     FileName = MakeSafeFileName(_document.Title) + ".wboard"
                 };
 
@@ -481,6 +508,7 @@ namespace Whiteboard.App
                 _isRecoveredDocument = false;
                 _lastAutoSaveTime = null;
                 UpdateHeader();
+                RememberCurrentDocument();
                 return true;
             }
             catch (Exception exception)
@@ -510,10 +538,26 @@ namespace Whiteboard.App
 
         private void Window_Closing(object sender, CancelEventArgs e)
         {
-            if (!ConfirmCanLeaveCurrentDocument())
+            if (!_skipCloseConfirmation && !ConfirmCanLeaveCurrentDocument())
+            {
                 e.Cancel = true;
-            else
-                _autoSaveTimer.Stop();
+                return;
+            }
+
+            _autoSaveTimer.Stop();
+            if (_homeWindow != null)
+            {
+                _homeWindow.RefreshDocuments();
+                _homeWindow.Show();
+                _homeWindow.Activate();
+            }
+        }
+
+        private void ReturnHome_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ConfirmCanLeaveCurrentDocument()) return;
+            _skipCloseConfirmation = true;
+            Close();
         }
 
         private void AddPage_Click(object sender, RoutedEventArgs e)
@@ -2083,6 +2127,19 @@ namespace Whiteboard.App
                         : "已保存";
             SaveStateText.ToolTip = null;
             Title = _document.Title + " - Whiteboard";
+        }
+
+        private void RememberCurrentDocument()
+        {
+            if (string.IsNullOrWhiteSpace(_documentPath)) return;
+            try
+            {
+                _recentDocumentStore.Add(_documentPath);
+            }
+            catch (Exception exception)
+            {
+                SaveStateText.ToolTip = "最近课件列表暂时无法更新：" + exception.Message;
+            }
         }
 
         private static string MakeSafeFileName(string title)

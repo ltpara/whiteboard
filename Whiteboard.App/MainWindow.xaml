@@ -27,7 +27,10 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="0" Style="{StaticResource ToolbarButton}" Content="新建课件" Click="NewDocument_Click" />
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource ToolbarButton}" Content="首页" Click="ReturnHome_Click" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="新建课件" Click="NewDocument_Click" />
+                </StackPanel>
                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                     <TextBlock x:Name="DocumentNameText" Text="未命名课件" FontSize="15" FontWeight="SemiBold" />
                     <TextBlock x:Name="SaveStateText" Text="尚未保存" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,3,0,0" />

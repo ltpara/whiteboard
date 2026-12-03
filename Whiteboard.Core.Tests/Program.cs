@@ -19,6 +19,7 @@ namespace Whiteboard.Core.Tests
                 LegacyPackageOpensWithoutAssetMetadata();
                 SavingReplacesAnExistingPackage();
                 RecoverySnapshotsRoundTripAndDelete();
+                RecentDocumentsAreDeduplicatedAndBounded();
                 DocumentValidationRejectsInvalidData();
                 CommandHistorySupportsUndoRedoAndBranching();
                 Console.WriteLine("All core verification checks passed.");
@@ -157,6 +158,38 @@ namespace Whiteboard.Core.Tests
                 store.Delete();
                 Assert(!store.Exists && !File.Exists(store.RecoveryPath + ".tmp"),
                     "Deleting the recovery snapshot left recovery data behind.");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        private static void RecentDocumentsAreDeduplicatedAndBounded()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "WhiteboardRecent-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string metadataDirectory = Path.Combine(directory, "metadata");
+                string libraryDirectory = Path.Combine(directory, "library");
+                Directory.CreateDirectory(libraryDirectory);
+                var recentStore = new RecentDocumentStore(metadataDirectory, libraryDirectory);
+                var paths = new string[24];
+                for (int i = 0; i < paths.Length; i++)
+                {
+                    paths[i] = Path.Combine(libraryDirectory, "lesson-" + i + ".wboard");
+                    File.WriteAllText(paths[i], "test");
+                    recentStore.Add(paths[i]);
+                }
+
+                recentStore.Add(paths[0]);
+                var reopenedStore = new RecentDocumentStore(metadataDirectory, libraryDirectory);
+                var recent = reopenedStore.GetRecentDocuments();
+                Assert(recent.Count == 20, "Recent document history did not enforce its size limit.");
+                Assert(string.Equals(recent[0].Path, paths[0], StringComparison.OrdinalIgnoreCase),
+                    "Reopening a recent document did not move it to the front.");
+                Assert(recent.Select(item => item.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() == recent.Count,
+                    "Recent document history contains duplicate paths.");
             }
             finally
             {
