@@ -87,6 +87,8 @@ namespace Whiteboard.App
         private Point _lastInputPoint;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
+        private string _activePenColor = "#FF202733";
+        private double _activePenThickness = 3;
         private bool _isRecoveredDocument;
         private DateTime? _lastAutoSaveTime;
         private bool _isTeachingMode;
@@ -539,6 +541,22 @@ namespace Whiteboard.App
             SetActiveTool(BoardTool.Pen);
         }
 
+        private void TeachingPenColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var item = TeachingPenColorCombo.SelectedItem as ComboBoxItem;
+            string color = item == null ? null : item.Tag as string;
+            if (!string.IsNullOrWhiteSpace(color)) _activePenColor = color;
+        }
+
+        private void TeachingPenThickness_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var item = TeachingPenThicknessCombo.SelectedItem as ComboBoxItem;
+            double thickness;
+            if (item != null && double.TryParse(item.Tag as string, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out thickness) && thickness > 0)
+                _activePenThickness = thickness;
+        }
+
         private void TeachingEraser_Click(object sender, RoutedEventArgs e)
         {
             SetActiveTool(BoardTool.Eraser);
@@ -568,6 +586,8 @@ namespace Whiteboard.App
             TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
             TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
             TeachingEraserButton.Background = _activeTool == BoardTool.Eraser ? selected : inactive;
+            TeachingPenColorCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
+            TeachingPenThicknessCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void SetZoom(double zoom)
@@ -2041,7 +2061,7 @@ namespace Whiteboard.App
 
             if (_activeTool == BoardTool.Pen)
             {
-                _activeStroke = BoardStroke.Create("#FF202733", 3);
+                _activeStroke = BoardStroke.Create(_activePenColor, _activePenThickness);
                 AddStrokePoint(_lastInputPoint);
                 _activeStrokeVisual = CreateStrokeVisual(_activeStroke);
                 Panel.SetZIndex(_activeStrokeVisual, int.MaxValue);

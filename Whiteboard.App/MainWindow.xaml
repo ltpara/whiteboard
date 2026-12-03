@@ -157,6 +157,23 @@
                         <Button x:Name="TeachingPenButton" Content="画笔" MinWidth="64" Padding="12,10"
                                 Margin="2" Background="Transparent" Foreground="White" BorderThickness="0"
                                 Click="TeachingPen_Click" />
+                        <ComboBox x:Name="TeachingPenColorCombo" Width="86" Height="36" Margin="3,0"
+                                  VerticalContentAlignment="Center" ToolTip="画笔颜色" SelectedIndex="0"
+                                  SelectionChanged="TeachingPenColor_SelectionChanged">
+                            <ComboBoxItem Content="深灰" Tag="#FF202733" />
+                            <ComboBoxItem Content="黑色" Tag="#FF000000" />
+                            <ComboBoxItem Content="蓝色" Tag="#FF2878D0" />
+                            <ComboBoxItem Content="红色" Tag="#FFD64545" />
+                            <ComboBoxItem Content="绿色" Tag="#FF27865B" />
+                        </ComboBox>
+                        <ComboBox x:Name="TeachingPenThicknessCombo" Width="66" Height="36" Margin="2,0,4,0"
+                                  VerticalContentAlignment="Center" ToolTip="画笔粗细" SelectedIndex="1"
+                                  SelectionChanged="TeachingPenThickness_SelectionChanged">
+                            <ComboBoxItem Content="1" Tag="1" />
+                            <ComboBoxItem Content="3" Tag="3" />
+                            <ComboBoxItem Content="5" Tag="5" />
+                            <ComboBoxItem Content="8" Tag="8" />
+                        </ComboBox>
                         <Button x:Name="TeachingEraserButton" Content="橡皮" MinWidth="64" Padding="12,10"
                                 Margin="2" Background="Transparent" Foreground="White" BorderThickness="0"
                                 Click="TeachingEraser_Click" />
