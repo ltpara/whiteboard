@@ -102,7 +102,11 @@
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Border x:Name="BoardViewportFrame" Grid.Row="0" Background="#E9EDF2" CornerRadius="8" ClipToBounds="True">
+                <Border x:Name="BoardViewportFrame" Grid.Row="0" Background="#E9EDF2" CornerRadius="8" ClipToBounds="True"
+                        IsManipulationEnabled="True"
+                        ManipulationStarting="BoardViewport_ManipulationStarting"
+                        ManipulationDelta="BoardViewport_ManipulationDelta"
+                        ManipulationCompleted="BoardViewport_ManipulationCompleted">
                     <ScrollViewer x:Name="BoardScrollViewer" Padding="24"
                                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                   HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -127,7 +131,8 @@
                     <Button x:Name="FitPageButton" Style="{StaticResource ToolbarButton}" Content="适合页面"
                             Click="ZoomToFit_Click" Margin="4,0" />
                     <TextBlock x:Name="ZoomLevelText" Text="100%" VerticalAlignment="Center" Margin="8,0"
-                               Foreground="{StaticResource SecondaryTextBrush}" />
+                               Foreground="{StaticResource SecondaryTextBrush}"
+                               ToolTip="触控屏可双指缩放；放大后拖动画布" />
                     <Button Style="{StaticResource ToolbarButton}" Content="＋" Click="ZoomIn_Click" ToolTip="放大画布" />
                 </StackPanel>
                 <Border x:Name="TeachingToolbar" Grid.Row="0" Panel.ZIndex="1000"

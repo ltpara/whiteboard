@@ -29,6 +29,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image or all pages as one PDF.
+- Pan the canvas with touch and pinch with two fingers to zoom; touch gestures on objects continue to select and move them.
 - Preview the document in a read-only full-screen view; navigate with the toolbar or arrow keys and exit with Esc.
 - Configure a page-specific pair-matching activity, preserve it with the document, and run it during teaching with shuffled answers, match feedback, and replay.
 - Build a portable Windows x64 release ZIP with the included PowerShell packaging script.

@@ -76,6 +76,8 @@ namespace Whiteboard.App
         private double _transformStartAngle;
         private Point _dragStartPointer;
         private double _zoom = 1.0;
+        private double _fitScale = 1.0;
+        private bool _touchManipulationMoved;
         private BoardTool _activeTool = BoardTool.Select;
         private BoardPage _gesturePage;
         private BoardStroke _activeStroke;
@@ -574,6 +576,90 @@ namespace Whiteboard.App
             UpdateZoomTransform();
         }
 
+        private void SetZoomAt(double zoom, Point anchor)
+        {
+            double newZoom = Math.Max(0.4, Math.Min(2.4, zoom));
+            if (Math.Abs(newZoom - _zoom) < 0.0001) return;
+
+            BoardScrollViewer.UpdateLayout();
+            Point oldOrigin = BoardPageFrame.TransformToAncestor(BoardViewportFrame).Transform(new Point(0, 0));
+            double oldScale = Math.Max(0.0001, _fitScale * _zoom);
+            double logicalX = (anchor.X - oldOrigin.X) / oldScale;
+            double logicalY = (anchor.Y - oldOrigin.Y) / oldScale;
+
+            SetZoom(newZoom);
+            BoardScrollViewer.UpdateLayout();
+            Point newOrigin = BoardPageFrame.TransformToAncestor(BoardViewportFrame).Transform(new Point(0, 0));
+            double newScale = _fitScale * _zoom;
+            double newAnchorX = newOrigin.X + logicalX * newScale;
+            double newAnchorY = newOrigin.Y + logicalY * newScale;
+            BoardScrollViewer.ScrollToHorizontalOffset(
+                BoardScrollViewer.HorizontalOffset + newAnchorX - anchor.X);
+            BoardScrollViewer.ScrollToVerticalOffset(
+                BoardScrollViewer.VerticalOffset + newAnchorY - anchor.Y);
+        }
+
+        private void BoardViewport_ManipulationStarting(object sender, ManipulationStartingEventArgs e)
+        {
+            DependencyObject source = e.OriginalSource as DependencyObject;
+            if (_activeTool != BoardTool.Select || IsInSelectionAdorner(source) || IsElementVisualSource(source))
+            {
+                e.Cancel();
+                return;
+            }
+
+            _touchManipulationMoved = false;
+            e.ManipulationContainer = BoardViewportFrame;
+            e.Mode = ManipulationModes.Scale | ManipulationModes.Translate;
+            e.Handled = true;
+        }
+
+        private void BoardViewport_ManipulationDelta(object sender, ManipulationDeltaEventArgs e)
+        {
+            Vector translation = e.DeltaManipulation.Translation;
+            Vector scale = e.DeltaManipulation.Scale;
+            double zoomFactor = scale.X > 0 && scale.Y > 0
+                ? Math.Sqrt(scale.X * scale.Y) : 1;
+            Point origin = e.ManipulationOrigin;
+            if (Math.Abs(zoomFactor - 1) > 0.0001)
+            {
+                _touchManipulationMoved = true;
+                SetZoomAt(_zoom * zoomFactor, origin);
+            }
+
+            if (Math.Abs(translation.X) > 0.01 || Math.Abs(translation.Y) > 0.01)
+            {
+                _touchManipulationMoved = true;
+                BoardScrollViewer.ScrollToHorizontalOffset(BoardScrollViewer.HorizontalOffset - translation.X);
+                BoardScrollViewer.ScrollToVerticalOffset(BoardScrollViewer.VerticalOffset - translation.Y);
+            }
+            e.Handled = true;
+        }
+
+        private void BoardViewport_ManipulationCompleted(object sender, ManipulationCompletedEventArgs e)
+        {
+            if (!_touchManipulationMoved && !_isPreviewMode)
+            {
+                CommitSelectedTextEdit();
+                SelectOnly(null);
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+            }
+            _touchManipulationMoved = false;
+            e.Handled = true;
+        }
+
+        private bool IsElementVisualSource(DependencyObject source)
+        {
+            while (source != null && !ReferenceEquals(source, BoardViewportFrame))
+            {
+                var visual = source as FrameworkElement;
+                if (visual != null && FindElement(visual.Tag as string) != null) return true;
+                source = VisualTreeHelper.GetParent(source);
+            }
+            return false;
+        }
+
         private void UpdateZoomTransform()
         {
             if (_document == null || BoardScrollViewer.ActualWidth <= 0 || BoardScrollViewer.ActualHeight <= 0)
@@ -588,6 +674,7 @@ namespace Whiteboard.App
             if (double.IsNaN(fitScale) || double.IsInfinity(fitScale) || fitScale <= 0)
                 return;
 
+            _fitScale = fitScale;
             BoardPageFrame.Width = _document.CanvasWidth;
             BoardPageFrame.Height = _document.CanvasHeight;
             BoardPageFrame.LayoutTransform = new ScaleTransform(fitScale * _zoom, fitScale * _zoom);
