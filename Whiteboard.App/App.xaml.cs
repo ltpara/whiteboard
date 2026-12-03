@@ -8,8 +8,6 @@ namespace Whiteboard.App
 {
     public partial class App : Application
     {
-        private readonly RollingLog _log = new RollingLog();
-
         public App()
         {
             DispatcherUnhandledException += Application_DispatcherUnhandledException;
@@ -18,7 +16,7 @@ namespace Whiteboard.App
 
         private void Application_Startup(object sender, StartupEventArgs e)
         {
-            _log.Write("INFO", "Application started.");
+            ApplicationLog.Info("Application started.");
             var home = new HomeWindow();
             MainWindow = home;
             home.Show();
@@ -34,14 +32,34 @@ namespace Whiteboard.App
         private void Application_DispatcherUnhandledException(object sender,
             DispatcherUnhandledExceptionEventArgs e)
         {
-            _log.Write("ERROR", "Unhandled UI thread exception.", e.Exception);
+            ApplicationLog.Error("Unhandled UI thread exception.", e.Exception);
         }
 
         private void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             var exception = e.ExceptionObject as Exception;
             string message = "Unhandled application exception. Process terminating: " + e.IsTerminating + ".";
-            _log.Write("FATAL", message, exception);
+            ApplicationLog.Fatal(message, exception);
+        }
+    }
+
+    internal static class ApplicationLog
+    {
+        private static readonly RollingLog Log = new RollingLog();
+
+        public static void Info(string message)
+        {
+            Log.Write("INFO", message);
+        }
+
+        public static void Error(string message, Exception exception)
+        {
+            Log.Write("ERROR", message, exception);
+        }
+
+        public static void Fatal(string message, Exception exception)
+        {
+            Log.Write("FATAL", message, exception);
         }
     }
 }

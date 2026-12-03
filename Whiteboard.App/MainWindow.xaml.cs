@@ -162,6 +162,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to open the recovery snapshot.", exception);
                 MessageBox.Show(this, "上次自动保存的恢复副本无法读取，原文件仍保留在本机恢复区。\n\n" + exception.Message,
                     "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 RememberCurrentDocument();
@@ -176,6 +177,7 @@ namespace Whiteboard.App
                 try { _recoveryStore.Delete(); }
                 catch (Exception exception)
                 {
+                    ApplicationLog.Error("Failed to delete a declined recovery snapshot.", exception);
                     MessageBox.Show(this, "无法删除恢复副本。\n\n" + exception.Message,
                         "恢复区清理失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
@@ -201,6 +203,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to restore the recovery snapshot.", exception);
                 MessageBox.Show(this, "恢复课件失败，恢复副本仍保留在本机。\n\n" + exception.Message,
                     "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
                 RememberCurrentDocument();
@@ -234,6 +237,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Automatic save failed.", exception);
                 SaveStateText.Text = "自动保存失败";
                 SaveStateText.ToolTip = exception.Message;
                 BottomSaveStateText.Text = SaveStateText.Text;
@@ -292,6 +296,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to open courseware.", exception);
                 MessageBox.Show(this, "无法打开课件。\n\n" + exception.Message, "打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -353,6 +358,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to export the current page as PNG.", exception);
                 MessageBox.Show(this, "导出 PNG 失败。\n\n" + exception.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -417,6 +423,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to export courseware as PDF.", exception);
                 MessageBox.Show(this, "导出 PDF 失败。\n\n" + exception.Message,
                     "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -898,6 +905,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to save courseware.", exception);
                 MessageBox.Show(this, "保存课件失败。\n\n" + exception.Message, "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
                 return false;
             }
@@ -1142,6 +1150,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to set the page background image.", exception);
                 MessageBox.Show(this, "无法设置页面背景图片。\n\n" + exception.Message,
                     "背景设置失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -1490,6 +1499,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to insert an image.", exception);
                 MessageBox.Show(this, "无法插入此图片。\n\n" + exception.Message, "插入失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
@@ -4059,6 +4069,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to update the recent courseware list.", exception);
                 SaveStateText.ToolTip = "最近课件列表暂时无法更新：" + exception.Message;
             }
         }

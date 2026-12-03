@@ -49,6 +49,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to read the local courseware directory.", exception);
                 MessageBox.Show(this, "无法读取本地课件目录。\n\n" + exception.Message,
                     "课件库不可用", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -191,6 +192,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception exception)
                 {
+                    ApplicationLog.Error("Failed to update the recent list after renaming courseware.", exception);
                     MessageBox.Show(this,
                         "課件已重命名，但最近使用列表未能更新。重新打开课件后会自动修复。\n\n" + exception.Message,
                         "最近列表更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -199,6 +201,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to rename courseware.", exception);
                 MessageBox.Show(this, "无法重命名课件。\n\n" + exception.Message,
                     "重命名失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -215,6 +218,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception exception)
                 {
+                    ApplicationLog.Error("Failed to update the recent list after duplicating courseware.", exception);
                     MessageBox.Show(this,
                         "课件副本已创建，但最近使用列表未能更新。打开副本后会自动修复。\n\n" + exception.Message,
                         "最近列表更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -223,6 +227,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to duplicate courseware.", exception);
                 MessageBox.Show(this, "无法复制课件。\n\n" + exception.Message,
                     "复制失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -242,6 +247,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to move courseware to the recycle bin.", exception);
                 MessageBox.Show(this, "无法将课件移至回收站。\n\n" + exception.Message,
                     "删除失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -257,6 +263,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to open courseware from the library.", exception);
                 MessageBox.Show(this, "无法打开此课件。\n\n" + exception.Message,
                     "打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -286,6 +293,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                ApplicationLog.Error("Failed to refresh the courseware library.", exception);
                 DocumentCards.ItemsSource = new List<CoursewareCard>();
                 DocumentCountText.Text = "读取失败";
                 DocumentScrollViewer.Visibility = Visibility.Collapsed;

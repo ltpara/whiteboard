@@ -16,7 +16,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Collapse either side panel to give the canvas more space; panel state is restored after leaving full-screen teaching mode.
 - Choose the teaching pen color and width from touch-sized controls; the chosen style applies to new classroom strokes.
 - Auto-save every 30 seconds; recover an unsaved draft after an unexpected shutdown.
-- Keep bounded local diagnostic logs for startup and unhandled application errors in `%LOCALAPPDATA%\Whiteboard\Logs`; logs are not uploaded.
+- Keep bounded local diagnostic logs for file operations, recovery, export, startup, and unhandled application errors in `%LOCALAPPDATA%\Whiteboard\Logs`; logs are not uploaded.
 - Add text, rectangle, ellipse, line, and arrow objects; select, move, resize, and rotate them with direct canvas handles.
 - Copy and paste selected objects using the editor buttons or Ctrl+C/Ctrl+V; pasted copies are offset and support undo/redo.
 - Reorder selected objects one layer at a time or move them to the top or bottom layer, with undo and redo.
