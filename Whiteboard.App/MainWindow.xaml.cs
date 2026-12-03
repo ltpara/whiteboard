@@ -1,12 +1,744 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using Whiteboard.Core.Commands;
+using Whiteboard.Core.Infrastructure;
+using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
     public partial class MainWindow : Window
     {
+        private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
+        private readonly CommandHistory _history = new CommandHistory();
+        private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
+        private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
+
+        private BoardDocument _document;
+        private string _documentPath;
+        private string _activePageId;
+        private string _selectedElementId;
+        private string _textEditOriginal;
+        private bool _isDirty;
+        private bool _synchronizingProperties;
+        private bool _resettingHistory;
+        private FrameworkElement _draggingElement;
+        private Point _dragStartPointer;
+        private double _dragStartLeft;
+        private double _dragStartTop;
+
         public MainWindow()
         {
             InitializeComponent();
+            _history.Changed += History_Changed;
+            _document = BoardDocument.CreateNew();
+            _activePageId = _document.Pages[0].Id;
+            RenderAll();
+        }
+
+        private BoardPage ActivePage
+        {
+            get
+            {
+                var page = _document.Pages.FirstOrDefault(item => item.Id == _activePageId);
+                if (page == null)
+                {
+                    page = _document.Pages[0];
+                    _activePageId = page.Id;
+                }
+                return page;
+            }
+        }
+
+        private void NewDocument_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ConfirmCanLeaveCurrentDocument()) return;
+            _document = BoardDocument.CreateNew();
+            _documentPath = null;
+            _activePageId = _document.Pages[0].Id;
+            _selectedElementId = null;
+            ResetHistory();
+            _isDirty = false;
+            RenderAll();
+        }
+
+        private void OpenDocument_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ConfirmCanLeaveCurrentDocument()) return;
+
+            var dialog = new OpenFileDialog
+            {
+                Title = "打开课件",
+                Filter = "白板课件 (*.wboard)|*.wboard|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                var opened = _documentStore.Open(dialog.FileName);
+                _document = opened;
+                _documentPath = dialog.FileName;
+                _activePageId = _document.Pages[0].Id;
+                _selectedElementId = null;
+                ResetHistory();
+                _isDirty = false;
+                RenderAll();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法打开课件。\n\n" + exception.Message, "打开失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void SaveDocument_Click(object sender, RoutedEventArgs e)
+        {
+            SaveCurrentDocument();
+        }
+
+        private bool SaveCurrentDocument()
+        {
+            if (string.IsNullOrWhiteSpace(_documentPath))
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Title = "保存课件",
+                    Filter = "白板课件 (*.wboard)|*.wboard",
+                    DefaultExt = ".wboard",
+                    AddExtension = true,
+                    FileName = MakeSafeFileName(_document.Title) + ".wboard"
+                };
+
+                if (dialog.ShowDialog(this) != true) return false;
+                _documentPath = dialog.FileName;
+            }
+
+            try
+            {
+                _documentStore.Save(_documentPath, _document);
+                _isDirty = false;
+                UpdateHeader();
+                return true;
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "保存课件失败。\n\n" + exception.Message, "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                return false;
+            }
+        }
+
+        private bool ConfirmCanLeaveCurrentDocument()
+        {
+            if (!_isDirty) return true;
+
+            var result = MessageBox.Show(this, "当前课件有未保存的更改。要先保存吗？", "未保存的更改",
+                MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+            if (result == MessageBoxResult.Cancel) return false;
+            if (result == MessageBoxResult.No) return true;
+            return SaveCurrentDocument();
+        }
+
+        private void Window_Closing(object sender, CancelEventArgs e)
+        {
+            if (!ConfirmCanLeaveCurrentDocument())
+                e.Cancel = true;
+        }
+
+        private void AddPage_Click(object sender, RoutedEventArgs e)
+        {
+            var page = BoardPage.Create("页面 " + (_document.Pages.Count + 1));
+            int index = _document.Pages.Count;
+            _history.Execute(new UndoableCommand("新建页面",
+                () => _document.Pages.Insert(index, page),
+                () => _document.Pages.RemoveAll(item => item.Id == page.Id)));
+            _activePageId = page.Id;
+            _selectedElementId = null;
+            RenderAll();
+        }
+
+        private void DuplicatePage(string pageId)
+        {
+            var source = _document.Pages.FirstOrDefault(item => item.Id == pageId);
+            if (source == null) return;
+
+            int sourceIndex = _document.Pages.IndexOf(source);
+            int insertIndex = sourceIndex + 1;
+            var duplicate = ClonePage(source, source.Title + " 副本");
+            _history.Execute(new UndoableCommand("复制页面",
+                () => _document.Pages.Insert(insertIndex, duplicate),
+                () => _document.Pages.RemoveAll(item => item.Id == duplicate.Id)));
+            _activePageId = duplicate.Id;
+            _selectedElementId = null;
+            RenderAll();
+        }
+
+        private void DeletePage(string pageId)
+        {
+            if (_document.Pages.Count <= 1)
+            {
+                MessageBox.Show(this, "课件至少需要保留一个页面。", "无法删除", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var page = _document.Pages.FirstOrDefault(item => item.Id == pageId);
+            if (page == null) return;
+            int index = _document.Pages.IndexOf(page);
+            string fallbackId = _document.Pages[index == 0 ? 1 : index - 1].Id;
+
+            _history.Execute(new UndoableCommand("删除页面",
+                () => _document.Pages.RemoveAll(item => item.Id == page.Id),
+                () => _document.Pages.Insert(Math.Min(index, _document.Pages.Count), page)));
+
+            if (_activePageId == page.Id)
+                _activePageId = fallbackId;
+            _selectedElementId = null;
+            RenderAll();
+        }
+
+        private void AddText_Click(object sender, RoutedEventArgs e)
+        {
+            AddElement(BoardElement.CreateText(100, 90), "添加文字");
+        }
+
+        private void AddRectangle_Click(object sender, RoutedEventArgs e)
+        {
+            AddElement(BoardElement.CreateShape(BoardElementType.Rectangle, 180, 150), "添加矩形");
+        }
+
+        private void AddEllipse_Click(object sender, RoutedEventArgs e)
+        {
+            AddElement(BoardElement.CreateShape(BoardElementType.Ellipse, 240, 190), "添加椭圆");
+        }
+
+        private void AddElement(BoardElement element, string commandName)
+        {
+            var page = ActivePage;
+            _history.Execute(new UndoableCommand(commandName,
+                () => page.Elements.Add(element),
+                () => page.Elements.RemoveAll(item => item.Id == element.Id)));
+            _selectedElementId = element.Id;
+            RenderAll();
+            if (element.Type == BoardElementType.Text)
+            {
+                SelectedTextBox.Focus();
+                SelectedTextBox.SelectAll();
+            }
+        }
+
+        private void DeleteSelected_Click(object sender, RoutedEventArgs e)
+        {
+            DeleteSelectedElement();
+        }
+
+        private void DeleteSelectedElement()
+        {
+            if (string.IsNullOrWhiteSpace(_selectedElementId)) return;
+            var page = ActivePage;
+            var element = page.Elements.FirstOrDefault(item => item.Id == _selectedElementId);
+            if (element == null) return;
+            int index = page.Elements.IndexOf(element);
+
+            _history.Execute(new UndoableCommand("删除对象",
+                () => page.Elements.RemoveAll(item => item.Id == element.Id),
+                () => page.Elements.Insert(Math.Min(index, page.Elements.Count), element)));
+            _selectedElementId = null;
+            RenderAll();
+        }
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (SelectedTextBox.IsKeyboardFocusWithin) return;
+
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (control && e.Key == Key.S)
+            {
+                SaveCurrentDocument();
+                e.Handled = true;
+            }
+            else if (control && e.Key == Key.Z)
+            {
+                if (shift) _history.Redo();
+                else _history.Undo();
+                e.Handled = true;
+            }
+            else if (control && e.Key == Key.Y)
+            {
+                _history.Redo();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Delete && !string.IsNullOrWhiteSpace(_selectedElementId))
+            {
+                DeleteSelectedElement();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && !string.IsNullOrWhiteSpace(_selectedElementId))
+            {
+                _selectedElementId = null;
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+                e.Handled = true;
+            }
+        }
+
+        private void Undo_Click(object sender, RoutedEventArgs e)
+        {
+            _history.Undo();
+        }
+
+        private void Redo_Click(object sender, RoutedEventArgs e)
+        {
+            _history.Redo();
+        }
+
+        private void History_Changed(object sender, EventArgs e)
+        {
+            if (_resettingHistory) return;
+            _isDirty = true;
+            RenderAll();
+        }
+
+        private void ResetHistory()
+        {
+            _resettingHistory = true;
+            _history.Clear();
+            _resettingHistory = false;
+        }
+
+        private void BoardCanvas_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource == BoardCanvas)
+            {
+                _selectedElementId = null;
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+            }
+        }
+
+        private void Element_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var visual = sender as FrameworkElement;
+            if (visual == null) return;
+            var element = FindElement(visual.Tag as string);
+            if (element == null) return;
+
+            _selectedElementId = element.Id;
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+
+            _draggingElement = visual;
+            _dragStartPointer = e.GetPosition(BoardCanvas);
+            _dragStartLeft = element.Left;
+            _dragStartTop = element.Top;
+            visual.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void Element_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_draggingElement == null || e.LeftButton != MouseButtonState.Pressed) return;
+            Point current = e.GetPosition(BoardCanvas);
+            double left = Math.Max(0, Math.Min(BoardCanvas.Width - _draggingElement.Width,
+                _dragStartLeft + current.X - _dragStartPointer.X));
+            double top = Math.Max(0, Math.Min(BoardCanvas.Height - _draggingElement.Height,
+                _dragStartTop + current.Y - _dragStartPointer.Y));
+            Canvas.SetLeft(_draggingElement, left);
+            Canvas.SetTop(_draggingElement, top);
+        }
+
+        private void Element_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_draggingElement == null) return;
+            var visual = _draggingElement;
+            visual.ReleaseMouseCapture();
+            _draggingElement = null;
+
+            double newLeft = Canvas.GetLeft(visual);
+            double newTop = Canvas.GetTop(visual);
+            var element = FindElement(visual.Tag as string);
+            if (element == null || (Math.Abs(newLeft - _dragStartLeft) < 0.5 && Math.Abs(newTop - _dragStartTop) < 0.5))
+                return;
+
+            double oldLeft = element.Left;
+            double oldTop = element.Top;
+            _history.Execute(new UndoableCommand("移动对象",
+                () => { element.Left = newLeft; element.Top = newTop; },
+                () => { element.Left = oldLeft; element.Top = oldTop; }));
+            e.Handled = true;
+        }
+
+        private void SelectedTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_synchronizingProperties) return;
+            var element = FindElement(_selectedElementId);
+            if (element == null || element.Type != BoardElementType.Text) return;
+
+            element.Content = SelectedTextBox.Text;
+            TextBlock visual;
+            if (_textVisuals.TryGetValue(element.Id, out visual))
+                visual.Text = element.Content;
+            if (_thumbnailTextVisuals.TryGetValue(element.Id, out visual))
+                visual.Text = element.Content;
+            _isDirty = true;
+            UpdateHeader();
+        }
+
+        private void SelectedTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            var element = FindElement(_selectedElementId);
+            if (element == null || element.Type != BoardElementType.Text || _textEditOriginal == null) return;
+
+            string oldText = _textEditOriginal;
+            string newText = element.Content ?? string.Empty;
+            _textEditOriginal = newText;
+            if (oldText == newText) return;
+
+            string elementId = element.Id;
+            var page = ActivePage;
+            _history.RecordApplied(new UndoableCommand("编辑文字",
+                () => SetElementText(page, elementId, newText),
+                () => SetElementText(page, elementId, oldText)));
+        }
+
+        private void SetElementText(BoardPage page, string elementId, string text)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.Content = text;
+        }
+
+        private void SelectPage(string pageId)
+        {
+            if (_document.Pages.All(item => item.Id != pageId)) return;
+            _activePageId = pageId;
+            _selectedElementId = null;
+            RenderAll();
+        }
+
+        private void RenderAll()
+        {
+            if (_document == null || _document.Pages == null || _document.Pages.Count == 0) return;
+            RenderPageList();
+            RenderCanvas();
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+            UndoButton.IsEnabled = _history.CanUndo;
+            RedoButton.IsEnabled = _history.CanRedo;
+            UpdateHeader();
+
+            int pageIndex = _document.Pages.FindIndex(item => item.Id == _activePageId);
+            PagePositionText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+        }
+
+        private void RenderPageList()
+        {
+            PageListPanel.Children.Clear();
+            _thumbnailTextVisuals.Clear();
+            foreach (var page in _document.Pages)
+            {
+                var pageButton = new Button
+                {
+                    Style = (Style)FindResource("ToolbarButton"),
+                    Padding = new Thickness(4),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Tag = page.Id,
+                    ToolTip = page.Title
+                };
+
+                var card = new Border
+                {
+                    BorderBrush = page.Id == _activePageId ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("DividerBrush"),
+                    BorderThickness = new Thickness(page.Id == _activePageId ? 2 : 1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(5),
+                    Background = page.Id == _activePageId ? new SolidColorBrush(Color.FromRgb(247, 250, 254)) : Brushes.White
+                };
+                var content = new StackPanel();
+                var preview = new Canvas
+                {
+                    Width = 144,
+                    Height = 81,
+                    Background = ToBrush(page.BackgroundColor, Brushes.White),
+                    ClipToBounds = true
+                };
+                AddThumbnailElements(preview, page);
+                content.Children.Add(new Border
+                {
+                    Background = Brushes.White,
+                    BorderBrush = (Brush)FindResource("DividerBrush"),
+                    BorderThickness = new Thickness(0.5),
+                    Child = preview
+                });
+                content.Children.Add(new TextBlock
+                {
+                    Text = page.Title,
+                    FontSize = 12,
+                    Margin = new Thickness(2, 6, 0, 0),
+                    Foreground = (Brush)FindResource("PrimaryTextBrush")
+                });
+                card.Child = content;
+                pageButton.Content = card;
+                pageButton.Click += (sender, args) => SelectPage(page.Id);
+                pageButton.ContextMenu = CreatePageContextMenu(page.Id);
+                PageListPanel.Children.Add(pageButton);
+            }
+        }
+
+        private ContextMenu CreatePageContextMenu(string pageId)
+        {
+            var menu = new ContextMenu();
+            var duplicate = new MenuItem { Header = "复制页面" };
+            duplicate.Click += (sender, args) => DuplicatePage(pageId);
+            var delete = new MenuItem { Header = "删除页面", IsEnabled = _document.Pages.Count > 1 };
+            delete.Click += (sender, args) => DeletePage(pageId);
+            menu.Items.Add(duplicate);
+            menu.Items.Add(delete);
+            return menu;
+        }
+
+        private void AddThumbnailElements(Canvas preview, BoardPage page)
+        {
+            const double scale = 0.15;
+            foreach (var element in page.Elements)
+            {
+                FrameworkElement thumbnail;
+                if (element.Type == BoardElementType.Text)
+                {
+                    var textThumbnail = new TextBlock
+                    {
+                        Text = element.Content,
+                        FontSize = Math.Max(3, element.FontSize * scale),
+                        Foreground = ToBrush(element.TextColor, Brushes.DarkSlateGray),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Width = element.Width * scale,
+                        Height = element.Height * scale
+                    };
+                    _thumbnailTextVisuals[element.Id] = textThumbnail;
+                    thumbnail = textThumbnail;
+                }
+                else if (element.Type == BoardElementType.Ellipse)
+                {
+                    thumbnail = new Ellipse
+                    {
+                        Fill = ToBrush(element.FillColor, Brushes.LightBlue),
+                        Stroke = Brushes.SlateGray,
+                        StrokeThickness = 0.6,
+                        Width = element.Width * scale,
+                        Height = element.Height * scale
+                    };
+                }
+                else
+                {
+                    thumbnail = new Rectangle
+                    {
+                        Fill = ToBrush(element.FillColor, Brushes.LightBlue),
+                        Stroke = Brushes.SlateGray,
+                        StrokeThickness = 0.6,
+                        Width = element.Width * scale,
+                        Height = element.Height * scale
+                    };
+                }
+                Canvas.SetLeft(thumbnail, element.Left * scale);
+                Canvas.SetTop(thumbnail, element.Top * scale);
+                preview.Children.Add(thumbnail);
+            }
+        }
+
+        private void RenderCanvas()
+        {
+            var page = ActivePage;
+            BoardCanvas.Width = _document.CanvasWidth;
+            BoardCanvas.Height = _document.CanvasHeight;
+            BoardCanvas.Background = ToBrush(page.BackgroundColor, Brushes.White);
+            BoardCanvas.Children.Clear();
+            _textVisuals.Clear();
+
+            foreach (var element in page.Elements)
+            {
+                FrameworkElement visual;
+                if (element.Type == BoardElementType.Text)
+                {
+                    var text = new TextBlock
+                    {
+                        Text = element.Content,
+                        FontSize = element.FontSize,
+                        Foreground = ToBrush(element.TextColor, Brushes.Black),
+                        TextWrapping = TextWrapping.Wrap,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6)
+                    };
+                    _textVisuals[element.Id] = text;
+                    visual = new Border
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Background = Brushes.Transparent,
+                        BorderBrush = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Child = text
+                    };
+                }
+                else if (element.Type == BoardElementType.Ellipse)
+                {
+                    visual = new Ellipse
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Fill = ToBrush(element.FillColor, Brushes.LightBlue),
+                        Stroke = Brushes.SlateGray,
+                        StrokeThickness = 1
+                    };
+                }
+                else
+                {
+                    visual = new Border
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Background = ToBrush(element.FillColor, Brushes.LightBlue),
+                        BorderBrush = Brushes.SlateGray,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(2)
+                    };
+                }
+
+                visual.Tag = element.Id;
+                if (Math.Abs(element.Rotation) > 0.01)
+                {
+                    visual.RenderTransformOrigin = new Point(0.5, 0.5);
+                    visual.RenderTransform = new RotateTransform(element.Rotation);
+                }
+                Canvas.SetLeft(visual, element.Left);
+                Canvas.SetTop(visual, element.Top);
+                Panel.SetZIndex(visual, page.Elements.IndexOf(element));
+                visual.MouseLeftButtonDown += Element_MouseLeftButtonDown;
+                visual.MouseMove += Element_MouseMove;
+                visual.MouseLeftButtonUp += Element_MouseLeftButtonUp;
+                BoardCanvas.Children.Add(visual);
+            }
+        }
+
+        private void UpdateSelectionPanel()
+        {
+            var element = FindElement(_selectedElementId);
+            _synchronizingProperties = true;
+            if (element == null)
+            {
+                SelectedElementTypeText.Text = "页面属性";
+                SelectedTextBox.Text = string.Empty;
+                SelectedTextBox.IsEnabled = false;
+                DeleteSelectedButton.IsEnabled = false;
+                _textEditOriginal = null;
+            }
+            else
+            {
+                SelectedElementTypeText.Text = element.Type == BoardElementType.Text
+                    ? "文字对象"
+                    : element.Type == BoardElementType.Ellipse ? "椭圆对象" : "矩形对象";
+                bool isText = element.Type == BoardElementType.Text;
+                SelectedTextBox.IsEnabled = isText;
+                SelectedTextBox.Text = isText ? (element.Content ?? string.Empty) : string.Empty;
+                DeleteSelectedButton.IsEnabled = true;
+                _textEditOriginal = isText ? (element.Content ?? string.Empty) : null;
+            }
+            _synchronizingProperties = false;
+        }
+
+        private void UpdateElementSelectionVisuals()
+        {
+            foreach (FrameworkElement visual in BoardCanvas.Children)
+            {
+                var element = FindElement(visual.Tag as string);
+                if (element == null) continue;
+                bool selected = element.Id == _selectedElementId;
+                if (element.Type == BoardElementType.Ellipse)
+                {
+                    var ellipse = visual as Ellipse;
+                    if (ellipse != null)
+                    {
+                        ellipse.Stroke = selected ? (Brush)FindResource("AccentBrush") : Brushes.SlateGray;
+                        ellipse.StrokeThickness = selected ? 3 : 1;
+                    }
+                }
+                else
+                {
+                    var border = visual as Border;
+                    if (border != null)
+                    {
+                        border.BorderBrush = selected ? (Brush)FindResource("AccentBrush") :
+                            element.Type == BoardElementType.Text ? Brushes.Transparent : Brushes.SlateGray;
+                        border.BorderThickness = selected ? new Thickness(2) :
+                            element.Type == BoardElementType.Text ? new Thickness(0) : new Thickness(1);
+                    }
+                }
+            }
+        }
+
+        private BoardElement FindElement(string elementId)
+        {
+            if (string.IsNullOrWhiteSpace(elementId)) return null;
+            return ActivePage.Elements.FirstOrDefault(item => item.Id == elementId);
+        }
+
+        private static BoardPage ClonePage(BoardPage source, string title)
+        {
+            var clone = BoardPage.Create(title);
+            clone.BackgroundColor = source.BackgroundColor;
+            foreach (var item in source.Elements)
+            {
+                clone.Elements.Add(new BoardElement
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Type = item.Type,
+                    Left = item.Left,
+                    Top = item.Top,
+                    Width = item.Width,
+                    Height = item.Height,
+                    Rotation = item.Rotation,
+                    Content = item.Content,
+                    FillColor = item.FillColor,
+                    TextColor = item.TextColor,
+                    FontSize = item.FontSize
+                });
+            }
+            return clone;
+        }
+
+        private static Brush ToBrush(string value, Brush fallback)
+        {
+            try
+            {
+                return (Brush)new BrushConverter().ConvertFromString(value);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private void UpdateHeader()
+        {
+            if (_document == null) return;
+            DocumentNameText.Text = _document.Title;
+            SaveStateText.Text = _isDirty ? "有未保存更改" : _documentPath == null ? "尚未保存" : "已保存";
+            Title = _document.Title + " - Whiteboard";
+        }
+
+        private static string MakeSafeFileName(string title)
+        {
+            string safe = title ?? "未命名课件";
+            foreach (char invalid in System.IO.Path.GetInvalidFileNameChars())
+                safe = safe.Replace(invalid, '_');
+            return string.IsNullOrWhiteSpace(safe) ? "未命名课件" : safe;
         }
     }
 }

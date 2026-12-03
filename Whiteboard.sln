@@ -4,6 +4,10 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Whiteboard.App", "Whiteboard.App\Whiteboard.App.csproj", "{F5B2A894-6E4C-4CB2-B418-557F7D04A4A2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Whiteboard.Core", "Whiteboard.Core\Whiteboard.Core.csproj", "{63E58446-BA21-4C05-8D39-162E8F294A88}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Whiteboard.Core.Tests", "Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj", "{9745122D-BAC7-4C11-9EB7-4017938C5711}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -14,5 +18,13 @@ Global
 		{F5B2A894-6E4C-4CB2-B418-557F7D04A4A2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F5B2A894-6E4C-4CB2-B418-557F7D04A4A2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F5B2A894-6E4C-4CB2-B418-557F7D04A4A2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{63E58446-BA21-4C05-8D39-162E8F294A88}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{63E58446-BA21-4C05-8D39-162E8F294A88}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{63E58446-BA21-4C05-8D39-162E8F294A88}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{63E58446-BA21-4C05-8D39-162E8F294A88}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9745122D-BAC7-4C11-9EB7-4017938C5711}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9745122D-BAC7-4C11-9EB7-4017938C5711}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9745122D-BAC7-4C11-9EB7-4017938C5711}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9745122D-BAC7-4C11-9EB7-4017938C5711}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

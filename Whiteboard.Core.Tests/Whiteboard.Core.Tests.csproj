@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Whiteboard.Core.Tests</RootNamespace>
+    <AssemblyName>Whiteboard.Core.Tests</AssemblyName>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
+  </ItemGroup>
+</Project>

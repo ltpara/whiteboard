@@ -1,26 +1,36 @@
 # Whiteboard
 
-A Windows classroom whiteboard application built with C#, WPF, and .NET Framework 4.8.
+A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8. The interface uses an original visual theme and a lesson-preparation layout with a page rail, central canvas, toolbars, and a properties panel.
 
-## Current status
+## Implemented
 
-This repository contains the initial desktop UI shell for the lesson editor. It establishes the main workspace layout:
+- Create, open, and save local `.wboard` documents.
+- Store versioned document data in a ZIP package, with validation and replace-safe saves.
+- Add and switch pages, duplicate pages from the page context menu, and undo page changes.
+- Add text, rectangle, and ellipse objects; select and drag objects on the canvas.
+- Edit text in the properties panel, with undo and redo history.
+- Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
+- See unsaved-change state and a save prompt before leaving a modified document.
 
-- document title and primary actions;
-- editing toolbar;
-- page thumbnails;
-- central 16:9 canvas;
-- page properties panel;
-- status bar.
-
-The controls are visual placeholders at this stage. Document persistence, editing commands, pen input, and presentation mode are planned implementation work.
+Preview, presentation mode, image/table insertion, handwriting, zoom controls, and export are not implemented yet. Their toolbar entries are disabled until the corresponding work is ready.
 
 ## Requirements
 
-- Windows 10 version 1903 or later, or Windows 11;
-- .NET Framework 4.8 runtime;
-- Visual Studio with the .NET desktop development workload to build the solution.
+- Windows 10 version 1903 or later, or Windows 11.
+- .NET Framework 4.8 runtime. It is included with supported Windows versions.
+- Visual Studio with the .NET desktop development workload and .NET Framework 4.8 targeting pack to build from source.
 
-## Build
+## Build and verify
 
-Open `Whiteboard.sln` in Visual Studio and build the `Whiteboard.App` project.
+From a Developer PowerShell or a terminal with the .NET SDK available:
+
+```powershell
+dotnet build .\Whiteboard.sln
+dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
+```
+
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, replacement saves, data validation, and undo/redo branching.
+
+## Document package
+
+Each `.wboard` file is a ZIP archive containing a manifest and one JSON file per page. Canvas coordinates use a 960 × 540 logical page. The current schema is version 1.

@@ -8,7 +8,9 @@
         MinHeight="700"
         Background="{StaticResource WindowBrush}"
         FontFamily="Microsoft YaHei UI"
-        Foreground="{StaticResource PrimaryTextBrush}">
+        Foreground="{StaticResource PrimaryTextBrush}"
+        Closing="Window_Closing"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="62" />
@@ -17,7 +19,6 @@
             <RowDefinition Height="32" />
         </Grid.RowDefinitions>
 
-        <!-- Document title and primary actions -->
         <Border Grid.Row="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
             <Grid Margin="20,0">
                 <Grid.ColumnDefinitions>
@@ -26,38 +27,39 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="0" Style="{StaticResource ToolbarButton}" Content="返回课件库" />
+                <Button Grid.Column="0" Style="{StaticResource ToolbarButton}" Content="新建课件" Click="NewDocument_Click" />
                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                    <TextBlock Text="未命名课件" FontSize="15" FontWeight="SemiBold" />
-                    <TextBlock Text="本地保存 · 已保存" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,3,0,0" />
+                    <TextBlock x:Name="DocumentNameText" Text="未命名课件" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock x:Name="SaveStateText" Text="尚未保存" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,3,0,0" />
                 </StackPanel>
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource ToolbarButton}" Content="撤销" IsEnabled="False" />
-                    <Button Style="{StaticResource ToolbarButton}" Content="重做" IsEnabled="False" />
-                    <Button Style="{StaticResource ToolbarButton}" Content="预览" />
-                    <Button Style="{StaticResource ToolbarButton}" Content="开始授课"
+                    <Button Style="{StaticResource ToolbarButton}" Content="打开" Click="OpenDocument_Click" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="保存" Click="SaveDocument_Click" />
+                    <Button x:Name="UndoButton" Style="{StaticResource ToolbarButton}" Content="撤销" IsEnabled="False" Click="Undo_Click" />
+                    <Button x:Name="RedoButton" Style="{StaticResource ToolbarButton}" Content="重做" IsEnabled="False" Click="Redo_Click" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="预览" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="开始授课" IsEnabled="False" ToolTip="当前版本尚未开放"
                             Background="{StaticResource AccentBrush}" Foreground="White" Padding="18,9" />
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Editing tools -->
         <Border Grid.Row="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0">
                 <Button Style="{StaticResource ToolbarButton}" Content="选择" Background="#EAF2FC" Foreground="{StaticResource AccentBrush}" />
-                <Button Style="{StaticResource ToolbarButton}" Content="文字" />
-                <Button Style="{StaticResource ToolbarButton}" Content="形状" />
+                <Button Style="{StaticResource ToolbarButton}" Content="添加文字" Click="AddText_Click" />
+                <Button Style="{StaticResource ToolbarButton}" Content="矩形" Click="AddRectangle_Click" />
+                <Button Style="{StaticResource ToolbarButton}" Content="椭圆" Click="AddEllipse_Click" />
                 <Border Width="1" Height="24" Background="{StaticResource DividerBrush}" Margin="10,0" />
-                <Button Style="{StaticResource ToolbarButton}" Content="图片" />
-                <Button Style="{StaticResource ToolbarButton}" Content="表格" />
-                <Button Style="{StaticResource ToolbarButton}" Content="课堂活动" />
-                <Button Style="{StaticResource ToolbarButton}" Content="思维图" />
-                <Button Style="{StaticResource ToolbarButton}" Content="学科工具" />
-                <Button Style="{StaticResource ToolbarButton}" Content="页面设置" />
+                <Button Style="{StaticResource ToolbarButton}" Content="图片" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="表格" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="课堂活动" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="思维图" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="学科工具" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="页面设置" IsEnabled="False" ToolTip="当前版本尚未开放" />
             </StackPanel>
         </Border>
 
-        <!-- Page list, canvas, and properties -->
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="196" />
@@ -74,19 +76,11 @@
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Style="{StaticResource PanelHeader}" Text="页面" />
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <Border BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" CornerRadius="6" Padding="5" Margin="0,0,0,10" Background="#F7FAFE">
-                                <StackPanel>
-                                    <Border Background="White" BorderBrush="#E7EBF0" BorderThickness="1" Height="88">
-                                        <TextBlock Text="白板页面" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" />
-                                    </Border>
-                                    <TextBlock Text="1" FontSize="12" Margin="2,6,0,0" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
+                        <StackPanel x:Name="PageListPanel" />
                     </ScrollViewer>
                     <Button Grid.Row="2" Style="{StaticResource ToolbarButton}" Content="＋  新建页面"
-                            BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" HorizontalContentAlignment="Center" Margin="0,10,0,0" />
+                            BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" HorizontalContentAlignment="Center"
+                            Margin="0,10,0,0" Click="AddPage_Click" />
                 </Grid>
             </Border>
 
@@ -98,49 +92,47 @@
                 <Border Grid.Row="0" Background="#E9EDF2" CornerRadius="8" Padding="24">
                     <Viewbox Stretch="Uniform">
                         <Border Width="960" Height="540" Background="White" BorderBrush="#DDE2E8" BorderThickness="1">
-                            <Grid>
-                                <TextBlock Text="在这里开始准备课程内容"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           FontSize="26" Foreground="#A5AEB9" />
-                            </Grid>
+                            <Canvas x:Name="BoardCanvas" Width="960" Height="540" Background="White"
+                                    ClipToBounds="True" MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown" />
                         </Border>
                     </Viewbox>
                 </Border>
                 <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                    <Button Style="{StaticResource ToolbarButton}" Content="−" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="−" IsEnabled="False" />
                     <TextBlock Text="适合页面" VerticalAlignment="Center" Margin="8,0" Foreground="{StaticResource SecondaryTextBrush}" />
-                    <Button Style="{StaticResource ToolbarButton}" Content="＋" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="＋" IsEnabled="False" />
                 </StackPanel>
             </Grid>
 
             <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1,0,0,0" Padding="18">
                 <StackPanel>
-                    <TextBlock Style="{StaticResource PanelHeader}" Text="页面属性" />
-                    <TextBlock Text="页面比例" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,2,0,7" />
-                    <ComboBox SelectedIndex="0" Height="34" Padding="8,5" Margin="0,0,0,18">
-                        <ComboBoxItem Content="宽屏 16:9" />
-                        <ComboBoxItem Content="标准 4:3" />
-                    </ComboBox>
-                    <TextBlock Text="背景" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,8" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
-                        <Border Width="34" Height="34" Background="White" BorderBrush="#CCD3DC" BorderThickness="1" CornerRadius="5" />
-                        <Button Style="{StaticResource ToolbarButton}" Content="选择背景" Margin="8,0,0,0" />
-                    </StackPanel>
-                    <TextBlock Text="选择页面上的对象后，可在此调整对象的位置、大小和样式。"
-                               TextWrapping="Wrap" FontSize="12" LineHeight="19" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <TextBlock Style="{StaticResource PanelHeader}" Text="属性" />
+                    <TextBlock x:Name="SelectedElementTypeText" Text="页面属性" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,12" />
+                    <TextBlock Text="文本内容" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,7" />
+                    <TextBox x:Name="SelectedTextBox" IsEnabled="False" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" MinHeight="100" MaxHeight="220" Padding="8"
+                             TextChanged="SelectedTextBox_TextChanged" LostKeyboardFocus="SelectedTextBox_LostKeyboardFocus" />
+                    <Button x:Name="DeleteSelectedButton" Style="{StaticResource ToolbarButton}" Content="删除对象"
+                            IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,14,0,0"
+                            BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" Click="DeleteSelected_Click" />
+                    <TextBlock Text="提示：选中对象后可拖动调整位置；文字内容在此编辑。"
+                               TextWrapping="Wrap" FontSize="12" LineHeight="19"
+                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,20,0,0" />
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- Status bar -->
         <Border Grid.Row="3" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,1,0,0">
             <Grid Margin="18,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="第 1 页 / 共 1 页" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
-                <TextBlock Grid.Column="1" Text="白板工作区" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock x:Name="PagePositionText" Grid.Column="0" Text="第 1 页 / 共 1 页"
+                           VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock Grid.Column="1" Text="白板工作区" VerticalAlignment="Center" FontSize="11"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
             </Grid>
         </Border>
     </Grid>
