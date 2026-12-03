@@ -88,6 +88,7 @@ namespace Whiteboard.App
         private bool _isRecoveredDocument;
         private DateTime? _lastAutoSaveTime;
         private bool _isTeachingMode;
+        private bool _isPreviewMode;
         private bool _skipCloseConfirmation;
         private HomeWindow _homeWindow;
         private WindowStyle _previousWindowStyle;
@@ -422,6 +423,13 @@ namespace Whiteboard.App
             EnterTeachingMode();
         }
 
+        private void Preview_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isTeachingMode) return;
+            _isPreviewMode = true;
+            EnterTeachingMode();
+        }
+
         private void EndTeaching_Click(object sender, RoutedEventArgs e)
         {
             ExitTeachingMode();
@@ -466,7 +474,9 @@ namespace Whiteboard.App
             ZoomControlsPanel.Visibility = Visibility.Collapsed;
             BoardScrollViewer.Padding = new Thickness(0);
             BoardViewportFrame.CornerRadius = new CornerRadius(0);
-            TeachingToolbar.Visibility = Visibility.Visible;
+            BoardCanvas.IsHitTestVisible = !_isPreviewMode;
+            TeachingToolbar.Visibility = _isPreviewMode ? Visibility.Collapsed : Visibility.Visible;
+            PreviewToolbar.Visibility = _isPreviewMode ? Visibility.Visible : Visibility.Collapsed;
             UpdateTeachingToolbarState();
             UpdateZoomTransform();
         }
@@ -476,6 +486,8 @@ namespace Whiteboard.App
             if (!_isTeachingMode) return;
             if (_inputGesture) FinishInputGesture();
             TeachingToolbar.Visibility = Visibility.Collapsed;
+            PreviewToolbar.Visibility = Visibility.Collapsed;
+            BoardCanvas.IsHitTestVisible = true;
             EditorHeader.Visibility = Visibility.Visible;
             EditorToolbar.Visibility = Visibility.Visible;
             EditorStatusBar.Visibility = Visibility.Visible;
@@ -492,6 +504,7 @@ namespace Whiteboard.App
             ResizeMode = _previousResizeMode;
             WindowState = _previousWindowState;
             _isTeachingMode = false;
+            _isPreviewMode = false;
             SetActiveTool(BoardTool.Select);
             RenderAll();
         }
@@ -533,6 +546,13 @@ namespace Whiteboard.App
         {
             if (!_isTeachingMode) return;
             int pageIndex = _document.Pages.FindIndex(page => page.Id == _activePageId);
+            if (_isPreviewMode)
+            {
+                PreviewPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+                PreviewPreviousButton.IsEnabled = pageIndex > 0;
+                PreviewNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
+                return;
+            }
             TeachingPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
             TeachingPreviousButton.IsEnabled = pageIndex > 0;
             TeachingNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
@@ -1529,6 +1549,20 @@ namespace Whiteboard.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (_isPreviewMode)
+            {
+                if (e.Key == Key.Escape)
+                    ExitTeachingMode();
+                else if (e.Key == Key.PageDown || e.Key == Key.Right)
+                    NavigateTeachingPage(1);
+                else if (e.Key == Key.PageUp || e.Key == Key.Left)
+                    NavigateTeachingPage(-1);
+                else
+                    return;
+
+                e.Handled = true;
+                return;
+            }
             if (_isTeachingMode && e.Key == Key.Escape)
             {
                 ExitTeachingMode();
