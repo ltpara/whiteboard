@@ -1126,6 +1126,57 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private ContextMenu CreateElementContextMenu()
+        {
+            var menu = new ContextMenu();
+            menu.Items.Add(CreateContextMenuItem("复制", "copy", (sender, args) => CopySelectedElement()));
+            menu.Items.Add(CreateContextMenuItem("粘贴", "paste", (sender, args) => PasteClipboardElement()));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateContextMenuItem("锁定对象", "lock", (sender, args) => ToggleElementLock_Click(sender, args)));
+            menu.Items.Add(CreateContextMenuItem("上移一层", "forward", (sender, args) => MoveLayerForward_Click(sender, args)));
+            menu.Items.Add(CreateContextMenuItem("置于顶层", "front", (sender, args) => MoveLayerToFront_Click(sender, args)));
+            menu.Items.Add(CreateContextMenuItem("下移一层", "backward", (sender, args) => MoveLayerBackward_Click(sender, args)));
+            menu.Items.Add(CreateContextMenuItem("置于底层", "bottom", (sender, args) => MoveLayerToBack_Click(sender, args)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateContextMenuItem("删除对象", "delete", (sender, args) => DeleteSelectedElement()));
+            menu.Opened += ElementContextMenu_Opened;
+            return menu;
+        }
+
+        private static MenuItem CreateContextMenuItem(string label, string action, RoutedEventHandler handler)
+        {
+            var item = new MenuItem { Header = label, Tag = action };
+            item.Click += handler;
+            return item;
+        }
+
+        private void ElementContextMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            var menu = sender as ContextMenu;
+            var visual = menu == null ? null : menu.PlacementTarget as FrameworkElement;
+            BoardElement element = visual == null ? null : FindElement(visual.Tag as string);
+            if (element == null) return;
+
+            if (_selectedElementId != element.Id)
+            {
+                CommitSelectedTextEdit();
+                CommitSelectedElementGeometry();
+                _selectedElementId = element.Id;
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+            }
+
+            int index = ActivePage.Elements.IndexOf(element);
+            foreach (MenuItem item in menu.Items.OfType<MenuItem>())
+            {
+                string action = item.Tag as string;
+                if (action == "paste") item.IsEnabled = _clipboardElement != null;
+                else if (action == "lock") item.Header = element.IsLocked ? "解锁对象" : "锁定对象";
+                else if (action == "forward" || action == "front") item.IsEnabled = index >= 0 && index < ActivePage.Elements.Count - 1;
+                else if (action == "backward" || action == "bottom") item.IsEnabled = index > 0;
+            }
+        }
+
         private void ToggleElementLock_Click(object sender, RoutedEventArgs e)
         {
             CommitSelectedTextEdit();
@@ -2489,6 +2540,7 @@ namespace Whiteboard.App
                 visual.MouseLeftButtonDown += Element_MouseLeftButtonDown;
                 visual.MouseMove += Element_MouseMove;
                 visual.MouseLeftButtonUp += Element_MouseLeftButtonUp;
+                visual.ContextMenu = CreateElementContextMenu();
                 BoardCanvas.Children.Add(visual);
             }
 
