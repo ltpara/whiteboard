@@ -34,12 +34,15 @@ namespace Whiteboard.App
         private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
         private readonly Dictionary<string, Polyline> _strokeVisuals = new Dictionary<string, Polyline>();
         private readonly Dictionary<string, List<TextBlock>> _tableCellVisuals = new Dictionary<string, List<TextBlock>>();
+        private readonly HashSet<string> _selectedElementIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Point> _dragStartPositions = new Dictionary<string, Point>(StringComparer.Ordinal);
+        private readonly Dictionary<string, FrameworkElement> _draggingVisuals = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
 
         private BoardDocument _document;
         private string _documentPath;
         private string _activePageId;
-        private BoardElement _clipboardElement;
-        private BoardAsset _clipboardAsset;
+        private List<BoardElement> _clipboardElements = new List<BoardElement>();
+        private Dictionary<string, BoardAsset> _clipboardAssets = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
         private int _pasteSequence;
         private BoardPage _pageTitleEditPage;
         private string _pageTitleEditOriginal;
@@ -71,8 +74,6 @@ namespace Whiteboard.App
         private double _transformStartRotation;
         private double _transformStartAngle;
         private Point _dragStartPointer;
-        private double _dragStartLeft;
-        private double _dragStartTop;
         private double _zoom = 1.0;
         private BoardTool _activeTool = BoardTool.Select;
         private BoardPage _gesturePage;
@@ -183,7 +184,7 @@ namespace Whiteboard.App
                     _imageSources.Add(pair.Key, pair.Value);
                 _documentPath = null;
                 _activePageId = _document.Pages[0].Id;
-                _selectedElementId = null;
+                SelectOnly(null);
                 _isDirty = false;
                 _isRecoveredDocument = true;
                 _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
@@ -240,7 +241,7 @@ namespace Whiteboard.App
             _isRecoveredDocument = false;
             _lastAutoSaveTime = null;
             _activePageId = _document.Pages[0].Id;
-            _selectedElementId = null;
+            SelectOnly(null);
             ResetHistory();
             _isDirty = false;
             RenderAll();
@@ -273,7 +274,7 @@ namespace Whiteboard.App
                 _isRecoveredDocument = false;
                 _lastAutoSaveTime = null;
                 _activePageId = _document.Pages[0].Id;
-                _selectedElementId = null;
+                SelectOnly(null);
                 ResetHistory();
                 _isDirty = false;
                 RenderAll();
@@ -360,7 +361,7 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             if (_inputGesture) FinishInputGesture();
-            _selectedElementId = null;
+            SelectOnly(null);
             SetActiveTool(BoardTool.Select);
 
             _previousWindowStyle = WindowStyle;
@@ -588,7 +589,7 @@ namespace Whiteboard.App
                 () => _document.Pages.Insert(index, page),
                 () => _document.Pages.RemoveAll(item => item.Id == page.Id)));
             _activePageId = page.Id;
-            _selectedElementId = null;
+            SelectOnly(null);
             RenderAll();
         }
 
@@ -605,7 +606,7 @@ namespace Whiteboard.App
                 () => _document.Pages.Insert(insertIndex, duplicate),
                 () => _document.Pages.RemoveAll(item => item.Id == duplicate.Id)));
             _activePageId = duplicate.Id;
-            _selectedElementId = null;
+            SelectOnly(null);
             RenderAll();
         }
 
@@ -629,7 +630,7 @@ namespace Whiteboard.App
 
             if (_activePageId == page.Id)
                 _activePageId = fallbackId;
-            _selectedElementId = null;
+            SelectOnly(null);
             RenderAll();
         }
 
@@ -828,7 +829,7 @@ namespace Whiteboard.App
             _activeTool = tool;
             if (tool != BoardTool.Select)
             {
-                _selectedElementId = null;
+                SelectOnly(null);
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
             }
@@ -905,7 +906,7 @@ namespace Whiteboard.App
                         _imageSources.Remove(asset.Id);
                     }
                 }));
-            _selectedElementId = element.Id;
+            SelectOnly(element.Id);
             RenderAll();
         }
 
@@ -957,7 +958,7 @@ namespace Whiteboard.App
             _history.Execute(new UndoableCommand(commandName,
                 () => page.Elements.Add(element),
                 () => page.Elements.RemoveAll(item => item.Id == element.Id)));
-            _selectedElementId = element.Id;
+            SelectOnly(element.Id);
             RenderAll();
             if (element.Type == BoardElementType.Text || element.Type == BoardElementType.Table)
             {
@@ -973,17 +974,36 @@ namespace Whiteboard.App
 
         private void DeleteSelectedElement()
         {
-            if (string.IsNullOrWhiteSpace(_selectedElementId)) return;
+            List<BoardElement> elements = GetSelectedElements();
+            if (elements.Count == 0 && !string.IsNullOrWhiteSpace(_selectedElementId))
+            {
+                BoardElement primary = FindElement(_selectedElementId);
+                if (primary != null) elements.Add(primary);
+            }
+            if (elements.Count == 0) return;
             CommitSelectedTextEdit();
             var page = ActivePage;
-            var element = page.Elements.FirstOrDefault(item => item.Id == _selectedElementId);
-            if (element == null) return;
-            int index = page.Elements.IndexOf(element);
+            var indexedElements = elements
+                .Select(element => new { Element = element, Index = page.Elements.IndexOf(element) })
+                .Where(item => item.Index >= 0)
+                .OrderBy(item => item.Index)
+                .ToList();
+            if (indexedElements.Count == 0) return;
+            string[] deletedIds = indexedElements.Select(item => item.Element.Id).ToArray();
+            string previousPrimaryId = _selectedElementId;
 
-            _history.Execute(new UndoableCommand("删除对象",
-                () => page.Elements.RemoveAll(item => item.Id == element.Id),
-                () => page.Elements.Insert(Math.Min(index, page.Elements.Count), element)));
-            _selectedElementId = null;
+            _history.Execute(new UndoableCommand(indexedElements.Count == 1 ? "删除对象" : "删除多个对象",
+                () =>
+                {
+                    page.Elements.RemoveAll(item => deletedIds.Contains(item.Id));
+                    SelectOnly(null);
+                },
+                () =>
+                {
+                    foreach (var item in indexedElements)
+                        page.Elements.Insert(Math.Min(item.Index, page.Elements.Count), item.Element);
+                    SelectMany(indexedElements.Select(item => item.Element), previousPrimaryId);
+                }));
             RenderAll();
         }
 
@@ -1003,80 +1023,108 @@ namespace Whiteboard.App
             CommitSelectedTextEdit();
             CommitSelectedElementGeometry();
 
-            var source = FindElement(_selectedElementId);
-            if (source == null) return;
-
-            BoardAsset asset = null;
-            if (source.Type == BoardElementType.Image)
+            List<BoardElement> sources = GetSelectedElements();
+            if (sources.Count == 0)
             {
-                var sourceAsset = _document.Assets.FirstOrDefault(item => item.Id == source.AssetId);
+                BoardElement source = FindElement(_selectedElementId);
+                if (source != null) sources.Add(source);
+            }
+            if (sources.Count == 0) return;
+
+            var assets = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
+            foreach (BoardElement source in sources.Where(item => item.Type == BoardElementType.Image))
+            {
+                if (assets.ContainsKey(source.AssetId)) continue;
+                BoardAsset sourceAsset = _document.Assets.FirstOrDefault(item => item.Id == source.AssetId);
                 if (sourceAsset == null || sourceAsset.Data == null) return;
-                asset = CloneAsset(sourceAsset);
+                assets.Add(sourceAsset.Id, CloneAsset(sourceAsset));
             }
 
-            _clipboardElement = CloneElement(source, source.Id);
-            _clipboardAsset = asset;
+            _clipboardElements = sources.Select(item => CloneElement(item, item.Id)).ToList();
+            _clipboardAssets = assets;
             _pasteSequence = 0;
             PasteElementButton.IsEnabled = true;
         }
 
         private void PasteClipboardElement()
         {
-            if (_isTeachingMode || _document == null || _clipboardElement == null) return;
+            if (_isTeachingMode || _document == null || _clipboardElements.Count == 0) return;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             SetActiveTool(BoardTool.Select);
 
             BoardPage page = ActivePage;
-            BoardElement element = CloneElement(_clipboardElement, Guid.NewGuid().ToString("N"));
             int cascade = (_pasteSequence % 8) + 1;
             double offset = cascade * 20.0;
-            element.Left = Clamp(_clipboardElement.Left + offset, 0, _document.CanvasWidth - element.Width);
-            element.Top = Clamp(_clipboardElement.Top + offset, 0, _document.CanvasHeight - element.Height);
-
-            BoardAsset assetToAdd = null;
-            BitmapImage pastedImage = null;
-            if (element.Type == BoardElementType.Image)
+            var pastedElements = new List<BoardElement>();
+            var assetsToAdd = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
+            var pastedImages = new Dictionary<string, BitmapImage>(StringComparer.Ordinal);
+            var assetIdMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (BoardElement source in _clipboardElements)
             {
-                if (_clipboardAsset == null) return;
-                BoardAsset existing = _document.Assets.FirstOrDefault(item => item.Id == _clipboardAsset.Id);
-                if (existing != null && AssetsMatch(existing, _clipboardAsset))
+                BoardElement element = CloneElement(source, Guid.NewGuid().ToString("N"));
+                element.Left = Clamp(source.Left + offset, 0, _document.CanvasWidth - element.Width);
+                element.Top = Clamp(source.Top + offset, 0, _document.CanvasHeight - element.Height);
+                if (element.Type == BoardElementType.Image)
                 {
-                    element.AssetId = existing.Id;
+                    string mappedAssetId;
+                    if (!assetIdMap.TryGetValue(source.AssetId, out mappedAssetId))
+                    {
+                        BoardAsset clipboardAsset;
+                        if (!_clipboardAssets.TryGetValue(source.AssetId ?? string.Empty, out clipboardAsset))
+                            return;
+                        BoardAsset existing = _document.Assets.FirstOrDefault(item =>
+                            item.Id == clipboardAsset.Id && AssetsMatch(item, clipboardAsset));
+                        if (existing != null)
+                        {
+                            mappedAssetId = existing.Id;
+                        }
+                        else
+                        {
+                            BoardAsset assetToAdd = CloneAsset(clipboardAsset);
+                            if (_document.Assets.Any(item => item.Id == assetToAdd.Id) ||
+                                assetsToAdd.ContainsKey(assetToAdd.Id))
+                                assetToAdd.Id = Guid.NewGuid().ToString("N");
+                            assetsToAdd.Add(assetToAdd.Id, assetToAdd);
+                            pastedImages.Add(assetToAdd.Id, DecodeImage(assetToAdd.Data));
+                            mappedAssetId = assetToAdd.Id;
+                        }
+                        assetIdMap.Add(source.AssetId, mappedAssetId);
+                    }
+                    element.AssetId = mappedAssetId;
                 }
-                else
-                {
-                    assetToAdd = CloneAsset(_clipboardAsset);
-                    if (existing != null)
-                        assetToAdd.Id = Guid.NewGuid().ToString("N");
-                    element.AssetId = assetToAdd.Id;
-                    pastedImage = DecodeImage(assetToAdd.Data);
-                }
+                pastedElements.Add(element);
             }
             _pasteSequence++;
 
-            _history.Execute(new UndoableCommand("粘贴对象",
+            string previousPrimaryId = _selectedElementId;
+            string[] previousSelectionIds = _selectedElementIds.ToArray();
+            string pastedPrimaryId = pastedElements[pastedElements.Count - 1].Id;
+
+            _history.Execute(new UndoableCommand(pastedElements.Count == 1 ? "粘贴对象" : "粘贴多个对象",
                 () =>
                 {
-                    if (assetToAdd != null && _document.Assets.All(item => item.Id != assetToAdd.Id))
+                    foreach (var pair in assetsToAdd)
                     {
-                        _document.Assets.Add(assetToAdd);
-                        _imageSources[assetToAdd.Id] = pastedImage;
+                        if (_document.Assets.All(item => item.Id != pair.Key))
+                            _document.Assets.Add(pair.Value);
+                        _imageSources[pair.Key] = pastedImages[pair.Key];
                     }
-                    page.Elements.Add(element);
-                    _selectedElementId = element.Id;
+                    page.Elements.AddRange(pastedElements);
+                    SelectMany(pastedElements, pastedPrimaryId);
                 },
                 () =>
                 {
-                    page.Elements.RemoveAll(item => item.Id == element.Id);
-                    if (_selectedElementId == element.Id)
-                        _selectedElementId = null;
-                    if (assetToAdd != null && !_document.Pages.SelectMany(item => item.Elements)
-                        .Any(item => item.AssetId == assetToAdd.Id))
+                    var pastedIds = new HashSet<string>(pastedElements.Select(item => item.Id), StringComparer.Ordinal);
+                    page.Elements.RemoveAll(item => pastedIds.Contains(item.Id));
+                    SelectMany(page.Elements.Where(item => previousSelectionIds.Contains(item.Id)), previousPrimaryId);
+                    foreach (BoardAsset asset in assetsToAdd.Values)
                     {
-                        _document.Assets.RemoveAll(item => item.Id == assetToAdd.Id);
-                        _imageSources.Remove(assetToAdd.Id);
+                        if (_document.Pages.SelectMany(item => item.Elements).Any(item => item.AssetId == asset.Id))
+                            continue;
+                        _document.Assets.RemoveAll(item => item.Id == asset.Id);
+                        _imageSources.Remove(asset.Id);
                     }
                 }));
 
@@ -1105,7 +1153,7 @@ namespace Whiteboard.App
 
         private void MoveSelectedElementLayer(int direction, bool toEnd, string commandName)
         {
-            if (_isTeachingMode) return;
+            if (_isTeachingMode || GetSelectedElements().Count != 1) return;
             CommitSelectedTextEdit();
             CommitSelectedElementGeometry();
 
@@ -1157,11 +1205,12 @@ namespace Whiteboard.App
             BoardElement element = visual == null ? null : FindElement(visual.Tag as string);
             if (element == null) return;
 
-            if (_selectedElementId != element.Id)
+            if (!_selectedElementIds.Contains(element.Id) || _selectedElementId != element.Id)
             {
                 CommitSelectedTextEdit();
                 CommitSelectedElementGeometry();
-                _selectedElementId = element.Id;
+                if (!_selectedElementIds.Contains(element.Id)) SelectOnly(element.Id);
+                else _selectedElementId = element.Id;
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
             }
@@ -1170,15 +1219,22 @@ namespace Whiteboard.App
             foreach (MenuItem item in menu.Items.OfType<MenuItem>())
             {
                 string action = item.Tag as string;
-                if (action == "paste") item.IsEnabled = _clipboardElement != null;
-                else if (action == "lock") item.Header = element.IsLocked ? "解锁对象" : "锁定对象";
-                else if (action == "forward" || action == "front") item.IsEnabled = index >= 0 && index < ActivePage.Elements.Count - 1;
-                else if (action == "backward" || action == "bottom") item.IsEnabled = index > 0;
+                if (action == "paste") item.IsEnabled = _clipboardElements.Count > 0;
+                else if (action == "lock")
+                {
+                    item.Header = element.IsLocked ? "解锁对象" : "锁定对象";
+                    item.IsEnabled = GetSelectedElements().Count == 1;
+                }
+                else if (action == "forward" || action == "front")
+                    item.IsEnabled = GetSelectedElements().Count == 1 && index >= 0 && index < ActivePage.Elements.Count - 1;
+                else if (action == "backward" || action == "bottom")
+                    item.IsEnabled = GetSelectedElements().Count == 1 && index > 0;
             }
         }
 
         private void ToggleElementLock_Click(object sender, RoutedEventArgs e)
         {
+            if (GetSelectedElements().Count != 1) return;
             CommitSelectedTextEdit();
             CommitSelectedElementGeometry();
             BoardElement element = FindElement(_selectedElementId);
@@ -1230,7 +1286,7 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            else if (!_isTeachingMode && control && e.Key == Key.V && _clipboardElement != null)
+            else if (!_isTeachingMode && control && e.Key == Key.V && _clipboardElements.Count > 0)
             {
                 PasteClipboardElement();
                 e.Handled = true;
@@ -1261,7 +1317,7 @@ namespace Whiteboard.App
             }
             else if (e.Key == Key.Escape && !string.IsNullOrWhiteSpace(_selectedElementId))
             {
-                _selectedElementId = null;
+                SelectOnly(null);
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
                 e.Handled = true;
@@ -1615,7 +1671,7 @@ namespace Whiteboard.App
         {
             if (e.OriginalSource == BoardCanvas)
             {
-                _selectedElementId = null;
+                SelectOnly(null);
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
             }
@@ -1628,11 +1684,37 @@ namespace Whiteboard.App
             var element = FindElement(visual.Tag as string);
             if (element == null) return;
 
-            _selectedElementId = element.Id;
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (control)
+            {
+                if (_selectedElementIds.Contains(element.Id))
+                {
+                    _selectedElementIds.Remove(element.Id);
+                    if (_selectedElementId == element.Id)
+                        _selectedElementId = ActivePage.Elements.LastOrDefault(item =>
+                            _selectedElementIds.Contains(item.Id))?.Id;
+                }
+                else
+                {
+                    _selectedElementIds.Add(element.Id);
+                    _selectedElementId = element.Id;
+                }
+                if (_selectedElementIds.Count == 0) _selectedElementId = null;
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+                e.Handled = true;
+                return;
+            }
+
+            if (!_selectedElementIds.Contains(element.Id))
+                SelectOnly(element.Id);
+            else
+                _selectedElementId = element.Id;
             UpdateSelectionPanel();
             UpdateElementSelectionVisuals();
 
-            if (element.IsLocked)
+            List<BoardElement> selectedElements = GetSelectedElements();
+            if (element.IsLocked || selectedElements.Any(item => item.IsLocked))
             {
                 e.Handled = true;
                 return;
@@ -1640,8 +1722,24 @@ namespace Whiteboard.App
 
             _draggingElement = visual;
             _dragStartPointer = e.GetPosition(BoardCanvas);
-            _dragStartLeft = element.Left;
-            _dragStartTop = element.Top;
+            _dragStartPositions.Clear();
+            _draggingVisuals.Clear();
+            foreach (BoardElement selected in selectedElements)
+            {
+                FrameworkElement selectedVisual = BoardCanvas.Children.OfType<FrameworkElement>()
+                    .FirstOrDefault(item => item.Tag as string == selected.Id);
+                if (selectedVisual != null)
+                {
+                    _dragStartPositions.Add(selected.Id, new Point(selected.Left, selected.Top));
+                    _draggingVisuals.Add(selected.Id, selectedVisual);
+                }
+            }
+            if (_draggingVisuals.Count == 0)
+            {
+                _draggingElement = null;
+                e.Handled = true;
+                return;
+            }
             visual.CaptureMouse();
             e.Handled = true;
         }
@@ -1650,38 +1748,63 @@ namespace Whiteboard.App
         {
             if (_draggingElement == null || e.LeftButton != MouseButtonState.Pressed) return;
             Point current = e.GetPosition(BoardCanvas);
-            double left = Math.Max(0, Math.Min(BoardCanvas.Width - _draggingElement.Width,
-                _dragStartLeft + current.X - _dragStartPointer.X));
-            double top = Math.Max(0, Math.Min(BoardCanvas.Height - _draggingElement.Height,
-                _dragStartTop + current.Y - _dragStartPointer.Y));
-            Canvas.SetLeft(_draggingElement, left);
-            Canvas.SetTop(_draggingElement, top);
-            if (_selectionAdorner != null && _draggingElement.Tag as string == _selectedElementId)
+            double deltaX = current.X - _dragStartPointer.X;
+            double deltaY = current.Y - _dragStartPointer.Y;
+            double minLeft = _draggingVisuals.Keys.Min(id => _dragStartPositions[id].X);
+            double minTop = _draggingVisuals.Keys.Min(id => _dragStartPositions[id].Y);
+            double maxRight = _draggingVisuals.Max(pair => _dragStartPositions[pair.Key].X + pair.Value.Width);
+            double maxBottom = _draggingVisuals.Max(pair => _dragStartPositions[pair.Key].Y + pair.Value.Height);
+            deltaX = Math.Max(-minLeft, Math.Min(deltaX, BoardCanvas.Width - maxRight));
+            deltaY = Math.Max(-minTop, Math.Min(deltaY, BoardCanvas.Height - maxBottom));
+            foreach (var pair in _draggingVisuals)
             {
-                Canvas.SetLeft(_selectionAdorner, left);
-                Canvas.SetTop(_selectionAdorner, top);
+                Point start = _dragStartPositions[pair.Key];
+                FrameworkElement draggedVisual = pair.Value;
+                Canvas.SetLeft(draggedVisual, start.X + deltaX);
+                Canvas.SetTop(draggedVisual, start.Y + deltaY);
             }
+            if (_selectionAdorner != null && _draggingVisuals.Count == 1)
+                Canvas.SetLeft(_selectionAdorner, Canvas.GetLeft(_draggingElement));
+            if (_selectionAdorner != null && _draggingVisuals.Count == 1)
+                Canvas.SetTop(_selectionAdorner, Canvas.GetTop(_draggingElement));
         }
 
         private void Element_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (_draggingElement == null) return;
-            var visual = _draggingElement;
-            visual.ReleaseMouseCapture();
+            FrameworkElement capturedVisual = _draggingElement;
+            capturedVisual.ReleaseMouseCapture();
             _draggingElement = null;
 
-            double newLeft = Canvas.GetLeft(visual);
-            double newTop = Canvas.GetTop(visual);
-            var element = FindElement(visual.Tag as string);
-            if (element == null || (Math.Abs(newLeft - _dragStartLeft) < 0.5 && Math.Abs(newTop - _dragStartTop) < 0.5))
+            BoardPage page = ActivePage;
+            var oldPositions = new Dictionary<string, Point>(_dragStartPositions, StringComparer.Ordinal);
+            var newPositions = _draggingVisuals.ToDictionary(pair => pair.Key,
+                pair => new Point(Canvas.GetLeft(pair.Value), Canvas.GetTop(pair.Value)), StringComparer.Ordinal);
+            bool changed = newPositions.Any(pair =>
+            {
+                Point oldPosition = oldPositions[pair.Key];
+                return Math.Abs(pair.Value.X - oldPosition.X) >= 0.5 || Math.Abs(pair.Value.Y - oldPosition.Y) >= 0.5;
+            });
+            _dragStartPositions.Clear();
+            _draggingVisuals.Clear();
+            if (!changed)
                 return;
 
-            double oldLeft = element.Left;
-            double oldTop = element.Top;
-            _history.Execute(new UndoableCommand("移动对象",
-                () => { element.Left = newLeft; element.Top = newTop; },
-                () => { element.Left = oldLeft; element.Top = oldTop; }));
+            _history.Execute(new UndoableCommand(newPositions.Count == 1 ? "移动对象" : "移动多个对象",
+                () => SetElementPositions(page, newPositions),
+                () => SetElementPositions(page, oldPositions)));
             e.Handled = true;
+        }
+
+        private static void SetElementPositions(BoardPage page, IDictionary<string, Point> positions)
+        {
+            foreach (var pair in positions)
+            {
+                BoardElement element = page.Elements.FirstOrDefault(item => item.Id == pair.Key);
+                if (element == null) continue;
+                element.Left = pair.Value.X;
+                element.Top = pair.Value.Y;
+            }
         }
 
         private bool IsInSelectionAdorner(DependencyObject source)
@@ -2128,7 +2251,7 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             if (_document.Pages.All(item => item.Id != pageId)) return;
             _activePageId = pageId;
-            _selectedElementId = null;
+            SelectOnly(null);
             RenderAll();
         }
 
@@ -2559,12 +2682,32 @@ namespace Whiteboard.App
         {
             CommitSelectedTextEdit();
             var element = FindElement(_selectedElementId);
+            List<BoardElement> selectedElements = GetSelectedElements();
             _synchronizingProperties = true;
             var pageBackground = PageBackgroundCombo.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, ActivePage.BackgroundColor, StringComparison.OrdinalIgnoreCase));
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
-            if (element == null)
+            if (selectedElements.Count > 1)
+            {
+                PagePropertiesPanel.IsEnabled = false;
+                SelectedElementTypeText.Text = selectedElements.Count + " 个对象已选中";
+                SelectedTextLabel.Text = "多选时请使用画布拖动和对象操作按钮";
+                SelectedTextBox.Text = string.Empty;
+                SelectedTextBox.IsEnabled = false;
+                ElementGeometryPanel.IsEnabled = false;
+                ElementAppearancePanel.Visibility = Visibility.Collapsed;
+                ToggleElementLockButton.IsEnabled = false;
+                ElementXTextBox.Text = string.Empty;
+                ElementYTextBox.Text = string.Empty;
+                ElementWidthTextBox.Text = string.Empty;
+                ElementHeightTextBox.Text = string.Empty;
+                DeleteSelectedButton.IsEnabled = true;
+                _textEditOriginal = null;
+                _textEditPage = null;
+                _textEditElementId = null;
+            }
+            else if (element == null)
             {
                 PagePropertiesPanel.IsEnabled = true;
                 SelectedElementTypeText.Text = "页面属性";
@@ -2630,9 +2773,9 @@ namespace Whiteboard.App
                 _textEditPage = isText || isTable ? ActivePage : null;
                 _textEditElementId = isText || isTable ? element.Id : null;
             }
-            CopySelectedButton.IsEnabled = element != null && !_isTeachingMode;
-            PasteElementButton.IsEnabled = _clipboardElement != null && !_isTeachingMode;
-            int selectedIndex = element == null ? -1 : ActivePage.Elements.IndexOf(element);
+            CopySelectedButton.IsEnabled = selectedElements.Count > 0 && !_isTeachingMode;
+            PasteElementButton.IsEnabled = _clipboardElements.Count > 0 && !_isTeachingMode;
+            int selectedIndex = selectedElements.Count == 1 ? ActivePage.Elements.IndexOf(element) : -1;
             bool canArrange = selectedIndex >= 0 && !_isTeachingMode;
             MoveLayerForwardButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
             MoveLayerToFrontButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
@@ -2654,7 +2797,7 @@ namespace Whiteboard.App
             {
                 var element = FindElement(visual.Tag as string);
                 if (element == null) continue;
-                bool selected = element.Id == _selectedElementId;
+                bool selected = _selectedElementIds.Contains(element.Id);
                 if (element.Type == BoardElementType.Ellipse)
                 {
                     var ellipse = visual as Ellipse;
@@ -2679,7 +2822,8 @@ namespace Whiteboard.App
                 }
             }
 
-            var selectedElement = FindElement(_selectedElementId);
+            var selectedElements = GetSelectedElements();
+            var selectedElement = selectedElements.Count == 1 ? selectedElements[0] : null;
             if (selectedElement != null && _activeTool == BoardTool.Select)
                 CreateSelectionAdorner(selectedElement);
         }
@@ -2765,6 +2909,34 @@ namespace Whiteboard.App
         {
             if (string.IsNullOrWhiteSpace(elementId)) return null;
             return ActivePage.Elements.FirstOrDefault(item => item.Id == elementId);
+        }
+
+        private List<BoardElement> GetSelectedElements()
+        {
+            if (_document == null || string.IsNullOrWhiteSpace(_activePageId)) return new List<BoardElement>();
+            BoardPage page = _document.Pages.FirstOrDefault(item => item.Id == _activePageId);
+            return page == null
+                ? new List<BoardElement>()
+                : page.Elements.Where(item => _selectedElementIds.Contains(item.Id)).ToList();
+        }
+
+        private void SelectOnly(string elementId)
+        {
+            _selectedElementIds.Clear();
+            _selectedElementId = elementId;
+            if (!string.IsNullOrWhiteSpace(elementId))
+                _selectedElementIds.Add(elementId);
+        }
+
+        private void SelectMany(IEnumerable<BoardElement> elements, string primaryElementId)
+        {
+            _selectedElementIds.Clear();
+            List<BoardElement> selection = (elements ?? Enumerable.Empty<BoardElement>())
+                .Where(element => element != null).ToList();
+            foreach (BoardElement element in selection)
+                if (element != null) _selectedElementIds.Add(element.Id);
+            _selectedElementId = _selectedElementIds.Contains(primaryElementId)
+                ? primaryElementId : selection.LastOrDefault()?.Id;
         }
 
         private static BoardPage ClonePage(BoardPage source, string title)

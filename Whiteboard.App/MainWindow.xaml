@@ -51,7 +51,8 @@
         <Border x:Name="EditorToolbar" Grid.Row="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0">
                 <Button x:Name="SelectToolButton" Style="{StaticResource ToolbarButton}" Content="选择"
-                        Background="#EAF2FC" Foreground="{StaticResource AccentBrush}" Click="SelectTool_Click" />
+                        Background="#EAF2FC" Foreground="{StaticResource AccentBrush}" Click="SelectTool_Click"
+                        ToolTip="按住 Ctrl 单击可多选对象" />
                 <Button x:Name="PenToolButton" Style="{StaticResource ToolbarButton}" Content="画笔" Click="PenTool_Click" />
                 <Button x:Name="EraserToolButton" Style="{StaticResource ToolbarButton}" Content="橡皮" Click="EraserTool_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="添加文字" Click="AddText_Click" />
