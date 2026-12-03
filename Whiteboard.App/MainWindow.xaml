@@ -39,6 +39,7 @@
                     <Button Style="{StaticResource ToolbarButton}" Content="打开" Click="OpenDocument_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="保存" Click="SaveDocument_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="导出 PNG" Click="ExportPage_Click" />
+                    <Button Style="{StaticResource ToolbarButton}" Content="导出 PDF" Click="ExportPdf_Click" />
                     <Button x:Name="UndoButton" Style="{StaticResource ToolbarButton}" Content="撤销" IsEnabled="False" Click="Undo_Click" />
                     <Button x:Name="RedoButton" Style="{StaticResource ToolbarButton}" Content="重做" IsEnabled="False" Click="Redo_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="预览" IsEnabled="False" ToolTip="当前版本尚未开放" />

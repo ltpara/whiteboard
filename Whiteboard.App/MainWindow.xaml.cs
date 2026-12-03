@@ -20,6 +20,7 @@ namespace Whiteboard.App
 {
     public partial class MainWindow : Window
     {
+        private const long MaximumPdfPagePixels = 40000000;
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecoveryStore _recoveryStore = new RecoveryStore();
         private readonly RecentDocumentStore _recentDocumentStore;
@@ -320,6 +321,78 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 MessageBox.Show(this, "导出 PNG 失败。\n\n" + exception.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ExportPdf_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出全部页面为 PDF",
+                Filter = "PDF 文件 (*.pdf)|*.pdf",
+                DefaultExt = ".pdf",
+                AddExtension = true,
+                FileName = MakeSafeFileName(_document.Title) + ".pdf"
+            };
+
+            if (dialog.ShowDialog(this) != true) return;
+
+            string originalPageId = _activePageId;
+            string originalPrimarySelection = _selectedElementId;
+            string[] originalSelection = _selectedElementIds.ToArray();
+            try
+            {
+                CommitSelectedTextEdit();
+                CommitPageTitleEdit();
+                CommitSelectedElementGeometry();
+
+                RasterPdfWriter.Write(dialog.FileName, _document.Pages.Count, pageIndex =>
+                {
+                    BoardPage page = _document.Pages[pageIndex];
+                    _activePageId = page.Id;
+                    SelectOnly(null);
+                    RenderCanvas();
+                    BoardCanvas.UpdateLayout();
+
+                    int width = (int)Math.Ceiling(_document.CanvasWidth);
+                    int height = (int)Math.Ceiling(_document.CanvasHeight);
+                    if (width < 1 || height < 1 || width > 20000 || height > 20000 ||
+                        (long)width * height > MaximumPdfPagePixels)
+                        throw new InvalidOperationException("页面像素尺寸过大，无法安全导出为 PDF。");
+
+                    var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(BoardCanvas);
+
+                    var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    byte[] jpegData;
+                    using (var memory = new MemoryStream())
+                    {
+                        encoder.Save(memory);
+                        jpegData = memory.ToArray();
+                    }
+
+                    return new RasterPdfPage
+                    {
+                        PixelWidth = width,
+                        PixelHeight = height,
+                        WidthPoints = _document.CanvasWidth * 0.75,
+                        HeightPoints = _document.CanvasHeight * 0.75,
+                        JpegData = jpegData
+                    };
+                });
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "导出 PDF 失败。\n\n" + exception.Message,
+                    "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                _activePageId = originalPageId;
+                SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
+                    originalPrimarySelection);
+                RenderAll();
             }
         }
 

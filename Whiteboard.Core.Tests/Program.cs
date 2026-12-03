@@ -21,6 +21,8 @@ namespace Whiteboard.Core.Tests
                 RecoverySnapshotsRoundTripAndDelete();
                 RecentDocumentsAreDeduplicatedAndBounded();
                 DocumentValidationRejectsInvalidData();
+                RasterPdfWriterProducesMultiplePagesWithValidCrossReferences();
+                RasterPdfWriterRejectsInvalidPagesAndPreservesExistingOutput();
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
@@ -350,6 +352,101 @@ namespace Whiteboard.Core.Tests
             AssertThrows<ArgumentException>(() => BoardElementLayout.Calculate(elements.Take(2),
                 BoardElementLayoutOperation.DistributeVertically),
                 "Vertical distribution should require at least three objects.");
+        }
+
+        private static void RasterPdfWriterProducesMultiplePagesWithValidCrossReferences()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".pdf");
+            try
+            {
+                RasterPdfWriter.Write(path, 2, pageIndex => new RasterPdfPage
+                {
+                    PixelWidth = 2,
+                    PixelHeight = 3,
+                    WidthPoints = 72,
+                    HeightPoints = 108,
+                    JpegData = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }
+                });
+
+                byte[] bytes = File.ReadAllBytes(path);
+                string pdf = Encoding.ASCII.GetString(bytes);
+                Assert(pdf.StartsWith("%PDF-1.4", StringComparison.Ordinal), "PDF header was not written.");
+                Assert(CountOccurrences(pdf, "/Type /Page /Parent") == 2,
+                    "The PDF did not contain the requested number of pages.");
+
+                int startXrefMarker = pdf.LastIndexOf("startxref\n", StringComparison.Ordinal);
+                Assert(startXrefMarker >= 0, "PDF startxref marker was missing.");
+                int offsetStart = startXrefMarker + "startxref\n".Length;
+                int offsetEnd = pdf.IndexOf('\n', offsetStart);
+                long xrefOffset;
+                Assert(long.TryParse(pdf.Substring(offsetStart, offsetEnd - offsetStart), out xrefOffset),
+                    "PDF cross-reference offset was invalid.");
+                Assert(xrefOffset >= 0 && xrefOffset < bytes.Length &&
+                       pdf.Substring((int)xrefOffset, 5) == "xref\n",
+                    "PDF cross-reference offset did not point to the xref table.");
+                Assert(!File.Exists(path + ".tmp"), "PDF temporary file was left behind after success.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+            }
+        }
+
+        private static void RasterPdfWriterRejectsInvalidPagesAndPreservesExistingOutput()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".pdf");
+            try
+            {
+                File.WriteAllText(path, "existing pdf contents");
+                AssertThrows<InvalidDataException>(() => RasterPdfWriter.Write(path, 1, pageIndex =>
+                    new RasterPdfPage
+                    {
+                        PixelWidth = 10,
+                        PixelHeight = 10,
+                        WidthPoints = 72,
+                        HeightPoints = 72,
+                        JpegData = new byte[] { 1, 2, 3, 4 }
+                    }), "An invalid JPEG page should be rejected.");
+                Assert(File.ReadAllText(path) == "existing pdf contents",
+                    "A failed export replaced the existing destination file.");
+                Assert(!File.Exists(path + ".tmp"), "Temporary PDF was left behind after invalid page data.");
+
+                AssertThrows<ArgumentOutOfRangeException>(() => RasterPdfWriter.Write(path, 0,
+                    pageIndex => null), "A PDF with zero pages should be rejected.");
+                AssertThrows<InvalidOperationException>(() => RasterPdfWriter.Write(path, 2, pageIndex =>
+                {
+                    if (pageIndex == 1) throw new InvalidOperationException("simulated rendering failure");
+                    return new RasterPdfPage
+                    {
+                        PixelWidth = 1,
+                        PixelHeight = 1,
+                        WidthPoints = 72,
+                        HeightPoints = 72,
+                        JpegData = new byte[] { 0xFF, 0xD8, 0xFF, 0xD9 }
+                    };
+                }), "A rendering failure should abort the PDF export.");
+                Assert(File.ReadAllText(path) == "existing pdf contents",
+                    "A rendering failure replaced the existing destination file.");
+                Assert(!File.Exists(path + ".tmp"), "Temporary PDF was left behind after rendering failure.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+            }
+        }
+
+        private static int CountOccurrences(string value, string token)
+        {
+            int count = 0;
+            int position = 0;
+            while ((position = value.IndexOf(token, position, StringComparison.Ordinal)) >= 0)
+            {
+                count++;
+                position += token.Length;
+            }
+            return count;
         }
 
         private static string NewTemporaryPath()
