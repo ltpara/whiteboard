@@ -38,6 +38,9 @@ namespace Whiteboard.App
         private BoardDocument _document;
         private string _documentPath;
         private string _activePageId;
+        private BoardElement _clipboardElement;
+        private BoardAsset _clipboardAsset;
+        private int _pasteSequence;
         private BoardPage _pageTitleEditPage;
         private string _pageTitleEditOriginal;
         private string _selectedElementId;
@@ -984,6 +987,102 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void CopySelected_Click(object sender, RoutedEventArgs e)
+        {
+            CopySelectedElement();
+        }
+
+        private void PasteElement_Click(object sender, RoutedEventArgs e)
+        {
+            PasteClipboardElement();
+        }
+
+        private void CopySelectedElement()
+        {
+            if (_isTeachingMode) return;
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+
+            var source = FindElement(_selectedElementId);
+            if (source == null) return;
+
+            BoardAsset asset = null;
+            if (source.Type == BoardElementType.Image)
+            {
+                var sourceAsset = _document.Assets.FirstOrDefault(item => item.Id == source.AssetId);
+                if (sourceAsset == null || sourceAsset.Data == null) return;
+                asset = CloneAsset(sourceAsset);
+            }
+
+            _clipboardElement = CloneElement(source, source.Id);
+            _clipboardAsset = asset;
+            _pasteSequence = 0;
+            PasteElementButton.IsEnabled = true;
+        }
+
+        private void PasteClipboardElement()
+        {
+            if (_isTeachingMode || _document == null || _clipboardElement == null) return;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            SetActiveTool(BoardTool.Select);
+
+            BoardPage page = ActivePage;
+            BoardElement element = CloneElement(_clipboardElement, Guid.NewGuid().ToString("N"));
+            int cascade = (_pasteSequence % 8) + 1;
+            double offset = cascade * 20.0;
+            element.Left = Clamp(_clipboardElement.Left + offset, 0, _document.CanvasWidth - element.Width);
+            element.Top = Clamp(_clipboardElement.Top + offset, 0, _document.CanvasHeight - element.Height);
+
+            BoardAsset assetToAdd = null;
+            BitmapImage pastedImage = null;
+            if (element.Type == BoardElementType.Image)
+            {
+                if (_clipboardAsset == null) return;
+                BoardAsset existing = _document.Assets.FirstOrDefault(item => item.Id == _clipboardAsset.Id);
+                if (existing != null && AssetsMatch(existing, _clipboardAsset))
+                {
+                    element.AssetId = existing.Id;
+                }
+                else
+                {
+                    assetToAdd = CloneAsset(_clipboardAsset);
+                    if (existing != null)
+                        assetToAdd.Id = Guid.NewGuid().ToString("N");
+                    element.AssetId = assetToAdd.Id;
+                    pastedImage = DecodeImage(assetToAdd.Data);
+                }
+            }
+            _pasteSequence++;
+
+            _history.Execute(new UndoableCommand("粘贴对象",
+                () =>
+                {
+                    if (assetToAdd != null && _document.Assets.All(item => item.Id != assetToAdd.Id))
+                    {
+                        _document.Assets.Add(assetToAdd);
+                        _imageSources[assetToAdd.Id] = pastedImage;
+                    }
+                    page.Elements.Add(element);
+                    _selectedElementId = element.Id;
+                },
+                () =>
+                {
+                    page.Elements.RemoveAll(item => item.Id == element.Id);
+                    if (_selectedElementId == element.Id)
+                        _selectedElementId = null;
+                    if (assetToAdd != null && !_document.Pages.SelectMany(item => item.Elements)
+                        .Any(item => item.AssetId == assetToAdd.Id))
+                    {
+                        _document.Assets.RemoveAll(item => item.Id == assetToAdd.Id);
+                        _imageSources.Remove(assetToAdd.Id);
+                    }
+                }));
+
+            RenderAll();
+        }
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_isTeachingMode && e.Key == Key.Escape)
@@ -1004,10 +1103,22 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            if (SelectedTextBox.IsKeyboardFocusWithin) return;
+            if (IsTextInputFocused()) return;
 
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (!_isTeachingMode && control && e.Key == Key.C && !string.IsNullOrWhiteSpace(_selectedElementId))
+            {
+                CopySelectedElement();
+                e.Handled = true;
+                return;
+            }
+            else if (!_isTeachingMode && control && e.Key == Key.V && _clipboardElement != null)
+            {
+                PasteClipboardElement();
+                e.Handled = true;
+                return;
+            }
             if (control && e.Key == Key.S)
             {
                 SaveCurrentDocument();
@@ -1038,6 +1149,13 @@ namespace Whiteboard.App
                 UpdateElementSelectionVisuals();
                 e.Handled = true;
             }
+        }
+
+        private bool IsTextInputFocused()
+        {
+            return SelectedTextBox.IsKeyboardFocusWithin || PageTitleTextBox.IsKeyboardFocusWithin ||
+                ElementXTextBox.IsKeyboardFocusWithin || ElementYTextBox.IsKeyboardFocusWithin ||
+                ElementWidthTextBox.IsKeyboardFocusWithin || ElementHeightTextBox.IsKeyboardFocusWithin;
         }
 
         private void Undo_Click(object sender, RoutedEventArgs e)
@@ -2383,6 +2501,8 @@ namespace Whiteboard.App
                 _textEditPage = isText || isTable ? ActivePage : null;
                 _textEditElementId = isText || isTable ? element.Id : null;
             }
+            CopySelectedButton.IsEnabled = element != null && !_isTeachingMode;
+            PasteElementButton.IsEnabled = _clipboardElement != null && !_isTeachingMode;
             _synchronizingProperties = false;
         }
 
@@ -2514,23 +2634,7 @@ namespace Whiteboard.App
             var clone = BoardPage.Create(title);
             clone.BackgroundColor = source.BackgroundColor;
             foreach (var item in source.Elements)
-            {
-                clone.Elements.Add(new BoardElement
-                {
-                    Id = Guid.NewGuid().ToString("N"),
-                    Type = item.Type,
-                    Left = item.Left,
-                    Top = item.Top,
-                    Width = item.Width,
-                    Height = item.Height,
-                    Rotation = item.Rotation,
-                    Content = item.Content,
-                    FillColor = item.FillColor,
-                    TextColor = item.TextColor,
-                    FontSize = item.FontSize,
-                    AssetId = item.AssetId
-                });
-            }
+                clone.Elements.Add(CloneElement(item, Guid.NewGuid().ToString("N")));
             foreach (var stroke in source.Strokes ?? new List<BoardStroke>())
             {
                 clone.Strokes.Add(new BoardStroke
@@ -2542,6 +2646,47 @@ namespace Whiteboard.App
                 });
             }
             return clone;
+        }
+
+        private static BoardElement CloneElement(BoardElement source, string id)
+        {
+            return new BoardElement
+            {
+                Id = id,
+                Type = source.Type,
+                Left = source.Left,
+                Top = source.Top,
+                Width = source.Width,
+                Height = source.Height,
+                Rotation = source.Rotation,
+                Content = source.Content,
+                FillColor = source.FillColor,
+                TextColor = source.TextColor,
+                FontSize = source.FontSize,
+                AssetId = source.AssetId
+            };
+        }
+
+        private static BoardAsset CloneAsset(BoardAsset source)
+        {
+            return new BoardAsset
+            {
+                Id = source.Id,
+                FileName = source.FileName,
+                ContentType = source.ContentType,
+                Data = (byte[])source.Data.Clone()
+            };
+        }
+
+        private static bool AssetsMatch(BoardAsset first, BoardAsset second)
+        {
+            return first.ContentType == second.ContentType && first.Data != null && second.Data != null &&
+                first.Data.SequenceEqual(second.Data);
+        }
+
+        private static double Clamp(double value, double minimum, double maximum)
+        {
+            return Math.Max(minimum, Math.Min(value, Math.Max(minimum, maximum)));
         }
 
         private static Brush ToBrush(string value, Brush fallback)

@@ -270,6 +270,14 @@
                                  LostKeyboardFocus="ElementGeometry_LostKeyboardFocus"
                                  PreviewKeyDown="ElementGeometry_PreviewKeyDown" />
                     </Grid>
+                    <UniformGrid Columns="2" Margin="0,14,0,0">
+                        <Button x:Name="CopySelectedButton" Style="{StaticResource ToolbarButton}" Content="复制对象"
+                                IsEnabled="False" Margin="0,0,4,0" Click="CopySelected_Click"
+                                ToolTip="复制所选对象（Ctrl+C）" />
+                        <Button x:Name="PasteElementButton" Style="{StaticResource ToolbarButton}" Content="粘贴对象"
+                                IsEnabled="False" Margin="4,0,0,0" Click="PasteElement_Click"
+                                ToolTip="粘贴对象（Ctrl+V）" />
+                    </UniformGrid>
                     <Button x:Name="DeleteSelectedButton" Style="{StaticResource ToolbarButton}" Content="删除对象"
                             IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,14,0,0"
                             BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" Click="DeleteSelected_Click" />
