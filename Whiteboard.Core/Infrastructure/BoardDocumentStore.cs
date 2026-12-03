@@ -85,7 +85,7 @@ namespace Whiteboard.Core.Infrastructure
             using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
             {
                 var manifest = ReadJson<DocumentManifest>(archive, "manifest.json", MaximumManifestBytes);
-                if (manifest.SchemaVersion != BoardDocument.CurrentSchemaVersion)
+                if (manifest.SchemaVersion < 1 || manifest.SchemaVersion > BoardDocument.CurrentSchemaVersion)
                     throw new InvalidDataException("此课件版本暂不支持。");
                 if (manifest.PageCount < 1 || manifest.PageCount > MaximumPageCount)
                     throw new InvalidDataException("课件页面数量无效。");

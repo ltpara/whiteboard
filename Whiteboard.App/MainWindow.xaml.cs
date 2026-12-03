@@ -553,6 +553,8 @@ namespace Whiteboard.App
                 PreviewNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
                 return;
             }
+            TeachingMatchActivityButton.Visibility = ActivePage.MatchActivity == null
+                ? Visibility.Collapsed : Visibility.Visible;
             TeachingPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
             TeachingPreviousButton.IsEnabled = pageIndex > 0;
             TeachingNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
@@ -934,6 +936,49 @@ namespace Whiteboard.App
         {
             SetActiveTool(BoardTool.Select);
             AddElement(BoardElement.CreateTable(160, 120), "添加表格");
+        }
+
+        private void ConfigureMatchActivity_Click(object sender, RoutedEventArgs e)
+        {
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            var dialog = new MatchActivityEditorWindow(page.MatchActivity) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            BoardMatchActivity oldActivity = page.MatchActivity == null ? null : page.MatchActivity.Clone();
+            BoardMatchActivity newActivity = dialog.RemoveActivityRequested || dialog.ResultActivity == null
+                ? null : dialog.ResultActivity.Clone();
+            if (MatchActivitiesEqual(oldActivity, newActivity)) return;
+
+            _history.Execute(new UndoableCommand(newActivity == null ? "移除配对活动" : "设置配对活动",
+                () => page.MatchActivity = newActivity == null ? null : newActivity.Clone(),
+                () => page.MatchActivity = oldActivity == null ? null : oldActivity.Clone()));
+            RenderAll();
+        }
+
+        private void RunMatchActivity_Click(object sender, RoutedEventArgs e)
+        {
+            if (ActivePage.MatchActivity == null) return;
+            var window = new MatchActivityWindow(ActivePage.MatchActivity.Clone()) { Owner = this };
+            window.ShowDialog();
+        }
+
+        private static bool MatchActivitiesEqual(BoardMatchActivity first, BoardMatchActivity second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.Pairs == null || second.Pairs == null ||
+                first.Pairs.Count != second.Pairs.Count) return false;
+            for (int index = 0; index < first.Pairs.Count; index++)
+            {
+                BoardMatchPair left = first.Pairs[index];
+                BoardMatchPair right = second.Pairs[index];
+                if (left == null || right == null || left.Id != right.Id ||
+                    left.Prompt != right.Prompt || left.Answer != right.Answer) return false;
+            }
+            return true;
         }
 
         private void SelectTool_Click(object sender, RoutedEventArgs e)
@@ -2682,6 +2727,16 @@ namespace Whiteboard.App
                     Margin = new Thickness(2, 6, 0, 0),
                     Foreground = (Brush)FindResource("PrimaryTextBrush")
                 });
+                if (page.MatchActivity != null)
+                {
+                    content.Children.Add(new TextBlock
+                    {
+                        Text = "配对活动 · " + page.MatchActivity.Pairs.Count + " 组",
+                        FontSize = 10,
+                        Margin = new Thickness(2, 3, 0, 0),
+                        Foreground = (Brush)FindResource("AccentBrush")
+                    });
+                }
                 card.Child = content;
                 pageButton.Content = card;
                 pageButton.Click += (sender, args) => SelectPage(page.Id);
@@ -3319,6 +3374,7 @@ namespace Whiteboard.App
         {
             var clone = BoardPage.Create(title);
             clone.BackgroundColor = source.BackgroundColor;
+            clone.MatchActivity = source.MatchActivity == null ? null : source.MatchActivity.Clone();
             foreach (var item in source.Elements)
                 clone.Elements.Add(CloneElement(item, Guid.NewGuid().ToString("N")));
             foreach (var stroke in source.Strokes ?? new List<BoardStroke>())

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -23,6 +24,7 @@ namespace Whiteboard.Core.Tests
                 DocumentValidationRejectsInvalidData();
                 RasterPdfWriterProducesMultiplePagesWithValidCrossReferences();
                 RasterPdfWriterRejectsInvalidPagesAndPreservesExistingOutput();
+                MatchActivitySessionTracksMatchesAndReplay();
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
@@ -68,6 +70,14 @@ namespace Whiteboard.Core.Tests
                 var secondPage = BoardPage.Create("页面 2");
                 secondPage.Elements.Add(BoardElement.CreateShape(BoardElementType.Rectangle, 300, 200));
                 original.Pages.Add(secondPage);
+                original.Pages[0].MatchActivity = new BoardMatchActivity
+                {
+                    Pairs = new List<BoardMatchPair>
+                    {
+                        new BoardMatchPair { Id = "pair-1", Prompt = "太阳", Answer = "恒星" },
+                        new BoardMatchPair { Id = "pair-2", Prompt = "地球", Answer = "行星" }
+                    }
+                };
 
                 var store = new BoardDocumentStore();
                 store.Save(path, original);
@@ -75,6 +85,8 @@ namespace Whiteboard.Core.Tests
 
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
+                Assert(loaded.SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "The current document schema version did not round-trip.");
                 Assert(loaded.CanvasWidth == 1024 && loaded.CanvasHeight == 768,
                     "Document canvas dimensions did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
@@ -84,6 +96,10 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Pages[0].Elements[0].GroupId == "group-a" &&
                        loaded.Pages[0].Elements[1].GroupId == "group-a", "Element group membership did not round-trip.");
                 Assert(loaded.Pages[1].Elements[0].Left == 300, "Element position did not round-trip.");
+                Assert(loaded.Pages[0].MatchActivity != null && loaded.Pages[0].MatchActivity.Pairs.Count == 2 &&
+                       loaded.Pages[0].MatchActivity.Pairs[1].Prompt == "地球" &&
+                       loaded.Pages[0].MatchActivity.Pairs[1].Answer == "行星",
+                    "The classroom matching activity did not round-trip.");
                 Assert(loaded.Assets.Count == 1, "Embedded image asset did not round-trip.");
                 Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
                     "Embedded image bytes did not round-trip.");
@@ -136,12 +152,20 @@ namespace Whiteboard.Core.Tests
                         "{\"Id\":\"page-1\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[]}");
                 }
 
-                var loaded = new BoardDocumentStore().Open(path);
+                var store = new BoardDocumentStore();
+                var loaded = store.Open(path);
+                Assert(loaded.SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "A legacy document was not migrated to the current schema.");
                 Assert(loaded.Assets.Count == 0, "A package without asset metadata should open with an empty asset list.");
                 Assert(loaded.Pages.Count == 1 && loaded.Pages[0].Elements.Count == 0,
                     "A package from the previous editor build did not open.");
                 Assert(loaded.Pages[0].Strokes != null && loaded.Pages[0].Strokes.Count == 0,
                     "A package without ink data should open with an empty stroke list.");
+                Assert(loaded.Pages[0].MatchActivity == null,
+                    "A legacy page without an activity should migrate with no activity configured.");
+                store.Save(path, loaded);
+                Assert(store.Open(path).SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "Saving a migrated document did not persist the current schema version.");
             }
             finally
             {
@@ -269,6 +293,17 @@ namespace Whiteboard.Core.Tests
             invalidTable.Content = string.Join("|", Enumerable.Repeat("cell", 51));
             document.Pages[0].Elements.Add(invalidTable);
             AssertThrows<InvalidOperationException>(document.Validate, "Tables wider than 50 columns should be rejected.");
+
+            document = BoardDocument.CreateNew();
+            document.Pages[0].MatchActivity = new BoardMatchActivity
+            {
+                Pairs = new List<BoardMatchPair>
+                {
+                    new BoardMatchPair { Id = "only-one", Prompt = "问题", Answer = "答案" }
+                }
+            };
+            AssertThrows<InvalidOperationException>(document.Validate,
+                "Matching activities with fewer than two pairs should be rejected.");
         }
 
         private static void CommandHistorySupportsUndoRedoAndBranching()
@@ -435,6 +470,40 @@ namespace Whiteboard.Core.Tests
                 DeleteIfExists(path);
                 DeleteIfExists(path + ".tmp");
             }
+        }
+
+        private static void MatchActivitySessionTracksMatchesAndReplay()
+        {
+            var activity = new BoardMatchActivity
+            {
+                Pairs = new List<BoardMatchPair>
+                {
+                    new BoardMatchPair { Id = "pair-1", Prompt = "太阳", Answer = "恒星" },
+                    new BoardMatchPair { Id = "pair-2", Prompt = "地球", Answer = "行星" },
+                    new BoardMatchPair { Id = "pair-3", Prompt = "水", Answer = "H₂O" }
+                }
+            };
+            var session = new MatchActivitySession(activity, new Random(7));
+            Assert(session.ShuffledAnswers.Select(pair => pair.Id).OrderBy(id => id)
+                    .SequenceEqual(activity.Pairs.Select(pair => pair.Id).OrderBy(id => id)),
+                "Shuffling the answer cards changed or lost a matching pair.");
+            Assert(session.TryMatch("pair-1", "pair-2") == MatchAttemptResult.Incorrect &&
+                   session.CompletedPairCount == 0,
+                "An incorrect selection should not complete a pair.");
+            Assert(session.TryMatch("pair-1", "pair-1") == MatchAttemptResult.Correct &&
+                   session.IsMatched("pair-1") && session.CompletedPairCount == 1,
+                "A correct selection did not mark its pair as completed.");
+            Assert(session.TryMatch("pair-1", "pair-1") == MatchAttemptResult.AlreadyMatched &&
+                   session.CompletedPairCount == 1,
+                "A completed pair should not count twice.");
+            Assert(session.TryMatch("pair-2", "pair-2") == MatchAttemptResult.Correct &&
+                   session.TryMatch("pair-3", "pair-3") == MatchAttemptResult.Completed,
+                "The final correct selection did not complete the activity.");
+
+            session.Restart();
+            Assert(session.CompletedPairCount == 0 && !session.IsMatched("pair-1") &&
+                   session.ShuffledAnswers.Select(pair => pair.Id).Distinct().Count() == activity.Pairs.Count,
+                "Restarting the activity did not reset match state and answer cards.");
         }
 
         private static int CountOccurrences(string value, string token)

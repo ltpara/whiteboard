@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.Serialization;
 
 namespace Whiteboard.Core.Models
@@ -7,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 1;
+        public const int CurrentSchemaVersion = 2;
         private const long MaximumTotalAssetLength = 100 * 1024 * 1024;
 
         [DataMember(Order = 0)]
@@ -49,6 +50,8 @@ namespace Whiteboard.Core.Models
 
         public void Validate()
         {
+            if (SchemaVersion == 1)
+                SchemaVersion = CurrentSchemaVersion;
             if (SchemaVersion != CurrentSchemaVersion)
                 throw new InvalidOperationException("课件版本不受支持。");
             if (string.IsNullOrWhiteSpace(Id))
@@ -97,6 +100,8 @@ namespace Whiteboard.Core.Models
                     page.Strokes = new List<BoardStroke>();
                 if (page.Strokes.Count > 10000)
                     throw new InvalidOperationException("页面笔迹数量超出限制。");
+                if (page.MatchActivity != null)
+                    ValidateMatchActivity(page.MatchActivity);
 
                 foreach (var element in page.Elements)
                 {
@@ -141,6 +146,26 @@ namespace Whiteboard.Core.Models
                             throw new InvalidOperationException("页面笔迹坐标无效。");
                     }
                 }
+            }
+        }
+
+        private static void ValidateMatchActivity(BoardMatchActivity activity)
+        {
+            if (activity.Pairs == null || activity.Pairs.Count < 2 || activity.Pairs.Count > 12)
+                throw new InvalidOperationException("配对活动必须包含 2 到 12 组题目。");
+
+            var pairIds = new HashSet<string>(StringComparer.Ordinal);
+            int totalTextLength = 0;
+            foreach (BoardMatchPair pair in activity.Pairs)
+            {
+                if (pair == null || string.IsNullOrWhiteSpace(pair.Id) || pair.Id.Length > 64 ||
+                    !pairIds.Add(pair.Id) || string.IsNullOrWhiteSpace(pair.Prompt) ||
+                    string.IsNullOrWhiteSpace(pair.Answer) || pair.Prompt.Length > 200 || pair.Answer.Length > 200)
+                    throw new InvalidOperationException("配对活动题目数据无效。");
+
+                totalTextLength += pair.Prompt.Length + pair.Answer.Length;
+                if (totalTextLength > 4800)
+                    throw new InvalidOperationException("配对活动文字总长度超出限制。");
             }
         }
 
@@ -199,6 +224,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 4)]
         public List<BoardStroke> Strokes { get; set; }
 
+        [DataMember(Order = 5, EmitDefaultValue = false)]
+        public BoardMatchActivity MatchActivity { get; set; }
+
         public static BoardPage Create(string title)
         {
             return new BoardPage
@@ -224,6 +252,39 @@ namespace Whiteboard.Core.Models
             Elements.RemoveAt(currentIndex);
             Elements.Insert(destination, element);
             return true;
+        }
+    }
+
+    [DataContract]
+    public sealed class BoardMatchActivity
+    {
+        [DataMember(Order = 0)]
+        public List<BoardMatchPair> Pairs { get; set; }
+
+        public BoardMatchActivity Clone()
+        {
+            return new BoardMatchActivity
+            {
+                Pairs = Pairs == null ? null : Pairs.Select(pair => pair == null ? null : pair.Clone()).ToList()
+            };
+        }
+    }
+
+    [DataContract]
+    public sealed class BoardMatchPair
+    {
+        [DataMember(Order = 0)]
+        public string Id { get; set; }
+
+        [DataMember(Order = 1)]
+        public string Prompt { get; set; }
+
+        [DataMember(Order = 2)]
+        public string Answer { get; set; }
+
+        public BoardMatchPair Clone()
+        {
+            return new BoardMatchPair { Id = Id, Prompt = Prompt, Answer = Answer };
         }
     }
 
