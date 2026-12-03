@@ -53,6 +53,16 @@ namespace Whiteboard.App
         private Point _lastInputPoint;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
+        private bool _isTeachingMode;
+        private WindowStyle _previousWindowStyle;
+        private ResizeMode _previousResizeMode;
+        private WindowState _previousWindowState;
+        private GridLength[] _previousRootRows;
+        private GridLength[] _previousWorkspaceColumns;
+        private GridLength _previousBoardFooterRow;
+        private Thickness _previousBoardLayoutMargin;
+        private Thickness _previousBoardPadding;
+        private CornerRadius _previousViewportCornerRadius;
 
         public MainWindow()
         {
@@ -181,6 +191,134 @@ namespace Whiteboard.App
         {
             SetZoom(1.0);
             BoardScrollViewer.ScrollToHome();
+        }
+
+        private void StartTeaching_Click(object sender, RoutedEventArgs e)
+        {
+            EnterTeachingMode();
+        }
+
+        private void EndTeaching_Click(object sender, RoutedEventArgs e)
+        {
+            ExitTeachingMode();
+        }
+
+        private void EnterTeachingMode()
+        {
+            if (_isTeachingMode) return;
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            if (_inputGesture) FinishInputGesture();
+            _selectedElementId = null;
+            SetActiveTool(BoardTool.Select);
+
+            _previousWindowStyle = WindowStyle;
+            _previousResizeMode = ResizeMode;
+            _previousWindowState = WindowState;
+            _previousRootRows = RootLayoutGrid.RowDefinitions.Select(row => row.Height).ToArray();
+            _previousWorkspaceColumns = WorkspaceGrid.ColumnDefinitions.Select(column => column.Width).ToArray();
+            _previousBoardFooterRow = BoardLayoutGrid.RowDefinitions[1].Height;
+            _previousBoardLayoutMargin = BoardLayoutGrid.Margin;
+            _previousBoardPadding = BoardScrollViewer.Padding;
+            _previousViewportCornerRadius = BoardViewportFrame.CornerRadius;
+
+            _isTeachingMode = true;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            WindowState = WindowState.Maximized;
+            EditorHeader.Visibility = Visibility.Collapsed;
+            EditorToolbar.Visibility = Visibility.Collapsed;
+            EditorStatusBar.Visibility = Visibility.Collapsed;
+            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(0);
+            RootLayoutGrid.RowDefinitions[1].Height = new GridLength(0);
+            RootLayoutGrid.RowDefinitions[2].Height = new GridLength(1, GridUnitType.Star);
+            RootLayoutGrid.RowDefinitions[3].Height = new GridLength(0);
+            WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(0);
+            WorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+            WorkspaceGrid.ColumnDefinitions[2].Width = new GridLength(0);
+            BoardLayoutGrid.Margin = new Thickness(0);
+            BoardLayoutGrid.RowDefinitions[1].Height = new GridLength(0);
+            ZoomControlsPanel.Visibility = Visibility.Collapsed;
+            BoardScrollViewer.Padding = new Thickness(0);
+            BoardViewportFrame.CornerRadius = new CornerRadius(0);
+            TeachingToolbar.Visibility = Visibility.Visible;
+            UpdateTeachingToolbarState();
+            UpdateZoomTransform();
+        }
+
+        private void ExitTeachingMode()
+        {
+            if (!_isTeachingMode) return;
+            if (_inputGesture) FinishInputGesture();
+            TeachingToolbar.Visibility = Visibility.Collapsed;
+            EditorHeader.Visibility = Visibility.Visible;
+            EditorToolbar.Visibility = Visibility.Visible;
+            EditorStatusBar.Visibility = Visibility.Visible;
+            for (int i = 0; i < _previousRootRows.Length; i++)
+                RootLayoutGrid.RowDefinitions[i].Height = _previousRootRows[i];
+            for (int i = 0; i < _previousWorkspaceColumns.Length; i++)
+                WorkspaceGrid.ColumnDefinitions[i].Width = _previousWorkspaceColumns[i];
+            BoardLayoutGrid.RowDefinitions[1].Height = _previousBoardFooterRow;
+            BoardLayoutGrid.Margin = _previousBoardLayoutMargin;
+            BoardScrollViewer.Padding = _previousBoardPadding;
+            BoardViewportFrame.CornerRadius = _previousViewportCornerRadius;
+            WindowState = WindowState.Normal;
+            WindowStyle = _previousWindowStyle;
+            ResizeMode = _previousResizeMode;
+            WindowState = _previousWindowState;
+            _isTeachingMode = false;
+            SetActiveTool(BoardTool.Select);
+            RenderAll();
+        }
+
+        private void TeachingPrevious_Click(object sender, RoutedEventArgs e)
+        {
+            NavigateTeachingPage(-1);
+        }
+
+        private void TeachingNext_Click(object sender, RoutedEventArgs e)
+        {
+            NavigateTeachingPage(1);
+        }
+
+        private void NavigateTeachingPage(int direction)
+        {
+            int index = _document.Pages.FindIndex(page => page.Id == _activePageId);
+            int nextIndex = index + direction;
+            if (nextIndex < 0 || nextIndex >= _document.Pages.Count) return;
+            SelectPage(_document.Pages[nextIndex].Id);
+        }
+
+        private void TeachingSelect_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Select);
+        }
+
+        private void TeachingPen_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Pen);
+        }
+
+        private void TeachingEraser_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Eraser);
+        }
+
+        private void UpdateTeachingToolbarState()
+        {
+            if (!_isTeachingMode) return;
+            int pageIndex = _document.Pages.FindIndex(page => page.Id == _activePageId);
+            TeachingPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+            TeachingPreviousButton.IsEnabled = pageIndex > 0;
+            TeachingNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
+            TeachingUndoButton.IsEnabled = _history.CanUndo;
+            TeachingRedoButton.IsEnabled = _history.CanRedo;
+
+            Brush selected = new SolidColorBrush(Color.FromArgb(72, 94, 159, 230));
+            Brush inactive = Brushes.Transparent;
+            TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
+            TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
+            TeachingEraserButton.Background = _activeTool == BoardTool.Eraser ? selected : inactive;
         }
 
         private void SetZoom(double zoom)
@@ -609,6 +747,24 @@ namespace Whiteboard.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (_isTeachingMode && e.Key == Key.Escape)
+            {
+                ExitTeachingMode();
+                e.Handled = true;
+                return;
+            }
+            if (_isTeachingMode && e.Key == Key.PageDown)
+            {
+                NavigateTeachingPage(1);
+                e.Handled = true;
+                return;
+            }
+            if (_isTeachingMode && e.Key == Key.PageUp)
+            {
+                NavigateTeachingPage(-1);
+                e.Handled = true;
+                return;
+            }
             if (SelectedTextBox.IsKeyboardFocusWithin) return;
 
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
@@ -662,6 +818,7 @@ namespace Whiteboard.App
                 UndoButton.IsEnabled = _history.CanUndo;
                 RedoButton.IsEnabled = _history.CanRedo;
                 UpdateHeader();
+                UpdateTeachingToolbarState();
                 return;
             }
             RenderAll();
@@ -1187,6 +1344,7 @@ namespace Whiteboard.App
 
             int pageIndex = _document.Pages.FindIndex(item => item.Id == _activePageId);
             PagePositionText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+            UpdateTeachingToolbarState();
         }
 
         private void RenderPageList()
