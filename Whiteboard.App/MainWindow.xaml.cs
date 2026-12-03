@@ -21,6 +21,7 @@ namespace Whiteboard.App
     public partial class MainWindow : Window
     {
         private const long MaximumPdfPagePixels = 40000000;
+        private const int TeachingNavigationPageCapacity = 12;
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecoveryStore _recoveryStore = new RecoveryStore();
         private readonly RecentDocumentStore _recentDocumentStore;
@@ -45,6 +46,7 @@ namespace Whiteboard.App
         private List<BoardElement> _clipboardElements = new List<BoardElement>();
         private Dictionary<string, BoardAsset> _clipboardAssets = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
         private int _pasteSequence;
+        private int _teachingNavigationStartIndex;
         private BoardPage _pageTitleEditPage;
         private string _pageTitleEditOriginal;
         private string _selectedElementId;
@@ -555,6 +557,108 @@ namespace Whiteboard.App
             SelectPage(_document.Pages[nextIndex].Id);
         }
 
+        private void TeachingPageNavigation_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isTeachingMode || _document == null) return;
+
+            if (TeachingPageNavigationPopup.IsOpen)
+            {
+                TeachingPageNavigationPopup.IsOpen = false;
+                return;
+            }
+
+            int currentIndex = _document.Pages.FindIndex(page => page.Id == _activePageId);
+            _teachingNavigationStartIndex = Math.Max(0,
+                currentIndex / TeachingNavigationPageCapacity * TeachingNavigationPageCapacity);
+            RenderTeachingPageNavigation();
+            TeachingPageNavigationPopup.PlacementTarget = sender as UIElement;
+            TeachingPageNavigationPopup.IsOpen = true;
+        }
+
+        private void TeachingPageNavigationPrevious_Click(object sender, RoutedEventArgs e)
+        {
+            if (_teachingNavigationStartIndex <= 0) return;
+            _teachingNavigationStartIndex = Math.Max(0,
+                _teachingNavigationStartIndex - TeachingNavigationPageCapacity);
+            RenderTeachingPageNavigation();
+        }
+
+        private void TeachingPageNavigationNext_Click(object sender, RoutedEventArgs e)
+        {
+            if (_teachingNavigationStartIndex + TeachingNavigationPageCapacity >= _document.Pages.Count) return;
+            _teachingNavigationStartIndex += TeachingNavigationPageCapacity;
+            RenderTeachingPageNavigation();
+        }
+
+        private void RenderTeachingPageNavigation()
+        {
+            TeachingPageNavigationGrid.Children.Clear();
+            if (_document == null || _document.Pages == null || _document.Pages.Count == 0) return;
+
+            int endIndex = Math.Min(_document.Pages.Count,
+                _teachingNavigationStartIndex + TeachingNavigationPageCapacity);
+            double previewScale = Math.Min(148.0 / _document.CanvasWidth, 83.0 / _document.CanvasHeight);
+            int previewWidth = Math.Max(1, (int)Math.Round(_document.CanvasWidth * previewScale));
+            int previewHeight = Math.Max(1, (int)Math.Round(_document.CanvasHeight * previewScale));
+
+            for (int index = _teachingNavigationStartIndex; index < endIndex; index++)
+            {
+                BoardPage page = _document.Pages[index];
+                var preview = new Image
+                {
+                    Source = CoursewareThumbnailRenderer.Render(_document, page, previewWidth, previewHeight),
+                    Width = previewWidth,
+                    Height = previewHeight,
+                    Stretch = Stretch.Fill,
+                    SnapsToDevicePixels = true
+                };
+                var content = new StackPanel { Margin = new Thickness(4) };
+                content.Children.Add(preview);
+                content.Children.Add(new TextBlock
+                {
+                    Text = (index + 1) + ". " + (string.IsNullOrWhiteSpace(page.Title) ? "未命名页面" : page.Title),
+                    FontSize = 12,
+                    Foreground = (Brush)FindResource("PrimaryTextBrush"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(2, 5, 2, 0)
+                });
+
+                var button = new Button
+                {
+                    Tag = page.Id,
+                    Content = content,
+                    Padding = new Thickness(4),
+                    Margin = new Thickness(3),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    VerticalContentAlignment = VerticalAlignment.Stretch,
+                    Background = page.Id == _activePageId
+                        ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.White,
+                    BorderBrush = page.Id == _activePageId
+                        ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("DividerBrush"),
+                    BorderThickness = new Thickness(page.Id == _activePageId ? 2 : 1),
+                    Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = "跳转到第 " + (index + 1) + " 页：" + page.Title
+                };
+                button.Click += TeachingPageNavigationItem_Click;
+                TeachingPageNavigationGrid.Children.Add(button);
+            }
+
+            TeachingPageNavigationStatusText.Text = "第 " + (_teachingNavigationStartIndex + 1) + "–" + endIndex +
+                " 页，共 " + _document.Pages.Count + " 页";
+            TeachingPageNavigationPreviousButton.IsEnabled = _teachingNavigationStartIndex > 0;
+            TeachingPageNavigationNextButton.IsEnabled = endIndex < _document.Pages.Count;
+        }
+
+        private void TeachingPageNavigationItem_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            string pageId = button == null ? null : button.Tag as string;
+            if (string.IsNullOrWhiteSpace(pageId)) return;
+
+            TeachingPageNavigationPopup.IsOpen = false;
+            SelectPage(pageId);
+        }
+
         private void TeachingSelect_Click(object sender, RoutedEventArgs e)
         {
             SetActiveTool(BoardTool.Select);
@@ -592,14 +696,14 @@ namespace Whiteboard.App
             int pageIndex = _document.Pages.FindIndex(page => page.Id == _activePageId);
             if (_isPreviewMode)
             {
-                PreviewPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+                PreviewPageText.Content = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页  ▾";
                 PreviewPreviousButton.IsEnabled = pageIndex > 0;
                 PreviewNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
                 return;
             }
             TeachingMatchActivityButton.Visibility = ActivePage.MatchActivity == null
                 ? Visibility.Collapsed : Visibility.Visible;
-            TeachingPageText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+            TeachingPageText.Content = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页  ▾";
             TeachingPreviousButton.IsEnabled = pageIndex > 0;
             TeachingNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
             TeachingUndoButton.IsEnabled = _history.CanUndo;

@@ -13,6 +13,21 @@ namespace Whiteboard.App
 {
     internal static class CoursewareThumbnailRenderer
     {
+        public static ImageSource Render(BoardDocument document, BoardPage page, int pixelWidth, int pixelHeight)
+        {
+            if (document == null) throw new ArgumentNullException("document");
+            if (page == null) throw new ArgumentNullException("page");
+
+            return Render(new BoardDocumentPreview
+            {
+                CanvasWidth = document.CanvasWidth,
+                CanvasHeight = document.CanvasHeight,
+                PageCount = document.Pages == null ? 0 : document.Pages.Count,
+                FirstPage = page,
+                Assets = document.Assets
+            }, pixelWidth, pixelHeight);
+        }
+
         public static ImageSource Render(BoardDocumentPreview preview, int pixelWidth, int pixelHeight)
         {
             if (preview == null || preview.FirstPage == null)
