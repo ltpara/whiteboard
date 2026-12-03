@@ -7,6 +7,8 @@
     <AssemblyName>Whiteboard.App</AssemblyName>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
+    <PlatformTarget Condition="'$(Configuration)' == 'Release'">x64</PlatformTarget>
+    <Prefer32Bit Condition="'$(Configuration)' == 'Release'">false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />

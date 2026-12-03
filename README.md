@@ -29,6 +29,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image or all pages as one PDF.
 - Preview the document in a read-only full-screen view; navigate with the toolbar or arrow keys and exit with Esc.
 - Configure a page-specific pair-matching activity, preserve it with the document, and run it during teaching with shuffled answers, match feedback, and replay.
+- Build a portable Windows x64 release ZIP with the included PowerShell packaging script.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
@@ -49,9 +50,10 @@ From a Developer PowerShell or a terminal with the .NET SDK available:
 ```powershell
 dotnet build .\Whiteboard.sln
 dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
+pwsh -File .\scripts\Build-PortableRelease.ps1
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, legacy schema migration, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, legacy schema migration, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
 
 ## Document package
 
