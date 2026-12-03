@@ -16,6 +16,15 @@ namespace Whiteboard.Core.Infrastructure
         public int SchemaVersion { get; set; }
     }
 
+    public sealed class BoardDocumentPreview
+    {
+        public double CanvasWidth { get; set; }
+        public double CanvasHeight { get; set; }
+        public int PageCount { get; set; }
+        public BoardPage FirstPage { get; set; }
+        public IList<BoardAsset> Assets { get; set; }
+    }
+
     public sealed class BoardDocumentStore
     {
         private const int MaximumPageCount = 500;
@@ -23,6 +32,7 @@ namespace Whiteboard.Core.Infrastructure
         private const long MaximumManifestBytes = 1024 * 1024;
         private const long MaximumPageBytes = 8 * 1024 * 1024;
         private const long MaximumTotalAssetBytes = 100 * 1024 * 1024;
+        private const long MaximumPreviewAssetBytes = 64 * 1024 * 1024;
 
         public void Save(string path, BoardDocument document)
         {
@@ -162,6 +172,98 @@ namespace Whiteboard.Core.Infrastructure
                     Title = manifest.Title,
                     PageCount = manifest.PageCount,
                     SchemaVersion = manifest.SchemaVersion
+                };
+            }
+        }
+
+        public BoardDocumentPreview ReadPreview(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                throw new ArgumentException("必须指定课件文件。", "path");
+
+            using (var file = new FileStream(Path.GetFullPath(path), FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
+            {
+                DocumentManifest manifest = ReadJson<DocumentManifest>(archive, "manifest.json", MaximumManifestBytes);
+                if (manifest == null || manifest.SchemaVersion < 1 ||
+                    manifest.SchemaVersion > BoardDocument.CurrentSchemaVersion)
+                    throw new InvalidDataException("此课件版本暂不支持。");
+                if (manifest.PageCount < 1 || manifest.PageCount > MaximumPageCount)
+                    throw new InvalidDataException("课件页面数量无效。");
+
+                BoardPage firstPage = ReadJson<BoardPage>(archive, GetPageEntryName(0), MaximumPageBytes);
+                if (firstPage == null)
+                    throw new InvalidDataException("课件首页数据无效。");
+
+                if (manifest.Assets == null)
+                    manifest.Assets = new List<AssetManifestItem>();
+                if (manifest.Assets.Count > MaximumAssetCount)
+                    throw new InvalidDataException("课件资源数量超出限制。");
+
+                var assetManifestById = new Dictionary<string, AssetManifestItem>(StringComparer.Ordinal);
+                for (int i = 0; i < manifest.Assets.Count; i++)
+                {
+                    AssetManifestItem item = manifest.Assets[i];
+                    if (item == null || item.EntryIndex != i || string.IsNullOrWhiteSpace(item.Id) ||
+                        string.IsNullOrWhiteSpace(item.FileName) || item.FileName.Length > 255 ||
+                        assetManifestById.ContainsKey(item.Id))
+                        throw new InvalidDataException("课件资源清单无效。");
+                    assetManifestById.Add(item.Id, item);
+                }
+
+                var requiredAssetIds = new HashSet<string>(StringComparer.Ordinal);
+                if (!string.IsNullOrWhiteSpace(firstPage.BackgroundAssetId))
+                    requiredAssetIds.Add(firstPage.BackgroundAssetId);
+                foreach (BoardElement element in firstPage.Elements ?? new List<BoardElement>())
+                {
+                    if (element != null && element.Type == BoardElementType.Image &&
+                        !string.IsNullOrWhiteSpace(element.AssetId))
+                        requiredAssetIds.Add(element.AssetId);
+                }
+
+                var assets = new List<BoardAsset>();
+                long totalAssetBytes = 0;
+                foreach (string assetId in requiredAssetIds)
+                {
+                    AssetManifestItem item;
+                    if (!assetManifestById.TryGetValue(assetId, out item))
+                        throw new InvalidDataException("首页引用的图片资源不存在。");
+                    if (item.ContentType != "image/png" && item.ContentType != "image/jpeg" &&
+                        item.ContentType != "image/bmp" && item.ContentType != "image/gif")
+                        throw new InvalidDataException("首页包含不支持的图片格式。");
+
+                    byte[] data = ReadBytes(archive, GetAssetEntryName(item.EntryIndex), BoardAsset.MaximumContentLength);
+                    totalAssetBytes += data.Length;
+                    if (totalAssetBytes > MaximumPreviewAssetBytes)
+                        throw new InvalidDataException("首页预览图片总大小超出限制。");
+                    assets.Add(new BoardAsset
+                    {
+                        Id = item.Id,
+                        FileName = item.FileName,
+                        ContentType = item.ContentType,
+                        Data = data
+                    });
+                }
+
+                var previewDocument = new BoardDocument
+                {
+                    SchemaVersion = manifest.SchemaVersion,
+                    Id = manifest.DocumentId,
+                    Title = manifest.Title,
+                    CanvasWidth = manifest.CanvasWidth,
+                    CanvasHeight = manifest.CanvasHeight,
+                    Pages = new List<BoardPage> { firstPage },
+                    Assets = assets
+                };
+                previewDocument.Validate();
+
+                return new BoardDocumentPreview
+                {
+                    CanvasWidth = previewDocument.CanvasWidth,
+                    CanvasHeight = previewDocument.CanvasHeight,
+                    PageCount = manifest.PageCount,
+                    FirstPage = previewDocument.Pages[0],
+                    Assets = previewDocument.Assets
                 };
             }
         }

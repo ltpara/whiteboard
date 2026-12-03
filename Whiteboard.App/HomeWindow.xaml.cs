@@ -17,6 +17,8 @@ namespace Whiteboard.App
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecentDocumentStore _recentDocumentStore = new RecentDocumentStore();
         private readonly CoursewareFileManager _coursewareFileManager = new CoursewareFileManager();
+        private readonly Dictionary<string, CoursewarePreviewCacheEntry> _coursewarePreviewCache =
+            new Dictionary<string, CoursewarePreviewCacheEntry>(StringComparer.OrdinalIgnoreCase);
         private DataTemplate _cardTemplate;
         private DataTemplate _listTemplate;
         private ItemsPanelTemplate _cardItemsPanel;
@@ -328,6 +330,9 @@ namespace Whiteboard.App
                 visibleCards = visibleCards.OrderByDescending(card => card.LastOpenedUtc)
                     .ThenByDescending(card => card.LastModifiedUtc).ToList();
 
+            foreach (CoursewareCard card in visibleCards)
+                PopulateCoursewarePreview(card);
+
             DocumentCards.ItemsSource = visibleCards;
             DocumentCountText.Text = visibleCards.Count + " 个课件";
             DocumentScrollViewer.Visibility = visibleCards.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -343,25 +348,58 @@ namespace Whiteboard.App
 
         private CoursewareCard CreateCard(string path, string details, DateTime? lastOpenedUtc = null)
         {
-            string cardDetails;
-            try
-            {
-                BoardDocumentSummary summary = _documentStore.ReadSummary(path);
-                cardDetails = summary.PageCount + " 页 · " + details;
-            }
-            catch
-            {
-                cardDetails = "课件信息暂不可用 · " + details;
-            }
-
             return new CoursewareCard
             {
                 FullPath = path,
                 Name = Path.GetFileNameWithoutExtension(path),
-                Details = cardDetails,
+                ActivityDetails = details,
+                Details = details,
                 LastOpenedUtc = lastOpenedUtc ?? DateTime.MinValue,
                 LastModifiedUtc = File.GetLastWriteTimeUtc(path)
             };
+        }
+
+        private void PopulateCoursewarePreview(CoursewareCard card)
+        {
+            CoursewarePreviewCacheEntry cached;
+            if (!_coursewarePreviewCache.TryGetValue(card.FullPath, out cached) ||
+                cached.LastModifiedUtc != card.LastModifiedUtc)
+            {
+                cached = new CoursewarePreviewCacheEntry { LastModifiedUtc = card.LastModifiedUtc };
+                try
+                {
+                    BoardDocumentPreview preview = _documentStore.ReadPreview(card.FullPath);
+                    cached.PageCount = preview.PageCount;
+                    try
+                    {
+                        cached.Thumbnail = CoursewareThumbnailRenderer.Render(preview, 240, 135);
+                    }
+                    catch
+                    {
+                        cached.Thumbnail = null;
+                    }
+                }
+                catch
+                {
+                    try
+                    {
+                        cached.PageCount = _documentStore.ReadSummary(card.FullPath).PageCount;
+                    }
+                    catch
+                    {
+                        cached.PageCount = 0;
+                    }
+                }
+
+                _coursewarePreviewCache[card.FullPath] = cached;
+                while (_coursewarePreviewCache.Count > 160)
+                    _coursewarePreviewCache.Remove(_coursewarePreviewCache.Keys.First());
+            }
+
+            card.Thumbnail = cached.Thumbnail;
+            card.Details = cached.PageCount > 0
+                ? cached.PageCount + " 页 · " + card.ActivityDetails
+                : "课件信息暂不可用 · " + card.ActivityDetails;
         }
 
         private void UpdateNavigationState()
@@ -381,8 +419,17 @@ namespace Whiteboard.App
             public string FullPath { get; set; }
             public string Name { get; set; }
             public string Details { get; set; }
+            public string ActivityDetails { get; set; }
             public DateTime LastOpenedUtc { get; set; }
             public DateTime LastModifiedUtc { get; set; }
+            public ImageSource Thumbnail { get; set; }
+        }
+
+        private sealed class CoursewarePreviewCacheEntry
+        {
+            public DateTime LastModifiedUtc { get; set; }
+            public int PageCount { get; set; }
+            public ImageSource Thumbnail { get; set; }
         }
     }
 }

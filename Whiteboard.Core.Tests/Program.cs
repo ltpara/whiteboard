@@ -94,6 +94,7 @@ namespace Whiteboard.Core.Tests
                 store.Save(path, original);
                 var loaded = store.Open(path);
                 BoardDocumentSummary summary = store.ReadSummary(path);
+                BoardDocumentPreview preview = store.ReadPreview(path);
 
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
@@ -105,6 +106,14 @@ namespace Whiteboard.Core.Tests
                 Assert(summary.Title == original.Title && summary.PageCount == 2 &&
                        summary.SchemaVersion == BoardDocument.CurrentSchemaVersion,
                     "Reading document summary metadata did not return its title, page count, and version.");
+                Assert(preview.CanvasWidth == 1024 && preview.CanvasHeight == 768 && preview.PageCount == 2,
+                    "Reading document preview metadata did not preserve canvas dimensions or total page count.");
+                Assert(preview.FirstPage.Id == original.Pages[0].Id && preview.FirstPage.Elements.Count == 6 &&
+                       preview.FirstPage.BackgroundAssetId == imageAsset.Id &&
+                       preview.FirstPage.Elements[5].AssetId == imageAsset.Id &&
+                       preview.Assets.Count == 1 && preview.Assets[0].Id == imageAsset.Id &&
+                       preview.Assets[0].Data.SequenceEqual(imageAsset.Data),
+                    "Reading the first-page preview did not preserve its objects, background, and referenced image.");
                 Assert(loaded.Pages[0].Elements.Count == 6, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].IsLocked, "Element lock state did not round-trip.");

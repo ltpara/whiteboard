@@ -21,10 +21,13 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border Background="#F0F4F9" CornerRadius="6">
-                        <TextBlock Text="WB" FontSize="13" FontWeight="Bold"
-                                   Foreground="{StaticResource AccentBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="#F0F4F9" CornerRadius="6" ClipToBounds="True">
+                        <Grid>
+                            <TextBlock Text="WB" FontSize="13" FontWeight="Bold"
+                                       Foreground="{StaticResource AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                        </Grid>
                     </Border>
                     <Button Grid.Column="1" Style="{StaticResource ToolbarButton}" Background="Transparent"
                             BorderThickness="0" Padding="12,5" Margin="0" HorizontalContentAlignment="Left"
@@ -188,6 +191,7 @@
                                                             <Border Height="2" Width="17" Background="#E5E9EF" Margin="0,4,0,0" />
                                                         </StackPanel>
                                                     </Border>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
                                                 </Grid>
                                             </Border>
                                             <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
