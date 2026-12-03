@@ -226,8 +226,16 @@
                 </StackPanel>
             </Border>
 
-            <TextBlock Grid.Row="4" Text="本地课件库 · 搜索支持名称和文件路径" FontSize="11"
-                       Foreground="{StaticResource SecondaryTextBrush}" Margin="0,14,0,0" />
+            <Grid Grid.Row="4" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="本地课件库 · 搜索支持名称和文件路径" FontSize="11"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock x:Name="AppVersionText" Grid.Column="1" Text="版本 0.1.0" FontSize="11"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
+            </Grid>
         </Grid>
     </Grid>
 </Window>

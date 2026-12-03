@@ -33,6 +33,8 @@ namespace Whiteboard.App
             _cardItemsPanel = DocumentCards.ItemsPanel;
             _listTemplate = (DataTemplate)FindResource("CoursewareListItemTemplate");
             _listItemsPanel = (ItemsPanelTemplate)FindResource("CoursewareListItemsPanel");
+            Version appVersion = typeof(HomeWindow).Assembly.GetName().Version;
+            AppVersionText.Text = "版本 " + (appVersion == null ? "未知" : appVersion.ToString(3));
             SortModeCombo.SelectedIndex = 0;
             UpdateViewMode();
             UpdateNavigationState();
