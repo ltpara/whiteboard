@@ -270,6 +270,22 @@
                                  LostKeyboardFocus="ElementGeometry_LostKeyboardFocus"
                                  PreviewKeyDown="ElementGeometry_PreviewKeyDown" />
                     </Grid>
+                    <TextBlock Text="对象排列" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,14,0,8" />
+                    <UniformGrid Columns="2">
+                        <Button x:Name="MoveLayerForwardButton" Style="{StaticResource ToolbarButton}" Content="上移一层"
+                                IsEnabled="False" Margin="0,0,4,4" Click="MoveLayerForward_Click"
+                                ToolTip="将对象向前移动一层" />
+                        <Button x:Name="MoveLayerToFrontButton" Style="{StaticResource ToolbarButton}" Content="置于顶层"
+                                IsEnabled="False" Margin="4,0,0,4" Click="MoveLayerToFront_Click"
+                                ToolTip="将对象移动到最上层" />
+                        <Button x:Name="MoveLayerBackwardButton" Style="{StaticResource ToolbarButton}" Content="下移一层"
+                                IsEnabled="False" Margin="0,4,4,0" Click="MoveLayerBackward_Click"
+                                ToolTip="将对象向后移动一层" />
+                        <Button x:Name="MoveLayerToBackButton" Style="{StaticResource ToolbarButton}" Content="置于底层"
+                                IsEnabled="False" Margin="4,4,0,0" Click="MoveLayerToBack_Click"
+                                ToolTip="将对象移动到最下层" />
+                    </UniformGrid>
                     <UniformGrid Columns="2" Margin="0,14,0,0">
                         <Button x:Name="CopySelectedButton" Style="{StaticResource ToolbarButton}" Content="复制对象"
                                 IsEnabled="False" Margin="0,0,4,0" Click="CopySelected_Click"

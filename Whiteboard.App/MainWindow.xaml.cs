@@ -1083,6 +1083,49 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void MoveLayerForward_Click(object sender, RoutedEventArgs e)
+        {
+            MoveSelectedElementLayer(1, false, "对象上移一层");
+        }
+
+        private void MoveLayerToFront_Click(object sender, RoutedEventArgs e)
+        {
+            MoveSelectedElementLayer(1, true, "对象置于顶层");
+        }
+
+        private void MoveLayerBackward_Click(object sender, RoutedEventArgs e)
+        {
+            MoveSelectedElementLayer(-1, false, "对象下移一层");
+        }
+
+        private void MoveLayerToBack_Click(object sender, RoutedEventArgs e)
+        {
+            MoveSelectedElementLayer(-1, true, "对象置于底层");
+        }
+
+        private void MoveSelectedElementLayer(int direction, bool toEnd, string commandName)
+        {
+            if (_isTeachingMode) return;
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null) return;
+
+            int oldIndex = page.Elements.IndexOf(element);
+            int newIndex = toEnd
+                ? direction > 0 ? page.Elements.Count - 1 : 0
+                : Math.Max(0, Math.Min(page.Elements.Count - 1, oldIndex + direction));
+            if (oldIndex < 0 || oldIndex == newIndex) return;
+
+            string elementId = element.Id;
+            _history.Execute(new UndoableCommand(commandName,
+                () => page.MoveElementToIndex(elementId, newIndex),
+                () => page.MoveElementToIndex(elementId, oldIndex)));
+            RenderAll();
+        }
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_isTeachingMode && e.Key == Key.Escape)
@@ -2503,6 +2546,12 @@ namespace Whiteboard.App
             }
             CopySelectedButton.IsEnabled = element != null && !_isTeachingMode;
             PasteElementButton.IsEnabled = _clipboardElement != null && !_isTeachingMode;
+            int selectedIndex = element == null ? -1 : ActivePage.Elements.IndexOf(element);
+            bool canArrange = selectedIndex >= 0 && !_isTeachingMode;
+            MoveLayerForwardButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
+            MoveLayerToFrontButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
+            MoveLayerBackwardButton.IsEnabled = canArrange && selectedIndex > 0;
+            MoveLayerToBackButton.IsEnabled = canArrange && selectedIndex > 0;
             _synchronizingProperties = false;
         }
 

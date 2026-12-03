@@ -22,6 +22,7 @@ namespace Whiteboard.Core.Tests
                 RecentDocumentsAreDeduplicatedAndBounded();
                 DocumentValidationRejectsInvalidData();
                 CommandHistorySupportsUndoRedoAndBranching();
+                ElementLayerOrderingSupportsUndoRedo();
                 Console.WriteLine("All core verification checks passed.");
                 return 0;
             }
@@ -263,6 +264,35 @@ namespace Whiteboard.Core.Tests
             history.Undo();
             history.Execute(new UndoableCommand("set two", () => value = 2, () => value = 0));
             Assert(value == 2 && !history.CanRedo, "A new command did not discard the redo branch.");
+        }
+
+        private static void ElementLayerOrderingSupportsUndoRedo()
+        {
+            var page = BoardPage.Create("图层测试");
+            BoardElement first = BoardElement.CreateShape(BoardElementType.Rectangle, 0, 0);
+            BoardElement second = BoardElement.CreateShape(BoardElementType.Ellipse, 0, 0);
+            BoardElement third = BoardElement.CreateText(0, 0);
+            page.Elements.Add(first);
+            page.Elements.Add(second);
+            page.Elements.Add(third);
+
+            var history = new CommandHistory();
+            history.Execute(new UndoableCommand("置顶",
+                () => page.MoveElementToIndex(first.Id, 2),
+                () => page.MoveElementToIndex(first.Id, 0)));
+            Assert(page.Elements.Select(item => item.Id).SequenceEqual(new[] { second.Id, third.Id, first.Id }),
+                "Moving an element to the top did not update its z-order.");
+
+            history.Undo();
+            Assert(page.Elements.Select(item => item.Id).SequenceEqual(new[] { first.Id, second.Id, third.Id }),
+                "Undo did not restore the previous element order.");
+            history.Redo();
+            Assert(page.Elements.Select(item => item.Id).SequenceEqual(new[] { second.Id, third.Id, first.Id }),
+                "Redo did not restore the reordered element order.");
+
+            Assert(page.MoveElementToIndex(third.Id, 99), "Moving an element to an oversized index should clamp to the top.");
+            Assert(page.Elements[2].Id == third.Id, "An oversized layer index did not clamp to the top.");
+            Assert(!page.MoveElementToIndex("missing", 0), "A missing element should not change page order.");
         }
 
         private static string NewTemporaryPath()

@@ -207,6 +207,21 @@ namespace Whiteboard.Core.Models
                 Strokes = new List<BoardStroke>()
             };
         }
+
+        public bool MoveElementToIndex(string elementId, int targetIndex)
+        {
+            if (Elements == null || string.IsNullOrWhiteSpace(elementId)) return false;
+            int currentIndex = Elements.FindIndex(item => item.Id == elementId);
+            if (currentIndex < 0) return false;
+
+            int destination = Math.Max(0, Math.Min(targetIndex, Elements.Count - 1));
+            if (currentIndex == destination) return false;
+
+            BoardElement element = Elements[currentIndex];
+            Elements.RemoveAt(currentIndex);
+            Elements.Insert(destination, element);
+            return true;
+        }
     }
 
     [DataContract]
