@@ -8,6 +8,3 @@
 *.suo
 *.userosscache
 *.sln.docstates
-
-# Keep the planning document in the local workspace only
-/白板软件详细开发计划.md
