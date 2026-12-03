@@ -11,6 +11,42 @@
         Foreground="{StaticResource PrimaryTextBrush}"
         Loaded="HomeWindow_Loaded"
         IsVisibleChanged="HomeWindow_IsVisibleChanged">
+    <Window.Resources>
+        <DataTemplate x:Key="CoursewareListItemTemplate">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}"
+                    BorderThickness="1" CornerRadius="8" Margin="0,0,0,9" Padding="8">
+                <Grid Height="66">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="54" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Background="#F0F4F9" CornerRadius="6">
+                        <TextBlock Text="WB" FontSize="13" FontWeight="Bold"
+                                   Foreground="{StaticResource AccentBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <Button Grid.Column="1" Style="{StaticResource ToolbarButton}" Background="Transparent"
+                            BorderThickness="0" Padding="12,5" Margin="0" HorizontalContentAlignment="Left"
+                            Click="DocumentCard_Click" ToolTip="点击打开课件">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Details}" FontSize="11"
+                                       Foreground="{StaticResource SecondaryTextBrush}"
+                                       TextTrimming="CharacterEllipsis" Margin="0,5,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="2" Content="⋯" Style="{StaticResource ToolbarButton}" Width="40" Height="40"
+                            Padding="0" Margin="4,0,0,0" ToolTip="课件操作"
+                            Loaded="DocumentActionsButton_Loaded" Click="DocumentActionsButton_Click" />
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <ItemsPanelTemplate x:Key="CoursewareListItemsPanel">
+            <StackPanel />
+        </ItemsPanelTemplate>
+    </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="236" />
@@ -99,8 +135,20 @@
                     <TextBlock x:Name="SectionSubtitleText" Text="按最近打开时间排列" FontSize="11"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,0" />
                 </StackPanel>
-                <TextBlock x:Name="DocumentCountText" Grid.Column="1" VerticalAlignment="Bottom"
-                           Foreground="{StaticResource SecondaryTextBrush}" FontSize="12" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                    <ComboBox x:Name="SortModeCombo" Width="132" Padding="5" Margin="0,0,8,0"
+                              SelectionChanged="SortModeCombo_SelectionChanged">
+                        <ComboBoxItem Content="最近打开" Tag="recent" />
+                        <ComboBoxItem Content="最近修改" Tag="modified" />
+                        <ComboBoxItem Content="名称 A–Z" Tag="name" />
+                    </ComboBox>
+                    <Button x:Name="CardViewButton" Style="{StaticResource ToolbarButton}" Content="卡片"
+                            Padding="10,7" Margin="0,0,3,0" Click="CardView_Click" />
+                    <Button x:Name="ListViewButton" Style="{StaticResource ToolbarButton}" Content="列表"
+                            Padding="10,7" Margin="0,0,8,0" Click="ListView_Click" />
+                    <TextBlock x:Name="DocumentCountText" VerticalAlignment="Center"
+                               Foreground="{StaticResource SecondaryTextBrush}" FontSize="12" />
+                </StackPanel>
             </Grid>
 
             <ScrollViewer x:Name="DocumentScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto"

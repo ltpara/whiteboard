@@ -93,6 +93,7 @@ namespace Whiteboard.Core.Tests
                 var store = new BoardDocumentStore();
                 store.Save(path, original);
                 var loaded = store.Open(path);
+                BoardDocumentSummary summary = store.ReadSummary(path);
 
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
@@ -101,6 +102,9 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.CanvasWidth == 1024 && loaded.CanvasHeight == 768,
                     "Document canvas dimensions did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
+                Assert(summary.Title == original.Title && summary.PageCount == 2 &&
+                       summary.SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "Reading document summary metadata did not return its title, page count, and version.");
                 Assert(loaded.Pages[0].Elements.Count == 6, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].IsLocked, "Element lock state did not round-trip.");

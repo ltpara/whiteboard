@@ -9,6 +9,13 @@ using Whiteboard.Core.Models;
 
 namespace Whiteboard.Core.Infrastructure
 {
+    public sealed class BoardDocumentSummary
+    {
+        public string Title { get; set; }
+        public int PageCount { get; set; }
+        public int SchemaVersion { get; set; }
+    }
+
     public sealed class BoardDocumentStore
     {
         private const int MaximumPageCount = 500;
@@ -132,6 +139,30 @@ namespace Whiteboard.Core.Infrastructure
 
                 document.Validate();
                 return document;
+            }
+        }
+
+        public BoardDocumentSummary ReadSummary(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                throw new ArgumentException("必须指定课件文件。", "path");
+
+            using (var file = new FileStream(Path.GetFullPath(path), FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
+            {
+                DocumentManifest manifest = ReadJson<DocumentManifest>(archive, "manifest.json", MaximumManifestBytes);
+                if (manifest == null || manifest.SchemaVersion < 1 ||
+                    manifest.SchemaVersion > BoardDocument.CurrentSchemaVersion)
+                    throw new InvalidDataException("此课件版本暂不支持。");
+                if (manifest.PageCount < 1 || manifest.PageCount > MaximumPageCount)
+                    throw new InvalidDataException("课件页面数量无效。");
+
+                return new BoardDocumentSummary
+                {
+                    Title = manifest.Title,
+                    PageCount = manifest.PageCount,
+                    SchemaVersion = manifest.SchemaVersion
+                };
             }
         }
 

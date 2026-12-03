@@ -17,11 +17,22 @@ namespace Whiteboard.App
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecentDocumentStore _recentDocumentStore = new RecentDocumentStore();
         private readonly CoursewareFileManager _coursewareFileManager = new CoursewareFileManager();
+        private DataTemplate _cardTemplate;
+        private DataTemplate _listTemplate;
+        private ItemsPanelTemplate _cardItemsPanel;
+        private ItemsPanelTemplate _listItemsPanel;
         private bool _showLibrary;
+        private bool _isListView;
 
         public HomeWindow()
         {
             InitializeComponent();
+            _cardTemplate = DocumentCards.ItemTemplate;
+            _cardItemsPanel = DocumentCards.ItemsPanel;
+            _listTemplate = (DataTemplate)FindResource("CoursewareListItemTemplate");
+            _listItemsPanel = (ItemsPanelTemplate)FindResource("CoursewareListItemsPanel");
+            SortModeCombo.SelectedIndex = 0;
+            UpdateViewMode();
             UpdateNavigationState();
         }
 
@@ -48,6 +59,7 @@ namespace Whiteboard.App
         {
             _showLibrary = false;
             UpdateNavigationState();
+            SelectDefaultSortMode("recent");
             RefreshDocuments();
         }
 
@@ -55,7 +67,45 @@ namespace Whiteboard.App
         {
             _showLibrary = true;
             UpdateNavigationState();
+            SelectDefaultSortMode("modified");
             RefreshDocuments();
+        }
+
+        private void SortModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (IsLoaded) RefreshDocuments();
+        }
+
+        private void CardView_Click(object sender, RoutedEventArgs e)
+        {
+            _isListView = false;
+            UpdateViewMode();
+        }
+
+        private void ListView_Click(object sender, RoutedEventArgs e)
+        {
+            _isListView = true;
+            UpdateViewMode();
+        }
+
+        private void SelectDefaultSortMode(string tag)
+        {
+            SortModeCombo.SelectedItem = SortModeCombo.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, tag, StringComparison.Ordinal));
+        }
+
+        private void UpdateViewMode()
+        {
+            DocumentCards.ItemTemplate = _isListView ? _listTemplate : _cardTemplate;
+            DocumentCards.ItemsPanel = _isListView ? _listItemsPanel : _cardItemsPanel;
+            Brush selected = new SolidColorBrush(Color.FromRgb(234, 242, 252));
+            Brush inactive = Brushes.Transparent;
+            CardViewButton.Background = _isListView ? inactive : selected;
+            CardViewButton.Foreground = _isListView
+                ? (Brush)FindResource("PrimaryTextBrush") : (Brush)FindResource("AccentBrush");
+            ListViewButton.Background = _isListView ? selected : inactive;
+            ListViewButton.Foreground = _isListView
+                ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("PrimaryTextBrush");
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -242,16 +292,21 @@ namespace Whiteboard.App
             if (_showLibrary)
             {
                 Directory.CreateDirectory(_recentDocumentStore.LibraryDirectory);
+                Dictionary<string, DateTime> recentOpenTimes = _recentDocumentStore.GetRecentDocuments()
+                    .ToDictionary(item => item.Path, item => item.LastOpenedUtc, StringComparer.OrdinalIgnoreCase);
                 cards = Directory.GetFiles(_recentDocumentStore.LibraryDirectory, "*.wboard", System.IO.SearchOption.TopDirectoryOnly)
-                    .OrderByDescending(File.GetLastWriteTimeUtc)
-                    .Select(path => CreateCard(path, "修改于 " + File.GetLastWriteTime(path).ToString("yyyy/MM/dd HH:mm")));
+                    .Select(path => CreateCard(path,
+                        "修改于 " + File.GetLastWriteTime(path).ToString("yyyy/MM/dd HH:mm"),
+                        recentOpenTimes.ContainsKey(Path.GetFullPath(path))
+                            ? (DateTime?)recentOpenTimes[Path.GetFullPath(path)] : null));
                 SectionTitleText.Text = "本地课件";
                 SectionSubtitleText.Text = _recentDocumentStore.LibraryDirectory;
             }
             else
             {
                 cards = _recentDocumentStore.GetRecentDocuments()
-                    .Select(item => CreateCard(item.Path, "打开于 " + item.LastOpenedUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm")));
+                    .Select(item => CreateCard(item.Path,
+                        "打开于 " + item.LastOpenedUtc.ToLocalTime().ToString("yyyy/MM/dd HH:mm"), item.LastOpenedUtc));
                 SectionTitleText.Text = "最近使用";
                 SectionSubtitleText.Text = "按最近打开时间排列";
             }
@@ -262,6 +317,16 @@ namespace Whiteboard.App
                     card.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
                     card.FullPath.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToList();
+            ComboBoxItem sortItem = SortModeCombo.SelectedItem as ComboBoxItem;
+            string sortMode = sortItem == null ? (_showLibrary ? "modified" : "recent") : sortItem.Tag as string;
+            if (sortMode == "name")
+                visibleCards = visibleCards.OrderBy(card => card.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            else if (sortMode == "modified")
+                visibleCards = visibleCards.OrderByDescending(card => card.LastModifiedUtc)
+                    .ThenBy(card => card.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            else
+                visibleCards = visibleCards.OrderByDescending(card => card.LastOpenedUtc)
+                    .ThenByDescending(card => card.LastModifiedUtc).ToList();
 
             DocumentCards.ItemsSource = visibleCards;
             DocumentCountText.Text = visibleCards.Count + " 个课件";
@@ -276,13 +341,26 @@ namespace Whiteboard.App
             }
         }
 
-        private static CoursewareCard CreateCard(string path, string details)
+        private CoursewareCard CreateCard(string path, string details, DateTime? lastOpenedUtc = null)
         {
+            string cardDetails;
+            try
+            {
+                BoardDocumentSummary summary = _documentStore.ReadSummary(path);
+                cardDetails = summary.PageCount + " 页 · " + details;
+            }
+            catch
+            {
+                cardDetails = "课件信息暂不可用 · " + details;
+            }
+
             return new CoursewareCard
             {
                 FullPath = path,
                 Name = Path.GetFileNameWithoutExtension(path),
-                Details = details
+                Details = cardDetails,
+                LastOpenedUtc = lastOpenedUtc ?? DateTime.MinValue,
+                LastModifiedUtc = File.GetLastWriteTimeUtc(path)
             };
         }
 
@@ -303,6 +381,8 @@ namespace Whiteboard.App
             public string FullPath { get; set; }
             public string Name { get; set; }
             public string Details { get; set; }
+            public DateTime LastOpenedUtc { get; set; }
+            public DateTime LastModifiedUtc { get; set; }
         }
     }
 }
