@@ -6,6 +6,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Microsoft.VisualBasic.FileIO;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
 
@@ -15,6 +16,7 @@ namespace Whiteboard.App
     {
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
         private readonly RecentDocumentStore _recentDocumentStore = new RecentDocumentStore();
+        private readonly CoursewareFileManager _coursewareFileManager = new CoursewareFileManager();
         private bool _showLibrary;
 
         public HomeWindow()
@@ -89,6 +91,108 @@ namespace Whiteboard.App
             if (item != null) OpenDocument(item.FullPath);
         }
 
+        private void DocumentActionsButton_Loaded(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            var item = button == null ? null : button.DataContext as CoursewareCard;
+            if (button == null || item == null) return;
+
+            var menu = new ContextMenu();
+            menu.Items.Add(CreateCoursewareMenuItem("重命名", () => RenameCourseware(item)));
+            menu.Items.Add(CreateCoursewareMenuItem("复制", () => DuplicateCourseware(item)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateCoursewareMenuItem("移至回收站…", () => DeleteCourseware(item)));
+            button.ContextMenu = menu;
+        }
+
+        private void DocumentActionsButton_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            if (button != null && button.ContextMenu != null)
+            {
+                button.ContextMenu.PlacementTarget = button;
+                button.ContextMenu.IsOpen = true;
+            }
+            e.Handled = true;
+        }
+
+        private static MenuItem CreateCoursewareMenuItem(string title, Action action)
+        {
+            var item = new MenuItem { Header = title, Padding = new Thickness(16, 9, 16, 9) };
+            item.Click += (sender, args) => action();
+            return item;
+        }
+
+        private void RenameCourseware(CoursewareCard item)
+        {
+            var dialog = new CoursewareNameDialog(item.Name) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                string renamedPath = _coursewareFileManager.Rename(item.FullPath, dialog.CoursewareName);
+                try
+                {
+                    _recentDocumentStore.Add(renamedPath);
+                }
+                catch (Exception exception)
+                {
+                    MessageBox.Show(this,
+                        "課件已重命名，但最近使用列表未能更新。重新打开课件后会自动修复。\n\n" + exception.Message,
+                        "最近列表更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                RefreshDocuments();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法重命名课件。\n\n" + exception.Message,
+                    "重命名失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void DuplicateCourseware(CoursewareCard item)
+        {
+            try
+            {
+                string copyPath = _coursewareFileManager.Duplicate(item.FullPath);
+                try
+                {
+                    _recentDocumentStore.Add(copyPath);
+                }
+                catch (Exception exception)
+                {
+                    MessageBox.Show(this,
+                        "课件副本已创建，但最近使用列表未能更新。打开副本后会自动修复。\n\n" + exception.Message,
+                        "最近列表更新失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                RefreshDocuments();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法复制课件。\n\n" + exception.Message,
+                    "复制失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void DeleteCourseware(CoursewareCard item)
+        {
+            MessageBoxResult result = MessageBox.Show(this,
+                "确定将此课件移至回收站吗？\n\n" + item.Name + "\n" + item.FullPath,
+                "移至回收站", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (result != MessageBoxResult.Yes) return;
+
+            try
+            {
+                FileSystem.DeleteFile(item.FullPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                RefreshDocuments();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法将课件移至回收站。\n\n" + exception.Message,
+                    "删除失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void OpenDocument(string path)
         {
             try
@@ -138,7 +242,7 @@ namespace Whiteboard.App
             if (_showLibrary)
             {
                 Directory.CreateDirectory(_recentDocumentStore.LibraryDirectory);
-                cards = Directory.GetFiles(_recentDocumentStore.LibraryDirectory, "*.wboard", SearchOption.TopDirectoryOnly)
+                cards = Directory.GetFiles(_recentDocumentStore.LibraryDirectory, "*.wboard", System.IO.SearchOption.TopDirectoryOnly)
                     .OrderByDescending(File.GetLastWriteTimeUtc)
                     .Select(path => CreateCard(path, "修改于 " + File.GetLastWriteTime(path).ToString("yyyy/MM/dd HH:mm")));
                 SectionTitleText.Text = "本地课件";

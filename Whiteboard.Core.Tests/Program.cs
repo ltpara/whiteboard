@@ -20,6 +20,7 @@ namespace Whiteboard.Core.Tests
                 LegacyPackageOpensWithoutAssetMetadata();
                 SchemaTwoPackagesMigrateWithoutLosingActivities();
                 SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities();
+                CoursewareFileOperationsRenameAndDuplicateSafely();
                 SavingReplacesAnExistingPackage();
                 RecoverySnapshotsRoundTripAndDelete();
                 RecentDocumentsAreDeduplicatedAndBounded();
@@ -267,6 +268,56 @@ namespace Whiteboard.Core.Tests
             finally
             {
                 DeleteIfExists(path);
+            }
+        }
+
+        private static void CoursewareFileOperationsRenameAndDuplicateSafely()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(directory);
+                string sourcePath = Path.Combine(directory, "原始课件.wboard");
+                var store = new BoardDocumentStore();
+                BoardDocument sourceDocument = BoardDocument.CreateNew("原始课件内容");
+                BoardElement sourceText = BoardElement.CreateText(24, 36);
+                sourceText.Content = "保留的课件正文";
+                sourceDocument.Pages[0].Elements.Add(sourceText);
+                store.Save(sourcePath, sourceDocument);
+                var manager = new CoursewareFileManager();
+
+                string firstCopyPath = manager.Duplicate(sourcePath);
+                Assert(File.Exists(sourcePath) && File.Exists(firstCopyPath) &&
+                       store.Open(sourcePath).Title == "原始课件内容" &&
+                       store.Open(firstCopyPath).Title == "原始课件 - 副本" &&
+                       store.Open(firstCopyPath).Pages[0].Elements[0].Content == "保留的课件正文",
+                    "Duplicating a courseware package did not preserve the source and its contents.");
+                string secondCopyPath = manager.Duplicate(sourcePath);
+                Assert(Path.GetFileName(secondCopyPath) == "原始课件 - 副本 (2).wboard" &&
+                       store.Open(secondCopyPath).Title == "原始课件 - 副本 (2)",
+                    "Duplicate names did not advance when a copy already existed.");
+
+                string renamedPath = manager.Rename(firstCopyPath, "新名称.wboard");
+                Assert(!File.Exists(firstCopyPath) && File.Exists(renamedPath) &&
+                       Path.GetFileName(renamedPath) == "新名称.wboard" &&
+                       store.Open(renamedPath).Title == "新名称" &&
+                       store.Open(renamedPath).Pages[0].Elements[0].Content == "保留的课件正文",
+                    "Renaming a courseware file did not update the document title.");
+
+                string occupiedPath = Path.Combine(directory, "已存在.wboard");
+                store.Save(occupiedPath, BoardDocument.CreateNew("不可覆盖"));
+                AssertThrows<IOException>(() => manager.Rename(renamedPath, "已存在"),
+                    "Renaming over an existing courseware should be rejected.");
+                AssertThrows<ArgumentException>(() => manager.Rename(renamedPath, "../目录外"),
+                    "A courseware name containing a path should be rejected.");
+                Assert(store.Open(occupiedPath).Title == "不可覆盖" && File.Exists(renamedPath),
+                    "A rejected rename changed an existing package or removed its source.");
+                Assert(Directory.GetFiles(directory, ".whiteboard-copy-*.tmp").Length == 0,
+                    "Duplicating courseware left a temporary file behind.");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
             }
         }
 

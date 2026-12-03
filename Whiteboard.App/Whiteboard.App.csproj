@@ -12,5 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
+    <Reference Include="Microsoft.VisualBasic" />
   </ItemGroup>
 </Project>

@@ -113,41 +113,49 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Button Style="{StaticResource ToolbarButton}" Background="Transparent" BorderThickness="0"
-                                    Padding="0" Margin="0,0,18,18" Click="DocumentCard_Click"
-                                    ToolTip="双击或点击以打开课件">
-                                <Border Width="248" Height="188" Background="{StaticResource PanelBrush}"
-                                        BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
-                                        CornerRadius="9" Padding="12">
-                                    <Grid>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="112" />
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <Border Background="#F0F4F9" CornerRadius="6">
-                                            <Grid>
-                                                <Border Width="42" Height="54" Background="White" BorderBrush="#D8E0EA"
-                                                        BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center"
-                                                        VerticalAlignment="Center">
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Text="WB" FontSize="13" FontWeight="Bold"
-                                                                   Foreground="{StaticResource AccentBrush}"
-                                                                   HorizontalAlignment="Center" />
-                                                        <Border Height="2" Width="22" Background="#D8E0EA" Margin="0,5,0,0" />
-                                                        <Border Height="2" Width="17" Background="#E5E9EF" Margin="0,4,0,0" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-                                        <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis" Margin="2,11,2,0" />
-                                        <TextBlock Grid.Row="2" Text="{Binding Details}" FontSize="11"
-                                                   Foreground="{StaticResource SecondaryTextBrush}"
-                                                   TextTrimming="CharacterEllipsis" Margin="2,5,2,0" />
-                                    </Grid>
-                                </Border>
-                            </Button>
+                            <Border Width="248" Height="188" Background="{StaticResource PanelBrush}"
+                                    BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
+                                    CornerRadius="9" Margin="0,0,18,18">
+                                <Grid>
+                                    <Button Style="{StaticResource ToolbarButton}" Background="Transparent"
+                                            BorderThickness="0" Padding="12" Margin="0"
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                            Click="DocumentCard_Click" ToolTip="点击打开课件">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="112" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Border Background="#F0F4F9" CornerRadius="6">
+                                                <Grid>
+                                                    <Border Width="42" Height="54" Background="White" BorderBrush="#D8E0EA"
+                                                            BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center">
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="WB" FontSize="13" FontWeight="Bold"
+                                                                       Foreground="{StaticResource AccentBrush}"
+                                                                       HorizontalAlignment="Center" />
+                                                            <Border Height="2" Width="22" Background="#D8E0EA" Margin="0,5,0,0" />
+                                                            <Border Height="2" Width="17" Background="#E5E9EF" Margin="0,4,0,0" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" Margin="2,11,2,0" />
+                                            <TextBlock Grid.Row="2" Text="{Binding Details}" FontSize="11"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"
+                                                       TextTrimming="CharacterEllipsis" Margin="2,5,2,0" />
+                                        </Grid>
+                                    </Button>
+                                    <Button Content="⋯" Style="{StaticResource ToolbarButton}" Width="36" Height="34"
+                                            Padding="0" Margin="7" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                            Panel.ZIndex="1" ToolTip="课件操作"
+                                            Loaded="DocumentActionsButton_Loaded"
+                                            Click="DocumentActionsButton_Click" />
+                                </Grid>
+                            </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
