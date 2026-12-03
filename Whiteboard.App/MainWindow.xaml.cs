@@ -51,6 +51,22 @@ namespace Whiteboard.App
         private string _pageDragSourceId;
         private Point _pageDragStart;
         private FrameworkElement _draggingElement;
+        private Canvas _selectionAdorner;
+        private Border _selectionFrame;
+        private Line _rotationHandleLine;
+        private readonly Dictionary<TransformHandleKind, Ellipse> _transformHandles =
+            new Dictionary<TransformHandleKind, Ellipse>();
+        private bool _isTransformingElement;
+        private TransformHandleKind _activeTransformHandle;
+        private BoardPage _transformPage;
+        private string _transformElementId;
+        private Point _transformStartPointer;
+        private double _transformStartLeft;
+        private double _transformStartTop;
+        private double _transformStartWidth;
+        private double _transformStartHeight;
+        private double _transformStartRotation;
+        private double _transformStartAngle;
         private Point _dragStartPointer;
         private double _dragStartLeft;
         private double _dragStartTop;
@@ -1001,6 +1017,7 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            if (IsInSelectionAdorner(e.OriginalSource as DependencyObject)) return;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
@@ -1346,6 +1363,11 @@ namespace Whiteboard.App
                 _dragStartTop + current.Y - _dragStartPointer.Y));
             Canvas.SetLeft(_draggingElement, left);
             Canvas.SetTop(_draggingElement, top);
+            if (_selectionAdorner != null && _draggingElement.Tag as string == _selectedElementId)
+            {
+                Canvas.SetLeft(_selectionAdorner, left);
+                Canvas.SetTop(_selectionAdorner, top);
+            }
         }
 
         private void Element_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -1367,6 +1389,259 @@ namespace Whiteboard.App
                 () => { element.Left = newLeft; element.Top = newTop; },
                 () => { element.Left = oldLeft; element.Top = oldTop; }));
             e.Handled = true;
+        }
+
+        private bool IsInSelectionAdorner(DependencyObject source)
+        {
+            while (source != null)
+            {
+                if (ReferenceEquals(source, _selectionAdorner)) return true;
+                source = VisualTreeHelper.GetParent(source);
+            }
+            return false;
+        }
+
+        private void TransformHandle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var sourceHandle = sender as Ellipse;
+            if (sourceHandle == null || _activeTool != BoardTool.Select) return;
+
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            var kind = sourceHandle.Tag is TransformHandleKind
+                ? (TransformHandleKind)sourceHandle.Tag : TransformHandleKind.None;
+            if (kind == TransformHandleKind.None) return;
+            CommitSelectedElementGeometry();
+
+            var element = FindElement(_selectedElementId);
+            Ellipse handle;
+            if (element == null || !_transformHandles.TryGetValue(kind, out handle)) return;
+
+            _transformPage = ActivePage;
+            _transformElementId = element.Id;
+            _activeTransformHandle = kind;
+            _transformStartPointer = e.GetPosition(BoardCanvas);
+            _transformStartLeft = element.Left;
+            _transformStartTop = element.Top;
+            _transformStartWidth = element.Width;
+            _transformStartHeight = element.Height;
+            _transformStartRotation = element.Rotation;
+            if (kind == TransformHandleKind.Rotate)
+            {
+                double centerX = element.Left + element.Width / 2;
+                double centerY = element.Top + element.Height / 2;
+                _transformStartAngle = Math.Atan2(_transformStartPointer.Y - centerY,
+                    _transformStartPointer.X - centerX);
+            }
+
+            _isTransformingElement = true;
+            handle.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void TransformHandle_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isTransformingElement || e.LeftButton != MouseButtonState.Pressed) return;
+            var element = _transformPage == null ? null : _transformPage.Elements
+                .FirstOrDefault(item => item.Id == _transformElementId);
+            if (element == null) return;
+
+            Point current = e.GetPosition(BoardCanvas);
+            if (_activeTransformHandle == TransformHandleKind.Rotate)
+            {
+                double centerX = _transformStartLeft + _transformStartWidth / 2;
+                double centerY = _transformStartTop + _transformStartHeight / 2;
+                double angle = Math.Atan2(current.Y - centerY, current.X - centerX);
+                double delta = NormalizeAngle((angle - _transformStartAngle) * 180 / Math.PI);
+                element.Rotation = NormalizeAngle(_transformStartRotation + delta);
+            }
+            else
+            {
+                double radians = -_transformStartRotation * Math.PI / 180;
+                double dx = current.X - _transformStartPointer.X;
+                double dy = current.Y - _transformStartPointer.Y;
+                double localX = Math.Cos(radians) * dx - Math.Sin(radians) * dy;
+                double localY = Math.Sin(radians) * dx + Math.Cos(radians) * dy;
+                ResizeElement(element, localX, localY);
+            }
+
+            UpdateTransformedElementVisual(element);
+            UpdateSelectionAdorner(element);
+            e.Handled = true;
+        }
+
+        private void TransformHandle_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isTransformingElement) return;
+            FinishElementTransform();
+            e.Handled = true;
+        }
+
+        private void TransformHandle_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_isTransformingElement) FinishElementTransform();
+        }
+
+        private void ResizeElement(BoardElement element, double dx, double dy)
+        {
+            const double minimumSize = 24;
+            double left = _transformStartLeft;
+            double top = _transformStartTop;
+            double width = _transformStartWidth;
+            double height = _transformStartHeight;
+            bool west = _activeTransformHandle == TransformHandleKind.NorthWest ||
+                _activeTransformHandle == TransformHandleKind.West ||
+                _activeTransformHandle == TransformHandleKind.SouthWest;
+            bool east = _activeTransformHandle == TransformHandleKind.NorthEast ||
+                _activeTransformHandle == TransformHandleKind.East ||
+                _activeTransformHandle == TransformHandleKind.SouthEast;
+            bool north = _activeTransformHandle == TransformHandleKind.NorthWest ||
+                _activeTransformHandle == TransformHandleKind.North ||
+                _activeTransformHandle == TransformHandleKind.NorthEast;
+            bool south = _activeTransformHandle == TransformHandleKind.SouthWest ||
+                _activeTransformHandle == TransformHandleKind.South ||
+                _activeTransformHandle == TransformHandleKind.SouthEast;
+
+            if (west)
+            {
+                left = Math.Max(0, Math.Min(_transformStartLeft + _transformStartWidth - minimumSize,
+                    _transformStartLeft + dx));
+                width = _transformStartLeft + _transformStartWidth - left;
+            }
+            else if (east)
+            {
+                width = Math.Max(minimumSize, Math.Min(_document.CanvasWidth - _transformStartLeft,
+                    _transformStartWidth + dx));
+            }
+
+            if (north)
+            {
+                top = Math.Max(0, Math.Min(_transformStartTop + _transformStartHeight - minimumSize,
+                    _transformStartTop + dy));
+                height = _transformStartTop + _transformStartHeight - top;
+            }
+            else if (south)
+            {
+                height = Math.Max(minimumSize, Math.Min(_document.CanvasHeight - _transformStartTop,
+                    _transformStartHeight + dy));
+            }
+
+            element.Left = left;
+            element.Top = top;
+            element.Width = width;
+            element.Height = height;
+        }
+
+        private void UpdateTransformedElementVisual(BoardElement element)
+        {
+            var visual = BoardCanvas.Children.OfType<FrameworkElement>()
+                .FirstOrDefault(item => item.Tag as string == element.Id);
+            if (visual == null) return;
+            visual.Width = element.Width;
+            visual.Height = element.Height;
+            Canvas.SetLeft(visual, element.Left);
+            Canvas.SetTop(visual, element.Top);
+            visual.RenderTransform = Math.Abs(element.Rotation) < 0.01
+                ? Transform.Identity : new RotateTransform(element.Rotation);
+            visual.RenderTransformOrigin = new Point(0.5, 0.5);
+        }
+
+        private void UpdateSelectionAdorner(BoardElement element)
+        {
+            if (_selectionAdorner == null || _selectionFrame == null) return;
+            _selectionAdorner.Width = element.Width;
+            _selectionAdorner.Height = element.Height;
+            Canvas.SetLeft(_selectionAdorner, element.Left);
+            Canvas.SetTop(_selectionAdorner, element.Top);
+            _selectionAdorner.RenderTransform = Math.Abs(element.Rotation) < 0.01
+                ? Transform.Identity : new RotateTransform(element.Rotation);
+            _selectionFrame.Width = element.Width;
+            _selectionFrame.Height = element.Height;
+            if (_rotationHandleLine != null)
+            {
+                _rotationHandleLine.X1 = element.Width / 2;
+                _rotationHandleLine.X2 = element.Width / 2;
+            }
+            PositionTransformHandles(element.Width, element.Height);
+        }
+
+        private void FinishElementTransform()
+        {
+            if (!_isTransformingElement) return;
+            _isTransformingElement = false;
+            Ellipse activeHandle;
+            if (_transformHandles.TryGetValue(_activeTransformHandle, out activeHandle) && activeHandle.IsMouseCaptured)
+                activeHandle.ReleaseMouseCapture();
+
+            BoardPage page = _transformPage;
+            string elementId = _transformElementId;
+            BoardElement element = page == null ? null : page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null &&
+                (Math.Abs(element.Left - _transformStartLeft) > 0.01 ||
+                 Math.Abs(element.Top - _transformStartTop) > 0.01 ||
+                 Math.Abs(element.Width - _transformStartWidth) > 0.01 ||
+                 Math.Abs(element.Height - _transformStartHeight) > 0.01 ||
+                 Math.Abs(element.Rotation - _transformStartRotation) > 0.01))
+            {
+                double newLeft = element.Left;
+                double newTop = element.Top;
+                double newWidth = element.Width;
+                double newHeight = element.Height;
+                double newRotation = element.Rotation;
+                double oldLeft = _transformStartLeft;
+                double oldTop = _transformStartTop;
+                double oldWidth = _transformStartWidth;
+                double oldHeight = _transformStartHeight;
+                double oldRotation = _transformStartRotation;
+                _history.RecordApplied(new UndoableCommand(
+                    _activeTransformHandle == TransformHandleKind.Rotate ? "旋转对象" : "调整对象尺寸",
+                    () => SetElementTransform(page, elementId, newLeft, newTop, newWidth, newHeight, newRotation),
+                    () => SetElementTransform(page, elementId, oldLeft, oldTop, oldWidth, oldHeight, oldRotation)));
+            }
+
+            _transformPage = null;
+            _transformElementId = null;
+            _activeTransformHandle = TransformHandleKind.None;
+        }
+
+        private static void SetElementTransform(BoardPage page, string elementId,
+            double left, double top, double width, double height, double rotation)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element == null) return;
+            element.Left = left;
+            element.Top = top;
+            element.Width = width;
+            element.Height = height;
+            element.Rotation = rotation;
+        }
+
+        private static double NormalizeAngle(double angle)
+        {
+            while (angle > 180) angle -= 360;
+            while (angle < -180) angle += 360;
+            return angle;
+        }
+
+        private void PositionTransformHandles(double width, double height)
+        {
+            PositionTransformHandle(TransformHandleKind.NorthWest, 0, 0);
+            PositionTransformHandle(TransformHandleKind.North, width / 2, 0);
+            PositionTransformHandle(TransformHandleKind.NorthEast, width, 0);
+            PositionTransformHandle(TransformHandleKind.East, width, height / 2);
+            PositionTransformHandle(TransformHandleKind.SouthEast, width, height);
+            PositionTransformHandle(TransformHandleKind.South, width / 2, height);
+            PositionTransformHandle(TransformHandleKind.SouthWest, 0, height);
+            PositionTransformHandle(TransformHandleKind.West, 0, height / 2);
+            PositionTransformHandle(TransformHandleKind.Rotate, width / 2, -26);
+        }
+
+        private void PositionTransformHandle(TransformHandleKind kind, double centerX, double centerY)
+        {
+            Ellipse handle;
+            if (!_transformHandles.TryGetValue(kind, out handle)) return;
+            Canvas.SetLeft(handle, centerX - handle.Width / 2);
+            Canvas.SetTop(handle, centerY - handle.Height / 2);
         }
 
         private void SelectedTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1852,6 +2127,10 @@ namespace Whiteboard.App
             BoardPageFrame.Height = _document.CanvasHeight;
             BoardCanvas.Background = ToBrush(page.BackgroundColor, Brushes.White);
             BoardCanvas.Children.Clear();
+            _selectionAdorner = null;
+            _selectionFrame = null;
+            _rotationHandleLine = null;
+            _transformHandles.Clear();
             _textVisuals.Clear();
             _strokeVisuals.Clear();
             _tableCellVisuals.Clear();
@@ -2018,6 +2297,13 @@ namespace Whiteboard.App
 
         private void UpdateElementSelectionVisuals()
         {
+            if (_selectionAdorner != null)
+                BoardCanvas.Children.Remove(_selectionAdorner);
+            _selectionAdorner = null;
+            _selectionFrame = null;
+            _rotationHandleLine = null;
+            _transformHandles.Clear();
+
             foreach (FrameworkElement visual in BoardCanvas.Children)
             {
                 var element = FindElement(visual.Tag as string);
@@ -2046,6 +2332,84 @@ namespace Whiteboard.App
                     }
                 }
             }
+
+            var selectedElement = FindElement(_selectedElementId);
+            if (selectedElement != null && _activeTool == BoardTool.Select)
+                CreateSelectionAdorner(selectedElement);
+        }
+
+        private void CreateSelectionAdorner(BoardElement element)
+        {
+            var adorner = new Canvas
+            {
+                Width = element.Width,
+                Height = element.Height,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = Math.Abs(element.Rotation) < 0.01
+                    ? Transform.Identity : new RotateTransform(element.Rotation),
+                ClipToBounds = false
+            };
+            _selectionAdorner = adorner;
+            Canvas.SetLeft(adorner, element.Left);
+            Canvas.SetTop(adorner, element.Top);
+
+            _selectionFrame = new Border
+            {
+                Width = element.Width,
+                Height = element.Height,
+                BorderBrush = (Brush)FindResource("AccentBrush"),
+                BorderThickness = new Thickness(1.5),
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false
+            };
+            adorner.Children.Add(_selectionFrame);
+
+            _rotationHandleLine = new Line
+            {
+                X1 = element.Width / 2,
+                Y1 = -19,
+                X2 = element.Width / 2,
+                Y2 = 0,
+                Stroke = (Brush)FindResource("AccentBrush"),
+                StrokeThickness = 1.5,
+                IsHitTestVisible = false
+            };
+            adorner.Children.Add(_rotationHandleLine);
+
+            AddTransformHandle(adorner, TransformHandleKind.NorthWest, Cursors.SizeNWSE);
+            AddTransformHandle(adorner, TransformHandleKind.North, Cursors.SizeNS);
+            AddTransformHandle(adorner, TransformHandleKind.NorthEast, Cursors.SizeNESW);
+            AddTransformHandle(adorner, TransformHandleKind.East, Cursors.SizeWE);
+            AddTransformHandle(adorner, TransformHandleKind.SouthEast, Cursors.SizeNWSE);
+            AddTransformHandle(adorner, TransformHandleKind.South, Cursors.SizeNS);
+            AddTransformHandle(adorner, TransformHandleKind.SouthWest, Cursors.SizeNESW);
+            AddTransformHandle(adorner, TransformHandleKind.West, Cursors.SizeWE);
+            AddTransformHandle(adorner, TransformHandleKind.Rotate, Cursors.Hand);
+            PositionTransformHandles(element.Width, element.Height);
+            Panel.SetZIndex(adorner, int.MaxValue);
+            BoardCanvas.Children.Add(adorner);
+        }
+
+        private void AddTransformHandle(Canvas adorner, TransformHandleKind kind, Cursor cursor)
+        {
+            double size = kind == TransformHandleKind.Rotate ? 14 : 12;
+            var handle = new Ellipse
+            {
+                Width = size,
+                Height = size,
+                Fill = Brushes.White,
+                Stroke = (Brush)FindResource("AccentBrush"),
+                StrokeThickness = 1.5,
+                Cursor = cursor,
+                Tag = kind,
+                ToolTip = kind == TransformHandleKind.Rotate ? "拖动旋转对象" : "拖动调整对象大小"
+            };
+            handle.MouseLeftButtonDown += TransformHandle_MouseLeftButtonDown;
+            handle.MouseMove += TransformHandle_MouseMove;
+            handle.MouseLeftButtonUp += TransformHandle_MouseLeftButtonUp;
+            handle.LostMouseCapture += TransformHandle_LostMouseCapture;
+            adorner.Children.Add(handle);
+            _transformHandles.Add(kind, handle);
         }
 
         private BoardElement FindElement(string elementId)
@@ -2155,6 +2519,20 @@ namespace Whiteboard.App
             Select,
             Pen,
             Eraser
+        }
+
+        private enum TransformHandleKind
+        {
+            None,
+            NorthWest,
+            North,
+            NorthEast,
+            East,
+            SouthEast,
+            South,
+            SouthWest,
+            West,
+            Rotate
         }
 
         private sealed class ErasedStrokeRecord

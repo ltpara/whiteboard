@@ -228,7 +228,7 @@
                     <Button x:Name="DeleteSelectedButton" Style="{StaticResource ToolbarButton}" Content="删除对象"
                             IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,14,0,0"
                             BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" Click="DeleteSelected_Click" />
-                    <TextBlock Text="提示：选中对象后可拖动调整位置；文字内容在此编辑。"
+                    <TextBlock Text="提示：拖动对象移动；边框控制点调整大小，上方控制点旋转。文字内容在此编辑。"
                                TextWrapping="Wrap" FontSize="12" LineHeight="19"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,20,0,0" />
                 </StackPanel>
