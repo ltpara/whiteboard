@@ -23,6 +23,7 @@ namespace Whiteboard.Core.Tests
                 CoursewareFileOperationsRenameAndDuplicateSafely();
                 SavingReplacesAnExistingPackage();
                 RecoverySnapshotsRoundTripAndDelete();
+                RollingLogWritesAndRotatesWithinRetentionLimit();
                 RecentDocumentsAreDeduplicatedAndBounded();
                 DocumentValidationRejectsInvalidData();
                 RasterPdfWriterProducesMultiplePagesWithValidCrossReferences();
@@ -359,6 +360,44 @@ namespace Whiteboard.Core.Tests
                 store.Delete();
                 Assert(!store.Exists && !File.Exists(store.RecoveryPath + ".tmp"),
                     "Deleting the recovery snapshot left recovery data behind.");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        private static void RollingLogWritesAndRotatesWithinRetentionLimit()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "WhiteboardLog-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var log = new RollingLog(directory, 128, 2);
+                log.Write("info", "record-one-" + new string('a', 40));
+                log.Write("info", "record-two-" + new string('b', 40));
+                log.Write("info", "record-three-" + new string('c', 40));
+
+                Assert(File.ReadAllText(log.CurrentLogPath).Contains("record-three-"),
+                    "The rolling log did not write the newest record to the active file.");
+                Assert(File.ReadAllText(log.CurrentLogPath + ".1").Contains("record-two-"),
+                    "The rolling log did not retain the immediately previous file.");
+                Assert(File.ReadAllText(log.CurrentLogPath + ".2").Contains("record-one-"),
+                    "The rolling log did not retain the oldest file within the configured limit.");
+
+                log.Write("error", "operation failed", new InvalidOperationException("simulated fault"));
+                string currentLog = File.ReadAllText(log.CurrentLogPath);
+                Assert(currentLog.Contains("[ERROR] operation failed") &&
+                       currentLog.Contains("InvalidOperationException: simulated fault"),
+                    "The rolling log did not include the level, message, and exception details.");
+                Assert(Directory.GetFiles(directory, "whiteboard.log*").Length <= 3,
+                    "The rolling log exceeded its active-file and archive retention limit.");
+
+                string boundedDirectory = Path.Combine(directory, "bounded");
+                var boundedLog = new RollingLog(boundedDirectory, 64, 1);
+                boundedLog.Write("error", new string('x', 500));
+                Assert(new FileInfo(boundedLog.CurrentLogPath).Length <= 64 &&
+                       File.ReadAllText(boundedLog.CurrentLogPath).Contains("[log entry truncated]"),
+                    "An oversized log record was not truncated to the configured file size.");
             }
             finally
             {
