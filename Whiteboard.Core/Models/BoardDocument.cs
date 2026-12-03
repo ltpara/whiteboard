@@ -111,6 +111,9 @@ namespace Whiteboard.Core.Models
                         !IsFinite(element.Rotation) || !IsFinite(element.FontSize) ||
                         element.Width < 0 || element.Height < 0 || element.FontSize < 0)
                         throw new InvalidOperationException("页面对象的位置或尺寸无效。");
+                    if (element.GroupId != null &&
+                        (string.IsNullOrWhiteSpace(element.GroupId) || element.GroupId.Length > 128))
+                        throw new InvalidOperationException("页面对象的组合标识无效。");
                     if (element.Type == BoardElementType.Image &&
                         (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
                         throw new InvalidOperationException("图片对象引用的课件资源不存在。");
@@ -302,6 +305,9 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 12)]
         public bool IsLocked { get; set; }
+
+        [DataMember(Order = 13)]
+        public string GroupId { get; set; }
 
         public static BoardElement CreateText(double left, double top)
         {

@@ -277,6 +277,9 @@
                     </Grid>
                     <TextBlock Text="对象排列" FontSize="12" FontWeight="SemiBold"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,14,0,8" />
+                    <Button x:Name="ToggleGroupingButton" Style="{StaticResource ToolbarButton}" Content="组合对象"
+                            IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,0,0,8"
+                            Click="ToggleGrouping_Click" />
                     <UniformGrid Columns="2">
                         <Button x:Name="MoveLayerForwardButton" Style="{StaticResource ToolbarButton}" Content="上移一层"
                                 IsEnabled="False" Margin="0,0,4,4" Click="MoveLayerForward_Click"

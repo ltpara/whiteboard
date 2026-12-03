@@ -991,17 +991,20 @@ namespace Whiteboard.App
             if (indexedElements.Count == 0) return;
             string[] deletedIds = indexedElements.Select(item => item.Element.Id).ToArray();
             string previousPrimaryId = _selectedElementId;
+            var previousGroupIds = page.Elements.ToDictionary(item => item.Id, item => item.GroupId, StringComparer.Ordinal);
 
             _history.Execute(new UndoableCommand(indexedElements.Count == 1 ? "删除对象" : "删除多个对象",
                 () =>
                 {
                     page.Elements.RemoveAll(item => deletedIds.Contains(item.Id));
+                    NormalizeElementGroups(page);
                     SelectOnly(null);
                 },
                 () =>
                 {
                     foreach (var item in indexedElements)
                         page.Elements.Insert(Math.Min(item.Index, page.Elements.Count), item.Element);
+                    SetElementGroupIds(page, previousGroupIds.Keys, previousGroupIds);
                     SelectMany(indexedElements.Select(item => item.Element), previousPrimaryId);
                 }));
             RenderAll();
@@ -1061,11 +1064,29 @@ namespace Whiteboard.App
             var assetsToAdd = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
             var pastedImages = new Dictionary<string, BitmapImage>(StringComparer.Ordinal);
             var assetIdMap = new Dictionary<string, string>(StringComparer.Ordinal);
+            var groupIdMap = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (BoardElement source in _clipboardElements)
             {
                 BoardElement element = CloneElement(source, Guid.NewGuid().ToString("N"));
                 element.Left = Clamp(source.Left + offset, 0, _document.CanvasWidth - element.Width);
                 element.Top = Clamp(source.Top + offset, 0, _document.CanvasHeight - element.Height);
+                if (!string.IsNullOrWhiteSpace(source.GroupId))
+                {
+                    if (_clipboardElements.Count(item => item.GroupId == source.GroupId) < 2)
+                    {
+                        element.GroupId = null;
+                    }
+                    else
+                    {
+                        string copiedGroupId;
+                        if (!groupIdMap.TryGetValue(source.GroupId, out copiedGroupId))
+                        {
+                            copiedGroupId = Guid.NewGuid().ToString("N");
+                            groupIdMap.Add(source.GroupId, copiedGroupId);
+                        }
+                        element.GroupId = copiedGroupId;
+                    }
+                }
                 if (element.Type == BoardElementType.Image)
                 {
                     string mappedAssetId;
@@ -1174,11 +1195,71 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void ToggleGrouping_Click(object sender, RoutedEventArgs e)
+        {
+            List<BoardElement> selection = GetSelectedElements();
+            if (selection.Count < 2 || _isTeachingMode) return;
+
+            BoardPage page = ActivePage;
+            bool ungroup = IsCompleteGroup(page, selection);
+            string[] selectedIds = selection.Select(item => item.Id).ToArray();
+            var oldGroupIds = page.Elements.ToDictionary(item => item.Id, item => item.GroupId, StringComparer.Ordinal);
+            string newGroupId = ungroup ? null : Guid.NewGuid().ToString("N");
+            _history.Execute(new UndoableCommand(ungroup ? "取消组合" : "组合对象",
+                () =>
+                {
+                    SetElementGroupIds(page, selectedIds, newGroupId);
+                    NormalizeElementGroups(page);
+                },
+                () => SetElementGroupIds(page, oldGroupIds.Keys, oldGroupIds)));
+            RenderAll();
+        }
+
+        private static bool IsCompleteGroup(BoardPage page, IList<BoardElement> selection)
+        {
+            if (page == null || selection == null || selection.Count < 2) return false;
+            string groupId = selection[0].GroupId;
+            if (string.IsNullOrWhiteSpace(groupId) || selection.Any(item => item.GroupId != groupId)) return false;
+            return page.Elements.Count(item => item.GroupId == groupId) == selection.Count;
+        }
+
+        private static void SetElementGroupIds(BoardPage page, IEnumerable<string> elementIds, string groupId)
+        {
+            var ids = new HashSet<string>(elementIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            foreach (BoardElement element in page.Elements)
+                if (ids.Contains(element.Id)) element.GroupId = groupId;
+        }
+
+        private static void SetElementGroupIds(BoardPage page, IEnumerable<string> elementIds,
+            IDictionary<string, string> groupIds)
+        {
+            var ids = new HashSet<string>(elementIds ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            foreach (BoardElement element in page.Elements)
+            {
+                if (!ids.Contains(element.Id)) continue;
+                string groupId;
+                if (groupIds.TryGetValue(element.Id, out groupId)) element.GroupId = groupId;
+            }
+        }
+
+        private static void NormalizeElementGroups(BoardPage page)
+        {
+            var counts = page.Elements.Where(item => !string.IsNullOrWhiteSpace(item.GroupId))
+                .GroupBy(item => item.GroupId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+            foreach (BoardElement element in page.Elements)
+            {
+                if (string.IsNullOrWhiteSpace(element.GroupId)) continue;
+                if (counts[element.GroupId] < 2) element.GroupId = null;
+            }
+        }
+
         private ContextMenu CreateElementContextMenu()
         {
             var menu = new ContextMenu();
             menu.Items.Add(CreateContextMenuItem("复制", "copy", (sender, args) => CopySelectedElement()));
             menu.Items.Add(CreateContextMenuItem("粘贴", "paste", (sender, args) => PasteClipboardElement()));
+            menu.Items.Add(CreateContextMenuItem("组合对象", "group", (sender, args) => ToggleGrouping_Click(sender, args)));
             menu.Items.Add(new Separator());
             menu.Items.Add(CreateContextMenuItem("锁定对象", "lock", (sender, args) => ToggleElementLock_Click(sender, args)));
             menu.Items.Add(CreateContextMenuItem("上移一层", "forward", (sender, args) => MoveLayerForward_Click(sender, args)));
@@ -1209,7 +1290,13 @@ namespace Whiteboard.App
             {
                 CommitSelectedTextEdit();
                 CommitSelectedElementGeometry();
-                if (!_selectedElementIds.Contains(element.Id)) SelectOnly(element.Id);
+                if (!_selectedElementIds.Contains(element.Id))
+                {
+                    if (!string.IsNullOrWhiteSpace(element.GroupId))
+                        SelectMany(ActivePage.Elements.Where(item => item.GroupId == element.GroupId), element.Id);
+                    else
+                        SelectOnly(element.Id);
+                }
                 else _selectedElementId = element.Id;
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
@@ -1220,6 +1307,12 @@ namespace Whiteboard.App
             {
                 string action = item.Tag as string;
                 if (action == "paste") item.IsEnabled = _clipboardElements.Count > 0;
+                else if (action == "group")
+                {
+                    IList<BoardElement> selection = GetSelectedElements();
+                    item.IsEnabled = selection.Count > 1;
+                    item.Header = IsCompleteGroup(ActivePage, selection) ? "取消组合" : "组合对象";
+                }
                 else if (action == "lock")
                 {
                     item.Header = element.IsLocked ? "解锁对象" : "锁定对象";
@@ -1707,7 +1800,12 @@ namespace Whiteboard.App
             }
 
             if (!_selectedElementIds.Contains(element.Id))
-                SelectOnly(element.Id);
+            {
+                if (!string.IsNullOrWhiteSpace(element.GroupId))
+                    SelectMany(ActivePage.Elements.Where(item => item.GroupId == element.GroupId), element.Id);
+                else
+                    SelectOnly(element.Id);
+            }
             else
                 _selectedElementId = element.Id;
             UpdateSelectionPanel();
@@ -2777,6 +2875,8 @@ namespace Whiteboard.App
             PasteElementButton.IsEnabled = _clipboardElements.Count > 0 && !_isTeachingMode;
             int selectedIndex = selectedElements.Count == 1 ? ActivePage.Elements.IndexOf(element) : -1;
             bool canArrange = selectedIndex >= 0 && !_isTeachingMode;
+            ToggleGroupingButton.IsEnabled = selectedElements.Count > 1 && !_isTeachingMode;
+            ToggleGroupingButton.Content = IsCompleteGroup(ActivePage, selectedElements) ? "取消组合" : "组合对象";
             MoveLayerForwardButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
             MoveLayerToFrontButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
             MoveLayerBackwardButton.IsEnabled = canArrange && selectedIndex > 0;
@@ -2974,7 +3074,8 @@ namespace Whiteboard.App
                 TextColor = source.TextColor,
                 FontSize = source.FontSize,
                 AssetId = source.AssetId,
-                IsLocked = source.IsLocked
+                IsLocked = source.IsLocked,
+                GroupId = source.GroupId
             };
         }
 
