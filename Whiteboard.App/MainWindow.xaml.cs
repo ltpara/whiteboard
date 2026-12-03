@@ -116,6 +116,16 @@ namespace Whiteboard.App
             RecentDocumentStore recentDocumentStore)
         {
             InitializeComponent();
+            BoardCanvas.ContextMenu = new ContextMenu
+            {
+                Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint
+            };
+            BoardCanvas.ContextMenu.Items.Add(new MenuItem
+            {
+                Header = "画布操作",
+                IsEnabled = false
+            });
+            UpdateCanvasInputMode();
             _homeWindow = homeWindow;
             _recentDocumentStore = recentDocumentStore ?? new RecentDocumentStore();
             _history.Changed += History_Changed;
@@ -527,6 +537,7 @@ namespace Whiteboard.App
             _previousViewportCornerRadius = BoardViewportFrame.CornerRadius;
 
             _isTeachingMode = true;
+            UpdateCanvasInputMode();
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             WindowState = WindowState.Maximized;
@@ -1447,6 +1458,7 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             _activeTool = tool;
+            UpdateCanvasInputMode();
             if (tool != BoardTool.Select)
             {
                 SelectOnly(null);
@@ -1461,6 +1473,20 @@ namespace Whiteboard.App
             PenToolButton.Foreground = tool == BoardTool.Pen ? (Brush)FindResource("AccentBrush") : inactiveForeground;
             EraserToolButton.Background = tool == BoardTool.Eraser ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
             EraserToolButton.Foreground = tool == BoardTool.Eraser ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+        }
+
+        private void UpdateCanvasInputMode()
+        {
+            bool allowContextMenu = !_isTeachingMode && _activeTool == BoardTool.Select;
+            SetPressAndHoldEnabledRecursively(BoardCanvas, allowContextMenu);
+        }
+
+        private static void SetPressAndHoldEnabledRecursively(DependencyObject element, bool enabled)
+        {
+            Stylus.SetIsPressAndHoldEnabled(element, enabled);
+            int childCount = VisualTreeHelper.GetChildrenCount(element);
+            for (int index = 0; index < childCount; index++)
+                SetPressAndHoldEnabledRecursively(VisualTreeHelper.GetChild(element, index), enabled);
         }
 
         private void AddImage_Click(object sender, RoutedEventArgs e)
@@ -2491,6 +2517,79 @@ namespace Whiteboard.App
             }
         }
 
+        private void BoardCanvas_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (_isTeachingMode || _activeTool != BoardTool.Select || _document == null)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            ContextMenu menu = BoardCanvas.ContextMenu;
+            if (menu == null) return;
+
+            menu.Items.Clear();
+            List<BoardElement> selection = GetSelectedElements();
+            BoardElement selectedElement = selection.Count == 1 ? selection[0] : null;
+            int selectedIndex = selectedElement == null ? -1 : ActivePage.Elements.IndexOf(selectedElement);
+
+            if (selection.Count > 0)
+            {
+                menu.Items.Add(CreateContextMenuItem("复制对象", "copy",
+                    (clickSender, args) => CopySelectedElement()));
+                menu.Items.Add(CreateContextMenuItem("删除对象", "delete",
+                    (clickSender, args) => DeleteSelectedElement()));
+                menu.Items.Add(CreateContextMenuItem("组合对象", "group",
+                    (clickSender, args) => ToggleGrouping_Click(clickSender, args)));
+                menu.Items.Add(CreateContextMenuItem(selectedElement != null && selectedElement.IsLocked
+                        ? "解锁对象" : "锁定对象", "lock",
+                    (clickSender, args) => ToggleElementLock_Click(clickSender, args)));
+                menu.Items.Add(CreateContextMenuItem("置于顶层", "front",
+                    (clickSender, args) => MoveLayerToFront_Click(clickSender, args)));
+                menu.Items.Add(CreateContextMenuItem("置于底层", "bottom",
+                    (clickSender, args) => MoveLayerToBack_Click(clickSender, args)));
+                menu.Items.Add(new Separator());
+            }
+
+            menu.Items.Add(CreateContextMenuItem("粘贴对象", "paste",
+                (clickSender, args) => PasteClipboardElement()));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateContextMenuItem("插入文字", "insert-text",
+                (clickSender, args) => AddText_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入矩形", "insert-rectangle",
+                (clickSender, args) => AddRectangle_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入椭圆", "insert-ellipse",
+                (clickSender, args) => AddEllipse_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入直线", "insert-line",
+                (clickSender, args) => AddLine_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入箭头", "insert-arrow",
+                (clickSender, args) => AddArrow_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入表格", "insert-table",
+                (clickSender, args) => AddTable_Click(clickSender, args)));
+            menu.Items.Add(CreateContextMenuItem("插入图片", "insert-image",
+                (clickSender, args) => AddImage_Click(clickSender, args)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(CreateContextMenuItem("页面设置", "page-settings",
+                (clickSender, args) => PageSettings_Click(clickSender, args)));
+
+            foreach (MenuItem item in menu.Items.OfType<MenuItem>())
+            {
+                string action = item.Tag as string;
+                if (action == "copy" || action == "delete") item.IsEnabled = selection.Count > 0;
+                else if (action == "group")
+                {
+                    item.IsEnabled = selection.Count > 1;
+                    item.Header = IsCompleteGroup(ActivePage, selection) ? "取消组合" : "组合对象";
+                }
+                else if (action == "lock") item.IsEnabled = selectedElement != null;
+                else if (action == "front")
+                    item.IsEnabled = selectedElement != null && selectedIndex >= 0 &&
+                        selectedIndex < ActivePage.Elements.Count - 1;
+                else if (action == "bottom") item.IsEnabled = selectedElement != null && selectedIndex > 0;
+                else if (action == "paste") item.IsEnabled = _clipboardElements.Count > 0;
+            }
+        }
+
         private void Element_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             var visual = sender as FrameworkElement;
@@ -3124,6 +3223,7 @@ namespace Whiteboard.App
             UpdateHeader();
 
             UpdateTeachingToolbarState();
+            UpdateCanvasInputMode();
         }
 
         private void RenderPageList()
