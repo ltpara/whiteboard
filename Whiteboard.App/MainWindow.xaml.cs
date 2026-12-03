@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,6 +33,9 @@ namespace Whiteboard.App
         private bool _isDirty;
         private bool _synchronizingProperties;
         private bool _resettingHistory;
+        private bool _suppressHistoryRender;
+        private string _pageDragSourceId;
+        private Point _pageDragStart;
         private FrameworkElement _draggingElement;
         private Point _dragStartPointer;
         private double _dragStartLeft;
@@ -292,6 +296,30 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void ReorderPage(string pageId, int insertionIndex)
+        {
+            var page = _document.Pages.FirstOrDefault(item => item.Id == pageId);
+            if (page == null) return;
+
+            int oldIndex = _document.Pages.IndexOf(page);
+            insertionIndex = Math.Max(0, Math.Min(_document.Pages.Count, insertionIndex));
+            if (insertionIndex > oldIndex) insertionIndex--;
+            int newIndex = Math.Max(0, Math.Min(_document.Pages.Count - 1, insertionIndex));
+            if (newIndex == oldIndex) return;
+
+            _history.Execute(new UndoableCommand("调整页面顺序",
+                () => MovePageToIndex(page, newIndex),
+                () => MovePageToIndex(page, oldIndex)));
+        }
+
+        private void MovePageToIndex(BoardPage page, int index)
+        {
+            int currentIndex = _document.Pages.IndexOf(page);
+            if (currentIndex < 0) return;
+            _document.Pages.RemoveAt(currentIndex);
+            _document.Pages.Insert(Math.Max(0, Math.Min(_document.Pages.Count, index)), page);
+        }
+
         private void AddText_Click(object sender, RoutedEventArgs e)
         {
             AddElement(BoardElement.CreateText(100, 90), "添加文字");
@@ -498,7 +526,19 @@ namespace Whiteboard.App
         {
             if (_resettingHistory) return;
             _isDirty = true;
+            if (_suppressHistoryRender)
+            {
+                UndoButton.IsEnabled = _history.CanUndo;
+                RedoButton.IsEnabled = _history.CanRedo;
+                UpdateHeader();
+                return;
+            }
             RenderAll();
+        }
+
+        private void BoardCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            CommitSelectedElementGeometry();
         }
 
         private void ResetHistory()
@@ -603,6 +643,97 @@ namespace Whiteboard.App
                 () => SetElementText(page, elementId, oldText)));
         }
 
+        private void ElementGeometry_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            CommitSelectedElementGeometry();
+        }
+
+        private void ElementGeometry_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            CommitSelectedElementGeometry();
+            e.Handled = true;
+        }
+
+        private void CommitSelectedElementGeometry()
+        {
+            var element = FindElement(_selectedElementId);
+            if (element == null) return;
+
+            double left;
+            double top;
+            double width;
+            double height;
+            if (!TryReadGeometryValue(ElementXTextBox.Text, out left) ||
+                !TryReadGeometryValue(ElementYTextBox.Text, out top) ||
+                !TryReadGeometryValue(ElementWidthTextBox.Text, out width) ||
+                !TryReadGeometryValue(ElementHeightTextBox.Text, out height))
+            {
+                UpdateSelectionPanel();
+                return;
+            }
+
+            width = Math.Max(1, Math.Min(_document.CanvasWidth, width));
+            height = Math.Max(1, Math.Min(_document.CanvasHeight, height));
+            left = Math.Max(0, Math.Min(_document.CanvasWidth - width, left));
+            top = Math.Max(0, Math.Min(_document.CanvasHeight - height, top));
+
+            if (Math.Abs(element.Left - left) < 0.01 && Math.Abs(element.Top - top) < 0.01 &&
+                Math.Abs(element.Width - width) < 0.01 && Math.Abs(element.Height - height) < 0.01)
+            {
+                UpdateSelectionPanel();
+                return;
+            }
+
+            var page = ActivePage;
+            string elementId = element.Id;
+            double oldLeft = element.Left;
+            double oldTop = element.Top;
+            double oldWidth = element.Width;
+            double oldHeight = element.Height;
+            _suppressHistoryRender = true;
+            try
+            {
+                _history.Execute(new UndoableCommand("调整对象位置与尺寸",
+                    () => SetElementGeometry(page, elementId, left, top, width, height),
+                    () => SetElementGeometry(page, elementId, oldLeft, oldTop, oldWidth, oldHeight)));
+            }
+            finally
+            {
+                _suppressHistoryRender = false;
+            }
+
+            var visual = BoardCanvas.Children.OfType<FrameworkElement>()
+                .FirstOrDefault(item => item.Tag as string == elementId);
+            if (visual != null)
+            {
+                visual.Width = element.Width;
+                visual.Height = element.Height;
+                Canvas.SetLeft(visual, element.Left);
+                Canvas.SetTop(visual, element.Top);
+            }
+            RenderPageList();
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+        }
+
+        private static bool TryReadGeometryValue(string text, out double value)
+        {
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) &&
+                !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        private static void SetElementGeometry(BoardPage page, string elementId,
+            double left, double top, double width, double height)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element == null) return;
+            element.Left = left;
+            element.Top = top;
+            element.Width = width;
+            element.Height = height;
+        }
+
         private void SetElementText(BoardPage page, string elementId, string text)
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
@@ -644,6 +775,7 @@ namespace Whiteboard.App
                     Padding = new Thickness(4),
                     Margin = new Thickness(0, 0, 0, 10),
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    AllowDrop = true,
                     Tag = page.Id,
                     ToolTip = page.Title
                 };
@@ -682,9 +814,61 @@ namespace Whiteboard.App
                 card.Child = content;
                 pageButton.Content = card;
                 pageButton.Click += (sender, args) => SelectPage(page.Id);
+                pageButton.PreviewMouseLeftButtonDown += PageButton_PreviewMouseLeftButtonDown;
+                pageButton.PreviewMouseLeftButtonUp += PageButton_PreviewMouseLeftButtonUp;
+                pageButton.PreviewMouseMove += PageButton_PreviewMouseMove;
+                pageButton.DragOver += PageButton_DragOver;
+                pageButton.Drop += PageButton_Drop;
                 pageButton.ContextMenu = CreatePageContextMenu(page.Id);
                 PageListPanel.Children.Add(pageButton);
             }
+        }
+
+        private void PageButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var pageButton = sender as Button;
+            if (pageButton == null) return;
+            _pageDragSourceId = pageButton.Tag as string;
+            _pageDragStart = e.GetPosition(PageListPanel);
+        }
+
+        private void PageButton_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            _pageDragSourceId = null;
+        }
+
+        private void PageButton_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || string.IsNullOrWhiteSpace(_pageDragSourceId)) return;
+            Point current = e.GetPosition(PageListPanel);
+            if (Math.Abs(current.X - _pageDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(current.Y - _pageDragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+                return;
+
+            var data = new DataObject("WhiteboardPage", _pageDragSourceId);
+            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Move);
+            _pageDragSourceId = null;
+        }
+
+        private void PageButton_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent("WhiteboardPage") ? DragDropEffects.Move : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void PageButton_Drop(object sender, DragEventArgs e)
+        {
+            var targetButton = sender as Button;
+            string sourceId = e.Data.GetData("WhiteboardPage") as string;
+            string targetId = targetButton == null ? null : targetButton.Tag as string;
+            if (string.IsNullOrWhiteSpace(sourceId) || string.IsNullOrWhiteSpace(targetId)) return;
+
+            var targetPage = _document.Pages.FirstOrDefault(item => item.Id == targetId);
+            if (targetPage == null) return;
+            int targetIndex = _document.Pages.IndexOf(targetPage);
+            bool insertAfter = e.GetPosition(targetButton).Y >= targetButton.ActualHeight / 2;
+            ReorderPage(sourceId, targetIndex + (insertAfter ? 1 : 0));
+            e.Handled = true;
         }
 
         private ContextMenu CreatePageContextMenu(string pageId)
@@ -861,6 +1045,11 @@ namespace Whiteboard.App
                 SelectedTextLabel.Text = "文本内容";
                 SelectedTextBox.Text = string.Empty;
                 SelectedTextBox.IsEnabled = false;
+                ElementGeometryPanel.IsEnabled = false;
+                ElementXTextBox.Text = string.Empty;
+                ElementYTextBox.Text = string.Empty;
+                ElementWidthTextBox.Text = string.Empty;
+                ElementHeightTextBox.Text = string.Empty;
                 DeleteSelectedButton.IsEnabled = false;
                 _textEditOriginal = null;
             }
@@ -874,6 +1063,11 @@ namespace Whiteboard.App
                 SelectedTextLabel.Text = isText ? "文本内容" : "此对象没有可编辑文本";
                 SelectedTextBox.IsEnabled = isText;
                 SelectedTextBox.Text = isText ? (element.Content ?? string.Empty) : string.Empty;
+                ElementGeometryPanel.IsEnabled = true;
+                ElementXTextBox.Text = element.Left.ToString("0.##", CultureInfo.CurrentCulture);
+                ElementYTextBox.Text = element.Top.ToString("0.##", CultureInfo.CurrentCulture);
+                ElementWidthTextBox.Text = element.Width.ToString("0.##", CultureInfo.CurrentCulture);
+                ElementHeightTextBox.Text = element.Height.ToString("0.##", CultureInfo.CurrentCulture);
                 DeleteSelectedButton.IsEnabled = true;
                 _textEditOriginal = isText ? (element.Content ?? string.Empty) : null;
             }
