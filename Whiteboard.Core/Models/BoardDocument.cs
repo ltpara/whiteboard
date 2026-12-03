@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 3;
+        public const int CurrentSchemaVersion = 4;
         private const long MaximumTotalAssetLength = 100 * 1024 * 1024;
 
         [DataMember(Order = 0)]
@@ -116,8 +116,12 @@ namespace Whiteboard.Core.Models
                     if (!IsFinite(element.Left) || !IsFinite(element.Top) ||
                         !IsFinite(element.Width) || !IsFinite(element.Height) ||
                         !IsFinite(element.Rotation) || !IsFinite(element.FontSize) ||
+                        !IsFinite(element.StrokeThickness) || element.StrokeThickness < 0 || element.StrokeThickness > 100 ||
                         element.Width < 0 || element.Height < 0 || element.FontSize < 0)
                         throw new InvalidOperationException("页面对象的位置或尺寸无效。");
+                    if ((element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow) &&
+                        element.StrokeThickness == 0)
+                        element.StrokeThickness = 3;
                     if (element.GroupId != null &&
                         (string.IsNullOrWhiteSpace(element.GroupId) || element.GroupId.Length > 128))
                         throw new InvalidOperationException("页面对象的组合标识无效。");
@@ -375,6 +379,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 13)]
         public string GroupId { get; set; }
 
+        [DataMember(Order = 14, EmitDefaultValue = false)]
+        public double StrokeThickness { get; set; }
+
         public static BoardElement CreateText(double left, double top)
         {
             return new BoardElement
@@ -394,7 +401,8 @@ namespace Whiteboard.Core.Models
 
         public static BoardElement CreateShape(BoardElementType type, double left, double top)
         {
-            if (type != BoardElementType.Rectangle && type != BoardElementType.Ellipse)
+            if (type != BoardElementType.Rectangle && type != BoardElementType.Ellipse &&
+                type != BoardElementType.Line && type != BoardElementType.Arrow)
                 throw new ArgumentOutOfRangeException("type");
 
             return new BoardElement
@@ -407,7 +415,8 @@ namespace Whiteboard.Core.Models
                 Height = 120,
                 FillColor = "#FFB7D9F5",
                 TextColor = "#FF202733",
-                FontSize = 22
+                FontSize = 22,
+                StrokeThickness = type == BoardElementType.Line || type == BoardElementType.Arrow ? 3 : 2
             };
         }
 
@@ -471,6 +480,10 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         Image,
         [EnumMember]
-        Table
+        Table,
+        [EnumMember]
+        Line,
+        [EnumMember]
+        Arrow
     }
 }

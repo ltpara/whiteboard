@@ -19,6 +19,7 @@ namespace Whiteboard.Core.Tests
                 DocumentPackageRoundTripsAllPagesAndElements();
                 LegacyPackageOpensWithoutAssetMetadata();
                 SchemaTwoPackagesMigrateWithoutLosingActivities();
+                SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities();
                 SavingReplacesAnExistingPackage();
                 RecoverySnapshotsRoundTripAndDelete();
                 RecentDocumentsAreDeduplicatedAndBounded();
@@ -55,6 +56,13 @@ namespace Whiteboard.Core.Tests
                 lockedEllipse.GroupId = "group-a";
                 original.Pages[0].Elements.Add(lockedEllipse);
                 original.Pages[0].Elements.Add(BoardElement.CreateTable(100, 160));
+                var line = BoardElement.CreateShape(BoardElementType.Line, 320, 180);
+                line.StrokeThickness = 5;
+                line.FillColor = "#FF2878D0";
+                original.Pages[0].Elements.Add(line);
+                var arrow = BoardElement.CreateShape(BoardElementType.Arrow, 420, 180);
+                arrow.StrokeThickness = 8;
+                original.Pages[0].Elements.Add(arrow);
                 var stroke = BoardStroke.Create("#FF202733", 3);
                 stroke.Points.Add(new BoardStrokePoint { X = 24, Y = 32 });
                 stroke.Points.Add(new BoardStrokePoint { X = 80, Y = 96 });
@@ -92,7 +100,7 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.CanvasWidth == 1024 && loaded.CanvasHeight == 768,
                     "Document canvas dimensions did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
-                Assert(loaded.Pages[0].Elements.Count == 4, "First page elements did not round-trip.");
+                Assert(loaded.Pages[0].Elements.Count == 6, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].IsLocked, "Element lock state did not round-trip.");
                 Assert(loaded.Pages[0].Elements[0].GroupId == "group-a" &&
@@ -107,10 +115,17 @@ namespace Whiteboard.Core.Tests
                     "Embedded image bytes did not round-trip.");
                 Assert(loaded.Pages[0].BackgroundAssetId == imageAsset.Id,
                     "The embedded page background reference did not round-trip.");
-                Assert(loaded.Pages[0].Elements[3].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
+                Assert(loaded.Pages[0].Elements[5].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
                 Assert(loaded.Pages[0].Elements[2].Type == BoardElementType.Table &&
                        loaded.Pages[0].Elements[2].Content == "标题 1|标题 2|标题 3\n内容|内容|内容\n内容|内容|内容",
                     "Table structure or cell content did not round-trip.");
+                Assert(loaded.Pages[0].Elements[3].Type == BoardElementType.Line &&
+                       loaded.Pages[0].Elements[3].StrokeThickness == 5 &&
+                       loaded.Pages[0].Elements[3].FillColor == "#FF2878D0",
+                    "Line type, color, or stroke thickness did not round-trip.");
+                Assert(loaded.Pages[0].Elements[4].Type == BoardElementType.Arrow &&
+                       loaded.Pages[0].Elements[4].StrokeThickness == 8,
+                    "Arrow type or stroke thickness did not round-trip.");
                 Assert(loaded.Pages[0].Strokes.Count == 1 && loaded.Pages[0].Strokes[0].Points.Count == 2,
                     "Page ink strokes did not round-trip.");
                 Assert(loaded.Pages[0].Strokes[0].Points[1].X == 80 && loaded.Pages[0].Strokes[0].Color == "#FF202733",
@@ -213,6 +228,48 @@ namespace Whiteboard.Core.Tests
             }
         }
 
+        private static void SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities()
+        {
+            string path = NewTemporaryPath();
+            byte[] imageBytes = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qU1cAAAAASUVORK5CYII=");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":3,\"DocumentId\":\"schema-three\",\"Title\":\"旧版背景课件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1,\"Assets\":[{\"Id\":\"background-1\",\"FileName\":\"pixel.png\",\"ContentType\":\"image/png\",\"EntryIndex\":0}]}");
+                    WriteEntry(archive, "pages/page-0001.json",
+                        "{\"Id\":\"page-schema-three\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"BackgroundAssetId\":\"background-1\",\"Elements\":[],\"MatchActivity\":{\"Pairs\":[{\"Id\":\"pair-a\",\"Prompt\":\"太阳\",\"Answer\":\"恒星\"},{\"Id\":\"pair-b\",\"Prompt\":\"地球\",\"Answer\":\"行星\"}]}}");
+                    WriteEntry(archive, "assets/asset-0001.bin", imageBytes);
+                }
+
+                var store = new BoardDocumentStore();
+                BoardDocument loaded = store.Open(path);
+                Assert(loaded.SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "A schema version 3 package was not upgraded to the current schema.");
+                Assert(loaded.Assets.Count == 1 && loaded.Assets[0].Data.SequenceEqual(imageBytes) &&
+                       loaded.Pages[0].BackgroundAssetId == "background-1",
+                    "Migrating a schema version 3 package lost its embedded page background.");
+                Assert(loaded.Pages[0].MatchActivity != null && loaded.Pages[0].MatchActivity.Pairs.Count == 2 &&
+                       loaded.Pages[0].MatchActivity.Pairs[1].Answer == "行星",
+                    "Migrating a schema version 3 package lost its matching activity.");
+
+                store.Save(path, loaded);
+                BoardDocument reopened = store.Open(path);
+                Assert(reopened.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
+                       reopened.Pages[0].BackgroundAssetId == "background-1" &&
+                       reopened.Assets[0].Data.SequenceEqual(imageBytes) &&
+                       reopened.Pages[0].MatchActivity.Pairs.Count == 2,
+                    "Saving the migrated package did not preserve its background and activity.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
+        }
+
         private static void RecoverySnapshotsRoundTripAndDelete()
         {
             string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -281,6 +338,13 @@ namespace Whiteboard.Core.Tests
         {
             var entry = archive.CreateEntry(name);
             byte[] data = Encoding.UTF8.GetBytes(value);
+            using (var stream = entry.Open())
+                stream.Write(data, 0, data.Length);
+        }
+
+        private static void WriteEntry(ZipArchive archive, string name, byte[] data)
+        {
+            var entry = archive.CreateEntry(name);
             using (var stream = entry.Open())
                 stream.Write(data, 0, data.Length);
         }

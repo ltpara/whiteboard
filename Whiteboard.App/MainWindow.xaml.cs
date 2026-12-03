@@ -956,9 +956,30 @@ namespace Whiteboard.App
             BoardPage page = ActivePage;
             string elementId = element.Id;
             string oldColor = element.FillColor;
-            _history.Execute(new UndoableCommand("更改填充颜色",
+            string commandName = element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow
+                ? "更改线条颜色" : "更改填充颜色";
+            _history.Execute(new UndoableCommand(commandName,
                 () => SetElementFillColor(page, elementId, newColor),
                 () => SetElementFillColor(page, elementId, oldColor)));
+        }
+
+        private void ElementLineWidth_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            BoardElement element = FindElement(_selectedElementId);
+            ComboBoxItem item = ElementLineWidthCombo.SelectedItem as ComboBoxItem;
+            double newThickness;
+            if (element == null || (element.Type != BoardElementType.Line && element.Type != BoardElementType.Arrow) ||
+                item == null || !double.TryParse(item.Tag as string, NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out newThickness) || newThickness <= 0 ||
+                Math.Abs(element.StrokeThickness - newThickness) < 0.01) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            double oldThickness = element.StrokeThickness;
+            _history.Execute(new UndoableCommand("更改线条粗细",
+                () => SetElementStrokeThickness(page, elementId, newThickness),
+                () => SetElementStrokeThickness(page, elementId, oldThickness)));
         }
 
         private void ElementTextColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1036,6 +1057,18 @@ namespace Whiteboard.App
         {
             SetActiveTool(BoardTool.Select);
             AddElement(BoardElement.CreateShape(BoardElementType.Ellipse, 240, 190), "添加椭圆");
+        }
+
+        private void AddLine_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Select);
+            AddElement(BoardElement.CreateShape(BoardElementType.Line, 300, 180), "添加直线");
+        }
+
+        private void AddArrow_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Select);
+            AddElement(BoardElement.CreateShape(BoardElementType.Arrow, 360, 220), "添加箭头");
         }
 
         private void AddTable_Click(object sender, RoutedEventArgs e)
@@ -2455,13 +2488,23 @@ namespace Whiteboard.App
             var visual = BoardCanvas.Children.OfType<FrameworkElement>()
                 .FirstOrDefault(item => item.Tag as string == element.Id);
             if (visual == null) return;
-            visual.Width = element.Width;
-            visual.Height = element.Height;
+            UpdateElementVisualSize(element, visual);
             Canvas.SetLeft(visual, element.Left);
             Canvas.SetTop(visual, element.Top);
             visual.RenderTransform = Math.Abs(element.Rotation) < 0.01
                 ? Transform.Identity : new RotateTransform(element.Rotation);
             visual.RenderTransformOrigin = new Point(0.5, 0.5);
+        }
+
+        private static void UpdateElementVisualSize(BoardElement element, FrameworkElement visual)
+        {
+            visual.Width = element.Width;
+            visual.Height = element.Height;
+            if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
+            {
+                var border = visual as Border;
+                if (border != null) border.Child = CreateLineDrawing(element, 1);
+            }
         }
 
         private void UpdateSelectionAdorner(BoardElement element)
@@ -2693,8 +2736,7 @@ namespace Whiteboard.App
                 .FirstOrDefault(item => item.Tag as string == elementId);
             if (visual != null)
             {
-                visual.Width = element.Width;
-                visual.Height = element.Height;
+                UpdateElementVisualSize(element, visual);
                 Canvas.SetLeft(visual, element.Left);
                 Canvas.SetTop(visual, element.Top);
             }
@@ -2724,6 +2766,12 @@ namespace Whiteboard.App
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
             if (element != null) element.FillColor = color;
+        }
+
+        private static void SetElementStrokeThickness(BoardPage page, string elementId, double thickness)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.StrokeThickness = thickness;
         }
 
         private static void SetElementTextColor(BoardPage page, string elementId, string color)
@@ -2943,6 +2991,10 @@ namespace Whiteboard.App
                         Height = element.Height * scale
                     };
                 }
+                else if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
+                {
+                    thumbnail = CreateLineDrawing(element, scale);
+                }
                 else if (element.Type == BoardElementType.Ellipse)
                 {
                     thumbnail = new Ellipse
@@ -2981,6 +3033,65 @@ namespace Whiteboard.App
                 }
                 preview.Children.Add(thumbnail);
             }
+        }
+
+        private static Canvas CreateLineDrawing(BoardElement element, double scale)
+        {
+            double width = Math.Max(1, element.Width * scale);
+            double height = Math.Max(1, element.Height * scale);
+            double inset = Math.Min(2 * scale, Math.Min(width, height) * 0.08);
+            var drawing = new Canvas
+            {
+                Width = width,
+                Height = height,
+                IsHitTestVisible = false
+            };
+            var shaft = new Line
+            {
+                X1 = inset,
+                Y1 = height - inset,
+                X2 = width - inset,
+                Y2 = inset,
+                Stroke = ToBrush(element.FillColor, Brushes.DarkSlateGray),
+                StrokeThickness = Math.Max(0.45, (element.StrokeThickness > 0 ? element.StrokeThickness : 3) * scale),
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                IsHitTestVisible = false
+            };
+            drawing.Children.Add(shaft);
+
+            if (element.Type == BoardElementType.Arrow)
+            {
+                double dx = shaft.X2 - shaft.X1;
+                double dy = shaft.Y2 - shaft.Y1;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+                if (length > 0.001)
+                {
+                    double unitX = dx / length;
+                    double unitY = dy / length;
+                    double headLength = Math.Min(18 * scale, length * 0.35);
+                    double halfHeadWidth = headLength * 0.48;
+                    var tip = new Point(shaft.X2, shaft.Y2);
+                    var basePoint = new Point(tip.X - unitX * headLength, tip.Y - unitY * headLength);
+                    var head = new Polyline
+                    {
+                        Stroke = shaft.Stroke,
+                        StrokeThickness = shaft.StrokeThickness,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        IsHitTestVisible = false
+                    };
+                    head.Points.Add(new Point(basePoint.X - unitY * halfHeadWidth,
+                        basePoint.Y + unitX * halfHeadWidth));
+                    head.Points.Add(tip);
+                    head.Points.Add(new Point(basePoint.X + unitY * halfHeadWidth,
+                        basePoint.Y - unitX * halfHeadWidth));
+                    drawing.Children.Add(head);
+                }
+            }
+
+            return drawing;
         }
 
         private static List<string[]> ParseTableContent(string content)
@@ -3151,6 +3262,18 @@ namespace Whiteboard.App
                         StrokeThickness = 1
                     };
                 }
+                else if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
+                {
+                    visual = new Border
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Background = Brushes.Transparent,
+                        BorderBrush = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Child = CreateLineDrawing(element, 1)
+                    };
+                }
                 else
                 {
                     visual = new Border
@@ -3201,6 +3324,9 @@ namespace Whiteboard.App
                 .FirstOrDefault(item => string.Equals(item.Tag as string, ActivePage.BackgroundColor, StringComparison.OrdinalIgnoreCase));
             var pageAspect = PageAspectCombo.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
+            ElementFillColorLabel.Text = "填充颜色";
+            ElementLineWidthRow.Visibility = Visibility.Collapsed;
+            ElementLineWidthCombo.SelectedItem = null;
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
             bool hasBackgroundImage = !string.IsNullOrWhiteSpace(ActivePage.BackgroundAssetId);
@@ -3216,6 +3342,9 @@ namespace Whiteboard.App
                 SelectedTextBox.IsEnabled = false;
                 ElementGeometryPanel.IsEnabled = false;
                 ElementAppearancePanel.Visibility = Visibility.Collapsed;
+                ElementFillColorCombo.SelectedItem = null;
+                ElementTextColorCombo.SelectedItem = null;
+                ElementFontSizeCombo.SelectedItem = null;
                 ToggleElementLockButton.IsEnabled = false;
                 ElementXTextBox.Text = string.Empty;
                 ElementYTextBox.Text = string.Empty;
@@ -3256,18 +3385,23 @@ namespace Whiteboard.App
                     ? "文字对象"
                     : element.Type == BoardElementType.Table ? "表格对象"
                     : element.Type == BoardElementType.Image ? "图片对象"
-                    : element.Type == BoardElementType.Ellipse ? "椭圆对象" : "矩形对象";
+                    : element.Type == BoardElementType.Ellipse ? "椭圆对象"
+                    : element.Type == BoardElementType.Line ? "直线对象"
+                    : element.Type == BoardElementType.Arrow ? "箭头对象" : "矩形对象";
                 SelectedElementTypeText.Text = elementType + (element.IsLocked ? "（已锁定）" : string.Empty);
                 bool isText = element.Type == BoardElementType.Text;
                 bool isTable = element.Type == BoardElementType.Table;
                 bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
+                bool isLine = element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow;
                 SelectedTextLabel.Text = isText ? "文本内容"
                     : isTable ? "表格内容（单元格用 | 分隔）" : "此对象没有可编辑文本";
                 SelectedTextBox.IsEnabled = isText || isTable;
                 SelectedTextBox.Text = isText || isTable ? (element.Content ?? string.Empty) : string.Empty;
-                ElementAppearancePanel.Visibility = isShape || isText || isTable
+                ElementAppearancePanel.Visibility = isShape || isLine || isText || isTable
                     ? Visibility.Visible : Visibility.Collapsed;
-                ElementFillColorRow.Visibility = isShape ? Visibility.Visible : Visibility.Collapsed;
+                ElementFillColorLabel.Text = isLine ? "线条颜色" : "填充颜色";
+                ElementFillColorRow.Visibility = isShape || isLine ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineWidthRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
                 ElementTextColorRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFontSizeRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFillColorCombo.SelectedItem = ElementFillColorCombo.Items.OfType<ComboBoxItem>()
@@ -3279,6 +3413,10 @@ namespace Whiteboard.App
                 string fontSizeTag = element.FontSize.ToString("0.##", CultureInfo.InvariantCulture);
                 ElementFontSizeCombo.SelectedItem = ElementFontSizeCombo.Items.OfType<ComboBoxItem>()
                     .FirstOrDefault(item => string.Equals(item.Tag as string, fontSizeTag,
+                        StringComparison.OrdinalIgnoreCase));
+                string lineWidthTag = element.StrokeThickness.ToString("0.##", CultureInfo.InvariantCulture);
+                ElementLineWidthCombo.SelectedItem = ElementLineWidthCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, lineWidthTag,
                         StringComparison.OrdinalIgnoreCase));
                 ElementGeometryPanel.IsEnabled = !element.IsLocked;
                 ToggleElementLockButton.IsEnabled = !_isTeachingMode;
@@ -3336,6 +3474,15 @@ namespace Whiteboard.App
                     {
                         ellipse.Stroke = selected ? (Brush)FindResource("AccentBrush") : Brushes.SlateGray;
                         ellipse.StrokeThickness = selected ? 3 : 1;
+                    }
+                }
+                else if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
+                {
+                    var border = visual as Border;
+                    if (border != null)
+                    {
+                        border.BorderBrush = Brushes.Transparent;
+                        border.BorderThickness = new Thickness(0);
                     }
                 }
                 else
@@ -3506,6 +3653,7 @@ namespace Whiteboard.App
                 FillColor = source.FillColor,
                 TextColor = source.TextColor,
                 FontSize = source.FontSize,
+                StrokeThickness = source.StrokeThickness,
                 AssetId = source.AssetId,
                 IsLocked = source.IsLocked,
                 GroupId = source.GroupId

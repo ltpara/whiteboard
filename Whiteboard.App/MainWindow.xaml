@@ -60,6 +60,8 @@
                 <Button Style="{StaticResource ToolbarButton}" Content="添加文字" Click="AddText_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="矩形" Click="AddRectangle_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="椭圆" Click="AddEllipse_Click" />
+                <Button Style="{StaticResource ToolbarButton}" Content="直线" Click="AddLine_Click" />
+                <Button Style="{StaticResource ToolbarButton}" Content="箭头" Click="AddArrow_Click" />
                 <Border Width="1" Height="24" Background="{StaticResource DividerBrush}" Margin="10,0" />
                 <Button Style="{StaticResource ToolbarButton}" Content="图片" Click="AddImage_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="表格" Click="AddTable_Click" />
@@ -239,7 +241,7 @@
                         <TextBlock Text="外观" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,8" />
                         <StackPanel x:Name="ElementFillColorRow" Margin="0,0,0,8">
-                            <TextBlock Text="填充颜色" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
+                            <TextBlock x:Name="ElementFillColorLabel" Text="填充颜色" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
                                        Margin="0,0,0,4" />
                             <ComboBox x:Name="ElementFillColorCombo" Padding="5"
                                       SelectionChanged="ElementFillColor_SelectionChanged">
@@ -250,6 +252,17 @@
                                 <ComboBoxItem Content="浅绿" Tag="#FFBFE8D1" />
                                 <ComboBoxItem Content="浅红" Tag="#FFFFC9C9" />
                                 <ComboBoxItem Content="透明" Tag="#00FFFFFF" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel x:Name="ElementLineWidthRow" Margin="0,0,0,8" Visibility="Collapsed">
+                            <TextBlock Text="线条粗细" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox x:Name="ElementLineWidthCombo" Padding="5"
+                                      SelectionChanged="ElementLineWidth_SelectionChanged">
+                                <ComboBoxItem Content="细" Tag="1" />
+                                <ComboBoxItem Content="标准" Tag="3" />
+                                <ComboBoxItem Content="粗" Tag="5" />
+                                <ComboBoxItem Content="特粗" Tag="8" />
                             </ComboBox>
                         </StackPanel>
                         <StackPanel x:Name="ElementTextColorRow" Margin="0,0,0,8">

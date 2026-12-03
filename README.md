@@ -13,7 +13,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Draw freehand strokes with a mouse or stylus, erase strokes, and undo or redo both actions.
 - Present pages in full-screen teaching mode with page navigation, classroom ink tools, and keyboard shortcuts.
 - Auto-save every 30 seconds; recover an unsaved draft after an unexpected shutdown.
-- Add text, rectangle, and ellipse objects; select, move, resize, and rotate them with direct canvas handles.
+- Add text, rectangle, ellipse, line, and arrow objects; select, move, resize, and rotate them with direct canvas handles.
 - Copy and paste selected objects using the editor buttons or Ctrl+C/Ctrl+V; pasted copies are offset and support undo/redo.
 - Reorder selected objects one layer at a time or move them to the top or bottom layer, with undo and redo.
 - Lock selected objects to prevent dragging, resizing, or rotation while keeping them selectable and editable in the properties panel.
@@ -22,7 +22,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Align multi-selected objects by edges or centers, and distribute three or more objects evenly along either axis.
 - Undo or redo each object move, resize, or rotation as one editing step.
 - Insert basic tables and edit their cell content from the properties panel.
-- Adjust shape fill colors and text/table colors and font sizes from the properties panel, with undo and redo.
+- Adjust shape fills, line and arrow colors and widths, and text/table colors and font sizes from the properties panel, with undo and redo.
 - Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo.
 - Set a solid-color or embedded image background for each page; changing, replacing, or clearing the image supports undo and redo.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
@@ -54,8 +54,8 @@ dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
 pwsh -File .\scripts\Build-PortableRelease.ps1
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, schema version 1 and 2 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, schema version 1, 2, and 3 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
 
 ## Document package
 
-Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 3; version 1 and 2 documents are upgraded when opened.
+Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 4; version 1, 2, and 3 documents are upgraded when opened.
