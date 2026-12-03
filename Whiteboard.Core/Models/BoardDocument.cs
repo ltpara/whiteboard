@@ -300,6 +300,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 11)]
         public string AssetId { get; set; }
 
+        [DataMember(Order = 12)]
+        public bool IsLocked { get; set; }
+
         public static BoardElement CreateText(double left, double top)
         {
             return new BoardElement

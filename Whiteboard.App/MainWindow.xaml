@@ -167,6 +167,10 @@
                     <TextBlock Style="{StaticResource PanelHeader}" Text="属性" />
                     <TextBlock x:Name="SelectedElementTypeText" Text="页面属性" FontSize="12" FontWeight="SemiBold"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,12" />
+                    <Button x:Name="ToggleElementLockButton" Style="{StaticResource ToolbarButton}" Content="锁定对象"
+                            IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,0,0,12"
+                            BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
+                            Click="ToggleElementLock_Click" />
                     <StackPanel x:Name="PagePropertiesPanel" Margin="0,0,0,4">
                         <TextBlock Text="页面名称" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
                                    Margin="0,0,0,6" />

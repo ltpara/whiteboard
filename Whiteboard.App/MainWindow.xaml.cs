@@ -1126,6 +1126,29 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void ToggleElementLock_Click(object sender, RoutedEventArgs e)
+        {
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            bool oldValue = element.IsLocked;
+            bool newValue = !oldValue;
+            _history.Execute(new UndoableCommand(newValue ? "锁定对象" : "解锁对象",
+                () => SetElementLocked(page, elementId, newValue),
+                () => SetElementLocked(page, elementId, oldValue)));
+            RenderAll();
+        }
+
+        private static void SetElementLocked(BoardPage page, string elementId, bool isLocked)
+        {
+            BoardElement element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.IsLocked = isLocked;
+        }
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (_isTeachingMode && e.Key == Key.Escape)
@@ -1557,6 +1580,12 @@ namespace Whiteboard.App
             _selectedElementId = element.Id;
             UpdateSelectionPanel();
             UpdateElementSelectionVisuals();
+
+            if (element.IsLocked)
+            {
+                e.Handled = true;
+                return;
+            }
 
             _draggingElement = visual;
             _dragStartPointer = e.GetPosition(BoardCanvas);
@@ -2491,6 +2520,8 @@ namespace Whiteboard.App
                 SelectedTextBox.Text = string.Empty;
                 SelectedTextBox.IsEnabled = false;
                 ElementGeometryPanel.IsEnabled = false;
+                ToggleElementLockButton.IsEnabled = false;
+                ToggleElementLockButton.Content = "锁定对象";
                 ElementXTextBox.Text = string.Empty;
                 ElementYTextBox.Text = string.Empty;
                 ElementWidthTextBox.Text = string.Empty;
@@ -2507,11 +2538,12 @@ namespace Whiteboard.App
             else
             {
                 PagePropertiesPanel.IsEnabled = false;
-                SelectedElementTypeText.Text = element.Type == BoardElementType.Text
+                string elementType = element.Type == BoardElementType.Text
                     ? "文字对象"
                     : element.Type == BoardElementType.Table ? "表格对象"
                     : element.Type == BoardElementType.Image ? "图片对象"
                     : element.Type == BoardElementType.Ellipse ? "椭圆对象" : "矩形对象";
+                SelectedElementTypeText.Text = elementType + (element.IsLocked ? "（已锁定）" : string.Empty);
                 bool isText = element.Type == BoardElementType.Text;
                 bool isTable = element.Type == BoardElementType.Table;
                 bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
@@ -2534,7 +2566,9 @@ namespace Whiteboard.App
                 ElementFontSizeCombo.SelectedItem = ElementFontSizeCombo.Items.OfType<ComboBoxItem>()
                     .FirstOrDefault(item => string.Equals(item.Tag as string, fontSizeTag,
                         StringComparison.OrdinalIgnoreCase));
-                ElementGeometryPanel.IsEnabled = true;
+                ElementGeometryPanel.IsEnabled = !element.IsLocked;
+                ToggleElementLockButton.IsEnabled = !_isTeachingMode;
+                ToggleElementLockButton.Content = element.IsLocked ? "解锁对象" : "锁定对象";
                 ElementXTextBox.Text = element.Left.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementYTextBox.Text = element.Top.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementWidthTextBox.Text = element.Width.ToString("0.##", CultureInfo.CurrentCulture);
@@ -2624,28 +2658,31 @@ namespace Whiteboard.App
             };
             adorner.Children.Add(_selectionFrame);
 
-            _rotationHandleLine = new Line
+            if (!element.IsLocked)
             {
-                X1 = element.Width / 2,
-                Y1 = -19,
-                X2 = element.Width / 2,
-                Y2 = 0,
-                Stroke = (Brush)FindResource("AccentBrush"),
-                StrokeThickness = 1.5,
-                IsHitTestVisible = false
-            };
-            adorner.Children.Add(_rotationHandleLine);
+                _rotationHandleLine = new Line
+                {
+                    X1 = element.Width / 2,
+                    Y1 = -19,
+                    X2 = element.Width / 2,
+                    Y2 = 0,
+                    Stroke = (Brush)FindResource("AccentBrush"),
+                    StrokeThickness = 1.5,
+                    IsHitTestVisible = false
+                };
+                adorner.Children.Add(_rotationHandleLine);
 
-            AddTransformHandle(adorner, TransformHandleKind.NorthWest, Cursors.SizeNWSE);
-            AddTransformHandle(adorner, TransformHandleKind.North, Cursors.SizeNS);
-            AddTransformHandle(adorner, TransformHandleKind.NorthEast, Cursors.SizeNESW);
-            AddTransformHandle(adorner, TransformHandleKind.East, Cursors.SizeWE);
-            AddTransformHandle(adorner, TransformHandleKind.SouthEast, Cursors.SizeNWSE);
-            AddTransformHandle(adorner, TransformHandleKind.South, Cursors.SizeNS);
-            AddTransformHandle(adorner, TransformHandleKind.SouthWest, Cursors.SizeNESW);
-            AddTransformHandle(adorner, TransformHandleKind.West, Cursors.SizeWE);
-            AddTransformHandle(adorner, TransformHandleKind.Rotate, Cursors.Hand);
-            PositionTransformHandles(element.Width, element.Height);
+                AddTransformHandle(adorner, TransformHandleKind.NorthWest, Cursors.SizeNWSE);
+                AddTransformHandle(adorner, TransformHandleKind.North, Cursors.SizeNS);
+                AddTransformHandle(adorner, TransformHandleKind.NorthEast, Cursors.SizeNESW);
+                AddTransformHandle(adorner, TransformHandleKind.East, Cursors.SizeWE);
+                AddTransformHandle(adorner, TransformHandleKind.SouthEast, Cursors.SizeNWSE);
+                AddTransformHandle(adorner, TransformHandleKind.South, Cursors.SizeNS);
+                AddTransformHandle(adorner, TransformHandleKind.SouthWest, Cursors.SizeNESW);
+                AddTransformHandle(adorner, TransformHandleKind.West, Cursors.SizeWE);
+                AddTransformHandle(adorner, TransformHandleKind.Rotate, Cursors.Hand);
+                PositionTransformHandles(element.Width, element.Height);
+            }
             Panel.SetZIndex(adorner, int.MaxValue);
             BoardCanvas.Children.Add(adorner);
         }
@@ -2712,7 +2749,8 @@ namespace Whiteboard.App
                 FillColor = source.FillColor,
                 TextColor = source.TextColor,
                 FontSize = source.FontSize,
-                AssetId = source.AssetId
+                AssetId = source.AssetId,
+                IsLocked = source.IsLocked
             };
         }
 

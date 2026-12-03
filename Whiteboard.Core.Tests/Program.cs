@@ -40,7 +40,9 @@ namespace Whiteboard.Core.Tests
             {
                 var original = BoardDocument.CreateNew("单元测试课件");
                 original.Pages[0].Elements.Add(BoardElement.CreateText(40, 50));
-                original.Pages[0].Elements.Add(BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120));
+                var lockedEllipse = BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120);
+                lockedEllipse.IsLocked = true;
+                original.Pages[0].Elements.Add(lockedEllipse);
                 original.Pages[0].Elements.Add(BoardElement.CreateTable(100, 160));
                 var stroke = BoardStroke.Create("#FF202733", 3);
                 stroke.Points.Add(new BoardStrokePoint { X = 24, Y = 32 });
@@ -68,6 +70,7 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
                 Assert(loaded.Pages[0].Elements.Count == 4, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
+                Assert(loaded.Pages[0].Elements[1].IsLocked, "Element lock state did not round-trip.");
                 Assert(loaded.Pages[1].Elements[0].Left == 300, "Element position did not round-trip.");
                 Assert(loaded.Assets.Count == 1, "Embedded image asset did not round-trip.");
                 Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
