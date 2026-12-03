@@ -1478,6 +1478,33 @@ namespace Whiteboard.App
 
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (!_isTeachingMode && control && e.Key == Key.A)
+            {
+                CommitSelectedTextEdit();
+                List<BoardElement> elements = ActivePage.Elements;
+                SelectMany(elements, elements.LastOrDefault()?.Id);
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+                e.Handled = true;
+                return;
+            }
+            if (!_isTeachingMode && control && e.Key == Key.G)
+            {
+                ToggleGrouping_Click(null, null);
+                e.Handled = true;
+                return;
+            }
+            if (!_isTeachingMode && !control &&
+                (e.Key == Key.Left || e.Key == Key.Right || e.Key == Key.Up || e.Key == Key.Down) &&
+                GetSelectedElements().Count > 0)
+            {
+                double distance = shift ? 10 : 1;
+                double deltaX = e.Key == Key.Left ? -distance : e.Key == Key.Right ? distance : 0;
+                double deltaY = e.Key == Key.Up ? -distance : e.Key == Key.Down ? distance : 0;
+                NudgeSelectedElements(deltaX, deltaY);
+                e.Handled = true;
+                return;
+            }
             if (!_isTeachingMode && control && e.Key == Key.C && !string.IsNullOrWhiteSpace(_selectedElementId))
             {
                 CopySelectedElement();
@@ -2008,6 +2035,29 @@ namespace Whiteboard.App
                 element.Left = pair.Value.X;
                 element.Top = pair.Value.Y;
             }
+        }
+
+        private void NudgeSelectedElements(double deltaX, double deltaY)
+        {
+            List<BoardElement> elements = GetSelectedElements();
+            if (elements.Count == 0 || elements.Any(item => item.IsLocked)) return;
+
+            double minLeft = elements.Min(item => item.Left);
+            double minTop = elements.Min(item => item.Top);
+            double maxRight = elements.Max(item => item.Left + item.Width);
+            double maxBottom = elements.Max(item => item.Top + item.Height);
+            deltaX = Math.Max(-minLeft, Math.Min(deltaX, _document.CanvasWidth - maxRight));
+            deltaY = Math.Max(-minTop, Math.Min(deltaY, _document.CanvasHeight - maxBottom));
+            if (Math.Abs(deltaX) < 0.001 && Math.Abs(deltaY) < 0.001) return;
+
+            BoardPage page = ActivePage;
+            var oldPositions = elements.ToDictionary(item => item.Id,
+                item => new Point(item.Left, item.Top), StringComparer.Ordinal);
+            var newPositions = elements.ToDictionary(item => item.Id,
+                item => new Point(item.Left + deltaX, item.Top + deltaY), StringComparer.Ordinal);
+            _history.Execute(new UndoableCommand(elements.Count == 1 ? "微移对象" : "微移多个对象",
+                () => SetElementPositions(page, newPositions),
+                () => SetElementPositions(page, oldPositions)));
         }
 
         private bool IsInSelectionAdorner(DependencyObject source)

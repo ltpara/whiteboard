@@ -29,6 +29,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
+- Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
 Preview, classroom activities, mind maps, subject tools, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
