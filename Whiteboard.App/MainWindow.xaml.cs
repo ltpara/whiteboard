@@ -28,6 +28,8 @@ namespace Whiteboard.App
         private BoardDocument _document;
         private string _documentPath;
         private string _activePageId;
+        private BoardPage _pageTitleEditPage;
+        private string _pageTitleEditOriginal;
         private string _selectedElementId;
         private string _textEditOriginal;
         private bool _isDirty;
@@ -199,6 +201,7 @@ namespace Whiteboard.App
 
         private bool SaveCurrentDocument()
         {
+            CommitPageTitleEdit();
             if (string.IsNullOrWhiteSpace(_documentPath))
             {
                 var dialog = new SaveFileDialog
@@ -230,6 +233,7 @@ namespace Whiteboard.App
 
         private bool ConfirmCanLeaveCurrentDocument()
         {
+            CommitPageTitleEdit();
             if (!_isDirty) return true;
 
             var result = MessageBox.Show(this, "当前课件有未保存的更改。要先保存吗？", "未保存的更改",
@@ -247,6 +251,7 @@ namespace Whiteboard.App
 
         private void AddPage_Click(object sender, RoutedEventArgs e)
         {
+            CommitPageTitleEdit();
             var page = BoardPage.Create("页面 " + (_document.Pages.Count + 1));
             int index = _document.Pages.Count;
             _history.Execute(new UndoableCommand("新建页面",
@@ -259,6 +264,7 @@ namespace Whiteboard.App
 
         private void DuplicatePage(string pageId)
         {
+            CommitPageTitleEdit();
             var source = _document.Pages.FirstOrDefault(item => item.Id == pageId);
             if (source == null) return;
 
@@ -275,6 +281,7 @@ namespace Whiteboard.App
 
         private void DeletePage(string pageId)
         {
+            CommitPageTitleEdit();
             if (_document.Pages.Count <= 1)
             {
                 MessageBox.Show(this, "课件至少需要保留一个页面。", "无法删除", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -294,6 +301,78 @@ namespace Whiteboard.App
                 _activePageId = fallbackId;
             _selectedElementId = null;
             RenderAll();
+        }
+
+        private void PageTitleTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            CommitPageTitleEdit();
+        }
+
+        private void PageTitleTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            _pageTitleEditPage = ActivePage;
+            _pageTitleEditOriginal = _pageTitleEditPage.Title ?? string.Empty;
+        }
+
+        private void PageTitleTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            if (_pageTitleEditPage == null)
+            {
+                _pageTitleEditPage = ActivePage;
+                _pageTitleEditOriginal = _pageTitleEditPage.Title ?? string.Empty;
+            }
+
+            _pageTitleEditPage.Title = PageTitleTextBox.Text;
+            _isDirty = true;
+            UpdateHeader();
+        }
+
+        private void PageTitleTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            CommitPageTitleEdit();
+            e.Handled = true;
+        }
+
+        private void CommitPageTitleEdit()
+        {
+            if (_synchronizingProperties || _pageTitleEditPage == null) return;
+            var page = _pageTitleEditPage;
+            string oldTitle = _pageTitleEditOriginal ?? string.Empty;
+            string newTitle = (PageTitleTextBox.Text ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(newTitle)) newTitle = oldTitle;
+
+            page.Title = newTitle;
+            _pageTitleEditPage = null;
+            _pageTitleEditOriginal = null;
+            if (newTitle == oldTitle)
+            {
+                _synchronizingProperties = true;
+                PageTitleTextBox.Text = newTitle;
+                _synchronizingProperties = false;
+                return;
+            }
+
+            _history.RecordApplied(new UndoableCommand("重命名页面",
+                () => page.Title = newTitle,
+                () => page.Title = oldTitle));
+        }
+
+        private void PageBackgroundCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            var item = PageBackgroundCombo.SelectedItem as ComboBoxItem;
+            string newColor = item == null ? null : item.Tag as string;
+            CommitPageTitleEdit();
+            var page = ActivePage;
+            string oldColor = page.BackgroundColor;
+            if (string.IsNullOrWhiteSpace(newColor) || newColor == oldColor) return;
+
+            _history.Execute(new UndoableCommand("更改页面背景",
+                () => page.BackgroundColor = newColor,
+                () => page.BackgroundColor = oldColor));
         }
 
         private void ReorderPage(string pageId, int insertionIndex)
@@ -443,6 +522,7 @@ namespace Whiteboard.App
 
         private void AddElement(BoardElement element, string commandName)
         {
+            CommitPageTitleEdit();
             var page = ActivePage;
             _history.Execute(new UndoableCommand(commandName,
                 () => page.Elements.Add(element),
@@ -538,6 +618,7 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            CommitPageTitleEdit();
             CommitSelectedElementGeometry();
         }
 
@@ -742,6 +823,7 @@ namespace Whiteboard.App
 
         private void SelectPage(string pageId)
         {
+            CommitPageTitleEdit();
             if (_document.Pages.All(item => item.Id != pageId)) return;
             _activePageId = pageId;
             _selectedElementId = null;
@@ -1039,8 +1121,13 @@ namespace Whiteboard.App
         {
             var element = FindElement(_selectedElementId);
             _synchronizingProperties = true;
+            var pageBackground = PageBackgroundCombo.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, ActivePage.BackgroundColor, StringComparison.OrdinalIgnoreCase));
+            PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
+            PageBackgroundCombo.SelectedItem = pageBackground;
             if (element == null)
             {
+                PagePropertiesPanel.IsEnabled = true;
                 SelectedElementTypeText.Text = "页面属性";
                 SelectedTextLabel.Text = "文本内容";
                 SelectedTextBox.Text = string.Empty;
@@ -1055,6 +1142,7 @@ namespace Whiteboard.App
             }
             else
             {
+                PagePropertiesPanel.IsEnabled = false;
                 SelectedElementTypeText.Text = element.Type == BoardElementType.Text
                     ? "文字对象"
                     : element.Type == BoardElementType.Image ? "图片对象"

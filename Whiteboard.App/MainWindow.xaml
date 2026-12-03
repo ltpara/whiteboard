@@ -118,6 +118,24 @@
                     <TextBlock Style="{StaticResource PanelHeader}" Text="属性" />
                     <TextBlock x:Name="SelectedElementTypeText" Text="页面属性" FontSize="12" FontWeight="SemiBold"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,12" />
+                    <StackPanel x:Name="PagePropertiesPanel" Margin="0,0,0,4">
+                        <TextBlock Text="页面名称" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Margin="0,0,0,6" />
+                        <TextBox x:Name="PageTitleTextBox" Padding="7"
+                                 GotKeyboardFocus="PageTitleTextBox_GotKeyboardFocus"
+                                 TextChanged="PageTitleTextBox_TextChanged"
+                                 LostKeyboardFocus="PageTitleTextBox_LostKeyboardFocus"
+                                 PreviewKeyDown="PageTitleTextBox_PreviewKeyDown" />
+                        <TextBlock Text="页面背景" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Margin="0,12,0,6" />
+                        <ComboBox x:Name="PageBackgroundCombo" Padding="5"
+                                  SelectionChanged="PageBackgroundCombo_SelectionChanged">
+                            <ComboBoxItem Content="纯白" Tag="#FFFFFFFF" />
+                            <ComboBoxItem Content="浅灰" Tag="#FFF4F6F8" />
+                            <ComboBoxItem Content="浅蓝" Tag="#FFEAF3FC" />
+                            <ComboBoxItem Content="浅黄" Tag="#FFFFF7DF" />
+                        </ComboBox>
+                    </StackPanel>
                     <TextBlock x:Name="SelectedTextLabel" Text="文本内容" FontSize="12"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,7" />
                     <TextBox x:Name="SelectedTextBox" IsEnabled="False" AcceptsReturn="True" TextWrapping="Wrap"
