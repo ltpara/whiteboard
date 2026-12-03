@@ -18,6 +18,7 @@ namespace Whiteboard.Core.Tests
                 DocumentPackageRoundTripsAllPagesAndElements();
                 LegacyPackageOpensWithoutAssetMetadata();
                 SavingReplacesAnExistingPackage();
+                RecoverySnapshotsRoundTripAndDelete();
                 DocumentValidationRejectsInvalidData();
                 CommandHistorySupportsUndoRedoAndBranching();
                 Console.WriteLine("All core verification checks passed.");
@@ -124,6 +125,38 @@ namespace Whiteboard.Core.Tests
             finally
             {
                 DeleteIfExists(path);
+            }
+        }
+
+        private static void RecoverySnapshotsRoundTripAndDelete()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new RecoveryStore(directory);
+                var document = BoardDocument.CreateNew("未命名草稿");
+                var stroke = BoardStroke.Create("#FF202733", 3);
+                stroke.Points.Add(new BoardStrokePoint { X = 12, Y = 24 });
+                stroke.Points.Add(new BoardStrokePoint { X = 120, Y = 96 });
+                document.Pages[0].Strokes.Add(stroke);
+
+                store.Save(document);
+                Assert(store.Exists, "Saving a recovery snapshot did not create its file.");
+                Assert(store.Open().Pages[0].Strokes.Count == 1,
+                    "The recovery snapshot did not preserve page ink.");
+
+                document.Title = "更新后的草稿";
+                store.Save(document);
+                Assert(store.Open().Title == "更新后的草稿",
+                    "Replacing a recovery snapshot did not save the latest document.");
+
+                store.Delete();
+                Assert(!store.Exists && !File.Exists(store.RecoveryPath + ".tmp"),
+                    "Deleting the recovery snapshot left recovery data behind.");
+            }
+            finally
+            {
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
             }
         }
 

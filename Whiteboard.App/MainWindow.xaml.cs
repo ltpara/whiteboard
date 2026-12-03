@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
@@ -20,7 +21,12 @@ namespace Whiteboard.App
     public partial class MainWindow : Window
     {
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
+        private readonly RecoveryStore _recoveryStore = new RecoveryStore();
         private readonly CommandHistory _history = new CommandHistory();
+        private readonly DispatcherTimer _autoSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
         private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
@@ -53,6 +59,8 @@ namespace Whiteboard.App
         private Point _lastInputPoint;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
+        private bool _isRecoveredDocument;
+        private DateTime? _lastAutoSaveTime;
         private bool _isTeachingMode;
         private WindowStyle _previousWindowStyle;
         private ResizeMode _previousResizeMode;
@@ -71,6 +79,9 @@ namespace Whiteboard.App
             _document = BoardDocument.CreateNew();
             _activePageId = _document.Pages[0].Id;
             RenderAll();
+            _autoSaveTimer.Tick += AutoSaveTimer_Tick;
+            _autoSaveTimer.Start();
+            Loaded += MainWindow_Loaded;
         }
 
         private BoardPage ActivePage
@@ -87,12 +98,99 @@ namespace Whiteboard.App
             }
         }
 
+        private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (!_recoveryStore.Exists) return;
+
+            BoardDocument recovered;
+            try
+            {
+                recovered = _recoveryStore.Open();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "上次自动保存的恢复副本无法读取，原文件仍保留在本机恢复区。\n\n" + exception.Message,
+                    "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var result = MessageBox.Show(this,
+                "发现上次自动保存的课件“" + recovered.Title + "”。是否恢复？\n选择“否”将删除此恢复副本。",
+                "恢复课件", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (result != MessageBoxResult.Yes)
+            {
+                try { _recoveryStore.Delete(); }
+                catch (Exception exception)
+                {
+                    MessageBox.Show(this, "无法删除恢复副本。\n\n" + exception.Message,
+                        "恢复区清理失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+                return;
+            }
+
+            try
+            {
+                var imageSources = LoadDocumentImages(recovered);
+                _document = recovered;
+                _imageSources.Clear();
+                foreach (var pair in imageSources)
+                    _imageSources.Add(pair.Key, pair.Value);
+                _documentPath = null;
+                _activePageId = _document.Pages[0].Id;
+                _selectedElementId = null;
+                _isDirty = false;
+                _isRecoveredDocument = true;
+                _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
+                ResetHistory();
+                RenderAll();
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "恢复课件失败，恢复副本仍保留在本机。\n\n" + exception.Message,
+                    "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void AutoSaveTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_isDirty || _document == null || _inputGesture) return;
+
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_documentPath))
+                {
+                    _recoveryStore.Save(_document);
+                    _isRecoveredDocument = true;
+                }
+                else
+                {
+                    _documentStore.Save(_documentPath, _document);
+                    _recoveryStore.Delete();
+                    _isRecoveredDocument = false;
+                }
+
+                _isDirty = false;
+                _lastAutoSaveTime = DateTime.Now;
+                UpdateHeader();
+            }
+            catch (Exception exception)
+            {
+                SaveStateText.Text = "自动保存失败";
+                SaveStateText.ToolTip = exception.Message;
+            }
+        }
+
         private void NewDocument_Click(object sender, RoutedEventArgs e)
         {
             if (!ConfirmCanLeaveCurrentDocument()) return;
+            _recoveryStore.Delete();
             _document = BoardDocument.CreateNew();
             _imageSources.Clear();
             _documentPath = null;
+            _isRecoveredDocument = false;
+            _lastAutoSaveTime = null;
             _activePageId = _document.Pages[0].Id;
             _selectedElementId = null;
             ResetHistory();
@@ -118,11 +216,14 @@ namespace Whiteboard.App
             {
                 var opened = _documentStore.Open(dialog.FileName);
                 var imageSources = LoadDocumentImages(opened);
+                _recoveryStore.Delete();
                 _document = opened;
                 _imageSources.Clear();
                 foreach (var pair in imageSources)
                     _imageSources.Add(pair.Key, pair.Value);
                 _documentPath = dialog.FileName;
+                _isRecoveredDocument = false;
+                _lastAutoSaveTime = null;
                 _activePageId = _document.Pages[0].Id;
                 _selectedElementId = null;
                 ResetHistory();
@@ -368,7 +469,10 @@ namespace Whiteboard.App
             try
             {
                 _documentStore.Save(_documentPath, _document);
+                _recoveryStore.Delete();
                 _isDirty = false;
+                _isRecoveredDocument = false;
+                _lastAutoSaveTime = null;
                 UpdateHeader();
                 return true;
             }
@@ -387,7 +491,12 @@ namespace Whiteboard.App
             var result = MessageBox.Show(this, "当前课件有未保存的更改。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
             if (result == MessageBoxResult.Cancel) return false;
-            if (result == MessageBoxResult.No) return true;
+            if (result == MessageBoxResult.No)
+            {
+                _recoveryStore.Delete();
+                _isRecoveredDocument = false;
+                return true;
+            }
             return SaveCurrentDocument();
         }
 
@@ -395,6 +504,8 @@ namespace Whiteboard.App
         {
             if (!ConfirmCanLeaveCurrentDocument())
                 e.Cancel = true;
+            else
+                _autoSaveTimer.Stop();
         }
 
         private void AddPage_Click(object sender, RoutedEventArgs e)
@@ -1787,7 +1898,14 @@ namespace Whiteboard.App
         {
             if (_document == null) return;
             DocumentNameText.Text = _document.Title;
-            SaveStateText.Text = _isDirty ? "有未保存更改" : _documentPath == null ? "尚未保存" : "已保存";
+            SaveStateText.Text = _isDirty
+                ? "有未保存更改"
+                : _lastAutoSaveTime.HasValue
+                    ? (_documentPath == null ? "恢复副本已自动保存 " : "已自动保存 ") + _lastAutoSaveTime.Value.ToString("HH:mm")
+                    : _documentPath == null
+                        ? _isRecoveredDocument ? "已恢复，尚未另存为" : "尚未保存"
+                        : "已保存";
+            SaveStateText.ToolTip = null;
             Title = _document.Title + " - Whiteboard";
         }
 
