@@ -19,6 +19,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Lock selected objects to prevent dragging, resizing, or rotation while keeping them selectable and editable in the properties panel.
 - Use an object context menu for copy, paste, lock, layer ordering, and delete actions.
 - Ctrl-click objects to multi-select, or group objects for persistent group selection; move, copy, paste, and delete work on the selection as one undoable action.
+- Align multi-selected objects by edges or centers, and distribute three or more objects evenly along either axis.
 - Undo or redo each object move, resize, or rotation as one editing step.
 - Insert basic tables and edit their cell content from the properties panel.
 - Adjust shape fill colors and text/table colors and font sizes from the properties panel, with undo and redo.

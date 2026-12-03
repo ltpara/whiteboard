@@ -280,6 +280,28 @@
                     <Button x:Name="ToggleGroupingButton" Style="{StaticResource ToolbarButton}" Content="组合对象"
                             IsEnabled="False" HorizontalContentAlignment="Center" Margin="0,0,0,8"
                             Click="ToggleGrouping_Click" />
+                    <TextBlock Text="对齐与分布" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,8" />
+                    <UniformGrid Columns="3">
+                        <Button x:Name="AlignLeftButton" Style="{StaticResource ToolbarButton}" Content="左对齐"
+                                IsEnabled="False" Margin="0,0,3,4" Click="AlignLeft_Click" />
+                        <Button x:Name="AlignCenterHorizontalButton" Style="{StaticResource ToolbarButton}" Content="水平居中"
+                                IsEnabled="False" Margin="3,0,3,4" Click="AlignCenterHorizontal_Click" />
+                        <Button x:Name="AlignRightButton" Style="{StaticResource ToolbarButton}" Content="右对齐"
+                                IsEnabled="False" Margin="3,0,0,4" Click="AlignRight_Click" />
+                        <Button x:Name="AlignTopButton" Style="{StaticResource ToolbarButton}" Content="顶端对齐"
+                                IsEnabled="False" Margin="0,4,3,0" Click="AlignTop_Click" />
+                        <Button x:Name="AlignCenterVerticalButton" Style="{StaticResource ToolbarButton}" Content="垂直居中"
+                                IsEnabled="False" Margin="3,4,3,0" Click="AlignCenterVertical_Click" />
+                        <Button x:Name="AlignBottomButton" Style="{StaticResource ToolbarButton}" Content="底端对齐"
+                                IsEnabled="False" Margin="3,4,0,0" Click="AlignBottom_Click" />
+                    </UniformGrid>
+                    <UniformGrid Columns="2" Margin="0,6,0,0">
+                        <Button x:Name="DistributeHorizontalButton" Style="{StaticResource ToolbarButton}" Content="水平等距"
+                                IsEnabled="False" Margin="0,0,4,0" Click="DistributeHorizontal_Click" />
+                        <Button x:Name="DistributeVerticalButton" Style="{StaticResource ToolbarButton}" Content="垂直等距"
+                                IsEnabled="False" Margin="4,0,0,0" Click="DistributeVertical_Click" />
+                    </UniformGrid>
                     <UniformGrid Columns="2">
                         <Button x:Name="MoveLayerForwardButton" Style="{StaticResource ToolbarButton}" Content="上移一层"
                                 IsEnabled="False" Margin="0,0,4,4" Click="MoveLayerForward_Click"

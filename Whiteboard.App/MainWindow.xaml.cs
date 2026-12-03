@@ -1254,6 +1254,74 @@ namespace Whiteboard.App
             }
         }
 
+        private void AlignLeft_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignLeft, "对象左对齐");
+        }
+
+        private void AlignCenterHorizontal_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignCenterHorizontally, "对象水平居中");
+        }
+
+        private void AlignRight_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignRight, "对象右对齐");
+        }
+
+        private void AlignTop_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignTop, "对象顶端对齐");
+        }
+
+        private void AlignCenterVertical_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignCenterVertically, "对象垂直居中");
+        }
+
+        private void AlignBottom_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.AlignBottom, "对象底端对齐");
+        }
+
+        private void DistributeHorizontal_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.DistributeHorizontally, "对象水平等距");
+        }
+
+        private void DistributeVertical_Click(object sender, RoutedEventArgs e)
+        {
+            ArrangeSelectedElements(BoardElementLayoutOperation.DistributeVertically, "对象垂直等距");
+        }
+
+        private void ArrangeSelectedElements(BoardElementLayoutOperation operation, string commandName)
+        {
+            List<BoardElement> selection = GetSelectedElements();
+            int minimumCount = operation == BoardElementLayoutOperation.DistributeHorizontally ||
+                operation == BoardElementLayoutOperation.DistributeVertically ? 3 : 2;
+            if (_isTeachingMode || selection.Count < minimumCount || selection.Any(item => item.IsLocked)) return;
+
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+            BoardPage page = ActivePage;
+            var oldPositions = selection.ToDictionary(item => item.Id,
+                item => new Point(item.Left, item.Top), StringComparer.Ordinal);
+            var newPositions = BoardElementLayout.Calculate(selection, operation).ToDictionary(item => item.ElementId,
+                item => new Point(item.Left, item.Top), StringComparer.Ordinal);
+            bool changed = newPositions.Any(pair =>
+            {
+                Point oldPosition = oldPositions[pair.Key];
+                return Math.Abs(pair.Value.X - oldPosition.X) >= 0.01 ||
+                    Math.Abs(pair.Value.Y - oldPosition.Y) >= 0.01;
+            });
+            if (!changed) return;
+
+            _history.Execute(new UndoableCommand(commandName,
+                () => SetElementPositions(page, newPositions),
+                () => SetElementPositions(page, oldPositions)));
+            RenderAll();
+        }
+
         private ContextMenu CreateElementContextMenu()
         {
             var menu = new ContextMenu();
@@ -2877,6 +2945,16 @@ namespace Whiteboard.App
             bool canArrange = selectedIndex >= 0 && !_isTeachingMode;
             ToggleGroupingButton.IsEnabled = selectedElements.Count > 1 && !_isTeachingMode;
             ToggleGroupingButton.Content = IsCompleteGroup(ActivePage, selectedElements) ? "取消组合" : "组合对象";
+            bool canAlign = selectedElements.Count > 1 && !_isTeachingMode && !selectedElements.Any(item => item.IsLocked);
+            bool canDistribute = selectedElements.Count > 2 && !_isTeachingMode && !selectedElements.Any(item => item.IsLocked);
+            AlignLeftButton.IsEnabled = canAlign;
+            AlignCenterHorizontalButton.IsEnabled = canAlign;
+            AlignRightButton.IsEnabled = canAlign;
+            AlignTopButton.IsEnabled = canAlign;
+            AlignCenterVerticalButton.IsEnabled = canAlign;
+            AlignBottomButton.IsEnabled = canAlign;
+            DistributeHorizontalButton.IsEnabled = canDistribute;
+            DistributeVerticalButton.IsEnabled = canDistribute;
             MoveLayerForwardButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
             MoveLayerToFrontButton.IsEnabled = canArrange && selectedIndex < ActivePage.Elements.Count - 1;
             MoveLayerBackwardButton.IsEnabled = canArrange && selectedIndex > 0;

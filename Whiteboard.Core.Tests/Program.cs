@@ -23,6 +23,7 @@ namespace Whiteboard.Core.Tests
                 DocumentValidationRejectsInvalidData();
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
+                ElementLayoutAlignsAndDistributesObjects();
                 Console.WriteLine("All core verification checks passed.");
                 return 0;
             }
@@ -307,6 +308,44 @@ namespace Whiteboard.Core.Tests
             Assert(page.MoveElementToIndex(third.Id, 99), "Moving an element to an oversized index should clamp to the top.");
             Assert(page.Elements[2].Id == third.Id, "An oversized layer index did not clamp to the top.");
             Assert(!page.MoveElementToIndex("missing", 0), "A missing element should not change page order.");
+        }
+
+        private static void ElementLayoutAlignsAndDistributesObjects()
+        {
+            var first = BoardElement.CreateShape(BoardElementType.Rectangle, 0, 20);
+            first.Width = 20;
+            first.Height = 10;
+            var second = BoardElement.CreateShape(BoardElementType.Rectangle, 40, 0);
+            second.Width = 40;
+            second.Height = 20;
+            var third = BoardElement.CreateShape(BoardElementType.Rectangle, 180, 40);
+            third.Width = 60;
+            third.Height = 30;
+            var elements = new[] { first, second, third };
+
+            var centered = BoardElementLayout.Calculate(elements,
+                BoardElementLayoutOperation.AlignCenterHorizontally).ToDictionary(item => item.ElementId);
+            Assert(Math.Abs(centered[first.Id].Left + first.Width / 2 - 120) < 0.001 &&
+                   Math.Abs(centered[second.Id].Left + second.Width / 2 - 120) < 0.001 &&
+                   Math.Abs(centered[third.Id].Left + third.Width / 2 - 120) < 0.001,
+                "Horizontal center alignment did not give all objects a shared center.");
+
+            var distributed = BoardElementLayout.Calculate(elements,
+                BoardElementLayoutOperation.DistributeHorizontally).ToDictionary(item => item.ElementId);
+            double firstGap = distributed[second.Id].Left - (distributed[first.Id].Left + first.Width);
+            double secondGap = distributed[third.Id].Left - (distributed[second.Id].Left + second.Width);
+            Assert(Math.Abs(firstGap - secondGap) < 0.001 && Math.Abs(distributed[first.Id].Left) < 0.001 &&
+                   Math.Abs(distributed[third.Id].Left + third.Width - 240) < 0.001,
+                "Horizontal distribution did not preserve endpoints and equalize gaps.");
+
+            var topAligned = BoardElementLayout.Calculate(elements,
+                BoardElementLayoutOperation.AlignTop).ToDictionary(item => item.ElementId);
+            Assert(Math.Abs(topAligned[first.Id].Top) < 0.001 && Math.Abs(topAligned[second.Id].Top) < 0.001 &&
+                   Math.Abs(topAligned[third.Id].Top) < 0.001,
+                "Top alignment did not place all objects on the same edge.");
+            AssertThrows<ArgumentException>(() => BoardElementLayout.Calculate(elements.Take(2),
+                BoardElementLayoutOperation.DistributeVertically),
+                "Vertical distribution should require at least three objects.");
         }
 
         private static string NewTemporaryPath()
