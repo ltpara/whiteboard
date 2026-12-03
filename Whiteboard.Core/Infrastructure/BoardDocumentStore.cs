@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using Whiteboard.Core.Models;
@@ -10,8 +12,10 @@ namespace Whiteboard.Core.Infrastructure
     public sealed class BoardDocumentStore
     {
         private const int MaximumPageCount = 500;
+        private const int MaximumAssetCount = 500;
         private const long MaximumManifestBytes = 1024 * 1024;
         private const long MaximumPageBytes = 8 * 1024 * 1024;
+        private const long MaximumTotalAssetBytes = 100 * 1024 * 1024;
 
         public void Save(string path, BoardDocument document)
         {
@@ -41,12 +45,22 @@ namespace Whiteboard.Core.Infrastructure
                         Title = document.Title,
                         CanvasWidth = document.CanvasWidth,
                         CanvasHeight = document.CanvasHeight,
-                        PageCount = document.Pages.Count
+                        PageCount = document.Pages.Count,
+                        Assets = document.Assets.Select((asset, index) => new AssetManifestItem
+                        {
+                            Id = asset.Id,
+                            FileName = asset.FileName,
+                            ContentType = asset.ContentType,
+                            EntryIndex = index
+                        }).ToList()
                     };
                     WriteJson(archive, "manifest.json", manifest);
 
                     for (int i = 0; i < document.Pages.Count; i++)
                         WriteJson(archive, GetPageEntryName(i), document.Pages[i]);
+
+                    for (int i = 0; i < document.Assets.Count; i++)
+                        WriteBytes(archive, GetAssetEntryName(i), document.Assets[i].Data);
                 }
 
                 if (File.Exists(fullPath))
@@ -75,6 +89,10 @@ namespace Whiteboard.Core.Infrastructure
                     throw new InvalidDataException("此课件版本暂不支持。");
                 if (manifest.PageCount < 1 || manifest.PageCount > MaximumPageCount)
                     throw new InvalidDataException("课件页面数量无效。");
+                if (manifest.Assets == null)
+                    manifest.Assets = new List<AssetManifestItem>();
+                if (manifest.Assets.Count > MaximumAssetCount)
+                    throw new InvalidDataException("课件资源数量超出限制。");
 
                 var document = new BoardDocument
                 {
@@ -83,11 +101,34 @@ namespace Whiteboard.Core.Infrastructure
                     Title = manifest.Title,
                     CanvasWidth = manifest.CanvasWidth,
                     CanvasHeight = manifest.CanvasHeight,
-                    Pages = new System.Collections.Generic.List<BoardPage>()
+                    Pages = new List<BoardPage>(),
+                    Assets = new List<BoardAsset>()
                 };
 
                 for (int i = 0; i < manifest.PageCount; i++)
                     document.Pages.Add(ReadJson<BoardPage>(archive, GetPageEntryName(i), MaximumPageBytes));
+
+                long totalAssetBytes = 0;
+                for (int i = 0; i < manifest.Assets.Count; i++)
+                {
+                    var item = manifest.Assets[i];
+                    if (item == null || item.EntryIndex != i || string.IsNullOrWhiteSpace(item.Id) ||
+                        string.IsNullOrWhiteSpace(item.FileName) || item.FileName.Length > 255)
+                        throw new InvalidDataException("课件资源清单无效。");
+
+                    byte[] data = ReadBytes(archive, GetAssetEntryName(i), BoardAsset.MaximumContentLength);
+                    totalAssetBytes += data.Length;
+                    if (totalAssetBytes > MaximumTotalAssetBytes)
+                        throw new InvalidDataException("课件资源总大小超出限制。");
+
+                    document.Assets.Add(new BoardAsset
+                    {
+                        Id = item.Id,
+                        FileName = item.FileName,
+                        ContentType = item.ContentType,
+                        Data = data
+                    });
+                }
 
                 document.Validate();
                 return document;
@@ -99,11 +140,46 @@ namespace Whiteboard.Core.Infrastructure
             return "pages/page-" + (index + 1).ToString("D4") + ".json";
         }
 
+        private static string GetAssetEntryName(int index)
+        {
+            return "assets/asset-" + (index + 1).ToString("D4") + ".bin";
+        }
+
         private static void WriteJson<T>(ZipArchive archive, string entryName, T value)
         {
             var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
             using (var stream = entry.Open())
                 CreateSerializer(typeof(T)).WriteObject(stream, value);
+        }
+
+        private static void WriteBytes(ZipArchive archive, string entryName, byte[] data)
+        {
+            var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+            using (var stream = entry.Open())
+                stream.Write(data, 0, data.Length);
+        }
+
+        private static byte[] ReadBytes(ZipArchive archive, string entryName, long maximumBytes)
+        {
+            var entry = archive.GetEntry(entryName);
+            if (entry == null)
+                throw new InvalidDataException("课件缺少必要资源：" + entryName);
+            if (entry.Length < 1 || entry.Length > maximumBytes)
+                throw new InvalidDataException("课件资源大小无效：" + entryName);
+
+            using (var input = entry.Open())
+            using (var output = new MemoryStream((int)entry.Length))
+            {
+                var buffer = new byte[81920];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (output.Length + read > maximumBytes)
+                        throw new InvalidDataException("课件资源解压后超出大小限制：" + entryName);
+                    output.Write(buffer, 0, read);
+                }
+                return output.ToArray();
+            }
         }
 
         private static T ReadJson<T>(ZipArchive archive, string entryName, long maximumBytes)
@@ -132,6 +208,16 @@ namespace Whiteboard.Core.Infrastructure
             [DataMember(Order = 3)] public double CanvasWidth { get; set; }
             [DataMember(Order = 4)] public double CanvasHeight { get; set; }
             [DataMember(Order = 5)] public int PageCount { get; set; }
+            [DataMember(Order = 6)] public List<AssetManifestItem> Assets { get; set; }
+        }
+
+        [DataContract]
+        private sealed class AssetManifestItem
+        {
+            [DataMember(Order = 0)] public string Id { get; set; }
+            [DataMember(Order = 1)] public string FileName { get; set; }
+            [DataMember(Order = 2)] public string ContentType { get; set; }
+            [DataMember(Order = 3)] public int EntryIndex { get; set; }
         }
     }
 }

@@ -8,11 +8,12 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Store versioned document data in a ZIP package, with validation and replace-safe saves.
 - Add and switch pages, duplicate pages from the page context menu, and undo page changes.
 - Add text, rectangle, and ellipse objects; select and drag objects on the canvas.
+- Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Preview, presentation mode, image/table insertion, handwriting, zoom controls, and export are not implemented yet. Their toolbar entries are disabled until the corresponding work is ready.
+Preview, presentation mode, table insertion, handwriting, zoom controls, and export are not implemented yet. Their toolbar entries are disabled until the corresponding work is ready.
 
 ## Requirements
 
@@ -33,4 +34,4 @@ The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App
 
 ## Document package
 
-Each `.wboard` file is a ZIP archive containing a manifest and one JSON file per page. Canvas coordinates use a 960 × 540 logical page. The current schema is version 1.
+Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 1.

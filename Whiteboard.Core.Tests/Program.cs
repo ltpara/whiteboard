@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
@@ -13,6 +16,7 @@ namespace Whiteboard.Core.Tests
             try
             {
                 DocumentPackageRoundTripsAllPagesAndElements();
+                LegacyPackageOpensWithoutAssetMetadata();
                 SavingReplacesAnExistingPackage();
                 DocumentValidationRejectsInvalidData();
                 CommandHistorySupportsUndoRedoAndBranching();
@@ -34,6 +38,15 @@ namespace Whiteboard.Core.Tests
                 var original = BoardDocument.CreateNew("单元测试课件");
                 original.Pages[0].Elements.Add(BoardElement.CreateText(40, 50));
                 original.Pages[0].Elements.Add(BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120));
+                var imageAsset = new BoardAsset
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    FileName = "pixel.png",
+                    ContentType = "image/png",
+                    Data = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qU1cAAAAASUVORK5CYII=")
+                };
+                original.Assets.Add(imageAsset);
+                original.Pages[0].Elements.Add(BoardElement.CreateImage(imageAsset.Id, 280, 80, 32, 32));
                 var secondPage = BoardPage.Create("页面 2");
                 secondPage.Elements.Add(BoardElement.CreateShape(BoardElementType.Rectangle, 300, 200));
                 original.Pages.Add(secondPage);
@@ -45,9 +58,13 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
-                Assert(loaded.Pages[0].Elements.Count == 2, "First page elements did not round-trip.");
+                Assert(loaded.Pages[0].Elements.Count == 3, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[1].Elements[0].Left == 300, "Element position did not round-trip.");
+                Assert(loaded.Assets.Count == 1, "Embedded image asset did not round-trip.");
+                Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
+                    "Embedded image bytes did not round-trip.");
+                Assert(loaded.Pages[0].Elements[2].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
             }
             finally
             {
@@ -73,6 +90,39 @@ namespace Whiteboard.Core.Tests
                 DeleteIfExists(path);
                 DeleteIfExists(path + ".tmp");
             }
+        }
+
+        private static void LegacyPackageOpensWithoutAssetMetadata()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":1,\"DocumentId\":\"legacy\",\"Title\":\"旧课件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                    WriteEntry(archive, "pages/page-0001.json",
+                        "{\"Id\":\"page-1\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[]}");
+                }
+
+                var loaded = new BoardDocumentStore().Open(path);
+                Assert(loaded.Assets.Count == 0, "A package without asset metadata should open with an empty asset list.");
+                Assert(loaded.Pages.Count == 1 && loaded.Pages[0].Elements.Count == 0,
+                    "A package from the previous editor build did not open.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
+        }
+
+        private static void WriteEntry(ZipArchive archive, string name, string value)
+        {
+            var entry = archive.CreateEntry(name);
+            byte[] data = Encoding.UTF8.GetBytes(value);
+            using (var stream = entry.Open())
+                stream.Write(data, 0, data.Length);
         }
 
         private static void DocumentValidationRejectsInvalidData()
@@ -101,6 +151,10 @@ namespace Whiteboard.Core.Tests
             });
             document.Pages.Add(secondPage);
             AssertThrows<InvalidOperationException>(document.Validate, "Duplicate element IDs should be rejected.");
+
+            document = BoardDocument.CreateNew();
+            document.Pages[0].Elements.Add(BoardElement.CreateImage("missing-asset", 0, 0, 40, 40));
+            AssertThrows<InvalidOperationException>(document.Validate, "Missing image assets should be rejected.");
         }
 
         private static void CommandHistorySupportsUndoRedoAndBranching()

@@ -8,6 +8,7 @@ namespace Whiteboard.Core.Models
     public sealed class BoardDocument
     {
         public const int CurrentSchemaVersion = 1;
+        private const long MaximumTotalAssetLength = 100 * 1024 * 1024;
 
         [DataMember(Order = 0)]
         public int SchemaVersion { get; set; }
@@ -27,6 +28,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 5)]
         public List<BoardPage> Pages { get; set; }
 
+        [DataMember(Order = 6)]
+        public List<BoardAsset> Assets { get; set; }
+
         public static BoardDocument CreateNew(string title = "未命名课件")
         {
             var document = new BoardDocument
@@ -36,7 +40,8 @@ namespace Whiteboard.Core.Models
                 Title = title,
                 CanvasWidth = 960,
                 CanvasHeight = 540,
-                Pages = new List<BoardPage> { BoardPage.Create("页面 1") }
+                Pages = new List<BoardPage> { BoardPage.Create("页面 1") },
+                Assets = new List<BoardAsset>()
             };
 
             return document;
@@ -54,9 +59,32 @@ namespace Whiteboard.Core.Models
                 throw new InvalidOperationException("页面尺寸无效。");
             if (Pages == null || Pages.Count == 0 || Pages.Count > 500)
                 throw new InvalidOperationException("课件必须包含 1 到 500 个页面。");
+            if (Assets == null)
+                Assets = new List<BoardAsset>();
+            if (Assets.Count > 500)
+                throw new InvalidOperationException("课件资源数量超出限制。");
 
             var pageIds = new HashSet<string>(StringComparer.Ordinal);
             var elementIds = new HashSet<string>(StringComparer.Ordinal);
+            var assetIds = new HashSet<string>(StringComparer.Ordinal);
+            long totalAssetLength = 0;
+            foreach (var asset in Assets)
+            {
+                if (asset == null || string.IsNullOrWhiteSpace(asset.Id) ||
+                    string.IsNullOrWhiteSpace(asset.FileName) || asset.FileName.Length > 255 ||
+                    asset.Data == null || asset.Data.Length == 0 ||
+                    asset.Data.Length > BoardAsset.MaximumContentLength)
+                    throw new InvalidOperationException("课件资源数据无效。");
+                if (!assetIds.Add(asset.Id))
+                    throw new InvalidOperationException("课件包含重复的资源标识。");
+                totalAssetLength += asset.Data.Length;
+                if (totalAssetLength > MaximumTotalAssetLength)
+                    throw new InvalidOperationException("课件资源总大小超出限制。");
+                if (asset.ContentType != "image/png" && asset.ContentType != "image/jpeg" &&
+                    asset.ContentType != "image/bmp" && asset.ContentType != "image/gif")
+                    throw new InvalidOperationException("课件包含不支持的资源格式。");
+            }
+
             foreach (var page in Pages)
             {
                 if (page == null || string.IsNullOrWhiteSpace(page.Id))
@@ -79,6 +107,9 @@ namespace Whiteboard.Core.Models
                         !IsFinite(element.Rotation) || !IsFinite(element.FontSize) ||
                         element.Width < 0 || element.Height < 0 || element.FontSize < 0)
                         throw new InvalidOperationException("页面对象的位置或尺寸无效。");
+                    if (element.Type == BoardElementType.Image &&
+                        (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
+                        throw new InvalidOperationException("图片对象引用的课件资源不存在。");
                 }
             }
         }
@@ -152,6 +183,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 10)]
         public double FontSize { get; set; }
 
+        [DataMember(Order = 11)]
+        public string AssetId { get; set; }
+
         public static BoardElement CreateText(double left, double top)
         {
             return new BoardElement
@@ -187,6 +221,36 @@ namespace Whiteboard.Core.Models
                 FontSize = 22
             };
         }
+
+        public static BoardElement CreateImage(string assetId, double left, double top, double width, double height)
+        {
+            if (string.IsNullOrWhiteSpace(assetId))
+                throw new ArgumentException("图片资源标识不能为空。", "assetId");
+
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.Image,
+                AssetId = assetId,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 0
+            };
+        }
+    }
+
+    public sealed class BoardAsset
+    {
+        public const int MaximumContentLength = 20 * 1024 * 1024;
+
+        public string Id { get; set; }
+        public string FileName { get; set; }
+        public string ContentType { get; set; }
+        public byte[] Data { get; set; }
     }
 
     [DataContract]
@@ -197,6 +261,8 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         Rectangle,
         [EnumMember]
-        Ellipse
+        Ellipse,
+        [EnumMember]
+        Image
     }
 }

@@ -2,11 +2,13 @@ using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
@@ -20,6 +22,7 @@ namespace Whiteboard.App
         private readonly CommandHistory _history = new CommandHistory();
         private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
+        private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
 
         private BoardDocument _document;
         private string _documentPath;
@@ -61,6 +64,7 @@ namespace Whiteboard.App
         {
             if (!ConfirmCanLeaveCurrentDocument()) return;
             _document = BoardDocument.CreateNew();
+            _imageSources.Clear();
             _documentPath = null;
             _activePageId = _document.Pages[0].Id;
             _selectedElementId = null;
@@ -86,7 +90,11 @@ namespace Whiteboard.App
             try
             {
                 var opened = _documentStore.Open(dialog.FileName);
+                var imageSources = LoadDocumentImages(opened);
                 _document = opened;
+                _imageSources.Clear();
+                foreach (var pair in imageSources)
+                    _imageSources.Add(pair.Key, pair.Value);
                 _documentPath = dialog.FileName;
                 _activePageId = _document.Pages[0].Id;
                 _selectedElementId = null;
@@ -217,6 +225,112 @@ namespace Whiteboard.App
         private void AddEllipse_Click(object sender, RoutedEventArgs e)
         {
             AddElement(BoardElement.CreateShape(BoardElementType.Ellipse, 240, 190), "添加椭圆");
+        }
+
+        private void AddImage_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "插入图片",
+                Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                var file = new FileInfo(dialog.FileName);
+                if (file.Length < 1 || file.Length > BoardAsset.MaximumContentLength)
+                    throw new InvalidDataException("图片文件必须小于 20 MB。");
+
+                string contentType = GetImageContentType(file.Extension);
+                byte[] data = File.ReadAllBytes(file.FullName);
+                var source = DecodeImage(data);
+                double scale = Math.Min(1.0, Math.Min(420.0 / source.PixelWidth, 300.0 / source.PixelHeight));
+                double width = source.PixelWidth * scale;
+                double height = source.PixelHeight * scale;
+                var asset = new BoardAsset
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    FileName = System.IO.Path.GetFileName(file.Name),
+                    ContentType = contentType,
+                    Data = data
+                };
+                var element = BoardElement.CreateImage(asset.Id, 100, 90, width, height);
+                AddImageElement(asset, element, source);
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法插入此图片。\n\n" + exception.Message, "插入失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void AddImageElement(BoardAsset asset, BoardElement element, BitmapImage source)
+        {
+            var page = ActivePage;
+            _history.Execute(new UndoableCommand("插入图片",
+                () =>
+                {
+                    if (_document.Assets.All(item => item.Id != asset.Id))
+                        _document.Assets.Add(asset);
+                    page.Elements.Add(element);
+                    _imageSources[asset.Id] = source;
+                },
+                () =>
+                {
+                    page.Elements.RemoveAll(item => item.Id == element.Id);
+                    bool stillUsed = _document.Pages.SelectMany(item => item.Elements)
+                        .Any(item => item.AssetId == asset.Id);
+                    if (!stillUsed)
+                    {
+                        _document.Assets.RemoveAll(item => item.Id == asset.Id);
+                        _imageSources.Remove(asset.Id);
+                    }
+                }));
+            _selectedElementId = element.Id;
+            RenderAll();
+        }
+
+        private static string GetImageContentType(string extension)
+        {
+            switch ((extension ?? string.Empty).ToLowerInvariant())
+            {
+                case ".png": return "image/png";
+                case ".jpg":
+                case ".jpeg": return "image/jpeg";
+                case ".bmp": return "image/bmp";
+                case ".gif": return "image/gif";
+                default: throw new InvalidDataException("仅支持 PNG、JPEG、BMP 和 GIF 图片。");
+            }
+        }
+
+        private static BitmapImage DecodeImage(byte[] data)
+        {
+            var image = new BitmapImage();
+            using (var stream = new MemoryStream(data, false))
+            {
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = stream;
+                image.EndInit();
+            }
+
+            if (image.PixelWidth < 1 || image.PixelHeight < 1 ||
+                (long)image.PixelWidth * image.PixelHeight > 25000000)
+                throw new InvalidDataException("图片尺寸无效或超过 2500 万像素。");
+
+            image.Freeze();
+            return image;
+        }
+
+        private static Dictionary<string, BitmapImage> LoadDocumentImages(BoardDocument document)
+        {
+            var images = new Dictionary<string, BitmapImage>(StringComparer.Ordinal);
+            foreach (var asset in document.Assets)
+                images.Add(asset.Id, DecodeImage(asset.Data));
+            return images;
         }
 
         private void AddElement(BoardElement element, string commandName)
@@ -525,6 +639,16 @@ namespace Whiteboard.App
                     _thumbnailTextVisuals[element.Id] = textThumbnail;
                     thumbnail = textThumbnail;
                 }
+                else if (element.Type == BoardElementType.Image)
+                {
+                    thumbnail = new Image
+                    {
+                        Source = GetImageSource(element.AssetId),
+                        Stretch = Stretch.Uniform,
+                        Width = element.Width * scale,
+                        Height = element.Height * scale
+                    };
+                }
                 else if (element.Type == BoardElementType.Ellipse)
                 {
                     thumbnail = new Ellipse
@@ -587,6 +711,22 @@ namespace Whiteboard.App
                         Child = text
                     };
                 }
+                else if (element.Type == BoardElementType.Image)
+                {
+                    visual = new Border
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Background = Brushes.Transparent,
+                        BorderBrush = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Child = new Image
+                        {
+                            Source = GetImageSource(element.AssetId),
+                            Stretch = Stretch.Uniform
+                        }
+                    };
+                }
                 else if (element.Type == BoardElementType.Ellipse)
                 {
                     visual = new Ellipse
@@ -634,6 +774,7 @@ namespace Whiteboard.App
             if (element == null)
             {
                 SelectedElementTypeText.Text = "页面属性";
+                SelectedTextLabel.Text = "文本内容";
                 SelectedTextBox.Text = string.Empty;
                 SelectedTextBox.IsEnabled = false;
                 DeleteSelectedButton.IsEnabled = false;
@@ -643,8 +784,10 @@ namespace Whiteboard.App
             {
                 SelectedElementTypeText.Text = element.Type == BoardElementType.Text
                     ? "文字对象"
+                    : element.Type == BoardElementType.Image ? "图片对象"
                     : element.Type == BoardElementType.Ellipse ? "椭圆对象" : "矩形对象";
                 bool isText = element.Type == BoardElementType.Text;
+                SelectedTextLabel.Text = isText ? "文本内容" : "此对象没有可编辑文本";
                 SelectedTextBox.IsEnabled = isText;
                 SelectedTextBox.Text = isText ? (element.Content ?? string.Empty) : string.Empty;
                 DeleteSelectedButton.IsEnabled = true;
@@ -675,9 +818,11 @@ namespace Whiteboard.App
                     if (border != null)
                     {
                         border.BorderBrush = selected ? (Brush)FindResource("AccentBrush") :
-                            element.Type == BoardElementType.Text ? Brushes.Transparent : Brushes.SlateGray;
+                            element.Type == BoardElementType.Text || element.Type == BoardElementType.Image
+                                ? Brushes.Transparent : Brushes.SlateGray;
                         border.BorderThickness = selected ? new Thickness(2) :
-                            element.Type == BoardElementType.Text ? new Thickness(0) : new Thickness(1);
+                            element.Type == BoardElementType.Text || element.Type == BoardElementType.Image
+                                ? new Thickness(0) : new Thickness(1);
                     }
                 }
             }
@@ -707,7 +852,8 @@ namespace Whiteboard.App
                     Content = item.Content,
                     FillColor = item.FillColor,
                     TextColor = item.TextColor,
-                    FontSize = item.FontSize
+                    FontSize = item.FontSize,
+                    AssetId = item.AssetId
                 });
             }
             return clone;
@@ -723,6 +869,19 @@ namespace Whiteboard.App
             {
                 return fallback;
             }
+        }
+
+        private BitmapImage GetImageSource(string assetId)
+        {
+            BitmapImage image;
+            if (_imageSources.TryGetValue(assetId ?? string.Empty, out image))
+                return image;
+
+            var asset = _document.Assets.FirstOrDefault(item => item.Id == assetId);
+            if (asset == null) return null;
+            image = DecodeImage(asset.Data);
+            _imageSources[asset.Id] = image;
+            return image;
         }
 
         private void UpdateHeader()
