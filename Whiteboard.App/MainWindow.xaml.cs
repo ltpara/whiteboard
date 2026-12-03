@@ -450,6 +450,22 @@ namespace Whiteboard.App
             BoardScrollViewer.ScrollToHome();
         }
 
+        private void TogglePagePanel_Click(object sender, RoutedEventArgs e)
+        {
+            bool collapse = PagePanelContent.Visibility == Visibility.Visible;
+            PagePanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
+            CollapsedPagePanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
+            PagePanelColumn.Width = new GridLength(collapse ? 44 : 196);
+        }
+
+        private void TogglePropertiesPanel_Click(object sender, RoutedEventArgs e)
+        {
+            bool collapse = PropertiesPanelContent.Visibility == Visibility.Visible;
+            PropertiesPanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
+            CollapsedPropertiesPanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
+            PropertiesPanelColumn.Width = new GridLength(collapse ? 44 : 264);
+        }
+
         private void StartTeaching_Click(object sender, RoutedEventArgs e)
         {
             EnterTeachingMode();
