@@ -794,11 +794,117 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             var page = ActivePage;
             string oldColor = page.BackgroundColor;
-            if (string.IsNullOrWhiteSpace(newColor) || newColor == oldColor) return;
+            string oldAssetId = page.BackgroundAssetId;
+            if (string.IsNullOrWhiteSpace(newColor) || (newColor == oldColor && string.IsNullOrWhiteSpace(oldAssetId))) return;
 
+            BoardAsset oldAsset = FindAsset(oldAssetId);
+            BitmapImage oldSource = oldAsset == null ? null : GetImageSource(oldAsset.Id);
             _history.Execute(new UndoableCommand("更改页面背景",
-                () => page.BackgroundColor = newColor,
-                () => page.BackgroundColor = oldColor));
+                () => ApplyPageBackground(page, newColor, null, null, null),
+                () => ApplyPageBackground(page, oldColor, oldAssetId, oldAsset, oldSource)));
+        }
+
+        private void PageBackgroundImage_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择页面背景图片",
+                Filter = "图片文件 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                var file = new FileInfo(dialog.FileName);
+                if (file.Length < 1 || file.Length > BoardAsset.MaximumContentLength)
+                    throw new InvalidDataException("背景图片文件必须小于 20 MB。");
+
+                byte[] data = File.ReadAllBytes(file.FullName);
+                BitmapImage source = DecodeImage(data);
+                var asset = new BoardAsset
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    FileName = System.IO.Path.GetFileName(file.Name),
+                    ContentType = GetImageContentType(file.Extension),
+                    Data = data
+                };
+
+                CommitSelectedTextEdit();
+                CommitPageTitleEdit();
+                CommitSelectedElementGeometry();
+                BoardPage page = ActivePage;
+                string oldAssetId = page.BackgroundAssetId;
+                BoardAsset oldAsset = FindAsset(oldAssetId);
+                BitmapImage oldSource = oldAsset == null ? null : GetImageSource(oldAsset.Id);
+                string oldColor = page.BackgroundColor;
+                _history.Execute(new UndoableCommand("设置页面背景图片",
+                    () => ApplyPageBackground(page, oldColor, asset.Id, asset, source),
+                    () => ApplyPageBackground(page, oldColor, oldAssetId, oldAsset, oldSource)));
+            }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "无法设置页面背景图片。\n\n" + exception.Message,
+                    "背景设置失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void ClearPageBackgroundImage_Click(object sender, RoutedEventArgs e)
+        {
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            BoardPage page = ActivePage;
+            string oldAssetId = page.BackgroundAssetId;
+            if (string.IsNullOrWhiteSpace(oldAssetId)) return;
+
+            BoardAsset oldAsset = FindAsset(oldAssetId);
+            BitmapImage oldSource = oldAsset == null ? null : GetImageSource(oldAssetId);
+            string oldColor = page.BackgroundColor;
+            _history.Execute(new UndoableCommand("移除页面背景图片",
+                () => ApplyPageBackground(page, oldColor, null, null, null),
+                () => ApplyPageBackground(page, oldColor, oldAssetId, oldAsset, oldSource)));
+        }
+
+        private BoardAsset FindAsset(string assetId)
+        {
+            return string.IsNullOrWhiteSpace(assetId)
+                ? null : _document.Assets.FirstOrDefault(item => item.Id == assetId);
+        }
+
+        private void ApplyPageBackground(BoardPage page, string backgroundColor, string assetId,
+            BoardAsset asset, BitmapImage source)
+        {
+            string previousAssetId = page.BackgroundAssetId;
+            if (!string.IsNullOrWhiteSpace(assetId))
+            {
+                BoardAsset resolvedAsset = asset ?? FindAsset(assetId);
+                if (resolvedAsset == null)
+                    throw new InvalidOperationException("页面背景图片资源不存在。");
+                if (_document.Assets.All(item => item.Id != resolvedAsset.Id))
+                    _document.Assets.Add(resolvedAsset);
+                _imageSources[resolvedAsset.Id] = source ?? GetImageSource(resolvedAsset.Id);
+            }
+
+            page.BackgroundColor = backgroundColor;
+            page.BackgroundAssetId = assetId;
+            if (!string.Equals(previousAssetId, assetId, StringComparison.Ordinal))
+                RemoveAssetIfUnused(previousAssetId);
+        }
+
+        private bool IsAssetUsed(string assetId)
+        {
+            if (string.IsNullOrWhiteSpace(assetId)) return false;
+            return _document.Pages.Any(page => page.BackgroundAssetId == assetId ||
+                page.Elements.Any(element => element.AssetId == assetId));
+        }
+
+        private void RemoveAssetIfUnused(string assetId)
+        {
+            if (string.IsNullOrWhiteSpace(assetId) || IsAssetUsed(assetId)) return;
+            _document.Assets.RemoveAll(item => item.Id == assetId);
+            _imageSources.Remove(assetId);
         }
 
         private void PageAspectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1073,13 +1179,7 @@ namespace Whiteboard.App
                 () =>
                 {
                     page.Elements.RemoveAll(item => item.Id == element.Id);
-                    bool stillUsed = _document.Pages.SelectMany(item => item.Elements)
-                        .Any(item => item.AssetId == asset.Id);
-                    if (!stillUsed)
-                    {
-                        _document.Assets.RemoveAll(item => item.Id == asset.Id);
-                        _imageSources.Remove(asset.Id);
-                    }
+                    RemoveAssetIfUnused(asset.Id);
                 }));
             SelectOnly(element.Id);
             RenderAll();
@@ -1317,10 +1417,7 @@ namespace Whiteboard.App
                     SelectMany(page.Elements.Where(item => previousSelectionIds.Contains(item.Id)), previousPrimaryId);
                     foreach (BoardAsset asset in assetsToAdd.Values)
                     {
-                        if (_document.Pages.SelectMany(item => item.Elements).Any(item => item.AssetId == asset.Id))
-                            continue;
-                        _document.Assets.RemoveAll(item => item.Id == asset.Id);
-                        _imageSources.Remove(asset.Id);
+                        RemoveAssetIfUnused(asset.Id);
                     }
                 }));
 
@@ -2709,7 +2806,7 @@ namespace Whiteboard.App
                     Width = _document.CanvasWidth * previewScale,
                     Height = _document.CanvasHeight * previewScale,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Background = ToBrush(page.BackgroundColor, Brushes.White),
+                    Background = CreatePageBackgroundBrush(page),
                     ClipToBounds = true
                 };
                 AddThumbnailElements(preview, page, previewScale);
@@ -2976,7 +3073,7 @@ namespace Whiteboard.App
             BoardCanvas.Height = _document.CanvasHeight;
             BoardPageFrame.Width = _document.CanvasWidth;
             BoardPageFrame.Height = _document.CanvasHeight;
-            BoardCanvas.Background = ToBrush(page.BackgroundColor, Brushes.White);
+            BoardCanvas.Background = CreatePageBackgroundBrush(page);
             BoardCanvas.Children.Clear();
             _selectionAdorner = null;
             _selectionFrame = null;
@@ -3106,6 +3203,9 @@ namespace Whiteboard.App
                 .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
+            bool hasBackgroundImage = !string.IsNullOrWhiteSpace(ActivePage.BackgroundAssetId);
+            PageBackgroundImageButton.Content = hasBackgroundImage ? "更换背景图片" : "添加背景图片";
+            ClearPageBackgroundImageButton.IsEnabled = hasBackgroundImage;
             PageAspectCombo.SelectedItem = pageAspect;
             if (selectedElements.Count > 1)
             {
@@ -3374,6 +3474,7 @@ namespace Whiteboard.App
         {
             var clone = BoardPage.Create(title);
             clone.BackgroundColor = source.BackgroundColor;
+            clone.BackgroundAssetId = source.BackgroundAssetId;
             clone.MatchActivity = source.MatchActivity == null ? null : source.MatchActivity.Clone();
             foreach (var item in source.Elements)
                 clone.Elements.Add(CloneElement(item, Guid.NewGuid().ToString("N")));
@@ -3443,6 +3544,21 @@ namespace Whiteboard.App
             {
                 return fallback;
             }
+        }
+
+        private Brush CreatePageBackgroundBrush(BoardPage page)
+        {
+            BitmapImage image = page == null ? null : GetImageSource(page.BackgroundAssetId);
+            if (image != null)
+            {
+                return new ImageBrush(image)
+                {
+                    Stretch = Stretch.UniformToFill,
+                    AlignmentX = AlignmentX.Center,
+                    AlignmentY = AlignmentY.Center
+                };
+            }
+            return ToBrush(page == null ? null : page.BackgroundColor, Brushes.White);
         }
 
         private BitmapImage GetImageSource(string assetId)

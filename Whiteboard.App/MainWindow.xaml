@@ -213,6 +213,13 @@
                             <ComboBoxItem Content="浅蓝" Tag="#FFEAF3FC" />
                             <ComboBoxItem Content="浅黄" Tag="#FFFFF7DF" />
                         </ComboBox>
+                        <Button x:Name="PageBackgroundImageButton" Style="{StaticResource ToolbarButton}"
+                                Content="添加背景图片" HorizontalContentAlignment="Center" Margin="0,7,0,0"
+                                BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
+                                Click="PageBackgroundImage_Click" />
+                        <Button x:Name="ClearPageBackgroundImageButton" Style="{StaticResource ToolbarButton}"
+                                Content="移除背景图片" HorizontalContentAlignment="Center" Margin="0,5,0,0"
+                                Click="ClearPageBackgroundImage_Click" />
                         <TextBlock Text="页面比例" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
                                    Margin="0,12,0,6" />
                         <ComboBox x:Name="PageAspectCombo" Padding="5"

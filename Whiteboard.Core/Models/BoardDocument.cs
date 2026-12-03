@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 3;
         private const long MaximumTotalAssetLength = 100 * 1024 * 1024;
 
         [DataMember(Order = 0)]
@@ -50,7 +50,7 @@ namespace Whiteboard.Core.Models
 
         public void Validate()
         {
-            if (SchemaVersion == 1)
+            if (SchemaVersion >= 1 && SchemaVersion < CurrentSchemaVersion)
                 SchemaVersion = CurrentSchemaVersion;
             if (SchemaVersion != CurrentSchemaVersion)
                 throw new InvalidOperationException("课件版本不受支持。");
@@ -102,6 +102,8 @@ namespace Whiteboard.Core.Models
                     throw new InvalidOperationException("页面笔迹数量超出限制。");
                 if (page.MatchActivity != null)
                     ValidateMatchActivity(page.MatchActivity);
+                if (!string.IsNullOrWhiteSpace(page.BackgroundAssetId) && !assetIds.Contains(page.BackgroundAssetId))
+                    throw new InvalidOperationException("页面背景引用的图片资源不存在。");
 
                 foreach (var element in page.Elements)
                 {
@@ -226,6 +228,9 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 5, EmitDefaultValue = false)]
         public BoardMatchActivity MatchActivity { get; set; }
+
+        [DataMember(Order = 6, EmitDefaultValue = false)]
+        public string BackgroundAssetId { get; set; }
 
         public static BoardPage Create(string title)
         {

@@ -24,6 +24,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Insert basic tables and edit their cell content from the properties panel.
 - Adjust shape fill colors and text/table colors and font sizes from the properties panel, with undo and redo.
 - Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo.
+- Set a solid-color or embedded image background for each page; changing, replacing, or clearing the image supports undo and redo.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image or all pages as one PDF.
@@ -53,8 +54,8 @@ dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
 pwsh -File .\scripts\Build-PortableRelease.ps1
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, legacy schema migration, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, schema version 1 and 2 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
 
 ## Document package
 
-Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 2; version 1 documents are upgraded when opened.
+Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 3; version 1 and 2 documents are upgraded when opened.

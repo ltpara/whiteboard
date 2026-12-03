@@ -18,6 +18,7 @@ namespace Whiteboard.Core.Tests
             {
                 DocumentPackageRoundTripsAllPagesAndElements();
                 LegacyPackageOpensWithoutAssetMetadata();
+                SchemaTwoPackagesMigrateWithoutLosingActivities();
                 SavingReplacesAnExistingPackage();
                 RecoverySnapshotsRoundTripAndDelete();
                 RecentDocumentsAreDeduplicatedAndBounded();
@@ -66,6 +67,7 @@ namespace Whiteboard.Core.Tests
                     Data = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qU1cAAAAASUVORK5CYII=")
                 };
                 original.Assets.Add(imageAsset);
+                original.Pages[0].BackgroundAssetId = imageAsset.Id;
                 original.Pages[0].Elements.Add(BoardElement.CreateImage(imageAsset.Id, 280, 80, 32, 32));
                 var secondPage = BoardPage.Create("页面 2");
                 secondPage.Elements.Add(BoardElement.CreateShape(BoardElementType.Rectangle, 300, 200));
@@ -103,6 +105,8 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Assets.Count == 1, "Embedded image asset did not round-trip.");
                 Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
                     "Embedded image bytes did not round-trip.");
+                Assert(loaded.Pages[0].BackgroundAssetId == imageAsset.Id,
+                    "The embedded page background reference did not round-trip.");
                 Assert(loaded.Pages[0].Elements[3].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
                 Assert(loaded.Pages[0].Elements[2].Type == BoardElementType.Table &&
                        loaded.Pages[0].Elements[2].Content == "标题 1|标题 2|标题 3\n内容|内容|内容\n内容|内容|内容",
@@ -166,6 +170,42 @@ namespace Whiteboard.Core.Tests
                 store.Save(path, loaded);
                 Assert(store.Open(path).SchemaVersion == BoardDocument.CurrentSchemaVersion,
                     "Saving a migrated document did not persist the current schema version.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
+        }
+
+        private static void SchemaTwoPackagesMigrateWithoutLosingActivities()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":2,\"DocumentId\":\"schema-two\",\"Title\":\"旧版配对课件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1,\"Assets\":[]}");
+                    WriteEntry(archive, "pages/page-0001.json",
+                        "{\"Id\":\"page-schema-two\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[],\"MatchActivity\":{\"Pairs\":[{\"Id\":\"pair-a\",\"Prompt\":\"太阳\",\"Answer\":\"恒星\"},{\"Id\":\"pair-b\",\"Prompt\":\"地球\",\"Answer\":\"行星\"}]}}");
+                }
+
+                var store = new BoardDocumentStore();
+                BoardDocument loaded = store.Open(path);
+                Assert(loaded.SchemaVersion == BoardDocument.CurrentSchemaVersion,
+                    "A schema version 2 package was not upgraded to the current schema.");
+                Assert(loaded.Pages[0].MatchActivity != null && loaded.Pages[0].MatchActivity.Pairs.Count == 2 &&
+                       loaded.Pages[0].MatchActivity.Pairs[0].Answer == "恒星",
+                    "Migrating a schema version 2 package lost its matching activity.");
+                Assert(string.IsNullOrEmpty(loaded.Pages[0].BackgroundAssetId),
+                    "A schema version 2 page unexpectedly acquired a background asset reference.");
+
+                store.Save(path, loaded);
+                BoardDocument reopened = store.Open(path);
+                Assert(reopened.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
+                       reopened.Pages[0].MatchActivity.Pairs.Count == 2,
+                    "Saving the migrated package did not preserve its activity in the current schema.");
             }
             finally
             {
@@ -275,6 +315,11 @@ namespace Whiteboard.Core.Tests
             document = BoardDocument.CreateNew();
             document.Pages[0].Elements.Add(BoardElement.CreateImage("missing-asset", 0, 0, 40, 40));
             AssertThrows<InvalidOperationException>(document.Validate, "Missing image assets should be rejected.");
+
+            document = BoardDocument.CreateNew();
+            document.Pages[0].BackgroundAssetId = "missing-background";
+            AssertThrows<InvalidOperationException>(document.Validate,
+                "Missing page background assets should be rejected.");
 
             document = BoardDocument.CreateNew();
             var invalidStroke = BoardStroke.Create("#FF202733", 3);
