@@ -38,6 +38,10 @@ namespace Whiteboard.Core.Tests
                 var original = BoardDocument.CreateNew("单元测试课件");
                 original.Pages[0].Elements.Add(BoardElement.CreateText(40, 50));
                 original.Pages[0].Elements.Add(BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120));
+                var stroke = BoardStroke.Create("#FF202733", 3);
+                stroke.Points.Add(new BoardStrokePoint { X = 24, Y = 32 });
+                stroke.Points.Add(new BoardStrokePoint { X = 80, Y = 96 });
+                original.Pages[0].Strokes.Add(stroke);
                 var imageAsset = new BoardAsset
                 {
                     Id = Guid.NewGuid().ToString("N"),
@@ -65,6 +69,10 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
                     "Embedded image bytes did not round-trip.");
                 Assert(loaded.Pages[0].Elements[2].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
+                Assert(loaded.Pages[0].Strokes.Count == 1 && loaded.Pages[0].Strokes[0].Points.Count == 2,
+                    "Page ink strokes did not round-trip.");
+                Assert(loaded.Pages[0].Strokes[0].Points[1].X == 80 && loaded.Pages[0].Strokes[0].Color == "#FF202733",
+                    "Ink stroke geometry or style did not round-trip.");
             }
             finally
             {
@@ -110,6 +118,8 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Assets.Count == 0, "A package without asset metadata should open with an empty asset list.");
                 Assert(loaded.Pages.Count == 1 && loaded.Pages[0].Elements.Count == 0,
                     "A package from the previous editor build did not open.");
+                Assert(loaded.Pages[0].Strokes != null && loaded.Pages[0].Strokes.Count == 0,
+                    "A package without ink data should open with an empty stroke list.");
             }
             finally
             {
@@ -155,6 +165,12 @@ namespace Whiteboard.Core.Tests
             document = BoardDocument.CreateNew();
             document.Pages[0].Elements.Add(BoardElement.CreateImage("missing-asset", 0, 0, 40, 40));
             AssertThrows<InvalidOperationException>(document.Validate, "Missing image assets should be rejected.");
+
+            document = BoardDocument.CreateNew();
+            var invalidStroke = BoardStroke.Create("#FF202733", 3);
+            invalidStroke.Points.Add(new BoardStrokePoint { X = document.CanvasWidth + 1, Y = 10 });
+            document.Pages[0].Strokes.Add(invalidStroke);
+            AssertThrows<InvalidOperationException>(document.Validate, "Out-of-page ink points should be rejected.");
         }
 
         private static void CommandHistorySupportsUndoRedoAndBranching()

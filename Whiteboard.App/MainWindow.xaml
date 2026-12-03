@@ -47,7 +47,10 @@
 
         <Border Grid.Row="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0">
-                <Button Style="{StaticResource ToolbarButton}" Content="选择" Background="#EAF2FC" Foreground="{StaticResource AccentBrush}" />
+                <Button x:Name="SelectToolButton" Style="{StaticResource ToolbarButton}" Content="选择"
+                        Background="#EAF2FC" Foreground="{StaticResource AccentBrush}" Click="SelectTool_Click" />
+                <Button x:Name="PenToolButton" Style="{StaticResource ToolbarButton}" Content="画笔" Click="PenTool_Click" />
+                <Button x:Name="EraserToolButton" Style="{StaticResource ToolbarButton}" Content="橡皮" Click="EraserTool_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="添加文字" Click="AddText_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="矩形" Click="AddRectangle_Click" />
                 <Button Style="{StaticResource ToolbarButton}" Content="椭圆" Click="AddEllipse_Click" />
@@ -99,6 +102,13 @@
                                 BorderBrush="#DDE2E8" BorderThickness="1" ClipToBounds="True">
                             <Canvas x:Name="BoardCanvas" Width="960" Height="540" Background="White"
                                     ClipToBounds="True" PreviewMouseLeftButtonDown="BoardCanvas_PreviewMouseLeftButtonDown"
+                                    PreviewMouseMove="BoardCanvas_PreviewMouseMove"
+                                    PreviewMouseLeftButtonUp="BoardCanvas_PreviewMouseLeftButtonUp"
+                                    PreviewStylusDown="BoardCanvas_PreviewStylusDown"
+                                    PreviewStylusMove="BoardCanvas_PreviewStylusMove"
+                                    PreviewStylusUp="BoardCanvas_PreviewStylusUp"
+                                    LostMouseCapture="BoardCanvas_LostMouseCapture"
+                                    LostStylusCapture="BoardCanvas_LostStylusCapture"
                                     MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown" />
                         </Border>
                     </ScrollViewer>

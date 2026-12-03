@@ -24,6 +24,7 @@ namespace Whiteboard.App
         private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
+        private readonly Dictionary<string, Polyline> _strokeVisuals = new Dictionary<string, Polyline>();
 
         private BoardDocument _document;
         private string _documentPath;
@@ -43,6 +44,15 @@ namespace Whiteboard.App
         private double _dragStartLeft;
         private double _dragStartTop;
         private double _zoom = 1.0;
+        private BoardTool _activeTool = BoardTool.Select;
+        private BoardPage _gesturePage;
+        private BoardStroke _activeStroke;
+        private Polyline _activeStrokeVisual;
+        private List<ErasedStrokeRecord> _erasedStrokes;
+        private Dictionary<string, int> _gestureStrokeIndices;
+        private Point _lastInputPoint;
+        private bool _inputGesture;
+        private bool _inputGestureFromStylus;
 
         public MainWindow()
         {
@@ -401,17 +411,57 @@ namespace Whiteboard.App
 
         private void AddText_Click(object sender, RoutedEventArgs e)
         {
+            SetActiveTool(BoardTool.Select);
             AddElement(BoardElement.CreateText(100, 90), "添加文字");
         }
 
         private void AddRectangle_Click(object sender, RoutedEventArgs e)
         {
+            SetActiveTool(BoardTool.Select);
             AddElement(BoardElement.CreateShape(BoardElementType.Rectangle, 180, 150), "添加矩形");
         }
 
         private void AddEllipse_Click(object sender, RoutedEventArgs e)
         {
+            SetActiveTool(BoardTool.Select);
             AddElement(BoardElement.CreateShape(BoardElementType.Ellipse, 240, 190), "添加椭圆");
+        }
+
+        private void SelectTool_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Select);
+        }
+
+        private void PenTool_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Pen);
+        }
+
+        private void EraserTool_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Eraser);
+        }
+
+        private void SetActiveTool(BoardTool tool)
+        {
+            if (_inputGesture) FinishInputGesture();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            _activeTool = tool;
+            if (tool != BoardTool.Select)
+            {
+                _selectedElementId = null;
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+            }
+
+            Brush inactiveForeground = (Brush)FindResource("PrimaryTextBrush");
+            SelectToolButton.Background = tool == BoardTool.Select ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
+            SelectToolButton.Foreground = tool == BoardTool.Select ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            PenToolButton.Background = tool == BoardTool.Pen ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
+            PenToolButton.Foreground = tool == BoardTool.Pen ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            EraserToolButton.Background = tool == BoardTool.Eraser ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
+            EraserToolButton.Foreground = tool == BoardTool.Eraser ? (Brush)FindResource("AccentBrush") : inactiveForeground;
         }
 
         private void AddImage_Click(object sender, RoutedEventArgs e)
@@ -456,6 +506,7 @@ namespace Whiteboard.App
 
         private void AddImageElement(BoardAsset asset, BoardElement element, BitmapImage source)
         {
+            SetActiveTool(BoardTool.Select);
             var page = ActivePage;
             _history.Execute(new UndoableCommand("插入图片",
                 () =>
@@ -620,6 +671,299 @@ namespace Whiteboard.App
         {
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
+            if (_inputGesture && _inputGestureFromStylus)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (_activeTool == BoardTool.Select) return;
+
+            StartInputGesture(e.GetPosition(BoardCanvas), false);
+            BoardCanvas.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void BoardCanvas_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_inputGesture) return;
+            if (_inputGestureFromStylus)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.LeftButton == MouseButtonState.Pressed)
+                ProcessInputPoint(e.GetPosition(BoardCanvas));
+        }
+
+        private void BoardCanvas_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_inputGesture) return;
+            if (!_inputGestureFromStylus) FinishInputGesture();
+            e.Handled = true;
+        }
+
+        private void BoardCanvas_PreviewStylusDown(object sender, StylusDownEventArgs e)
+        {
+            if (_activeTool == BoardTool.Select) return;
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            StartInputGesture(e.GetPosition(BoardCanvas), true);
+            BoardCanvas.CaptureStylus();
+            e.Handled = true;
+        }
+
+        private void BoardCanvas_PreviewStylusMove(object sender, StylusEventArgs e)
+        {
+            if (!_inputGesture || !_inputGestureFromStylus) return;
+            StylusPointCollection points = e.GetStylusPoints(BoardCanvas);
+            if (points.Count == 0)
+                ProcessInputPoint(e.GetPosition(BoardCanvas));
+            else
+                foreach (StylusPoint point in points)
+                    ProcessInputPoint(new Point(point.X, point.Y));
+            e.Handled = true;
+        }
+
+        private void BoardCanvas_PreviewStylusUp(object sender, StylusEventArgs e)
+        {
+            if (!_inputGesture || !_inputGestureFromStylus) return;
+            FinishInputGesture();
+            e.Handled = true;
+        }
+
+        private void BoardCanvas_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_inputGesture && !_inputGestureFromStylus)
+                FinishInputGesture();
+        }
+
+        private void BoardCanvas_LostStylusCapture(object sender, StylusEventArgs e)
+        {
+            if (_inputGesture && _inputGestureFromStylus)
+                FinishInputGesture();
+        }
+
+        private void StartInputGesture(Point point, bool fromStylus)
+        {
+            if (_inputGesture) FinishInputGesture();
+            _gesturePage = ActivePage;
+            _inputGesture = true;
+            _inputGestureFromStylus = fromStylus;
+            _lastInputPoint = ClampToCanvas(point);
+
+            if (_activeTool == BoardTool.Pen)
+            {
+                _activeStroke = BoardStroke.Create("#FF202733", 3);
+                AddStrokePoint(_lastInputPoint);
+                _activeStrokeVisual = CreateStrokeVisual(_activeStroke);
+                Panel.SetZIndex(_activeStrokeVisual, int.MaxValue);
+                BoardCanvas.Children.Add(_activeStrokeVisual);
+            }
+            else if (_activeTool == BoardTool.Eraser)
+            {
+                _erasedStrokes = new List<ErasedStrokeRecord>();
+                _gestureStrokeIndices = _gesturePage.Strokes
+                    .Select((stroke, index) => new { stroke.Id, index })
+                    .ToDictionary(item => item.Id, item => item.index, StringComparer.Ordinal);
+                EraseAlongSegment(_lastInputPoint, _lastInputPoint);
+            }
+        }
+
+        private void ProcessInputPoint(Point point)
+        {
+            if (!_inputGesture) return;
+            Point current = ClampToCanvas(point);
+            if (_activeTool == BoardTool.Pen)
+            {
+                AddStrokePoint(current);
+            }
+            else if (_activeTool == BoardTool.Eraser)
+            {
+                EraseAlongSegment(_lastInputPoint, current);
+            }
+            _lastInputPoint = current;
+        }
+
+        private void AddStrokePoint(Point point)
+        {
+            if (_activeStroke.Points.Count > 0)
+            {
+                BoardStrokePoint previous = _activeStroke.Points[_activeStroke.Points.Count - 1];
+                double dx = point.X - previous.X;
+                double dy = point.Y - previous.Y;
+                if (dx * dx + dy * dy < 0.25) return;
+            }
+
+            _activeStroke.Points.Add(new BoardStrokePoint { X = point.X, Y = point.Y });
+            if (_activeStrokeVisual != null)
+                _activeStrokeVisual.Points.Add(point);
+        }
+
+        private void EraseAlongSegment(Point start, Point end)
+        {
+            const double eraserRadius = 12;
+            double radius = eraserRadius + 0.5;
+            for (int i = _gesturePage.Strokes.Count - 1; i >= 0; i--)
+            {
+                BoardStroke stroke = _gesturePage.Strokes[i];
+                if (!StrokeTouchesEraser(stroke, start, end, radius + stroke.Thickness / 2)) continue;
+
+                int originalIndex = _gestureStrokeIndices[stroke.Id];
+                _erasedStrokes.Add(new ErasedStrokeRecord(stroke, originalIndex));
+                _gesturePage.Strokes.RemoveAt(i);
+                Polyline visual;
+                if (_strokeVisuals.TryGetValue(stroke.Id, out visual))
+                {
+                    BoardCanvas.Children.Remove(visual);
+                    _strokeVisuals.Remove(stroke.Id);
+                }
+            }
+        }
+
+        private void FinishInputGesture()
+        {
+            if (!_inputGesture) return;
+            BoardPage page = _gesturePage;
+            BoardStroke stroke = _activeStroke;
+            List<ErasedStrokeRecord> erased = _erasedStrokes;
+
+            _inputGesture = false;
+            _inputGestureFromStylus = false;
+            _gesturePage = null;
+            _activeStroke = null;
+            _activeStrokeVisual = null;
+            _erasedStrokes = null;
+            _gestureStrokeIndices = null;
+
+            if (BoardCanvas.IsMouseCaptured) BoardCanvas.ReleaseMouseCapture();
+            if (BoardCanvas.IsStylusCaptured) BoardCanvas.ReleaseStylusCapture();
+
+            if (stroke != null && stroke.Points.Count > 0)
+            {
+                _history.Execute(new UndoableCommand("书写笔迹",
+                    () => page.Strokes.Add(stroke),
+                    () => page.Strokes.RemoveAll(item => item.Id == stroke.Id)));
+            }
+            else if (erased != null && erased.Count > 0)
+            {
+                _history.RecordApplied(new UndoableCommand("擦除笔迹",
+                    () =>
+                    {
+                        foreach (ErasedStrokeRecord item in erased)
+                            page.Strokes.RemoveAll(strokeItem => strokeItem.Id == item.Stroke.Id);
+                    },
+                    () =>
+                    {
+                        foreach (ErasedStrokeRecord item in erased.OrderBy(item => item.Index))
+                            page.Strokes.Insert(Math.Min(item.Index, page.Strokes.Count), item.Stroke);
+                    }));
+            }
+        }
+
+        private Point ClampToCanvas(Point point)
+        {
+            return new Point(
+                Math.Max(0, Math.Min(BoardCanvas.Width, point.X)),
+                Math.Max(0, Math.Min(BoardCanvas.Height, point.Y)));
+        }
+
+        private static bool StrokeTouchesEraser(BoardStroke stroke, Point eraserStart, Point eraserEnd, double radius)
+        {
+            double radiusSquared = radius * radius;
+            if (stroke.Points.Count == 1)
+            {
+                BoardStrokePoint point = stroke.Points[0];
+                return DistanceToSegmentSquared(new Point(point.X, point.Y), eraserStart, eraserEnd) <= radiusSquared;
+            }
+
+            for (int i = 1; i < stroke.Points.Count; i++)
+            {
+                BoardStrokePoint first = stroke.Points[i - 1];
+                BoardStrokePoint second = stroke.Points[i];
+                if (DistanceBetweenSegmentsSquared(new Point(first.X, first.Y), new Point(second.X, second.Y),
+                    eraserStart, eraserEnd) <= radiusSquared)
+                    return true;
+            }
+            return false;
+        }
+
+        private static double DistanceBetweenSegmentsSquared(Point a, Point b, Point c, Point d)
+        {
+            if (SegmentsIntersect(a, b, c, d)) return 0;
+            return Math.Min(
+                Math.Min(DistanceToSegmentSquared(a, c, d), DistanceToSegmentSquared(b, c, d)),
+                Math.Min(DistanceToSegmentSquared(c, a, b), DistanceToSegmentSquared(d, a, b)));
+        }
+
+        private static double DistanceToSegmentSquared(Point point, Point start, Point end)
+        {
+            double dx = end.X - start.X;
+            double dy = end.Y - start.Y;
+            double lengthSquared = dx * dx + dy * dy;
+            if (lengthSquared < 0.000001)
+            {
+                dx = point.X - start.X;
+                dy = point.Y - start.Y;
+                return dx * dx + dy * dy;
+            }
+
+            double position = ((point.X - start.X) * dx + (point.Y - start.Y) * dy) / lengthSquared;
+            position = Math.Max(0, Math.Min(1, position));
+            double nearestX = start.X + position * dx;
+            double nearestY = start.Y + position * dy;
+            dx = point.X - nearestX;
+            dy = point.Y - nearestY;
+            return dx * dx + dy * dy;
+        }
+
+        private static bool SegmentsIntersect(Point a, Point b, Point c, Point d)
+        {
+            double first = Orientation(a, b, c);
+            double second = Orientation(a, b, d);
+            double third = Orientation(c, d, a);
+            double fourth = Orientation(c, d, b);
+            if (((first > 0 && second < 0) || (first < 0 && second > 0)) &&
+                ((third > 0 && fourth < 0) || (third < 0 && fourth > 0))) return true;
+            return (Math.Abs(first) < 0.000001 && IsBetween(a, b, c)) ||
+                   (Math.Abs(second) < 0.000001 && IsBetween(a, b, d)) ||
+                   (Math.Abs(third) < 0.000001 && IsBetween(c, d, a)) ||
+                   (Math.Abs(fourth) < 0.000001 && IsBetween(c, d, b));
+        }
+
+        private static double Orientation(Point a, Point b, Point c)
+        {
+            return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+        }
+
+        private static bool IsBetween(Point start, Point end, Point point)
+        {
+            return point.X >= Math.Min(start.X, end.X) - 0.000001 &&
+                   point.X <= Math.Max(start.X, end.X) + 0.000001 &&
+                   point.Y >= Math.Min(start.Y, end.Y) - 0.000001 &&
+                   point.Y <= Math.Max(start.Y, end.Y) + 0.000001;
+        }
+
+        private static Polyline CreateStrokeVisual(BoardStroke stroke)
+        {
+            var visual = new Polyline
+            {
+                Stroke = ToBrush(stroke.Color, Brushes.Black),
+                StrokeThickness = stroke.Thickness,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeDashCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false,
+                Tag = stroke.Id
+            };
+            foreach (BoardStrokePoint point in stroke.Points)
+                visual.Points.Add(new Point(point.X, point.Y));
+            if (stroke.Points.Count == 1)
+            {
+                BoardStrokePoint point = stroke.Points[0];
+                visual.Points.Add(new Point(point.X + 0.01, point.Y + 0.01));
+            }
+            return visual;
         }
 
         private void ResetHistory()
@@ -1021,6 +1365,18 @@ namespace Whiteboard.App
                 Canvas.SetTop(thumbnail, element.Top * scale);
                 preview.Children.Add(thumbnail);
             }
+
+            foreach (BoardStroke stroke in page.Strokes)
+            {
+                var thumbnail = CreateStrokeVisual(stroke);
+                thumbnail.StrokeThickness = Math.Max(0.35, stroke.Thickness * scale);
+                for (int i = 0; i < thumbnail.Points.Count; i++)
+                {
+                    Point point = thumbnail.Points[i];
+                    thumbnail.Points[i] = new Point(point.X * scale, point.Y * scale);
+                }
+                preview.Children.Add(thumbnail);
+            }
         }
 
         private void RenderCanvas()
@@ -1033,6 +1389,7 @@ namespace Whiteboard.App
             BoardCanvas.Background = ToBrush(page.BackgroundColor, Brushes.White);
             BoardCanvas.Children.Clear();
             _textVisuals.Clear();
+            _strokeVisuals.Clear();
 
             foreach (var element in page.Elements)
             {
@@ -1111,6 +1468,14 @@ namespace Whiteboard.App
                 visual.MouseLeftButtonDown += Element_MouseLeftButtonDown;
                 visual.MouseMove += Element_MouseMove;
                 visual.MouseLeftButtonUp += Element_MouseLeftButtonUp;
+                BoardCanvas.Children.Add(visual);
+            }
+
+            foreach (BoardStroke stroke in page.Strokes)
+            {
+                Polyline visual = CreateStrokeVisual(stroke);
+                _strokeVisuals[stroke.Id] = visual;
+                Panel.SetZIndex(visual, int.MaxValue);
                 BoardCanvas.Children.Add(visual);
             }
 
@@ -1222,6 +1587,16 @@ namespace Whiteboard.App
                     AssetId = item.AssetId
                 });
             }
+            foreach (var stroke in source.Strokes ?? new List<BoardStroke>())
+            {
+                clone.Strokes.Add(new BoardStroke
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Color = stroke.Color,
+                    Thickness = stroke.Thickness,
+                    Points = stroke.Points.Select(point => new BoardStrokePoint { X = point.X, Y = point.Y }).ToList()
+                });
+            }
             return clone;
         }
 
@@ -1264,6 +1639,25 @@ namespace Whiteboard.App
             foreach (char invalid in System.IO.Path.GetInvalidFileNameChars())
                 safe = safe.Replace(invalid, '_');
             return string.IsNullOrWhiteSpace(safe) ? "未命名课件" : safe;
+        }
+
+        private enum BoardTool
+        {
+            Select,
+            Pen,
+            Eraser
+        }
+
+        private sealed class ErasedStrokeRecord
+        {
+            public ErasedStrokeRecord(BoardStroke stroke, int index)
+            {
+                Stroke = stroke;
+                Index = index;
+            }
+
+            public BoardStroke Stroke { get; private set; }
+            public int Index { get; private set; }
         }
     }
 }

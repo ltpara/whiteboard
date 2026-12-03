@@ -8,6 +8,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Store versioned document data in a ZIP package, with validation and replace-safe saves.
 - Add, switch, duplicate, and reorder pages by dragging their thumbnails; page changes support undo and redo.
 - Rename pages and choose a page background from the properties panel; both actions support undo and redo.
+- Draw freehand strokes with a mouse or stylus, erase strokes, and undo or redo both actions.
 - Add text, rectangle, and ellipse objects; select and drag objects on the canvas.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.

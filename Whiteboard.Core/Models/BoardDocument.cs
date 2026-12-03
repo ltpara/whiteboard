@@ -93,6 +93,10 @@ namespace Whiteboard.Core.Models
                     throw new InvalidOperationException("课件包含重复的页面标识。");
                 if (page.Elements == null || page.Elements.Count > 10000)
                     throw new InvalidOperationException("页面对象数量无效。");
+                if (page.Strokes == null)
+                    page.Strokes = new List<BoardStroke>();
+                if (page.Strokes.Count > 10000)
+                    throw new InvalidOperationException("页面笔迹数量超出限制。");
 
                 foreach (var element in page.Elements)
                 {
@@ -111,7 +115,43 @@ namespace Whiteboard.Core.Models
                         (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
                         throw new InvalidOperationException("图片对象引用的课件资源不存在。");
                 }
+
+                int totalStrokePoints = 0;
+                foreach (var stroke in page.Strokes)
+                {
+                    if (stroke == null || string.IsNullOrWhiteSpace(stroke.Id) ||
+                        !elementIds.Add(stroke.Id) || !IsValidColor(stroke.Color) ||
+                        !IsFinite(stroke.Thickness) || stroke.Thickness < 0.5 || stroke.Thickness > 100 ||
+                        stroke.Points == null || stroke.Points.Count == 0 || stroke.Points.Count > 100000)
+                        throw new InvalidOperationException("页面笔迹数据无效。");
+
+                    totalStrokePoints += stroke.Points.Count;
+                    if (totalStrokePoints > 500000)
+                        throw new InvalidOperationException("页面笔迹点数量超出限制。");
+
+                    foreach (var point in stroke.Points)
+                    {
+                        if (point == null || !IsFinite(point.X) || !IsFinite(point.Y) ||
+                            point.X < 0 || point.Y < 0 || point.X > CanvasWidth || point.Y > CanvasHeight)
+                            throw new InvalidOperationException("页面笔迹坐标无效。");
+                    }
+                }
             }
+        }
+
+        private static bool IsValidColor(string value)
+        {
+            if (string.IsNullOrEmpty(value) || (value.Length != 7 && value.Length != 9) || value[0] != '#')
+                return false;
+            for (int i = 1; i < value.Length; i++)
+            {
+                char character = value[i];
+                if (!((character >= '0' && character <= '9') ||
+                      (character >= 'A' && character <= 'F') ||
+                      (character >= 'a' && character <= 'f')))
+                    return false;
+            }
+            return true;
         }
 
         private static bool IsFinite(double value)
@@ -135,6 +175,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 3)]
         public List<BoardElement> Elements { get; set; }
 
+        [DataMember(Order = 4)]
+        public List<BoardStroke> Strokes { get; set; }
+
         public static BoardPage Create(string title)
         {
             return new BoardPage
@@ -142,9 +185,47 @@ namespace Whiteboard.Core.Models
                 Id = Guid.NewGuid().ToString("N"),
                 Title = title,
                 BackgroundColor = "#FFFFFFFF",
-                Elements = new List<BoardElement>()
+                Elements = new List<BoardElement>(),
+                Strokes = new List<BoardStroke>()
             };
         }
+    }
+
+    [DataContract]
+    public sealed class BoardStroke
+    {
+        [DataMember(Order = 0)]
+        public string Id { get; set; }
+
+        [DataMember(Order = 1)]
+        public string Color { get; set; }
+
+        [DataMember(Order = 2)]
+        public double Thickness { get; set; }
+
+        [DataMember(Order = 3)]
+        public List<BoardStrokePoint> Points { get; set; }
+
+        public static BoardStroke Create(string color, double thickness)
+        {
+            return new BoardStroke
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Color = color,
+                Thickness = thickness,
+                Points = new List<BoardStrokePoint>()
+            };
+        }
+    }
+
+    [DataContract]
+    public sealed class BoardStrokePoint
+    {
+        [DataMember(Order = 0)]
+        public double X { get; set; }
+
+        [DataMember(Order = 1)]
+        public double Y { get; set; }
     }
 
     [DataContract]
