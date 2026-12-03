@@ -26,13 +26,14 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
-- Zoom the canvas, fit the page to the work area, and export the current page as a PNG image.
+- Zoom the canvas, fit the page to the work area, and export the current page as a PNG image or all pages as one PDF.
+- Preview the document in a read-only full-screen view; navigate with the toolbar or arrow keys and exit with Esc.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Preview, classroom activities, mind maps, subject tools, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
+Classroom activities, mind maps, subject tools, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
 
 ## Requirements
 
@@ -49,7 +50,7 @@ dotnet build .\Whiteboard.sln
 dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, replacement saves, recent-document ordering and limits, data validation, and undo/redo branching.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The core verification program checks document package round-tripping, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, and undo/redo behavior.
 
 ## Document package
 
