@@ -76,7 +76,8 @@
                         ToolTip="为当前页面设置可在授课时运行的配对活动" />
                 <Button Style="{StaticResource ToolbarButton}" Content="思维图" IsEnabled="False" ToolTip="当前版本尚未开放" />
                 <Button Style="{StaticResource ToolbarButton}" Content="学科工具" IsEnabled="False" ToolTip="当前版本尚未开放" />
-                <Button Style="{StaticResource ToolbarButton}" Content="页面设置" IsEnabled="False" ToolTip="当前版本尚未开放" />
+                <Button Style="{StaticResource ToolbarButton}" Content="页面设置" Click="PageSettings_Click"
+                        ToolTip="打开页面比例与背景设置" />
             </StackPanel>
         </Border>
 

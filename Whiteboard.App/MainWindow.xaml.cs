@@ -466,6 +466,22 @@ namespace Whiteboard.App
             PropertiesPanelColumn.Width = new GridLength(collapse ? 44 : 264);
         }
 
+        private void PageSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (_document == null || _isTeachingMode) return;
+
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            if (PropertiesPanelContent.Visibility != Visibility.Visible)
+                TogglePropertiesPanel_Click(null, null);
+
+            SelectOnly(null);
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+            PageBackgroundCombo.Focus();
+        }
+
         private void StartTeaching_Click(object sender, RoutedEventArgs e)
         {
             EnterTeachingMode();
