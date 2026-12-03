@@ -236,6 +236,8 @@ namespace Whiteboard.App
             {
                 SaveStateText.Text = "自动保存失败";
                 SaveStateText.ToolTip = exception.Message;
+                BottomSaveStateText.Text = SaveStateText.Text;
+                BottomSaveStateText.ToolTip = SaveStateText.ToolTip;
             }
         }
 
@@ -827,6 +829,7 @@ namespace Whiteboard.App
             BoardPageFrame.Height = _document.CanvasHeight;
             BoardPageFrame.LayoutTransform = new ScaleTransform(fitScale * _zoom, fitScale * _zoom);
             ZoomLevelText.Text = Math.Round(_zoom * 100).ToString("0") + "%";
+            UpdateStatusBar();
         }
 
         private bool SaveCurrentDocument()
@@ -3078,8 +3081,6 @@ namespace Whiteboard.App
             RedoButton.IsEnabled = _history.CanRedo;
             UpdateHeader();
 
-            int pageIndex = _document.Pages.FindIndex(item => item.Id == _activePageId);
-            PagePositionText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
             UpdateTeachingToolbarState();
         }
 
@@ -4001,6 +4002,20 @@ namespace Whiteboard.App
                         : "已保存";
             SaveStateText.ToolTip = null;
             Title = _document.Title + " - Whiteboard";
+            UpdateStatusBar();
+        }
+
+        private void UpdateStatusBar()
+        {
+            if (_document == null || _document.Pages == null || _document.Pages.Count == 0) return;
+
+            int pageIndex = _document.Pages.FindIndex(item => item.Id == _activePageId);
+            PagePositionText.Text = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页";
+            string aspect = GetPageAspectTag();
+            CanvasAspectStatusText.Text = "比例 " + (string.IsNullOrWhiteSpace(aspect) ? "自定义" : aspect);
+            ZoomStatusText.Text = "缩放 " + Math.Round(_zoom * 100).ToString("0") + "%";
+            BottomSaveStateText.Text = SaveStateText.Text;
+            BottomSaveStateText.ToolTip = SaveStateText.ToolTip;
         }
 
         private void RememberCurrentDocument()

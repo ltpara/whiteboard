@@ -426,10 +426,20 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="PagePositionText" Grid.Column="0" Text="第 1 页 / 共 1 页"
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="PagePositionText" Text="第 1 页 / 共 1 页"
+                               VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <TextBlock Text="  ·  " VerticalAlignment="Center" FontSize="11"
+                               Foreground="{StaticResource DividerBrush}" />
+                    <TextBlock x:Name="CanvasAspectStatusText" Text="比例 16:9"
+                               VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
+                    <TextBlock Text="  ·  " VerticalAlignment="Center" FontSize="11"
+                               Foreground="{StaticResource DividerBrush}" />
+                    <TextBlock x:Name="ZoomStatusText" Text="缩放 100%"
+                               VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
+                </StackPanel>
+                <TextBlock x:Name="BottomSaveStateText" Grid.Column="1" Text="尚未保存"
                            VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" />
-                <TextBlock Grid.Column="1" Text="白板工作区" VerticalAlignment="Center" FontSize="11"
-                           Foreground="{StaticResource SecondaryTextBrush}" />
             </Grid>
         </Border>
 
