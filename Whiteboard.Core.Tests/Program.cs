@@ -39,6 +39,7 @@ namespace Whiteboard.Core.Tests
                 var original = BoardDocument.CreateNew("单元测试课件");
                 original.Pages[0].Elements.Add(BoardElement.CreateText(40, 50));
                 original.Pages[0].Elements.Add(BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120));
+                original.Pages[0].Elements.Add(BoardElement.CreateTable(100, 160));
                 var stroke = BoardStroke.Create("#FF202733", 3);
                 stroke.Points.Add(new BoardStrokePoint { X = 24, Y = 32 });
                 stroke.Points.Add(new BoardStrokePoint { X = 80, Y = 96 });
@@ -63,13 +64,16 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
-                Assert(loaded.Pages[0].Elements.Count == 3, "First page elements did not round-trip.");
+                Assert(loaded.Pages[0].Elements.Count == 4, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[1].Elements[0].Left == 300, "Element position did not round-trip.");
                 Assert(loaded.Assets.Count == 1, "Embedded image asset did not round-trip.");
                 Assert(loaded.Assets[0].Id == imageAsset.Id && loaded.Assets[0].Data.SequenceEqual(imageAsset.Data),
                     "Embedded image bytes did not round-trip.");
-                Assert(loaded.Pages[0].Elements[2].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
+                Assert(loaded.Pages[0].Elements[3].AssetId == imageAsset.Id, "Image asset reference did not round-trip.");
+                Assert(loaded.Pages[0].Elements[2].Type == BoardElementType.Table &&
+                       loaded.Pages[0].Elements[2].Content == "标题 1|标题 2|标题 3\n内容|内容|内容\n内容|内容|内容",
+                    "Table structure or cell content did not round-trip.");
                 Assert(loaded.Pages[0].Strokes.Count == 1 && loaded.Pages[0].Strokes[0].Points.Count == 2,
                     "Page ink strokes did not round-trip.");
                 Assert(loaded.Pages[0].Strokes[0].Points[1].X == 80 && loaded.Pages[0].Strokes[0].Color == "#FF202733",
@@ -204,6 +208,12 @@ namespace Whiteboard.Core.Tests
             invalidStroke.Points.Add(new BoardStrokePoint { X = document.CanvasWidth + 1, Y = 10 });
             document.Pages[0].Strokes.Add(invalidStroke);
             AssertThrows<InvalidOperationException>(document.Validate, "Out-of-page ink points should be rejected.");
+
+            document = BoardDocument.CreateNew();
+            var invalidTable = BoardElement.CreateTable(0, 0);
+            invalidTable.Content = string.Join("|", Enumerable.Repeat("cell", 51));
+            document.Pages[0].Elements.Add(invalidTable);
+            AssertThrows<InvalidOperationException>(document.Validate, "Tables wider than 50 columns should be rejected.");
         }
 
         private static void CommandHistorySupportsUndoRedoAndBranching()

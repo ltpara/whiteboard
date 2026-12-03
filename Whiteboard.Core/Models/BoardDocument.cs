@@ -114,6 +114,8 @@ namespace Whiteboard.Core.Models
                     if (element.Type == BoardElementType.Image &&
                         (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
                         throw new InvalidOperationException("图片对象引用的课件资源不存在。");
+                    if (element.Type == BoardElementType.Table)
+                        ValidateTableContent(element.Content);
                 }
 
                 int totalStrokePoints = 0;
@@ -152,6 +154,22 @@ namespace Whiteboard.Core.Models
                     return false;
             }
             return true;
+        }
+
+        private static void ValidateTableContent(string content)
+        {
+            if (content == null || content.Length > 100000)
+                throw new InvalidOperationException("表格内容无效或超出限制。");
+
+            string[] rows = content.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            if (rows.Length < 1 || rows.Length > 50)
+                throw new InvalidOperationException("表格最多支持 50 行。");
+
+            foreach (string row in rows)
+            {
+                if (row.Split('|').Length > 50)
+                    throw new InvalidOperationException("表格最多支持 50 列。");
+            }
         }
 
         private static bool IsFinite(double value)
@@ -322,6 +340,23 @@ namespace Whiteboard.Core.Models
                 FontSize = 0
             };
         }
+
+        public static BoardElement CreateTable(double left, double top)
+        {
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.Table,
+                Left = left,
+                Top = top,
+                Width = 480,
+                Height = 270,
+                Content = "标题 1|标题 2|标题 3\n内容|内容|内容\n内容|内容|内容",
+                FillColor = "#FFFFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 14
+            };
+        }
     }
 
     public sealed class BoardAsset
@@ -344,6 +379,8 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         Ellipse,
         [EnumMember]
-        Image
+        Image,
+        [EnumMember]
+        Table
     }
 }

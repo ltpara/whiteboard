@@ -12,6 +12,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Present pages in full-screen teaching mode with page navigation, classroom ink tools, and keyboard shortcuts.
 - Auto-save every 30 seconds; recover an unsaved draft after an unexpected shutdown.
 - Add text, rectangle, and ellipse objects; select and drag objects on the canvas.
+- Insert basic tables and edit their cell content from the properties panel.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image.
