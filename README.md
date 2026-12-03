@@ -33,7 +33,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Pan the canvas with touch and pinch with two fingers to zoom; touch gestures on objects continue to select and move them.
 - Preview the document in a read-only full-screen view; navigate with the toolbar or arrow keys and exit with Esc.
 - Configure a page-specific pair-matching activity, preserve it with the document, and run it during teaching with shuffled answers, match feedback, and replay.
-- Build a portable Windows x64 release ZIP with the included PowerShell packaging script.
+- Build a portable Windows x64 release ZIP or a per-user Windows installer with uninstall support and Start menu shortcuts.
 - Edit text in the properties panel, with undo and redo history.
 - Use `Ctrl+S`, `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`, `Delete`, and `Esc` for common editing actions.
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
@@ -55,9 +55,10 @@ From a Developer PowerShell or a terminal with the .NET SDK available:
 dotnet build .\Whiteboard.sln
 dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
 pwsh -File .\scripts\Build-PortableRelease.ps1
+pwsh -File .\scripts\Build-Installer.ps1
 ```
 
-The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. The packaging script creates a portable x64 ZIP under `artifacts/`; it does not install system-wide or modify registry settings. The core verification program checks document package round-tripping, schema version 1, 2, and 3 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
+The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. `scripts/Build-PortableRelease.ps1` creates a portable x64 ZIP under `artifacts/`. `scripts/Build-Installer.ps1` creates a per-user Windows installer; it requires Inno Setup 7.1.1 and does not need administrator rights to install. The installer adds a Start menu shortcut, an uninstall entry, and optional desktop-shortcut and `.wboard` file-association tasks. Uninstall restores the previous `.wboard` registration; if Windows Default apps was explicitly changed to open files with Whiteboard, choose a new handler there after uninstalling. Confirm the preferred `.wboard` handler in Default apps if Windows asks you to choose one. The core verification program checks document package round-tripping, schema version 1, 2, and 3 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
 
 ## Document package
 

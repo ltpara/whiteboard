@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>Whiteboard.App</RootNamespace>
     <AssemblyName>Whiteboard.App</AssemblyName>
+    <Version>0.1.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <PlatformTarget Condition="'$(Configuration)' == 'Release'">x64</PlatformTarget>

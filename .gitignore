@@ -1,5 +1,6 @@
 # Build output and local IDE state
 .vs/
+.build/
 **/bin/
 **/obj/
 /artifacts/

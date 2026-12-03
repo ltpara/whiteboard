@@ -260,6 +260,11 @@ namespace Whiteboard.App
             }
         }
 
+        public void OpenStartupDocument(string path)
+        {
+            OpenDocument(path);
+        }
+
         private void ShowEditor(BoardDocument document, string documentPath)
         {
             var editor = new MainWindow(this, document, documentPath, _recentDocumentStore)
