@@ -7,13 +7,20 @@ param(
 $ErrorActionPreference = "Stop"
 $installerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
 $testId = [Guid]::NewGuid().ToString("N")
-$sandboxRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("WhiteboardInstallerTest-" + $testId)
+$sandboxRoot = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("WhiteboardInstallerTest-" + $testId)))
+$temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+if (-not $sandboxRoot.StartsWith($temporaryRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "安装测试目录超出系统临时目录范围。"
+}
 $installRoot = Join-Path $sandboxRoot "Application"
 $programsRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
 $shortcutPath = Join-Path $programsRoot "Whiteboard\Whiteboard.lnk"
 $uninstallKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C904ECF1-7335-4E37-9A49-8254AD88269F}_is1"
 $associationKeyPath = "HKCU:\Software\Classes\.wboard"
 $expectedAssociation = "ltpara.Whiteboard.Courseware"
+$associationProgIdPath = "HKCU:\Software\Classes\$expectedAssociation"
+$capabilitiesKeyPath = "HKCU:\Software\ltpara\Whiteboard\Capabilities"
+$installerBackupKeyPath = "HKCU:\Software\ltpara\Whiteboard\Installer"
 $previousAssociationKeyExists = Test-Path -LiteralPath $associationKeyPath
 $previousAssociationExists = $false
 $previousAssociation = $null
@@ -25,6 +32,17 @@ if ($previousAssociationKeyExists) {
             [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     }
 }
+$protectedPaths = @($uninstallKeyPath, $shortcutPath, $associationProgIdPath,
+    $capabilitiesKeyPath, $installerBackupKeyPath)
+$existingPaths = @($protectedPaths | Where-Object { Test-Path -LiteralPath $_ })
+$registeredApplicationsKey = Get-Item -LiteralPath "HKCU:\Software\RegisteredApplications" -ErrorAction SilentlyContinue
+$whiteboardRegistrationExists = $registeredApplicationsKey -and
+    ($registeredApplicationsKey.GetValueNames() -contains "ltpara Whiteboard")
+if ($existingPaths.Count -gt 0 -or $whiteboardRegistrationExists) {
+    $conflicts = @($existingPaths)
+    if ($whiteboardRegistrationExists) { $conflicts += "HKCU:\Software\RegisteredApplications\ltpara Whiteboard" }
+    throw "为保护现有安装，安装测试已停止。请先卸载现有版本或移除冲突注册项：$($conflicts -join '; ')"
+}
 $associationChanged = $false
 $installerLog = Join-Path $sandboxRoot "installer.log"
 
@@ -32,10 +50,11 @@ New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
 $installSucceeded = $false
 try {
     $installArguments = @(
-        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOICONS",
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
         "/DIR=$installRoot", "/TASKS=associate", "/LOG=$installerLog"
     )
-    $installProcess = Start-Process -FilePath $installerPath -ArgumentList $installArguments -PassThru -Wait
+    $installProcess = Start-Process -FilePath $installerPath -ArgumentList $installArguments `
+        -PassThru -Wait -WindowStyle Hidden
     if ($installProcess.ExitCode -ne 0) { throw "静默安装失败，退出代码：$($installProcess.ExitCode)" }
 
     foreach ($requiredFile in @("Whiteboard.App.exe", "Whiteboard.Core.dll", "README.md", "快速开始.md", "unins000.exe")) {
@@ -66,7 +85,8 @@ finally {
     $uninstallerPath = Join-Path $installRoot "unins000.exe"
     if (Test-Path -LiteralPath $uninstallerPath -PathType Leaf) {
         $uninstallProcess = Start-Process -FilePath $uninstallerPath `
-            -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -PassThru -Wait
+            -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") `
+            -PassThru -Wait -WindowStyle Hidden
         if ($uninstallProcess.ExitCode -ne 0) {
             throw "测试卸载失败，退出代码：$($uninstallProcess.ExitCode)；测试目录保留在 $sandboxRoot"
         }
