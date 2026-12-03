@@ -20,7 +20,7 @@
         <TextBlock Text="课件名称" FontSize="13" FontWeight="SemiBold"
                    Foreground="{StaticResource PrimaryTextBrush}" Margin="0,0,0,8" />
         <TextBox x:Name="NameTextBox" Grid.Row="1" Padding="9" FontSize="13"
-                 VerticalContentAlignment="Center" MaxLength="200" />
+                 VerticalContentAlignment="Center" MaxLength="180" />
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
             <Button Style="{StaticResource ToolbarButton}" Content="取消" IsCancel="True"
                     MinWidth="84" Margin="0,0,8,0" />

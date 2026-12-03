@@ -5,7 +5,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 ## Implemented
 
 - Start at a local courseware home with recent documents, a searchable local library, card/list views, sorting, page counts, and new/open actions.
-- Rename a courseware from its card menu (updating the document title), create numbered copies with matching titles, or move it to the Windows Recycle Bin after confirmation.
+- Rename a courseware from its editor title bar or home card menu (updating the document title); editor renames support undo and redo. Create numbered copies with matching titles, or move a courseware to the Windows Recycle Bin after confirmation.
 - Return from the editor to the home screen without closing the application; new documents default to the local library folder.
 - Create, open, and save local `.wboard` documents.
 - Store versioned document data in a ZIP package, with validation and replace-safe saves.

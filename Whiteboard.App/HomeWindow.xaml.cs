@@ -348,10 +348,21 @@ namespace Whiteboard.App
 
         private CoursewareCard CreateCard(string path, string details, DateTime? lastOpenedUtc = null)
         {
+            string name = Path.GetFileNameWithoutExtension(path);
+            try
+            {
+                BoardDocumentSummary summary = _documentStore.ReadSummary(path);
+                if (!string.IsNullOrWhiteSpace(summary.Title))
+                    name = summary.Title;
+            }
+            catch
+            {
+            }
+
             return new CoursewareCard
             {
                 FullPath = path,
-                Name = Path.GetFileNameWithoutExtension(path),
+                Name = name,
                 ActivityDetails = details,
                 Details = details,
                 LastOpenedUtc = lastOpenedUtc ?? DateTime.MinValue,

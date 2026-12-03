@@ -297,6 +297,30 @@ namespace Whiteboard.App
             SaveCurrentDocument();
         }
 
+        private void RenameDocument_Click(object sender, RoutedEventArgs e)
+        {
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            var dialog = new CoursewareNameDialog(_document.Title) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            string newTitle = (dialog.CoursewareName ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(newTitle))
+            {
+                MessageBox.Show(this, "课件名称不能为空。", "名称无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string oldTitle = _document.Title;
+            if (string.Equals(oldTitle, newTitle, StringComparison.Ordinal)) return;
+
+            _history.Execute(new UndoableCommand("重命名课件",
+                () => _document.Title = newTitle,
+                () => _document.Title = oldTitle));
+        }
+
         private void ExportPage_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new SaveFileDialog
@@ -3833,6 +3857,7 @@ namespace Whiteboard.App
         {
             if (_document == null) return;
             DocumentNameText.Text = _document.Title;
+            DocumentNameButton.ToolTip = "点击重命名课件：" + _document.Title;
             SaveStateText.Text = _isDirty
                 ? "有未保存更改"
                 : _lastAutoSaveTime.HasValue

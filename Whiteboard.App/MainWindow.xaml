@@ -31,10 +31,17 @@
                     <Button Style="{StaticResource ToolbarButton}" Content="首页" Click="ReturnHome_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="新建课件" Click="NewDocument_Click" />
                 </StackPanel>
-                <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                    <TextBlock x:Name="DocumentNameText" Text="未命名课件" FontSize="15" FontWeight="SemiBold" />
-                    <TextBlock x:Name="SaveStateText" Text="尚未保存" FontSize="11" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,3,0,0" />
-                </StackPanel>
+                <Button x:Name="DocumentNameButton" Grid.Column="2" Style="{StaticResource ToolbarButton}" Background="Transparent"
+                        BorderThickness="0" Padding="8,4" Margin="0" HorizontalContentAlignment="Left"
+                        VerticalContentAlignment="Center" Click="RenameDocument_Click"
+                        ToolTip="点击重命名课件">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="DocumentNameText" Text="未命名课件" FontSize="15" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="SaveStateText" Text="尚未保存" FontSize="11"
+                                   Foreground="{StaticResource SecondaryTextBrush}" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Button>
                 <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource ToolbarButton}" Content="打开" Click="OpenDocument_Click" />
                     <Button Style="{StaticResource ToolbarButton}" Content="保存" Click="SaveDocument_Click" />
