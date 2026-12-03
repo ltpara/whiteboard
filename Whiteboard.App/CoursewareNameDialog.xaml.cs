@@ -4,9 +4,12 @@ namespace Whiteboard.App
 {
     public partial class CoursewareNameDialog : Window
     {
-        public CoursewareNameDialog(string currentName)
+        public CoursewareNameDialog(string currentName, string dialogTitle = "重命名课件",
+            string nameLabel = "课件名称")
         {
             InitializeComponent();
+            Title = dialogTitle;
+            NameLabelText.Text = nameLabel;
             NameTextBox.Text = currentName ?? string.Empty;
         }
 

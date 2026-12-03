@@ -860,6 +860,33 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void RenamePage(string pageId)
+        {
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = _document.Pages.FirstOrDefault(item => item.Id == pageId);
+            if (page == null) return;
+
+            var dialog = new CoursewareNameDialog(page.Title, "重命名页面", "页面名称") { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            string newTitle = (dialog.CoursewareName ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(newTitle))
+            {
+                MessageBox.Show(this, "页面名称不能为空。", "名称无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string oldTitle = page.Title;
+            if (string.Equals(oldTitle, newTitle, StringComparison.Ordinal)) return;
+
+            _history.Execute(new UndoableCommand("重命名页面",
+                () => page.Title = newTitle,
+                () => page.Title = oldTitle));
+        }
+
         private void PageTitleTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             CommitPageTitleEdit();
@@ -3078,9 +3105,12 @@ namespace Whiteboard.App
             var menu = new ContextMenu();
             var duplicate = new MenuItem { Header = "复制页面" };
             duplicate.Click += (sender, args) => DuplicatePage(pageId);
+            var rename = new MenuItem { Header = "重命名页面" };
+            rename.Click += (sender, args) => RenamePage(pageId);
             var delete = new MenuItem { Header = "删除页面", IsEnabled = _document.Pages.Count > 1 };
             delete.Click += (sender, args) => DeletePage(pageId);
             menu.Items.Add(duplicate);
+            menu.Items.Add(rename);
             menu.Items.Add(delete);
             return menu;
         }

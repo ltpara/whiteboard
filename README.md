@@ -9,7 +9,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Return from the editor to the home screen without closing the application; new documents default to the local library folder.
 - Create, open, and save local `.wboard` documents.
 - Store versioned document data in a ZIP package, with validation and replace-safe saves.
-- Add, switch, duplicate, and reorder pages by dragging their thumbnails; page changes support undo and redo.
+- Add, switch, duplicate, rename, and reorder pages by dragging their thumbnails; page changes support undo and redo.
 - Rename pages and choose a page background from the properties panel; both actions support undo and redo.
 - Draw freehand strokes with a mouse or stylus, erase strokes, and undo or redo both actions.
 - Present pages in full-screen teaching mode with page navigation, classroom ink tools, and keyboard shortcuts.

@@ -17,7 +17,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock Text="课件名称" FontSize="13" FontWeight="SemiBold"
+        <TextBlock x:Name="NameLabelText" Text="课件名称" FontSize="13" FontWeight="SemiBold"
                    Foreground="{StaticResource PrimaryTextBrush}" Margin="0,0,0,8" />
         <TextBox x:Name="NameTextBox" Grid.Row="1" Padding="9" FontSize="13"
                  VerticalContentAlignment="Center" MaxLength="180" />
