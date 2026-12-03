@@ -23,6 +23,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Undo or redo each object move, resize, or rotation as one editing step.
 - Insert basic tables and edit their cell content from the properties panel.
 - Adjust shape fill colors and text/table colors and font sizes from the properties panel, with undo and redo.
+- Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
 - Zoom the canvas, fit the page to the work area, and export the current page as a PNG image.

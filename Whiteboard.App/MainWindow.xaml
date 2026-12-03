@@ -189,6 +189,14 @@
                             <ComboBoxItem Content="浅蓝" Tag="#FFEAF3FC" />
                             <ComboBoxItem Content="浅黄" Tag="#FFFFF7DF" />
                         </ComboBox>
+                        <TextBlock Text="页面比例" FontSize="12" Foreground="{StaticResource SecondaryTextBrush}"
+                                   Margin="0,12,0,6" />
+                        <ComboBox x:Name="PageAspectCombo" Padding="5"
+                                  SelectionChanged="PageAspectCombo_SelectionChanged">
+                            <ComboBoxItem Content="16:9 宽屏" Tag="16:9" />
+                            <ComboBoxItem Content="4:3 标准" Tag="4:3" />
+                            <ComboBoxItem Content="1:1 正方形" Tag="1:1" />
+                        </ComboBox>
                     </StackPanel>
                     <TextBlock x:Name="SelectedTextLabel" Text="文本内容" FontSize="12"
                                Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,0,7" />

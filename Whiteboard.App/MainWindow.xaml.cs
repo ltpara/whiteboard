@@ -706,6 +706,43 @@ namespace Whiteboard.App
                 () => page.BackgroundColor = oldColor));
         }
 
+        private void PageAspectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            var item = PageAspectCombo.SelectedItem as ComboBoxItem;
+            string aspect = item == null ? null : item.Tag as string;
+            double width = 960;
+            double height;
+            if (aspect == "16:9") height = 540;
+            else if (aspect == "4:3") height = 720;
+            else if (aspect == "1:1") height = 960;
+            else return;
+
+            if (Math.Abs(_document.CanvasWidth - width) < 0.01 &&
+                Math.Abs(_document.CanvasHeight - height) < 0.01) return;
+            CommitPageTitleEdit();
+            double oldWidth = _document.CanvasWidth;
+            double oldHeight = _document.CanvasHeight;
+            _history.Execute(new UndoableCommand("更改页面比例",
+                () => SetDocumentCanvasSize(width, height),
+                () => SetDocumentCanvasSize(oldWidth, oldHeight)));
+        }
+
+        private void SetDocumentCanvasSize(double width, double height)
+        {
+            _document.CanvasWidth = width;
+            _document.CanvasHeight = height;
+        }
+
+        private string GetPageAspectTag()
+        {
+            double ratio = _document.CanvasWidth / _document.CanvasHeight;
+            if (Math.Abs(ratio - 16.0 / 9.0) < 0.01) return "16:9";
+            if (Math.Abs(ratio - 4.0 / 3.0) < 0.01) return "4:3";
+            if (Math.Abs(ratio - 1.0) < 0.01) return "1:1";
+            return null;
+        }
+
         private void ElementFillColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_synchronizingProperties || _document == null) return;
@@ -2464,14 +2501,16 @@ namespace Whiteboard.App
                     Background = page.Id == _activePageId ? new SolidColorBrush(Color.FromRgb(247, 250, 254)) : Brushes.White
                 };
                 var content = new StackPanel();
+                double previewScale = Math.Min(144.0 / _document.CanvasWidth, 90.0 / _document.CanvasHeight);
                 var preview = new Canvas
                 {
-                    Width = 144,
-                    Height = 81,
+                    Width = _document.CanvasWidth * previewScale,
+                    Height = _document.CanvasHeight * previewScale,
+                    HorizontalAlignment = HorizontalAlignment.Center,
                     Background = ToBrush(page.BackgroundColor, Brushes.White),
                     ClipToBounds = true
                 };
-                AddThumbnailElements(preview, page);
+                AddThumbnailElements(preview, page, previewScale);
                 content.Children.Add(new Border
                 {
                     Background = Brushes.White,
@@ -2558,9 +2597,8 @@ namespace Whiteboard.App
             return menu;
         }
 
-        private void AddThumbnailElements(Canvas preview, BoardPage page)
+        private void AddThumbnailElements(Canvas preview, BoardPage page, double scale)
         {
-            const double scale = 0.15;
             foreach (var element in page.Elements)
             {
                 FrameworkElement thumbnail;
@@ -2852,8 +2890,11 @@ namespace Whiteboard.App
             _synchronizingProperties = true;
             var pageBackground = PageBackgroundCombo.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, ActivePage.BackgroundColor, StringComparison.OrdinalIgnoreCase));
+            var pageAspect = PageAspectCombo.Items.OfType<ComboBoxItem>()
+                .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
+            PageAspectCombo.SelectedItem = pageAspect;
             if (selectedElements.Count > 1)
             {
                 PagePropertiesPanel.IsEnabled = false;

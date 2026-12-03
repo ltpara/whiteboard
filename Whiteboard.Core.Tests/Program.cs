@@ -40,6 +40,8 @@ namespace Whiteboard.Core.Tests
             try
             {
                 var original = BoardDocument.CreateNew("单元测试课件");
+                original.CanvasWidth = 1024;
+                original.CanvasHeight = 768;
                 var groupedText = BoardElement.CreateText(40, 50);
                 groupedText.GroupId = "group-a";
                 original.Pages[0].Elements.Add(groupedText);
@@ -71,6 +73,8 @@ namespace Whiteboard.Core.Tests
 
                 Assert(loaded.Id == original.Id, "Document ID did not round-trip.");
                 Assert(loaded.Title == original.Title, "Document title did not round-trip.");
+                Assert(loaded.CanvasWidth == 1024 && loaded.CanvasHeight == 768,
+                    "Document canvas dimensions did not round-trip.");
                 Assert(loaded.Pages.Count == 2, "Page order/count did not round-trip.");
                 Assert(loaded.Pages[0].Elements.Count == 4, "First page elements did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
