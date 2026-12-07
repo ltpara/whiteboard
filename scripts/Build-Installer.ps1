@@ -78,6 +78,10 @@ if ($LASTEXITCODE -ne 0) { throw "Release 构建失败，退出代码：$LASTEXI
 & $dotnetPath run --project $testProjectPath --configuration Release --no-build
 if ($LASTEXITCODE -ne 0) { throw "核心验证失败，退出代码：$LASTEXITCODE" }
 
+& $dotnetPath run --project (Join-Path $repositoryRoot "Whiteboard.App.Tests\Whiteboard.App.Tests.csproj") `
+    --configuration Release --no-build
+if ($LASTEXITCODE -ne 0) { throw "应用验证失败，退出代码：$LASTEXITCODE" }
+
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
 foreach ($requiredFile in @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll")) {
     if (-not (Test-Path -LiteralPath (Join-Path $appOutput $requiredFile) -PathType Leaf)) {

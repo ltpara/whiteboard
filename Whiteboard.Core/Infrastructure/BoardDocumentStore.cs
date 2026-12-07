@@ -27,11 +27,11 @@ namespace Whiteboard.Core.Infrastructure
 
     public sealed class BoardDocumentStore
     {
-        private const int MaximumPageCount = 500;
-        private const int MaximumAssetCount = 500;
-        private const long MaximumManifestBytes = 1024 * 1024;
-        private const long MaximumPageBytes = 8 * 1024 * 1024;
-        private const long MaximumTotalAssetBytes = 100 * 1024 * 1024;
+        private const int MaximumPageCount = DocumentCapacity.MaximumPages;
+        private const int MaximumAssetCount = DocumentCapacity.MaximumAssets;
+        private const long MaximumManifestBytes = DocumentCapacity.MaximumManifestBytes;
+        private const long MaximumPageBytes = DocumentCapacity.MaximumPageBytes;
+        private const long MaximumTotalAssetBytes = DocumentCapacity.MaximumAssetBytes;
         private const long MaximumPreviewAssetBytes = 64 * 1024 * 1024;
 
         public void Save(string path, BoardDocument document)
@@ -78,6 +78,15 @@ namespace Whiteboard.Core.Infrastructure
 
                     for (int i = 0; i < document.Assets.Count; i++)
                         WriteBytes(archive, GetAssetEntryName(i), document.Assets[i].Data);
+                }
+
+                // Check the actual serialized sizes before replacing a readable document.
+                using (var file = new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
+                {
+                    GetJsonEntry(archive, "manifest.json", MaximumManifestBytes);
+                    for (int i = 0; i < document.Pages.Count; i++)
+                        GetJsonEntry(archive, GetPageEntryName(i), MaximumPageBytes);
                 }
 
                 if (File.Exists(fullPath))
@@ -317,14 +326,20 @@ namespace Whiteboard.Core.Infrastructure
 
         private static T ReadJson<T>(ZipArchive archive, string entryName, long maximumBytes)
         {
+            var entry = GetJsonEntry(archive, entryName, maximumBytes);
+            using (var stream = entry.Open())
+                return (T)CreateSerializer(typeof(T)).ReadObject(stream);
+        }
+
+        private static ZipArchiveEntry GetJsonEntry(ZipArchive archive, string entryName, long maximumBytes)
+        {
             var entry = archive.GetEntry(entryName);
             if (entry == null)
                 throw new InvalidDataException("课件缺少必要内容：" + entryName);
             if (entry.Length < 0 || entry.Length > maximumBytes)
                 throw new InvalidDataException("课件内容超出允许大小：" + entryName);
 
-            using (var stream = entry.Open())
-                return (T)CreateSerializer(typeof(T)).ReadObject(stream);
+            return entry;
         }
 
         private static DataContractJsonSerializer CreateSerializer(Type type)

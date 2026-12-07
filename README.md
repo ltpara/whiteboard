@@ -16,7 +16,9 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Collapse either side panel to give the canvas more space; panel state is restored after leaving full-screen teaching mode.
 - Choose the teaching pen color and width from touch-sized controls; the chosen style applies to new classroom strokes.
 - Use a translucent yellow highlighter in teaching mode; its wide strokes are saved with the document and support undo and redo.
-- Auto-save every 30 seconds; recover an unsaved draft after an unexpected shutdown.
+- Save a recovery snapshot in the background every 30 seconds; explicit Save updates the courseware file. Each editor session has an isolated recovery file and an exclusive lease, including when multiple app instances are running. Recover abandoned snapshots after an unexpected shutdown; legacy drafts remain supported.
+- Reject edits that exceed page, object, ink, image or table limits while preserving undo/redo history. Editing uses a conservative page-size budget; saved packages also enforce their exact read limits.
+- Reuse unchanged page thumbnails to reduce redraw work on large documents.
 - Keep bounded local diagnostic logs for file operations, recovery, export, startup, and unhandled application errors in `%LOCALAPPDATA%\Whiteboard\Logs`; logs are not uploaded.
 - Add text, rectangle, ellipse, line, and arrow objects; select, move, resize, and rotate them with direct canvas handles.
 - Copy and paste selected objects using the editor buttons or Ctrl+C/Ctrl+V; pasted copies are offset and support undo/redo.
@@ -28,7 +30,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Undo or redo each object move, resize, or rotation as one editing step.
 - Insert basic tables and edit their cell content from the properties panel.
 - Adjust shape fills, line and arrow colors and widths, and text/table colors and font sizes from the properties panel, with undo and redo.
-- Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo.
+- Set the page aspect ratio to widescreen, standard, or square; page dimensions persist in the document and support undo/redo. Content outside a smaller page is cropped from view and preserved for restoring the page size.
 - Set a solid-color or embedded image background for each page; changing, replacing, or clearing the image supports undo and redo.
 - Edit selected objects' X/Y position and width/height in the properties panel, with undo and redo.
 - Insert PNG, JPEG, BMP, and GIF images; image bytes are embedded in the document package.
@@ -57,12 +59,15 @@ From a Developer PowerShell or a terminal with the .NET SDK available:
 ```powershell
 dotnet build .\Whiteboard.sln
 dotnet run --project .\Whiteboard.Core.Tests\Whiteboard.Core.Tests.csproj
+dotnet run --project .\Whiteboard.App.Tests\Whiteboard.App.Tests.csproj
 pwsh -File .\scripts\Build-PortableRelease.ps1
 pwsh -File .\scripts\Build-Installer.ps1
 ```
+
+For repeatable synthetic performance measurements, append `-- --benchmark` to either verification command. These measure document I/O and hidden-window rendering, not touch latency or classroom-device performance. See `docs/验收记录.md` for the measured baseline and outstanding device checks.
 
 The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App.exe` after a Debug build. `scripts/Build-PortableRelease.ps1` creates a portable x64 ZIP under `artifacts/`. `scripts/Build-Installer.ps1` creates a per-user Windows installer; it requires Inno Setup 7.1.1 and does not need administrator rights to install. The installer adds a Start menu shortcut, an uninstall entry, and optional desktop-shortcut and `.wboard` file-association tasks. Uninstall restores the previous `.wboard` registration; if Windows Default apps was explicitly changed to open files with Whiteboard, choose a new handler there after uninstalling. Confirm the preferred `.wboard` handler in Default apps if Windows asks you to choose one. The core verification program checks document package round-tripping, schema version 1, 2, and 3 migrations, replacement saves, recent-document ordering and limits, data validation, multi-page PDF structure and failure handling, matching activity state, and undo/redo behavior.
 
 ## Document package
 
-Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 4; version 1, 2, and 3 documents are upgraded when opened.
+Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 4; version 1, 2, and 3 documents are upgraded when opened. Saves enforce the same JSON limits as reads (1 MiB for the manifest, 8 MiB per page) before replacing an existing file. Application verification runs without opening windows and checks draft confirmation, page-size undo/redo, and selection-free PNG rendering using isolated temporary data.

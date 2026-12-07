@@ -9,7 +9,7 @@ namespace Whiteboard.Core.Models
     public sealed class BoardDocument
     {
         public const int CurrentSchemaVersion = 4;
-        private const long MaximumTotalAssetLength = 100 * 1024 * 1024;
+        private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         [DataMember(Order = 0)]
         public int SchemaVersion { get; set; }
@@ -60,11 +60,11 @@ namespace Whiteboard.Core.Models
                 Title = "未命名课件";
             if (!IsFinite(CanvasWidth) || !IsFinite(CanvasHeight) || CanvasWidth <= 0 || CanvasHeight <= 0)
                 throw new InvalidOperationException("页面尺寸无效。");
-            if (Pages == null || Pages.Count == 0 || Pages.Count > 500)
+            if (Pages == null || Pages.Count == 0 || Pages.Count > DocumentCapacity.MaximumPages)
                 throw new InvalidOperationException("课件必须包含 1 到 500 个页面。");
             if (Assets == null)
                 Assets = new List<BoardAsset>();
-            if (Assets.Count > 500)
+            if (Assets.Count > DocumentCapacity.MaximumAssets)
                 throw new InvalidOperationException("课件资源数量超出限制。");
 
             var pageIds = new HashSet<string>(StringComparer.Ordinal);
@@ -94,11 +94,11 @@ namespace Whiteboard.Core.Models
                     throw new InvalidOperationException("页面数据无效。");
                 if (!pageIds.Add(page.Id))
                     throw new InvalidOperationException("课件包含重复的页面标识。");
-                if (page.Elements == null || page.Elements.Count > 10000)
+                if (page.Elements == null || page.Elements.Count > DocumentCapacity.MaximumElementsPerPage)
                     throw new InvalidOperationException("页面对象数量无效。");
                 if (page.Strokes == null)
                     page.Strokes = new List<BoardStroke>();
-                if (page.Strokes.Count > 10000)
+                if (page.Strokes.Count > DocumentCapacity.MaximumStrokesPerPage)
                     throw new InvalidOperationException("页面笔迹数量超出限制。");
                 if (page.MatchActivity != null)
                     ValidateMatchActivity(page.MatchActivity);
@@ -138,17 +138,19 @@ namespace Whiteboard.Core.Models
                     if (stroke == null || string.IsNullOrWhiteSpace(stroke.Id) ||
                         !elementIds.Add(stroke.Id) || !IsValidColor(stroke.Color) ||
                         !IsFinite(stroke.Thickness) || stroke.Thickness < 0.5 || stroke.Thickness > 100 ||
-                        stroke.Points == null || stroke.Points.Count == 0 || stroke.Points.Count > 100000)
+                        stroke.Points == null || stroke.Points.Count == 0 || stroke.Points.Count > DocumentCapacity.MaximumPointsPerStroke)
                         throw new InvalidOperationException("页面笔迹数据无效。");
 
                     totalStrokePoints += stroke.Points.Count;
-                    if (totalStrokePoints > 500000)
+                    if (totalStrokePoints > DocumentCapacity.MaximumPointsPerPage)
                         throw new InvalidOperationException("页面笔迹点数量超出限制。");
 
                     foreach (var point in stroke.Points)
                     {
+                        // Resizing the page crops its display, just as it does for objects.
+                        // Keep off-canvas ink so enlarging the page or undoing restores it.
                         if (point == null || !IsFinite(point.X) || !IsFinite(point.Y) ||
-                            point.X < 0 || point.Y < 0 || point.X > CanvasWidth || point.Y > CanvasHeight)
+                            point.X < 0 || point.Y < 0)
                             throw new InvalidOperationException("页面笔迹坐标无效。");
                     }
                 }

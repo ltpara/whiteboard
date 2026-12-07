@@ -44,6 +44,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "核心验证失败，退出代码：$LASTEXITCODE"
 }
 
+& $dotnetPath run --project (Join-Path $repositoryRoot "Whiteboard.App.Tests\Whiteboard.App.Tests.csproj") `
+    --configuration $configuration --no-build
+if ($LASTEXITCODE -ne 0) {
+    throw "应用验证失败，退出代码：$LASTEXITCODE"
+}
+
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
 $applicationPath = Join-Path $appOutput "Whiteboard.App.exe"
 $corePath = Join-Path $appOutput "Whiteboard.Core.dll"
@@ -97,6 +103,11 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "README.md") -Destination $stagingFullPath
     Copy-Item -LiteralPath $quickStartPath -Destination (Join-Path $stagingFullPath "快速开始.md")
+    $documentationDirectory = Join-Path $stagingFullPath "docs"
+    New-Item -ItemType Directory -Path $documentationDirectory | Out-Null
+    foreach ($documentName in @("快速开始.md", "版本记录.md", "验收记录.md")) {
+        Copy-Item -LiteralPath (Join-Path $repositoryRoot "docs\$documentName") -Destination $documentationDirectory
+    }
     Compress-Archive -Path (Join-Path $stagingFullPath "*") -DestinationPath $archivePath -CompressionLevel Optimal
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
@@ -106,7 +117,7 @@ try {
     finally {
         $archive.Dispose()
     }
-    $missingEntries = @("Whiteboard.App.exe", "Whiteboard.Core.dll", "README.md", "快速开始.md") |
+    $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll", "README.md", "快速开始.md") |
         Where-Object { $entryNames -notcontains $_ }
     if ($missingEntries.Count -gt 0) {
         Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue

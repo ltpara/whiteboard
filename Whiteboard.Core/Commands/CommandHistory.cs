@@ -10,21 +10,38 @@ namespace Whiteboard.Core.Commands
         private int _cursor;
 
         public event EventHandler Changed;
+        public Func<string> ValidateApplied { get; set; }
+        public event Action<string> Rejected;
 
         public bool CanUndo { get { return _cursor > 0; } }
         public bool CanRedo { get { return _cursor < _commands.Count; } }
 
-        public void Execute(UndoableCommand command)
+        public bool Execute(UndoableCommand command)
         {
             if (command == null) throw new ArgumentNullException("command");
             command.Execute();
+            if (!Accept(command)) return false;
             Add(command);
+            return true;
         }
 
-        public void RecordApplied(UndoableCommand command)
+        public bool RecordApplied(UndoableCommand command)
         {
             if (command == null) throw new ArgumentNullException("command");
+            if (!Accept(command)) return false;
             Add(command);
+            return true;
+        }
+
+        private bool Accept(UndoableCommand command)
+        {
+            string error;
+            try { error = ValidateApplied?.Invoke(); }
+            catch { command.Undo(); throw; }
+            if (error == null) return true;
+            command.Undo();
+            Rejected?.Invoke(error);
+            return false;
         }
 
         public void Undo()

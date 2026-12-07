@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using Whiteboard.Core.Commands;
@@ -12,8 +13,19 @@ namespace Whiteboard.Core.Tests
 {
     internal static class Program
     {
-        private static int Main()
+        private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--recovery-child")
+            {
+                using (var recovery = new RecoveryStore(args[1]))
+                {
+                    recovery.Save(BoardDocument.CreateNew("interrupted session"));
+                    Console.WriteLine(recovery.RecoveryPath);
+                    Console.Out.Flush();
+                    Console.ReadLine();
+                }
+                return 0;
+            }
             try
             {
                 DocumentPackageRoundTripsAllPagesAndElements();
@@ -22,7 +34,13 @@ namespace Whiteboard.Core.Tests
                 SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities();
                 CoursewareFileOperationsRenameAndDuplicateSafely();
                 SavingReplacesAnExistingPackage();
+                OversizedJsonIsRejectedBeforeReplacingDocuments();
+                CroppedInkRoundTripsWithoutLosingPoints();
                 RecoverySnapshotsRoundTripAndDelete();
+                RecoverySessionsAreIsolatedAndClaimedExclusively();
+                KilledProcessLeavesRecoverableSnapshot();
+                FailedSavePreservesTheExistingPackage();
+                CapacityRejectionRollsBackWithoutChangingHistory();
                 RollingLogWritesAndRotatesWithinRetentionLimit();
                 RecentDocumentsAreDeduplicatedAndBounded();
                 DocumentValidationRejectsInvalidData();
@@ -32,6 +50,7 @@ namespace Whiteboard.Core.Tests
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
+                if (args.Contains("--benchmark")) MeasureLargeDocumentRoundTrip();
                 Console.WriteLine("All core verification checks passed.");
                 return 0;
             }
@@ -164,6 +183,84 @@ namespace Whiteboard.Core.Tests
                 store.Save(path, document);
                 Assert(store.Open(path).Title == "第二版", "Saving over an existing package failed.");
                 Assert(!File.Exists(path + ".tmp"), "Temporary file was left behind after save.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+            }
+        }
+
+        private static void OversizedJsonIsRejectedBeforeReplacingDocuments()
+        {
+            string path = NewTemporaryPath();
+            string newPath = NewTemporaryPath();
+            try
+            {
+                var store = new BoardDocumentStore();
+                var original = BoardDocument.CreateNew("可读取的原课件");
+                store.Save(path, original);
+                byte[] originalBytes = File.ReadAllBytes(path);
+
+                var oversizedPage = BoardDocument.CreateNew();
+                for (int index = 0; index < 800; index++)
+                {
+                    var stroke = BoardStroke.Create("#FF202733", 3);
+                    for (int point = 0; point < 300; point++)
+                        stroke.Points.Add(new BoardStrokePoint
+                        {
+                            X = 100.12345678901234 + point * 0.7,
+                            Y = 100.12345678901234
+                        });
+                    oversizedPage.Pages[0].Strokes.Add(stroke);
+                }
+                oversizedPage.Validate();
+                AssertThrows<InvalidDataException>(() => store.Save(path, oversizedPage),
+                    "A page whose serialized JSON exceeds the read limit must not replace an existing file.");
+                AssertThrows<InvalidDataException>(() => store.Save(newPath, oversizedPage),
+                    "An oversized page must not be reported as successfully saved to a new file.");
+                Assert(!File.Exists(newPath), "A failed first save left an unreadable document behind.");
+
+                var oversizedManifest = BoardDocument.CreateNew(new string('x', 1024 * 1024));
+                AssertThrows<InvalidDataException>(() => store.Save(path, oversizedManifest),
+                    "The serialized manifest must also respect its read limit.");
+                Assert(File.ReadAllBytes(path).SequenceEqual(originalBytes) &&
+                    store.Open(path).Title == original.Title,
+                    "A rejected save changed the original readable document.");
+                Assert(!File.Exists(path + ".tmp") && !File.Exists(newPath + ".tmp"),
+                    "Rejected JSON left temporary package files behind.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+                DeleteIfExists(newPath);
+                DeleteIfExists(newPath + ".tmp");
+            }
+        }
+
+        private static void CroppedInkRoundTripsWithoutLosingPoints()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var document = BoardDocument.CreateNew();
+                document.CanvasHeight = 960;
+                var stroke = BoardStroke.Create("#80FFD84A", 18);
+                stroke.Points.Add(new BoardStrokePoint { X = 100, Y = 500 });
+                stroke.Points.Add(new BoardStrokePoint { X = 100, Y = 800 });
+                document.Pages[0].Strokes.Add(stroke);
+                document.CanvasHeight = 540;
+                var store = new BoardDocumentStore();
+                store.Save(path, document);
+                BoardDocument loaded = store.Open(path);
+                Assert(loaded.CanvasHeight == 540 && loaded.Pages[0].Strokes[0].Points[1].Y == 800 &&
+                    loaded.Pages[0].Strokes[0].Color == "#80FFD84A",
+                    "Cropping a page must preserve off-canvas highlighter points and style.");
+                loaded.CanvasHeight = 960;
+                loaded.Validate();
+                Assert(loaded.Pages[0].Strokes[0].Points.Count == 2,
+                    "Restoring the canvas size lost cropped ink points.");
             }
             finally
             {
@@ -340,31 +437,180 @@ namespace Whiteboard.Core.Tests
             string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
             try
             {
-                var store = new RecoveryStore(directory);
-                var document = BoardDocument.CreateNew("未命名草稿");
-                var stroke = BoardStroke.Create("#FF202733", 3);
-                stroke.Points.Add(new BoardStrokePoint { X = 12, Y = 24 });
-                stroke.Points.Add(new BoardStrokePoint { X = 120, Y = 96 });
-                document.Pages[0].Strokes.Add(stroke);
+                using (var store = new RecoveryStore(directory))
+                {
+                    var document = BoardDocument.CreateNew("未命名草稿");
+                    var stroke = BoardStroke.Create("#FF202733", 3);
+                    stroke.Points.Add(new BoardStrokePoint { X = 12, Y = 24 });
+                    stroke.Points.Add(new BoardStrokePoint { X = 120, Y = 96 });
+                    document.Pages[0].Strokes.Add(stroke);
 
-                store.Save(document);
-                Assert(store.Exists, "Saving a recovery snapshot did not create its file.");
-                Assert(store.Open().Pages[0].Strokes.Count == 1,
-                    "The recovery snapshot did not preserve page ink.");
+                    store.Save(document);
+                    Assert(store.Exists, "Saving a recovery snapshot did not create its file.");
+                    Assert(store.Open().Pages[0].Strokes.Count == 1,
+                        "The recovery snapshot did not preserve page ink.");
 
-                document.Title = "更新后的草稿";
-                store.Save(document);
-                Assert(store.Open().Title == "更新后的草稿",
-                    "Replacing a recovery snapshot did not save the latest document.");
+                    document.Title = "更新后的草稿";
+                    store.Save(document);
+                    Assert(store.Open().Title == "更新后的草稿",
+                        "Replacing a recovery snapshot did not save the latest document.");
 
-                store.Delete();
-                Assert(!store.Exists && !File.Exists(store.RecoveryPath + ".tmp"),
-                    "Deleting the recovery snapshot left recovery data behind.");
+                    store.Delete();
+                    Assert(!store.Exists && !File.Exists(store.RecoveryPath + ".tmp"),
+                        "Deleting the recovery snapshot left recovery data behind.");
+                }
             }
             finally
             {
                 if (Directory.Exists(directory)) Directory.Delete(directory, true);
             }
+        }
+
+        private static void RecoverySessionsAreIsolatedAndClaimedExclusively()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                string abandonedPath;
+                using (var first = new RecoveryStore(directory))
+                using (var second = new RecoveryStore(directory))
+                {
+                    first.Save(BoardDocument.CreateNew("first"));
+                    second.Save(BoardDocument.CreateNew("second"));
+                    Assert(first.RecoveryPath != second.RecoveryPath && first.Open().Title == "first" &&
+                        second.Open().Title == "second", "Concurrent recovery sessions overwrite one another.");
+                    Assert(RecoveryStore.TryClaim(first.RecoveryPath) == null,
+                        "A live editor's recovery snapshot must not be offered to another editor.");
+                    first.Delete();
+                    Assert(second.Exists, "Deleting one recovery removed another session's work.");
+                    abandonedPath = second.RecoveryPath;
+                }
+                using (RecoveryStore claimed = RecoveryStore.TryClaim(abandonedPath))
+                {
+                    Assert(claimed != null && claimed.Open().Title == "second", "Abandoned recovery was not claimable.");
+                    Assert(RecoveryStore.TryClaim(abandonedPath) == null, "Two editors claimed the same recovery.");
+                    claimed.Delete();
+                }
+                string legacyPath = Path.Combine(directory, "draft.recovery.wboard");
+                new BoardDocumentStore().Save(legacyPath, BoardDocument.CreateNew("legacy"));
+                Assert(RecoveryStore.FindSnapshots(directory).Contains(legacyPath), "Legacy drafts are no longer discoverable.");
+                using (RecoveryStore legacy = RecoveryStore.TryClaim(legacyPath))
+                    Assert(legacy != null && legacy.Open().Title == "legacy", "Legacy drafts cannot be recovered.");
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
+
+        private static void KilledProcessLeavesRecoverableSnapshot()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "Whiteboard-crash-" + Guid.NewGuid().ToString("N"));
+            Process child = null;
+            try
+            {
+                child = Process.Start(new ProcessStartInfo(typeof(Program).Assembly.Location,
+                    "--recovery-child \"" + directory + "\"")
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardInput = true
+                });
+                var ready = child.StandardOutput.ReadLineAsync();
+                Assert(ready.Wait(15000), "The crash-test child did not produce a snapshot in time.");
+                string path = ready.Result;
+                Assert(!string.IsNullOrWhiteSpace(path) && File.Exists(path) && RecoveryStore.TryClaim(path) == null,
+                    "The live child did not protect its recovery snapshot.");
+                child.Kill();
+                Assert(child.WaitForExit(5000), "The crash-test child did not terminate.");
+                using (RecoveryStore recovered = RecoveryStore.TryClaim(path))
+                    Assert(recovered != null && recovered.Open().Title == "interrupted session",
+                        "A forced process exit left an unrecoverable snapshot.");
+            }
+            finally
+            {
+                if (child != null)
+                {
+                    if (!child.HasExited) { child.Kill(); child.WaitForExit(5000); }
+                    child.Dispose();
+                }
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            }
+        }
+
+        private static void MeasureLargeDocumentRoundTrip()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var document = BoardDocument.CreateNew("100-page benchmark");
+                document.Pages.Clear();
+                for (int index = 0; index < 100; index++)
+                {
+                    var page = BoardPage.Create("Page " + index);
+                    for (int element = 0; element < 20; element++)
+                        page.Elements.Add(BoardElement.CreateText(10 + element * 10, 10));
+                    for (int s = 0; s < 20; s++)
+                    {
+                        var stroke = BoardStroke.Create("#FF202733", 3);
+                        for (int p = 0; p < 100; p++)
+                            stroke.Points.Add(new BoardStrokePoint { X = p * 5, Y = s * 10 });
+                        page.Strokes.Add(stroke);
+                    }
+                    document.Pages.Add(page);
+                }
+                var clock = Stopwatch.StartNew();
+                new BoardDocumentStore().Save(path, document);
+                long saveMs = clock.ElapsedMilliseconds;
+                clock.Restart();
+                var loaded = new BoardDocumentStore().Open(path);
+                Console.WriteLine("BENCHMARK pages=100 objects=2000 inkPoints=200000 saveMs=" + saveMs +
+                    " openMs=" + clock.ElapsedMilliseconds + " packageBytes=" + new FileInfo(path).Length +
+                    " privateMemoryMB=" + Process.GetCurrentProcess().PrivateMemorySize64 / (1024 * 1024));
+                Assert(loaded.Pages.Count == 100, "Large document failed to round-trip.");
+            }
+            finally { DeleteIfExists(path); DeleteIfExists(path + ".tmp"); }
+        }
+
+        private static void FailedSavePreservesTheExistingPackage()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var store = new BoardDocumentStore();
+                store.Save(path, BoardDocument.CreateNew("original"));
+                byte[] original = File.ReadAllBytes(path);
+                using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    AssertThrows<IOException>(() => store.Save(path, BoardDocument.CreateNew("replacement")),
+                        "Replacing a file without delete sharing should fail.");
+                Assert(original.SequenceEqual(File.ReadAllBytes(path)) && store.Open(path).Title == "original",
+                    "A failed replacement damaged the saved document.");
+                Assert(!File.Exists(path + ".tmp"), "A failed replacement left a temporary file behind.");
+            }
+            finally { DeleteIfExists(path); DeleteIfExists(path + ".tmp"); }
+        }
+
+        private static void CapacityRejectionRollsBackWithoutChangingHistory()
+        {
+            int value = 0;
+            var history = new CommandHistory { ValidateApplied = () => value > 1 ? "limit" : null };
+            int rejections = 0;
+            history.Rejected += message => rejections++;
+            history.Execute(new UndoableCommand("one", () => value = 1, () => value = 0));
+            history.Undo();
+            Assert(!history.Execute(new UndoableCommand("too many", () => value = 2, () => value = 0)) &&
+                value == 0 && history.CanRedo && !history.CanUndo && rejections == 1,
+                "Rejected edits must roll back and preserve the redo branch.");
+            history.Redo();
+            value = 2;
+            Assert(!history.RecordApplied(new UndoableCommand("applied", () => value = 2, () => value = 1)) && value == 1,
+                "Already applied gestures must also roll back when rejected.");
+
+            var document = BoardDocument.CreateNew();
+            document.Pages[0].Elements.Add(BoardElement.CreateText(0, 0));
+            document.Pages[0].Elements[0].Content = new string('a', 1400000);
+            Assert(DocumentCapacity.GetError(document) != null, "Text capacity overflow was not detected before save.");
+            document.Pages[0].Elements.Clear();
+            var table = BoardElement.CreateTable(0, 0);
+            table.Content = string.Join("\n", Enumerable.Repeat("row", 51));
+            document.Pages[0].Elements.Add(table);
+            Assert(DocumentCapacity.GetError(document) != null, "Invalid table row count was not detected during editing.");
         }
 
         private static void RollingLogWritesAndRotatesWithinRetentionLimit()
@@ -490,9 +736,11 @@ namespace Whiteboard.Core.Tests
 
             document = BoardDocument.CreateNew();
             var invalidStroke = BoardStroke.Create("#FF202733", 3);
-            invalidStroke.Points.Add(new BoardStrokePoint { X = document.CanvasWidth + 1, Y = 10 });
+            invalidStroke.Points.Add(new BoardStrokePoint { X = -1, Y = 10 });
             document.Pages[0].Strokes.Add(invalidStroke);
-            AssertThrows<InvalidOperationException>(document.Validate, "Out-of-page ink points should be rejected.");
+            AssertThrows<InvalidOperationException>(document.Validate, "Negative ink coordinates should be rejected.");
+            invalidStroke.Points[0].X = double.NaN;
+            AssertThrows<InvalidOperationException>(document.Validate, "Non-finite ink coordinates should be rejected.");
 
             document = BoardDocument.CreateNew();
             var invalidGroup = BoardElement.CreateText(0, 0);

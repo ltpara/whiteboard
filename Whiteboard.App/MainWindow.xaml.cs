@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -25,7 +26,8 @@ namespace Whiteboard.App
         private const long MaximumPdfPagePixels = 40000000;
         private const int TeachingNavigationPageCapacity = 12;
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
-        private readonly RecoveryStore _recoveryStore = new RecoveryStore();
+        private RecoveryStore _recoveryStore;
+        private readonly Func<MessageBoxResult> _showSavePrompt;
         private readonly RecentDocumentStore _recentDocumentStore;
         private readonly CommandHistory _history = new CommandHistory();
         private readonly DispatcherTimer _autoSaveTimer = new DispatcherTimer
@@ -35,6 +37,8 @@ namespace Whiteboard.App
         private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
         private readonly Dictionary<string, List<TextBlock>> _thumbnailTableCellVisuals = new Dictionary<string, List<TextBlock>>();
+        private readonly Dictionary<string, Button> _pageButtons = new Dictionary<string, Button>();
+        private readonly Dictionary<string, string> _pagePreviewKeys = new Dictionary<string, string>();
         private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
         private readonly Dictionary<string, Polyline> _strokeVisuals = new Dictionary<string, Polyline>();
         private readonly Dictionary<string, List<TextBlock>> _tableCellVisuals = new Dictionary<string, List<TextBlock>>();
@@ -56,6 +60,9 @@ namespace Whiteboard.App
         private BoardPage _textEditPage;
         private string _textEditElementId;
         private bool _isDirty;
+        private long _editRevision;
+        private Task _recoveryWriteTask;
+        private int _recoveryGeneration;
         private bool _synchronizingProperties;
         private bool _resettingHistory;
         private bool _suppressHistoryRender;
@@ -91,6 +98,8 @@ namespace Whiteboard.App
         private Point _lastInputPoint;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
+        private int _strokePointBudget;
+        private bool _strokeCapacityNotified;
         private string _activePenColor = "#FF202733";
         private double _activePenThickness = 3;
         private bool _isRecoveredDocument;
@@ -115,8 +124,13 @@ namespace Whiteboard.App
         }
 
         internal MainWindow(HomeWindow homeWindow, BoardDocument document, string documentPath,
-            RecentDocumentStore recentDocumentStore)
+            RecentDocumentStore recentDocumentStore, RecoveryStore recoveryStore = null,
+            Func<MessageBoxResult> showSavePrompt = null)
         {
+            _recoveryStore = recoveryStore ?? new RecoveryStore();
+            _showSavePrompt = showSavePrompt ?? (() => MessageBox.Show(this,
+                "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
+                MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
             InitializeComponent();
             BoardCanvas.ContextMenu = new ContextMenu
             {
@@ -131,6 +145,8 @@ namespace Whiteboard.App
             _homeWindow = homeWindow;
             _recentDocumentStore = recentDocumentStore ?? new RecentDocumentStore();
             _history.Changed += History_Changed;
+            _history.ValidateApplied = () => DocumentCapacity.GetError(_document);
+            _history.Rejected += CapacityRejected;
             _document = document ?? BoardDocument.CreateNew();
             _documentPath = documentPath;
             if (document != null)
@@ -161,105 +177,121 @@ namespace Whiteboard.App
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            if (!_recoveryStore.Exists)
+            foreach (string path in RecoveryStore.FindSnapshots(_recoveryStore.DirectoryPath))
             {
-                RememberCurrentDocument();
-                return;
-            }
+                RecoveryStore candidate = RecoveryStore.TryClaim(path);
+                if (candidate == null) continue;
+                try
+                {
+                    BoardDocument recovered = candidate.Open();
+                    var result = MessageBox.Show(this,
+                        "发现恢复副本“" + recovered.Title + "”。是否恢复？\n选择“否”删除该副本，选择“取消”保留并稍后处理。",
+                        "恢复课件", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                    if (result == MessageBoxResult.Cancel) break;
+                    if (result == MessageBoxResult.No)
+                    {
+                        candidate.Delete();
+                        continue;
+                    }
 
-            BoardDocument recovered;
-            try
-            {
-                recovered = _recoveryStore.Open();
-            }
-            catch (Exception exception)
-            {
-                ApplicationLog.Error("Failed to open the recovery snapshot.", exception);
-                MessageBox.Show(this, "上次自动保存的恢复副本无法读取，原文件仍保留在本机恢复区。\n\n" + exception.Message,
-                    "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-                RememberCurrentDocument();
-                return;
-            }
-
-            var result = MessageBox.Show(this,
-                "发现上次自动保存的课件“" + recovered.Title + "”。是否恢复？\n选择“否”将删除此恢复副本。",
-                "恢复课件", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (result != MessageBoxResult.Yes)
-            {
-                try { _recoveryStore.Delete(); }
+                    var imageSources = LoadDocumentImages(recovered);
+                    _recoveryStore.Dispose();
+                    _recoveryStore = candidate;
+                    candidate = null;
+                    _document = recovered;
+                    _imageSources.Clear();
+                    foreach (var pair in imageSources) _imageSources.Add(pair.Key, pair.Value);
+                    _documentPath = null;
+                    _activePageId = _document.Pages[0].Id;
+                    SelectOnly(null);
+                    _isDirty = false;
+                    _isRecoveredDocument = true;
+                    _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
+                    ResetHistory();
+                    RenderAll();
+                    return;
+                }
                 catch (Exception exception)
                 {
-                    ApplicationLog.Error("Failed to delete a declined recovery snapshot.", exception);
-                    MessageBox.Show(this, "无法删除恢复副本。\n\n" + exception.Message,
-                        "恢复区清理失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ApplicationLog.Error("Failed to restore a recovery snapshot.", exception);
+                    MessageBox.Show(this, "恢复副本无法读取，已保留在原位置：\n" + path + "\n\n" + exception.Message,
+                        "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
-                RememberCurrentDocument();
-                return;
+                finally { candidate?.Dispose(); }
             }
-
-            try
-            {
-                var imageSources = LoadDocumentImages(recovered);
-                _document = recovered;
-                _imageSources.Clear();
-                foreach (var pair in imageSources)
-                    _imageSources.Add(pair.Key, pair.Value);
-                _documentPath = null;
-                _activePageId = _document.Pages[0].Id;
-                SelectOnly(null);
-                _isDirty = false;
-                _isRecoveredDocument = true;
-                _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
-                ResetHistory();
-                RenderAll();
-            }
-            catch (Exception exception)
-            {
-                ApplicationLog.Error("Failed to restore the recovery snapshot.", exception);
-                MessageBox.Show(this, "恢复课件失败，恢复副本仍保留在本机。\n\n" + exception.Message,
-                    "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
-                RememberCurrentDocument();
-            }
+            RememberCurrentDocument();
         }
 
-        private void AutoSaveTimer_Tick(object sender, EventArgs e)
+        private async void AutoSaveTimer_Tick(object sender, EventArgs e)
         {
-            if (!_isDirty || _document == null || _inputGesture) return;
+            await SaveRecoveryAsync();
+        }
+
+        private async Task SaveRecoveryAsync()
+        {
+            if (!_isDirty || _document == null || _inputGesture || _isTransformingElement || _draggingElement != null ||
+                (_recoveryWriteTask != null && !_recoveryWriteTask.IsCompleted)) return;
 
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
+            long revision = _editRevision;
+            int generation = _recoveryGeneration;
+            Task writeTask = null;
             try
             {
-                if (string.IsNullOrWhiteSpace(_documentPath))
+                var snapshot = new BoardDocument
                 {
-                    _recoveryStore.Save(_document);
-                    _isRecoveredDocument = true;
-                }
-                else
-                {
-                    _documentStore.Save(_documentPath, _document);
-                    _recoveryStore.Delete();
-                    _isRecoveredDocument = false;
-                }
+                    SchemaVersion = _document.SchemaVersion, Id = _document.Id, Title = _document.Title,
+                    CanvasWidth = _document.CanvasWidth, CanvasHeight = _document.CanvasHeight,
+                    Pages = _document.Pages.Select(page => ClonePage(page, page.Title, true)).ToList(),
+                    // Asset bytes are immutable after import; copy the collection, share the byte arrays.
+                    Assets = _document.Assets.ToList()
+                };
+                RecoveryStore recovery = _recoveryStore;
+                writeTask = Task.Run(() => recovery.Save(snapshot));
+                _recoveryWriteTask = writeTask;
+                await writeTask;
+                if (generation != _recoveryGeneration) return;
+                _isRecoveredDocument = true;
 
-                _isDirty = false;
+                if (revision == _editRevision) _isDirty = false;
                 _lastAutoSaveTime = DateTime.Now;
                 UpdateHeader();
             }
             catch (Exception exception)
             {
                 ApplicationLog.Error("Automatic save failed.", exception);
+                if (generation != _recoveryGeneration) return;
                 SaveStateText.Text = "自动保存失败";
                 SaveStateText.ToolTip = exception.Message;
                 BottomSaveStateText.Text = SaveStateText.Text;
                 BottomSaveStateText.ToolTip = SaveStateText.ToolTip;
             }
+            finally
+            {
+                if (ReferenceEquals(_recoveryWriteTask, writeTask)) _recoveryWriteTask = null;
+            }
+        }
+
+        private void CompleteRecoveryWrite()
+        {
+            // File operations must finish before explicit save, discard, or closing releases the lease.
+            _recoveryGeneration++;
+            if (_recoveryWriteTask == null) return;
+            try
+            {
+                _recoveryWriteTask.GetAwaiter().GetResult();
+                _isRecoveredDocument = true;
+            }
+            catch (Exception exception) { ApplicationLog.Error("Pending recovery write failed.", exception); }
+            _recoveryWriteTask = null;
         }
 
         private void NewDocument_Click(object sender, RoutedEventArgs e)
         {
             if (!ConfirmCanLeaveCurrentDocument()) return;
+            CompleteRecoveryWrite();
             _recoveryStore.Delete();
             _document = BoardDocument.CreateNew();
             _imageSources.Clear();
@@ -291,6 +323,7 @@ namespace Whiteboard.App
             {
                 var opened = _documentStore.Open(dialog.FileName);
                 var imageSources = LoadDocumentImages(opened);
+                CompleteRecoveryWrite();
                 _recoveryStore.Delete();
                 _document = opened;
                 _imageSources.Clear();
@@ -357,11 +390,7 @@ namespace Whiteboard.App
 
             try
             {
-                BoardCanvas.UpdateLayout();
-                int width = (int)Math.Ceiling(_document.CanvasWidth);
-                int height = (int)Math.Ceiling(_document.CanvasHeight);
-                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(BoardCanvas);
+                RenderTargetBitmap bitmap = RenderCurrentPageBitmap();
 
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
@@ -372,6 +401,36 @@ namespace Whiteboard.App
             {
                 ApplicationLog.Error("Failed to export the current page as PNG.", exception);
                 MessageBox.Show(this, "导出 PNG 失败。\n\n" + exception.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private RenderTargetBitmap RenderCurrentPageBitmap()
+        {
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+            string originalPrimarySelection = _selectedElementId;
+            string[] originalSelection = _selectedElementIds.ToArray();
+            try
+            {
+                SelectOnly(null);
+                RenderCanvas();
+                var pageSize = new Size(_document.CanvasWidth, _document.CanvasHeight);
+                BoardCanvas.Measure(pageSize);
+                BoardCanvas.Arrange(new Rect(pageSize));
+                BoardCanvas.UpdateLayout();
+                int width = (int)Math.Ceiling(_document.CanvasWidth);
+                int height = (int)Math.Ceiling(_document.CanvasHeight);
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(BoardCanvas);
+                return bitmap;
+            }
+            finally
+            {
+                SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
+                    originalPrimarySelection);
+                BoardPageFrame.InvalidateMeasure();
+                RenderAll();
             }
         }
 
@@ -892,6 +951,7 @@ namespace Whiteboard.App
 
         private bool SaveCurrentDocument()
         {
+            CompleteRecoveryWrite();
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             if (string.IsNullOrWhiteSpace(_documentPath))
@@ -913,6 +973,7 @@ namespace Whiteboard.App
 
             try
             {
+                CompleteRecoveryWrite();
                 _documentStore.Save(_documentPath, _document);
                 _recoveryStore.Delete();
                 _isDirty = false;
@@ -932,17 +993,17 @@ namespace Whiteboard.App
 
         private bool ConfirmCanLeaveCurrentDocument()
         {
+            CompleteRecoveryWrite();
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
-            if (!_isDirty) return true;
+            if (!_isDirty && !_isRecoveredDocument) return true;
 
-            var result = MessageBox.Show(this, "当前课件有未保存的更改。要先保存吗？", "未保存的更改",
-                MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+            var result = _showSavePrompt();
             if (result == MessageBoxResult.Cancel) return false;
             if (result == MessageBoxResult.No)
             {
-                _recoveryStore.Delete();
-                _isRecoveredDocument = false;
+                // The caller deletes the snapshot only once it actually switches or closes.
+                // Opening a file dialog may still be canceled or fail.
                 return true;
             }
             return SaveCurrentDocument();
@@ -957,6 +1018,10 @@ namespace Whiteboard.App
             }
 
             _autoSaveTimer.Stop();
+            CompleteRecoveryWrite();
+            try { _recoveryStore.Delete(); }
+            catch (Exception exception) { ApplicationLog.Error("Failed to clean up the closed draft.", exception); }
+            _recoveryStore.Dispose();
             if (_homeWindow != null)
             {
                 _homeWindow.RefreshDocuments();
@@ -975,6 +1040,11 @@ namespace Whiteboard.App
         private void AddPage_Click(object sender, RoutedEventArgs e)
         {
             CommitPageTitleEdit();
+            if (_document.Pages.Count >= DocumentCapacity.MaximumPages)
+            {
+                CapacityRejected("课件最多支持 500 页，请另建一份课件。");
+                return;
+            }
             var page = BoardPage.Create("页面 " + (_document.Pages.Count + 1));
             int index = _document.Pages.Count;
             _history.Execute(new UndoableCommand("新建页面",
@@ -988,6 +1058,11 @@ namespace Whiteboard.App
         private void DuplicatePage(string pageId)
         {
             CommitPageTitleEdit();
+            if (_document.Pages.Count >= DocumentCapacity.MaximumPages)
+            {
+                CapacityRejected("课件最多支持 500 页，请另建一份课件。");
+                return;
+            }
             var source = _document.Pages.FirstOrDefault(item => item.Id == pageId);
             if (source == null) return;
 
@@ -1075,6 +1150,7 @@ namespace Whiteboard.App
             }
 
             _pageTitleEditPage.Title = PageTitleTextBox.Text;
+            _editRevision++;
             _isDirty = true;
             UpdateHeader();
         }
@@ -2195,6 +2271,7 @@ namespace Whiteboard.App
         private void History_Changed(object sender, EventArgs e)
         {
             if (_resettingHistory) return;
+            _editRevision++;
             _isDirty = true;
             if (_suppressHistoryRender)
             {
@@ -2205,6 +2282,19 @@ namespace Whiteboard.App
                 return;
             }
             RenderAll();
+        }
+
+        private void CapacityRejected(string message)
+        {
+            // Show a persistent non-modal notice so pen input never opens a blocking dialog.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                RenderAll();
+                SaveStateText.Text = "此次编辑未应用：" + message;
+                SaveStateText.ToolTip = message;
+                BottomSaveStateText.Text = SaveStateText.Text;
+                BottomSaveStateText.ToolTip = message;
+            }));
         }
 
         private void BoardCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -2221,7 +2311,7 @@ namespace Whiteboard.App
             if (_activeTool == BoardTool.Select) return;
 
             StartInputGesture(e.GetPosition(BoardCanvas), false);
-            BoardCanvas.CaptureMouse();
+            if (_inputGesture) BoardCanvas.CaptureMouse();
             e.Handled = true;
         }
 
@@ -2251,7 +2341,7 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             StartInputGesture(e.GetPosition(BoardCanvas), true);
-            BoardCanvas.CaptureStylus();
+            if (_inputGesture) BoardCanvas.CaptureStylus();
             e.Handled = true;
         }
 
@@ -2289,6 +2379,19 @@ namespace Whiteboard.App
         private void StartInputGesture(Point point, bool fromStylus)
         {
             if (_inputGesture) FinishInputGesture();
+            if (_activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter)
+            {
+                long remainingBytes = DocumentCapacity.MaximumPageBytes - DocumentCapacity.EstimatePageBytes(ActivePage) - 512;
+                long remainingPoints = DocumentCapacity.MaximumPointsPerPage - ActivePage.Strokes.Sum(stroke => (long)stroke.Points.Count);
+                _strokePointBudget = (int)Math.Max(0, Math.Min(DocumentCapacity.MaximumPointsPerStroke,
+                    Math.Min(remainingPoints, remainingBytes / 64)));
+                if (_strokePointBudget == 0 || ActivePage.Strokes.Count >= DocumentCapacity.MaximumStrokesPerPage)
+                {
+                    CapacityRejected("本页笔迹已达到容量上限，请在新页面继续书写。");
+                    return;
+                }
+                _strokeCapacityNotified = false;
+            }
             _gesturePage = ActivePage;
             _inputGesture = true;
             _inputGestureFromStylus = fromStylus;
@@ -2332,6 +2435,16 @@ namespace Whiteboard.App
 
         private void AddStrokePoint(Point point)
         {
+            if (_activeStroke.Points.Count >= _strokePointBudget)
+            {
+                if (!_strokeCapacityNotified)
+                {
+                    _strokeCapacityNotified = true;
+                    SaveStateText.Text = "本笔迹已达容量上限，请抬笔后在新页面继续书写。";
+                    BottomSaveStateText.Text = SaveStateText.Text;
+                }
+                return;
+            }
             if (_activeStroke.Points.Count > 0)
             {
                 BoardStrokePoint previous = _activeStroke.Points[_activeStroke.Points.Count - 1];
@@ -2515,6 +2628,10 @@ namespace Whiteboard.App
 
         private void ResetHistory()
         {
+            _pageButtons.Clear();
+            _pagePreviewKeys.Clear();
+            _thumbnailTextVisuals.Clear();
+            _thumbnailTableCellVisuals.Clear();
             _resettingHistory = true;
             _history.Clear();
             _resettingHistory = false;
@@ -3030,7 +3147,18 @@ namespace Whiteboard.App
             var element = FindElement(_selectedElementId);
             if (element == null || (element.Type != BoardElementType.Text && element.Type != BoardElementType.Table)) return;
 
+            string oldContent = element.Content;
             element.Content = SelectedTextBox.Text;
+            string capacityError = DocumentCapacity.GetPageError(ActivePage);
+            if (capacityError != null)
+            {
+                element.Content = oldContent;
+                _synchronizingProperties = true;
+                SelectedTextBox.Text = oldContent;
+                _synchronizingProperties = false;
+                CapacityRejected(capacityError);
+                return;
+            }
             if (element.Type == BoardElementType.Table)
             {
                 if (!TryUpdateTableVisual(element))
@@ -3048,6 +3176,7 @@ namespace Whiteboard.App
                     visual.Text = element.Content;
             }
             _isDirty = true;
+            _editRevision++;
             UpdateHeader();
         }
 
@@ -3241,11 +3370,35 @@ namespace Whiteboard.App
 
         private void RenderPageList()
         {
+            var pageIds = new HashSet<string>(_document.Pages.Select(page => page.Id));
+            foreach (string id in _pageButtons.Keys.Where(id => !pageIds.Contains(id)).ToArray())
+            {
+                _pageButtons.Remove(id);
+                _pagePreviewKeys.Remove(id);
+            }
             PageListPanel.Children.Clear();
-            _thumbnailTextVisuals.Clear();
-            _thumbnailTableCellVisuals.Clear();
+            var elementIds = new HashSet<string>(_document.Pages.SelectMany(page => page.Elements).Select(element => element.Id));
+            foreach (string id in _thumbnailTextVisuals.Keys.Where(id => !elementIds.Contains(id)).ToArray())
+                _thumbnailTextVisuals.Remove(id);
+            foreach (string id in _thumbnailTableCellVisuals.Keys.Where(id => !elementIds.Contains(id)).ToArray())
+                _thumbnailTableCellVisuals.Remove(id);
             foreach (var page in _document.Pages)
             {
+                string previewKey = GetPagePreviewKey(page);
+                Button cachedButton;
+                string cachedKey;
+                if (_pageButtons.TryGetValue(page.Id, out cachedButton) &&
+                    _pagePreviewKeys.TryGetValue(page.Id, out cachedKey) && cachedKey == previewKey)
+                {
+                    var cachedCard = (Border)cachedButton.Content;
+                    cachedCard.BorderBrush = (Brush)FindResource(page.Id == _activePageId ? "AccentBrush" : "DividerBrush");
+                    cachedCard.BorderThickness = new Thickness(page.Id == _activePageId ? 2 : 1);
+                    cachedCard.Background = page.Id == _activePageId
+                        ? new SolidColorBrush(Color.FromRgb(247, 250, 254)) : Brushes.White;
+                    cachedButton.ContextMenu = CreatePageContextMenu(page.Id);
+                    PageListPanel.Children.Add(cachedButton);
+                    continue;
+                }
                 var pageButton = new Button
                 {
                     Style = (Style)FindResource("ToolbarButton"),
@@ -3309,8 +3462,42 @@ namespace Whiteboard.App
                 pageButton.DragOver += PageButton_DragOver;
                 pageButton.Drop += PageButton_Drop;
                 pageButton.ContextMenu = CreatePageContextMenu(page.Id);
+                _pageButtons[page.Id] = pageButton;
+                _pagePreviewKeys[page.Id] = previewKey;
                 PageListPanel.Children.Add(pageButton);
             }
+        }
+
+        private string GetPagePreviewKey(BoardPage page)
+        {
+            ulong hash = 14695981039346656037UL;
+            void Number(double value) { unchecked { hash = (hash ^ (ulong)BitConverter.DoubleToInt64Bits(value)) * 1099511628211UL; } }
+            void Text(string value)
+            {
+                unchecked
+                {
+                    hash = (hash ^ (ulong)(value?.Length ?? 0)) * 1099511628211UL;
+                    if (value != null) foreach (char character in value) hash = (hash ^ character) * 1099511628211UL;
+                }
+            }
+            Number(_document.CanvasWidth); Number(_document.CanvasHeight);
+            Text(page.Title); Text(page.BackgroundColor); Text(page.BackgroundAssetId);
+            foreach (BoardElement element in page.Elements)
+            {
+                Text(element.Id); Number((int)element.Type); Text(element.Content); Text(element.AssetId);
+                Text(element.FillColor); Text(element.TextColor); Number(element.FontSize);
+                Number(element.Left); Number(element.Top); Number(element.Width); Number(element.Height);
+                Number(element.Rotation); Number(element.StrokeThickness);
+            }
+            foreach (BoardStroke stroke in page.Strokes)
+            {
+                Text(stroke.Id); Text(stroke.Color); Number(stroke.Thickness); Number(stroke.Points.Count);
+                foreach (BoardStrokePoint point in stroke.Points) { Number(point.X); Number(point.Y); }
+            }
+            if (page.MatchActivity != null)
+                foreach (BoardMatchPair pair in page.MatchActivity.Pairs)
+                { Text(pair.Id); Text(pair.Prompt); Text(pair.Answer); }
+            return hash.ToString("X16", CultureInfo.InvariantCulture);
         }
 
         private void PageButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -4038,19 +4225,20 @@ namespace Whiteboard.App
                 ? primaryElementId : selection.LastOrDefault()?.Id;
         }
 
-        private static BoardPage ClonePage(BoardPage source, string title)
+        private static BoardPage ClonePage(BoardPage source, string title, bool preserveIds = false)
         {
             var clone = BoardPage.Create(title);
+            if (preserveIds) clone.Id = source.Id;
             clone.BackgroundColor = source.BackgroundColor;
             clone.BackgroundAssetId = source.BackgroundAssetId;
             clone.MatchActivity = source.MatchActivity == null ? null : source.MatchActivity.Clone();
             foreach (var item in source.Elements)
-                clone.Elements.Add(CloneElement(item, Guid.NewGuid().ToString("N")));
+                clone.Elements.Add(CloneElement(item, preserveIds ? item.Id : Guid.NewGuid().ToString("N")));
             foreach (var stroke in source.Strokes ?? new List<BoardStroke>())
             {
                 clone.Strokes.Add(new BoardStroke
                 {
-                    Id = Guid.NewGuid().ToString("N"),
+                    Id = preserveIds ? stroke.Id : Guid.NewGuid().ToString("N"),
                     Color = stroke.Color,
                     Thickness = stroke.Thickness,
                     Points = stroke.Points.Select(point => new BoardStrokePoint { X = point.X, Y = point.Y }).ToList()
@@ -4151,7 +4339,7 @@ namespace Whiteboard.App
             SaveStateText.Text = _isDirty
                 ? "有未保存更改"
                 : _lastAutoSaveTime.HasValue
-                    ? (_documentPath == null ? "恢复副本已自动保存 " : "已自动保存 ") + _lastAutoSaveTime.Value.ToString("HH:mm")
+                    ? "恢复副本已自动保存 " + _lastAutoSaveTime.Value.ToString("HH:mm")
                     : _documentPath == null
                         ? _isRecoveredDocument ? "已恢复，尚未另存为" : "尚未保存"
                         : "已保存";
