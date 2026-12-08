@@ -17,6 +17,7 @@ namespace Whiteboard.App
         public MatchActivityEditorWindow(BoardMatchActivity activity)
         {
             InitializeComponent();
+            WindowSizing.FitOnFirstShow(this);
             _hasExistingActivity = activity != null;
             if (activity != null && activity.Pairs != null)
             {
@@ -58,6 +59,8 @@ namespace Whiteboard.App
                 VerticalContentAlignment = VerticalAlignment.Center,
                 MaxLength = 200
             };
+            promptBox.SetResourceReference(FrameworkElement.StyleProperty, "PairTextBox");
+            answerBox.SetResourceReference(FrameworkElement.StyleProperty, "PairTextBox");
             var input = new PairInput { Id = id, PromptBox = promptBox, AnswerBox = answerBox };
             _inputs.Add(input);
             PairRowsPanel.Children.Add(CreatePairRow(input));
@@ -91,12 +94,15 @@ namespace Whiteboard.App
             {
                 Content = "×",
                 FontSize = 20,
+                Width = 34,
+                Height = 34,
                 Margin = new Thickness(4),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Foreground = (Brush)FindResource("SecondaryTextBrush"),
                 ToolTip = "删除这一组"
             };
+            remove.SetResourceReference(FrameworkElement.StyleProperty, "ToolbarButton");
             remove.Click += (sender, args) =>
             {
                 _inputs.Remove(input);

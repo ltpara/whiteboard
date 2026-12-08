@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Whiteboard.Core.Commands;
@@ -43,6 +44,8 @@ namespace Whiteboard.App.Tests
                 BackgroundRecoveryDoesNotLoseConcurrentEdits();
                 ThumbnailCacheTracksEditsUndoAndPageSize();
                 ImageInsertionUndoPreservesAssets();
+                MatchActivitySelectionDoesNotRevealAnswers();
+                CompactLayoutAndTeachingToolbarRemainUsable();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();
                 Console.WriteLine("All application verification checks passed.");
                 return 0;
@@ -444,14 +447,105 @@ namespace Whiteboard.App.Tests
             task.GetAwaiter().GetResult();
         }
 
-        private static object Call(MainWindow window, string name, params object[] args)
+        private static void MatchActivitySelectionDoesNotRevealAnswers()
         {
-            return typeof(MainWindow).GetMethod(name, PrivateInstance).Invoke(window, args);
+            var activity = new BoardMatchActivity
+            {
+                Pairs = new List<BoardMatchPair>
+                {
+                    new BoardMatchPair { Id = "one", Prompt = "1 + 1", Answer = "2" },
+                    new BoardMatchPair { Id = "two", Prompt = "2 + 2", Answer = "4" }
+                }
+            };
+            var document = BoardDocument.CreateNew("课堂活动回归");
+            document.Pages[0].MatchActivity = activity;
+            string path = Path.Combine(_directory, "activity.wboard");
+            var store = new BoardDocumentStore();
+            store.Save(path, document);
+            var window = new MatchActivityWindow(store.Open(path).Pages[0].MatchActivity);
+            try
+            {
+                var prompts = Get<Dictionary<string, Button>>(window, "_promptButtons");
+                var answers = Get<Dictionary<string, Button>>(window, "_answerButtons");
+                var session = Get<MatchActivitySession>(window, "_session");
+                prompts["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(answers.Values.All(button => ((SolidColorBrush)button.Background).Color == Colors.White),
+                    "Selecting a prompt revealed its corresponding answer.");
+                answers["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(session.CompletedPairCount == 0 && prompts.Values.All(button => button.IsEnabled),
+                    "A wrong answer changed the completion count or disabled a prompt.");
+                answers["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(prompts.Values.All(button => ((SolidColorBrush)button.Background).Color == Colors.White),
+                    "Selecting an answer revealed its corresponding prompt.");
+                prompts["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(session.CompletedPairCount == 1 && !prompts["one"].IsEnabled && !answers["one"].IsEnabled,
+                    "A correct pair did not become completed and disabled.");
+                prompts["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                answers["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(session.CompletedPairCount == 2, "The activity did not complete.");
+                Call(window, "Restart_Click", null, new RoutedEventArgs());
+                Assert(session.CompletedPairCount == 0 &&
+                    Get<Dictionary<string, Button>>(window, "_promptButtons").Values.All(button => button.IsEnabled),
+                    "Restart did not restore all cards.");
+                Assert(store.Open(path).Pages[0].MatchActivity.Pairs.Count == 2,
+                    "Playing the activity changed its saved configuration.");
+            }
+            finally { window.Close(); }
         }
 
-        private static T Get<T>(MainWindow window, string name)
+        private static void CompactLayoutAndTeachingToolbarRemainUsable()
         {
-            return (T)typeof(MainWindow).GetField(name, PrivateInstance).GetValue(window);
+            MainWindow window = CreateWindow(BoardDocument.CreateNew(),
+                new RecoveryStore(Path.Combine(_directory, "compact-layout")), () => MessageBoxResult.Cancel);
+            window.Width = 1092;
+            window.Height = 580;
+            window.Measure(new Size(1092, 580));
+            window.Arrange(new Rect(0, 0, 1092, 580));
+            Call(window, "UpdateEditorLayout");
+            var root = (Grid)window.FindName("RootLayoutGrid");
+            root.Measure(new Size(1076, 540));
+            root.Arrange(new Rect(0, 0, 1076, 540));
+            var tools = (ScrollViewer)window.FindName("AuthoringToolsScrollViewer");
+            Assert(Grid.GetRow(tools) == 1 && tools.ViewportWidth >= tools.ExtentWidth - 1,
+                "Compact editing layout clips authoring tools.");
+            Call(window, "EnterTeachingMode");
+            var toolbar = (Border)window.FindName("TeachingToolbar");
+            var restore = (Button)window.FindName("RestoreTeachingToolbarButton");
+            var boardLayout = (Grid)window.FindName("BoardLayoutGrid");
+            Assert(Grid.GetRow(toolbar) == 1 && boardLayout.RowDefinitions[1].Height.IsAuto,
+                "Teaching toolbar covers the bottom of the fitted page.");
+            Call(window, "ToggleTeachingToolbar_Click", null, new RoutedEventArgs());
+            Assert(toolbar.Visibility == Visibility.Collapsed && restore.Visibility == Visibility.Visible,
+                "Collapsed teaching toolbar has no restore control.");
+            restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(toolbar.Visibility == Visibility.Visible && restore.Visibility == Visibility.Collapsed,
+                "Teaching toolbar cannot be restored.");
+            Call(window, "ExitTeachingMode");
+            Assert(restore.Visibility == Visibility.Collapsed, "Restore control leaked into editing mode.");
+            var zoom = (Border)window.FindName("ZoomControlsPanel");
+            Assert(zoom.Visibility == Visibility.Visible, "Exiting teaching hid the editor zoom controls.");
+            Call(window, "Preview_Click", null, new RoutedEventArgs());
+            Assert(!((System.Windows.Controls.Canvas)window.FindName("BoardCanvas")).IsHitTestVisible,
+                "Preview canvas accepts editing input.");
+            Call(window, "ExitTeachingMode");
+            Assert(zoom.Visibility == Visibility.Visible, "Exiting preview hid the editor zoom controls.");
+            Assert(((System.Windows.Controls.Canvas)window.FindName("BoardCanvas")).IsHitTestVisible,
+                "Exiting preview did not restore editing input.");
+            var sizing = typeof(MainWindow).Assembly.GetType("Whiteboard.App.WindowSizing");
+            sizing.GetMethod("FitToWorkArea").Invoke(null,
+                new object[] { window, new Rect(0, 0, 1092, 580) });
+            Assert(window.Width <= 1092 && window.Height <= 580 && window.MinHeight <= 580,
+                "Window sizing exceeds a small desktop work area.");
+        }
+
+        private static object Call(object window, string name, params object[] args)
+        {
+            return window.GetType().GetMethod(name, PrivateInstance).Invoke(window, args);
+        }
+
+        private static T Get<T>(object window, string name)
+        {
+            return (T)window.GetType().GetField(name, PrivateInstance).GetValue(window);
         }
 
         private static void Set(MainWindow window, string name, object value)

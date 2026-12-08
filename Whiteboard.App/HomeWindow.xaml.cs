@@ -29,6 +29,7 @@ namespace Whiteboard.App
         public HomeWindow()
         {
             InitializeComponent();
+            WindowSizing.FitOnFirstShow(this);
             _cardTemplate = DocumentCards.ItemTemplate;
             _cardItemsPanel = DocumentCards.ItemsPanel;
             _listTemplate = (DataTemplate)FindResource("CoursewareListItemTemplate");
@@ -137,6 +138,32 @@ namespace Whiteboard.App
 
             if (dialog.ShowDialog(this) == true)
                 OpenDocument(dialog.FileName);
+        }
+
+        private void HomeWindow_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = GetDroppedCoursewarePath(e.Data) == null
+                ? DragDropEffects.None : DragDropEffects.Copy;
+            e.Handled = true;
+        }
+
+        private void HomeWindow_Drop(object sender, DragEventArgs e)
+        {
+            string path = GetDroppedCoursewarePath(e.Data);
+            e.Handled = true;
+            if (string.IsNullOrWhiteSpace(path)) return;
+            OpenDocument(path);
+        }
+
+        private static string GetDroppedCoursewarePath(IDataObject data)
+        {
+            if (data == null || !data.GetDataPresent(DataFormats.FileDrop)) return null;
+            string[] paths = data.GetData(DataFormats.FileDrop) as string[];
+            return paths == null
+                ? null
+                : paths.FirstOrDefault(path =>
+                    string.Equals(Path.GetExtension(path), ".wboard", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(path));
         }
 
         private void DocumentCard_Click(object sender, RoutedEventArgs e)
@@ -355,7 +382,9 @@ namespace Whiteboard.App
             if (visibleCards.Count == 0)
             {
                 EmptyStateDescriptionText.Text = string.IsNullOrWhiteSpace(search)
-                    ? _showLibrary ? "保存到本地课件文件夹的课件会显示在这里。" : "创建一份课件，开始准备课堂内容。"
+                    ? _showLibrary
+                        ? "保存到本地课件文件夹的课件会显示在这里。"
+                        : "新建一份白板课件，或打开已有的 .wboard 文件继续编辑。"
                     : "试试其他课件名称或文件路径。";
                 EmptyStatePanel.IsEnabled = string.IsNullOrWhiteSpace(search);
             }
@@ -430,14 +459,15 @@ namespace Whiteboard.App
 
         private void UpdateNavigationState()
         {
-            Brush activeBackground = new SolidColorBrush(Color.FromRgb(234, 242, 252));
-            Brush inactiveBackground = Brushes.Transparent;
-            RecentNavButton.Background = _showLibrary ? inactiveBackground : activeBackground;
+            Brush activeBackground = (Brush)FindResource("AccentSoftBrush");
+            RecentNavButton.Tag = _showLibrary ? null : "Active";
+            LibraryNavButton.Tag = _showLibrary ? "Active" : null;
+            RecentNavButton.Background = _showLibrary ? Brushes.Transparent : activeBackground;
             RecentNavButton.Foreground = _showLibrary
-                ? (Brush)FindResource("PrimaryTextBrush") : (Brush)FindResource("AccentBrush");
-            LibraryNavButton.Background = _showLibrary ? activeBackground : inactiveBackground;
+                ? (Brush)FindResource("SecondaryTextBrush") : (Brush)FindResource("AccentBrush");
+            LibraryNavButton.Background = _showLibrary ? activeBackground : Brushes.Transparent;
             LibraryNavButton.Foreground = _showLibrary
-                ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("PrimaryTextBrush");
+                ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("SecondaryTextBrush");
         }
 
         private sealed class CoursewareCard

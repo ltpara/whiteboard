@@ -18,6 +18,7 @@ namespace Whiteboard.App
         public MatchActivityWindow(BoardMatchActivity activity)
         {
             InitializeComponent();
+            WindowSizing.FitOnFirstShow(this);
             _session = new MatchActivitySession(activity);
             BuildRound();
         }
@@ -54,9 +55,9 @@ namespace Whiteboard.App
             RefreshCards();
         }
 
-        private static Button CreateCard(string text)
+        private Button CreateCard(string text)
         {
-            return new Button
+            var button = new Button
             {
                 Content = new TextBlock
                 {
@@ -67,16 +68,13 @@ namespace Whiteboard.App
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(4)
                 },
-                MinHeight = 66,
+                MinHeight = 72,
                 Padding = new Thickness(14, 10, 14, 10),
                 Margin = new Thickness(5),
                 FontSize = 18,
-                Background = Brushes.White,
-                Foreground = new SolidColorBrush(Color.FromRgb(32, 39, 51)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(219, 226, 235)),
-                BorderThickness = new Thickness(1),
-                Cursor = System.Windows.Input.Cursors.Hand
             };
+            button.SetResourceReference(FrameworkElement.StyleProperty, "MatchCardButton");
+            return button;
         }
 
         private void SelectPrompt(string pairId)
@@ -120,16 +118,16 @@ namespace Whiteboard.App
 
         private void RefreshCards()
         {
-            RefreshCardColumn(_promptButtons);
-            RefreshCardColumn(_answerButtons);
+            RefreshCardColumn(_promptButtons, _selectedPromptId);
+            RefreshCardColumn(_answerButtons, _selectedAnswerId);
         }
 
-        private void RefreshCardColumn(IDictionary<string, Button> buttons)
+        private void RefreshCardColumn(IDictionary<string, Button> buttons, string selectedId)
         {
             foreach (KeyValuePair<string, Button> item in buttons)
             {
                 bool matched = _session.IsMatched(item.Key);
-                bool selected = item.Key == _selectedPromptId || item.Key == _selectedAnswerId;
+                bool selected = item.Key == selectedId;
                 item.Value.IsEnabled = !matched;
                 item.Value.Background = matched
                     ? new SolidColorBrush(Color.FromRgb(218, 242, 226))

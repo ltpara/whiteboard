@@ -5,6 +5,9 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
@@ -15,6 +18,18 @@ namespace Whiteboard.Core.Tests
     {
         private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--save-child")
+            {
+                var document = BoardDocument.CreateNew("interrupted write");
+                var bytes = new byte[16 * 1024 * 1024];
+                new Random(42).NextBytes(bytes);
+                document.Assets.Add(new BoardAsset
+                {
+                    Id = "large-test-asset", FileName = "test.png", ContentType = "image/png", Data = bytes
+                });
+                new BoardDocumentStore().Save(args[1], document);
+                return 0;
+            }
             if (args.Length == 2 && args[0] == "--recovery-child")
             {
                 using (var recovery = new RecoveryStore(args[1]))
@@ -40,6 +55,9 @@ namespace Whiteboard.Core.Tests
                 RecoverySessionsAreIsolatedAndClaimedExclusively();
                 KilledProcessLeavesRecoverableSnapshot();
                 FailedSavePreservesTheExistingPackage();
+                ReadOnlyFilePreservesTheExistingPackage();
+                UnwritableDirectoryPreservesDocumentsAndRecovery();
+                InterruptedWritePreservesTheLastCompletePackage();
                 CapacityRejectionRollsBackWithoutChangingHistory();
                 RollingLogWritesAndRotatesWithinRetentionLimit();
                 RecentDocumentsAreDeduplicatedAndBounded();
@@ -584,6 +602,130 @@ namespace Whiteboard.Core.Tests
                 Assert(!File.Exists(path + ".tmp"), "A failed replacement left a temporary file behind.");
             }
             finally { DeleteIfExists(path); DeleteIfExists(path + ".tmp"); }
+        }
+
+        private static void ReadOnlyFilePreservesTheExistingPackage()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var store = new BoardDocumentStore();
+                store.Save(path, BoardDocument.CreateNew("original"));
+                byte[] original = File.ReadAllBytes(path);
+                File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+                AssertThrows<UnauthorizedAccessException>(() => store.Save(path, BoardDocument.CreateNew("replacement")),
+                    "Replacing a read-only document should fail.");
+                Assert(original.SequenceEqual(File.ReadAllBytes(path)) && store.Open(path).Title == "original",
+                    "A read-only save damaged the original document.");
+                Assert(!File.Exists(path + ".tmp"), "A read-only save left a temporary file behind.");
+                File.SetAttributes(path, FileAttributes.Normal);
+                store.Save(path, BoardDocument.CreateNew("retry"));
+                Assert(store.Open(path).Title == "retry", "Saving after removing read-only status failed.");
+            }
+            finally
+            {
+                if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal);
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+            }
+        }
+
+        private static void UnwritableDirectoryPreservesDocumentsAndRecovery()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "Whiteboard-access-" + Guid.NewGuid().ToString("N"));
+            var info = Directory.CreateDirectory(directory);
+            DirectorySecurity originalSecurity = info.GetAccessControl();
+            try
+            {
+                var store = new BoardDocumentStore();
+                string path = Path.Combine(directory, "lesson.wboard");
+                store.Save(path, BoardDocument.CreateNew("original"));
+                byte[] original = File.ReadAllBytes(path);
+                using (var recovery = new RecoveryStore(directory))
+                {
+                    recovery.Save(BoardDocument.CreateNew("draft"));
+                    byte[] draft = File.ReadAllBytes(recovery.RecoveryPath);
+                    var restricted = info.GetAccessControl();
+                    using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                        restricted.AddAccessRule(new FileSystemAccessRule(identity.User,
+                            FileSystemRights.CreateFiles, AccessControlType.Deny));
+                    try
+                    {
+                        info.SetAccessControl(restricted);
+                        AssertThrows<UnauthorizedAccessException>(() => store.Save(path, BoardDocument.CreateNew("replacement")),
+                            "Saving in an unwritable directory should fail.");
+                        AssertThrows<UnauthorizedAccessException>(() => recovery.Save(BoardDocument.CreateNew("new draft")),
+                            "Recovery saving in an unwritable directory should fail.");
+                        Assert(original.SequenceEqual(File.ReadAllBytes(path)) && store.Open(path).Title == "original",
+                            "Denied directory access damaged the saved document.");
+                        Assert(draft.SequenceEqual(File.ReadAllBytes(recovery.RecoveryPath)) && recovery.Open().Title == "draft",
+                            "Denied directory access damaged the recovery snapshot.");
+                        Assert(Directory.GetFiles(directory, "*.tmp").Length == 0,
+                            "Denied directory access left temporary files.");
+                    }
+                    finally
+                    {
+                        // Mark the saved descriptor as modified so SetAccessControl writes it back.
+                        originalSecurity.SetSecurityDescriptorBinaryForm(originalSecurity.GetSecurityDescriptorBinaryForm());
+                        info.SetAccessControl(originalSecurity);
+                    }
+                    store.Save(path, BoardDocument.CreateNew("retry"));
+                    recovery.Save(BoardDocument.CreateNew("retry draft"));
+                    Assert(store.Open(path).Title == "retry" && recovery.Open().Title == "retry draft",
+                        "Saving did not recover after write access was restored.");
+                }
+            }
+            finally
+            {
+                originalSecurity.SetSecurityDescriptorBinaryForm(originalSecurity.GetSecurityDescriptorBinaryForm());
+                info.SetAccessControl(originalSecurity);
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static void InterruptedWritePreservesTheLastCompletePackage()
+        {
+            string path = NewTemporaryPath();
+            Process child = null;
+            try
+            {
+                var store = new BoardDocumentStore();
+                store.Save(path, BoardDocument.CreateNew("original"));
+                byte[] original = File.ReadAllBytes(path);
+                child = Process.Start(new ProcessStartInfo(typeof(Program).Assembly.Location,
+                    "--save-child \"" + path + "\"") { UseShellExecute = false, CreateNoWindow = true });
+                var timeout = Stopwatch.StartNew();
+                bool writing = false;
+                while (!child.HasExited && timeout.ElapsedMilliseconds < 15000)
+                {
+                    var temporary = new FileInfo(path + ".tmp");
+                    if (temporary.Exists && temporary.Length >= 65536)
+                    {
+                        writing = true;
+                        break;
+                    }
+                    Thread.Sleep(1);
+                }
+                Assert(writing, "The crash test did not observe a partially written package.");
+                child.Kill();
+                Assert(child.WaitForExit(5000), "The interrupted writer did not terminate.");
+                Assert(original.SequenceEqual(File.ReadAllBytes(path)) && store.Open(path).Title == "original",
+                    "Interrupting a temporary write damaged the last complete package.");
+                Assert(File.Exists(path + ".tmp"), "The test did not interrupt a temporary write.");
+                store.Save(path, BoardDocument.CreateNew("retry"));
+                Assert(store.Open(path).Title == "retry" && !File.Exists(path + ".tmp"),
+                    "Saving after an interrupted write failed to replace the incomplete temporary file.");
+            }
+            finally
+            {
+                if (child != null)
+                {
+                    if (!child.HasExited) { child.Kill(); child.WaitForExit(5000); }
+                    child.Dispose();
+                }
+                DeleteIfExists(path);
+                DeleteIfExists(path + ".tmp");
+            }
         }
 
         private static void CapacityRejectionRollsBackWithoutChangingHistory()

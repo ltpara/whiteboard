@@ -14,6 +14,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Draw freehand strokes with a mouse or stylus, erase strokes, and undo or redo both actions.
 - Present pages in full-screen teaching mode with previous/next controls, touch-friendly page-thumbnail navigation, classroom ink tools, and keyboard shortcuts.
 - Collapse either side panel to give the canvas more space; panel state is restored after leaving full-screen teaching mode.
+- Collapse and restore the teaching toolbar. The visible toolbar reserves space below the page, and editor zoom controls return when teaching or preview ends.
 - Choose the teaching pen color and width from touch-sized controls; the chosen style applies to new classroom strokes.
 - Use a translucent yellow highlighter in teaching mode; its wide strokes are saved with the document and support undo and redo.
 - Save a recovery snapshot in the background every 30 seconds; explicit Save updates the courseware file. Each editor session has an isolated recovery file and an exclusive lease, including when multiple app instances are running. Recover abandoned snapshots after an unexpected shutdown; legacy drafts remain supported.
@@ -44,7 +45,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Additional classroom activity templates, mind maps, subject tools, and several advanced editing tools are planned for later iterations. Their toolbar entries remain disabled until implemented.
+Additional classroom activity templates, mind maps, subject tools, and several advanced editing tools are planned for later iterations.
 
 ## Requirements
 

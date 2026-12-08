@@ -132,6 +132,7 @@ namespace Whiteboard.App
                 "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
             InitializeComponent();
+            WindowSizing.FitOnFirstShow(this);
             BoardCanvas.ContextMenu = new ContextMenu
             {
                 Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint
@@ -267,6 +268,7 @@ namespace Whiteboard.App
                 SaveStateText.ToolTip = exception.Message;
                 BottomSaveStateText.Text = SaveStateText.Text;
                 BottomSaveStateText.ToolTip = SaveStateText.ToolTip;
+                UpdateSaveIndicators();
             }
             finally
             {
@@ -512,6 +514,32 @@ namespace Whiteboard.App
             UpdateZoomTransform();
         }
 
+        private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateEditorLayout();
+        }
+
+        private void UpdateEditorLayout()
+        {
+            if (_isTeachingMode || AuthoringToolsScrollViewer == null) return;
+            bool compact = ActualWidth < 1200;
+            Grid.SetRow(AuthoringToolsScrollViewer, compact ? 1 : 0);
+            Grid.SetColumn(AuthoringToolsScrollViewer, compact ? 0 : 1);
+            Grid.SetColumnSpan(AuthoringToolsScrollViewer, compact ? 3 : 1);
+            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(compact ? 134 : 72);
+        }
+
+        private void ToggleTeachingToolbar_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_isTeachingMode || _isPreviewMode) return;
+            bool collapse = TeachingToolbar.Visibility == Visibility.Visible;
+            TeachingMenuPopup.IsOpen = false;
+            TeachingPenOptionsPopup.IsOpen = false;
+            TeachingPageNavigationPopup.IsOpen = false;
+            TeachingToolbar.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
+            RestoreTeachingToolbarButton.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void ZoomOut_Click(object sender, RoutedEventArgs e)
         {
             SetZoom(_zoom / 1.2);
@@ -533,7 +561,7 @@ namespace Whiteboard.App
             bool collapse = PagePanelContent.Visibility == Visibility.Visible;
             PagePanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
             CollapsedPagePanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
-            PagePanelColumn.Width = new GridLength(collapse ? 44 : 196);
+            PagePanelColumn.Width = new GridLength(collapse ? 40 : 184);
         }
 
         private void TogglePropertiesPanel_Click(object sender, RoutedEventArgs e)
@@ -541,7 +569,75 @@ namespace Whiteboard.App
             bool collapse = PropertiesPanelContent.Visibility == Visibility.Visible;
             PropertiesPanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
             CollapsedPropertiesPanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
-            PropertiesPanelColumn.Width = new GridLength(collapse ? 44 : 264);
+            PropertiesPanelColumn.Width = new GridLength(collapse ? 40 : 276);
+        }
+
+        private void ShowFileMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            FileMenuPopup.PlacementTarget = FileMenuButton;
+            FileMenuPopup.IsOpen = !FileMenuPopup.IsOpen;
+        }
+
+        private void ShowShapeMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ShapeMenuPopup.PlacementTarget = ShapeMenuButton;
+            ShapeMenuPopup.IsOpen = !ShapeMenuPopup.IsOpen;
+        }
+
+        private void OpenDocumentFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            OpenDocument_Click(sender, e);
+        }
+
+        private void SaveDocumentFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            SaveDocument_Click(sender, e);
+        }
+
+        private void ExportPngFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ExportPage_Click(sender, e);
+        }
+
+        private void ExportPdfFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ExportPdf_Click(sender, e);
+        }
+
+        private void PageSettingsFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            PageSettings_Click(sender, e);
+        }
+
+        private void AddRectangleFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            AddRectangle_Click(sender, e);
+        }
+
+        private void AddEllipseFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            AddEllipse_Click(sender, e);
+        }
+
+        private void AddLineFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            AddLine_Click(sender, e);
+        }
+
+        private void AddArrowFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            AddArrow_Click(sender, e);
         }
 
         private void PageSettings_Click(object sender, RoutedEventArgs e)
@@ -574,12 +670,17 @@ namespace Whiteboard.App
 
         private void EndTeaching_Click(object sender, RoutedEventArgs e)
         {
+            TeachingMenuPopup.IsOpen = false;
             ExitTeachingMode();
         }
 
         private void EnterTeachingMode()
         {
             if (_isTeachingMode) return;
+            FileMenuPopup.IsOpen = false;
+            ShapeMenuPopup.IsOpen = false;
+            TeachingPenOptionsPopup.IsOpen = false;
+            TeachingMenuPopup.IsOpen = false;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
@@ -613,13 +714,14 @@ namespace Whiteboard.App
             WorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
             WorkspaceGrid.ColumnDefinitions[2].Width = new GridLength(0);
             BoardLayoutGrid.Margin = new Thickness(0);
-            BoardLayoutGrid.RowDefinitions[1].Height = new GridLength(0);
+            BoardLayoutGrid.RowDefinitions[1].Height = GridLength.Auto;
             ZoomControlsPanel.Visibility = Visibility.Collapsed;
             BoardScrollViewer.Padding = new Thickness(0);
             BoardViewportFrame.CornerRadius = new CornerRadius(0);
             BoardCanvas.IsHitTestVisible = !_isPreviewMode;
             TeachingToolbar.Visibility = _isPreviewMode ? Visibility.Collapsed : Visibility.Visible;
             PreviewToolbar.Visibility = _isPreviewMode ? Visibility.Visible : Visibility.Collapsed;
+            RestoreTeachingToolbarButton.Visibility = Visibility.Collapsed;
             UpdateTeachingToolbarState();
             UpdateZoomTransform();
         }
@@ -627,10 +729,15 @@ namespace Whiteboard.App
         private void ExitTeachingMode()
         {
             if (!_isTeachingMode) return;
+            TeachingPenOptionsPopup.IsOpen = false;
+            TeachingMenuPopup.IsOpen = false;
+            TeachingPageNavigationPopup.IsOpen = false;
+            RestoreTeachingToolbarButton.Visibility = Visibility.Collapsed;
             if (_inputGesture) FinishInputGesture();
             TeachingToolbar.Visibility = Visibility.Collapsed;
             PreviewToolbar.Visibility = Visibility.Collapsed;
             BoardCanvas.IsHitTestVisible = true;
+            ZoomControlsPanel.Visibility = Visibility.Visible;
             EditorHeader.Visibility = Visibility.Visible;
             EditorToolbar.Visibility = Visibility.Visible;
             EditorStatusBar.Visibility = Visibility.Visible;
@@ -648,6 +755,7 @@ namespace Whiteboard.App
             WindowState = _previousWindowState;
             _isTeachingMode = false;
             _isPreviewMode = false;
+            UpdateEditorLayout();
             SetActiveTool(BoardTool.Select);
             RenderAll();
         }
@@ -673,6 +781,8 @@ namespace Whiteboard.App
         private void TeachingPageNavigation_Click(object sender, RoutedEventArgs e)
         {
             if (!_isTeachingMode || _document == null) return;
+            TeachingMenuPopup.IsOpen = false;
+            TeachingPenOptionsPopup.IsOpen = false;
 
             if (TeachingPageNavigationPopup.IsOpen)
             {
@@ -684,7 +794,7 @@ namespace Whiteboard.App
             _teachingNavigationStartIndex = Math.Max(0,
                 currentIndex / TeachingNavigationPageCapacity * TeachingNavigationPageCapacity);
             RenderTeachingPageNavigation();
-            TeachingPageNavigationPopup.PlacementTarget = sender as UIElement;
+            TeachingPageNavigationPopup.PlacementTarget = _isPreviewMode ? PreviewPageText : TeachingPageText;
             TeachingPageNavigationPopup.IsOpen = true;
         }
 
@@ -779,7 +889,22 @@ namespace Whiteboard.App
 
         private void TeachingPen_Click(object sender, RoutedEventArgs e)
         {
+            bool wasPen = _activeTool == BoardTool.Pen;
             SetActiveTool(BoardTool.Pen);
+            if (wasPen)
+            {
+                TeachingPenOptionsPopup.IsOpen = !TeachingPenOptionsPopup.IsOpen;
+                TeachingMenuPopup.IsOpen = false;
+            }
+        }
+
+        private void TeachingPenSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeTool != BoardTool.Pen)
+                SetActiveTool(BoardTool.Pen);
+            TeachingPenOptionsPopup.PlacementTarget = TeachingPenButton;
+            TeachingPenOptionsPopup.IsOpen = !TeachingPenOptionsPopup.IsOpen;
+            TeachingMenuPopup.IsOpen = false;
         }
 
         private void TeachingHighlighter_Click(object sender, RoutedEventArgs e)
@@ -787,11 +912,25 @@ namespace Whiteboard.App
             SetActiveTool(BoardTool.Highlighter);
         }
 
+        private void ToggleTeachingMenu_Click(object sender, RoutedEventArgs e)
+        {
+            TeachingPenOptionsPopup.IsOpen = false;
+            TeachingMenuPopup.IsOpen = !TeachingMenuPopup.IsOpen;
+        }
+
+        private void MinimizeTeaching_Click(object sender, RoutedEventArgs e)
+        {
+            TeachingMenuPopup.IsOpen = false;
+            TeachingPenOptionsPopup.IsOpen = false;
+            WindowState = WindowState.Minimized;
+        }
+
         private void TeachingPenColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             var item = TeachingPenColorCombo.SelectedItem as ComboBoxItem;
             string color = item == null ? null : item.Tag as string;
             if (!string.IsNullOrWhiteSpace(color)) _activePenColor = color;
+            UpdateTeachingPenPaletteState();
         }
 
         private void TeachingPenThickness_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -801,6 +940,78 @@ namespace Whiteboard.App
             if (item != null && double.TryParse(item.Tag as string, NumberStyles.Float,
                 CultureInfo.InvariantCulture, out thickness) && thickness > 0)
                 _activePenThickness = thickness;
+            UpdateTeachingPenPaletteState();
+        }
+
+        private void TeachingPenColorSwatch_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            string color = button == null ? null : button.Tag as string;
+            if (string.IsNullOrWhiteSpace(color)) return;
+
+            foreach (ComboBoxItem item in TeachingPenColorCombo.Items.OfType<ComboBoxItem>())
+            {
+                if (!string.Equals(item.Tag as string, color, StringComparison.OrdinalIgnoreCase)) continue;
+                TeachingPenColorCombo.SelectedItem = item;
+                break;
+            }
+            if (_activeTool != BoardTool.Pen)
+                SetActiveTool(BoardTool.Pen);
+            UpdateTeachingPenPaletteState();
+        }
+
+        private void TeachingPenThicknessSwatch_Click(object sender, RoutedEventArgs e)
+        {
+            var button = sender as Button;
+            string thicknessText = button == null ? null : button.Tag as string;
+            if (string.IsNullOrWhiteSpace(thicknessText)) return;
+
+            foreach (ComboBoxItem item in TeachingPenThicknessCombo.Items.OfType<ComboBoxItem>())
+            {
+                if (!string.Equals(item.Tag as string, thicknessText, StringComparison.Ordinal)) continue;
+                TeachingPenThicknessCombo.SelectedItem = item;
+                break;
+            }
+            if (_activeTool != BoardTool.Pen)
+                SetActiveTool(BoardTool.Pen);
+            UpdateTeachingPenPaletteState();
+        }
+
+        private void UpdateTeachingPenPaletteState()
+        {
+            if (TeachingPenRedButton == null) return;
+
+            Brush selectedBorder = new SolidColorBrush(Color.FromRgb(25, 184, 132));
+            Brush normalBorder = new SolidColorBrush(Color.FromRgb(221, 228, 238));
+            var colorButtons = new[]
+            {
+                TeachingPenRedButton, TeachingPenBlackButton, TeachingPenOrangeButton,
+                TeachingPenYellowButton, TeachingPenIndigoButton, TeachingPenBlueButton,
+                TeachingPenGreenButton, TeachingPenLightGreenButton, TeachingPenPinkButton,
+                TeachingPenCyanButton, TeachingPenBrownButton, TeachingPenWhiteButton
+            };
+            foreach (Button button in colorButtons)
+            {
+                bool selected = string.Equals(button.Tag as string, _activePenColor,
+                    StringComparison.OrdinalIgnoreCase);
+                button.BorderBrush = selected ? selectedBorder : normalBorder;
+                button.BorderThickness = new Thickness(selected ? 3 : 1);
+            }
+
+            var thicknessButtons = new[]
+            {
+                new { Button = TeachingPenThinButton, Value = 1.0 },
+                new { Button = TeachingPenStandardButton, Value = 3.0 },
+                new { Button = TeachingPenBoldButton, Value = 6.0 }
+            };
+            foreach (var option in thicknessButtons)
+            {
+                bool selected = Math.Abs(option.Value - _activePenThickness) < 0.01;
+                option.Button.BorderBrush = selected ? selectedBorder : Brushes.Transparent;
+                option.Button.BorderThickness = new Thickness(selected ? 2 : 1);
+                option.Button.Background = selected
+                    ? new SolidColorBrush(Color.FromRgb(233, 248, 243)) : Brushes.Transparent;
+            }
         }
 
         private void TeachingEraser_Click(object sender, RoutedEventArgs e)
@@ -814,27 +1025,32 @@ namespace Whiteboard.App
             int pageIndex = _document.Pages.FindIndex(page => page.Id == _activePageId);
             if (_isPreviewMode)
             {
-                PreviewPageText.Content = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页  ▾";
+                PreviewPageText.Content = (pageIndex + 1) + " / " + _document.Pages.Count;
                 PreviewPreviousButton.IsEnabled = pageIndex > 0;
                 PreviewNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
                 return;
             }
             TeachingMatchActivityButton.Visibility = ActivePage.MatchActivity == null
                 ? Visibility.Collapsed : Visibility.Visible;
-            TeachingPageText.Content = "第 " + (pageIndex + 1) + " 页 / 共 " + _document.Pages.Count + " 页  ▾";
+            TeachingPageText.Content = (pageIndex + 1) + " / " + _document.Pages.Count;
             TeachingPreviousButton.IsEnabled = pageIndex > 0;
             TeachingNextButton.IsEnabled = pageIndex >= 0 && pageIndex < _document.Pages.Count - 1;
             TeachingUndoButton.IsEnabled = _history.CanUndo;
             TeachingRedoButton.IsEnabled = _history.CanRedo;
 
-            Brush selected = new SolidColorBrush(Color.FromArgb(72, 94, 159, 230));
+            Brush selected = new SolidColorBrush(Color.FromRgb(25, 184, 132));
             Brush inactive = Brushes.Transparent;
+            Brush activeForeground = Brushes.White;
+            Brush inactiveForeground = (Brush)FindResource("SecondaryTextBrush");
             TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
             TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
             TeachingHighlighterButton.Background = _activeTool == BoardTool.Highlighter ? selected : inactive;
             TeachingEraserButton.Background = _activeTool == BoardTool.Eraser ? selected : inactive;
-            TeachingPenColorCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
-            TeachingPenThicknessCombo.Visibility = _activeTool == BoardTool.Pen ? Visibility.Visible : Visibility.Collapsed;
+            TeachingSelectButton.Foreground = _activeTool == BoardTool.Select ? activeForeground : inactiveForeground;
+            TeachingPenButton.Foreground = _activeTool == BoardTool.Pen ? activeForeground : inactiveForeground;
+            TeachingHighlighterButton.Foreground = _activeTool == BoardTool.Highlighter ? activeForeground : inactiveForeground;
+            TeachingEraserButton.Foreground = _activeTool == BoardTool.Eraser ? activeForeground : inactiveForeground;
+            UpdateTeachingPenPaletteState();
         }
 
         private void SetZoom(double zoom)
@@ -1539,6 +1755,8 @@ namespace Whiteboard.App
         private void SetActiveTool(BoardTool tool)
         {
             if (_inputGesture) FinishInputGesture();
+            if (tool != BoardTool.Pen)
+                TeachingPenOptionsPopup.IsOpen = false;
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             _activeTool = tool;
@@ -1564,6 +1782,9 @@ namespace Whiteboard.App
         {
             bool allowContextMenu = !_isTeachingMode && _activeTool == BoardTool.Select;
             SetPressAndHoldEnabledRecursively(BoardCanvas, allowContextMenu);
+            BoardCanvas.Cursor = _activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter
+                ? Cursors.Pen
+                : _activeTool == BoardTool.Eraser ? Cursors.Cross : Cursors.Arrow;
         }
 
         private static void SetPressAndHoldEnabledRecursively(DependencyObject element, bool enabled)
@@ -2142,6 +2363,20 @@ namespace Whiteboard.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (!_isTeachingMode && e.Key == Key.F5)
+            {
+                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+                {
+                    _isPreviewMode = true;
+                    EnterTeachingMode();
+                }
+                else
+                {
+                    EnterTeachingMode();
+                }
+                e.Handled = true;
+                return;
+            }
             if (_isPreviewMode)
             {
                 if (e.Key == Key.Escape)
@@ -2294,6 +2529,7 @@ namespace Whiteboard.App
                 SaveStateText.ToolTip = message;
                 BottomSaveStateText.Text = SaveStateText.Text;
                 BottomSaveStateText.ToolTip = message;
+                UpdateSaveIndicators();
             }));
         }
 
@@ -3377,6 +3613,7 @@ namespace Whiteboard.App
                 _pagePreviewKeys.Remove(id);
             }
             PageListPanel.Children.Clear();
+            if (PageCountBadge != null) PageCountBadge.Text = _document.Pages.Count.ToString();
             var elementIds = new HashSet<string>(_document.Pages.SelectMany(page => page.Elements).Select(element => element.Id));
             foreach (string id in _thumbnailTextVisuals.Keys.Where(id => !elementIds.Contains(id)).ToArray())
                 _thumbnailTextVisuals.Remove(id);
@@ -3394,7 +3631,7 @@ namespace Whiteboard.App
                     cachedCard.BorderBrush = (Brush)FindResource(page.Id == _activePageId ? "AccentBrush" : "DividerBrush");
                     cachedCard.BorderThickness = new Thickness(page.Id == _activePageId ? 2 : 1);
                     cachedCard.Background = page.Id == _activePageId
-                        ? new SolidColorBrush(Color.FromRgb(247, 250, 254)) : Brushes.White;
+                        ? new SolidColorBrush(Color.FromRgb(243, 248, 255)) : Brushes.White;
                     cachedButton.ContextMenu = CreatePageContextMenu(page.Id);
                     PageListPanel.Children.Add(cachedButton);
                     continue;
@@ -3402,8 +3639,8 @@ namespace Whiteboard.App
                 var pageButton = new Button
                 {
                     Style = (Style)FindResource("ToolbarButton"),
-                    Padding = new Thickness(4),
-                    Margin = new Thickness(0, 0, 0, 10),
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0, 0, 0, 8),
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     AllowDrop = true,
                     Tag = page.Id,
@@ -3414,12 +3651,12 @@ namespace Whiteboard.App
                 {
                     BorderBrush = page.Id == _activePageId ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("DividerBrush"),
                     BorderThickness = new Thickness(page.Id == _activePageId ? 2 : 1),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(5),
-                    Background = page.Id == _activePageId ? new SolidColorBrush(Color.FromRgb(247, 250, 254)) : Brushes.White
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(6),
+                    Background = page.Id == _activePageId ? new SolidColorBrush(Color.FromRgb(243, 248, 255)) : Brushes.White
                 };
                 var content = new StackPanel();
-                double previewScale = Math.Min(144.0 / _document.CanvasWidth, 90.0 / _document.CanvasHeight);
+                double previewScale = Math.Min(140.0 / _document.CanvasWidth, 79.0 / _document.CanvasHeight);
                 var preview = new Canvas
                 {
                     Width = _document.CanvasWidth * previewScale,
@@ -3434,13 +3671,16 @@ namespace Whiteboard.App
                     Background = Brushes.White,
                     BorderBrush = (Brush)FindResource("DividerBrush"),
                     BorderThickness = new Thickness(0.5),
+                    CornerRadius = new CornerRadius(5),
+                    ClipToBounds = true,
                     Child = preview
                 });
                 content.Children.Add(new TextBlock
                 {
                     Text = page.Title,
-                    FontSize = 12,
-                    Margin = new Thickness(2, 6, 0, 0),
+                    FontSize = 11.5,
+                    Margin = new Thickness(3, 7, 0, 1),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     Foreground = (Brush)FindResource("PrimaryTextBrush")
                 });
                 if (page.MatchActivity != null)
@@ -3944,6 +4184,11 @@ namespace Whiteboard.App
             if (selectedElements.Count > 1)
             {
                 PagePropertiesPanel.IsEnabled = false;
+                PagePropertiesCard.Visibility = Visibility.Collapsed;
+                ElementContentCard.Visibility = Visibility.Collapsed;
+                ElementGeometryCard.Visibility = Visibility.Collapsed;
+                ElementArrangeCard.Visibility = Visibility.Visible;
+                ToggleElementLockButton.Visibility = Visibility.Collapsed;
                 SelectedElementTypeText.Text = selectedElements.Count + " 个对象已选中";
                 SelectedTextLabel.Text = "多选时请使用画布拖动和对象操作按钮";
                 SelectedTextBox.Text = string.Empty;
@@ -3966,6 +4211,11 @@ namespace Whiteboard.App
             else if (element == null)
             {
                 PagePropertiesPanel.IsEnabled = true;
+                PagePropertiesCard.Visibility = Visibility.Visible;
+                ElementContentCard.Visibility = Visibility.Collapsed;
+                ElementGeometryCard.Visibility = Visibility.Collapsed;
+                ElementArrangeCard.Visibility = Visibility.Collapsed;
+                ToggleElementLockButton.Visibility = Visibility.Collapsed;
                 SelectedElementTypeText.Text = "页面属性";
                 SelectedTextLabel.Text = "文本内容";
                 SelectedTextBox.Text = string.Empty;
@@ -3989,6 +4239,11 @@ namespace Whiteboard.App
             else
             {
                 PagePropertiesPanel.IsEnabled = false;
+                PagePropertiesCard.Visibility = Visibility.Collapsed;
+                ElementContentCard.Visibility = Visibility.Visible;
+                ElementGeometryCard.Visibility = Visibility.Visible;
+                ElementArrangeCard.Visibility = Visibility.Visible;
+                ToggleElementLockButton.Visibility = Visibility.Visible;
                 string elementType = element.Type == BoardElementType.Text
                     ? "文字对象"
                     : element.Type == BoardElementType.Table ? "表格对象"
@@ -4001,6 +4256,10 @@ namespace Whiteboard.App
                 bool isTable = element.Type == BoardElementType.Table;
                 bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
                 bool isLine = element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow;
+                SelectedTextSectionPanel.Visibility = isText || isTable
+                    ? Visibility.Visible : Visibility.Collapsed;
+                ElementContentCard.Visibility = isText || isTable || isShape || isLine
+                    ? Visibility.Visible : Visibility.Collapsed;
                 SelectedTextLabel.Text = isText ? "文本内容"
                     : isTable ? "表格内容（单元格用 | 分隔）" : "此对象没有可编辑文本";
                 SelectedTextBox.IsEnabled = isText || isTable;
@@ -4046,6 +4305,12 @@ namespace Whiteboard.App
             ToggleGroupingButton.Content = IsCompleteGroup(ActivePage, selectedElements) ? "取消组合" : "组合对象";
             bool canAlign = selectedElements.Count > 1 && !_isTeachingMode && !selectedElements.Any(item => item.IsLocked);
             bool canDistribute = selectedElements.Count > 2 && !_isTeachingMode && !selectedElements.Any(item => item.IsLocked);
+            GroupingSection.Visibility = selectedElements.Count > 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            AlignmentSection.Visibility = canAlign ? Visibility.Visible : Visibility.Collapsed;
+            DistributionSection.Visibility = canDistribute ? Visibility.Visible : Visibility.Collapsed;
+            LayerSection.Visibility = selectedElements.Count == 1
+                ? Visibility.Visible : Visibility.Collapsed;
             AlignLeftButton.IsEnabled = canAlign;
             AlignCenterHorizontalButton.IsEnabled = canAlign;
             AlignRightButton.IsEnabled = canAlign;
@@ -4359,6 +4624,23 @@ namespace Whiteboard.App
             ZoomStatusText.Text = "缩放 " + Math.Round(_zoom * 100).ToString("0") + "%";
             BottomSaveStateText.Text = SaveStateText.Text;
             BottomSaveStateText.ToolTip = SaveStateText.ToolTip;
+            UpdateSaveIndicators();
+        }
+
+        private void UpdateSaveIndicators()
+        {
+            string text = SaveStateText.Text ?? string.Empty;
+            Brush brush;
+            if (text.Contains("失败") || text.Contains("未应用"))
+                brush = (Brush)FindResource("DangerBrush");
+            else if (text.Contains("尚未保存") || text.Contains("已恢复"))
+                brush = (Brush)FindResource("TertiaryTextBrush");
+            else if (_isDirty)
+                brush = (Brush)FindResource("WarningBrush");
+            else
+                brush = (Brush)FindResource("SuccessBrush");
+            if (SaveStateDot != null) SaveStateDot.Fill = brush;
+            if (BottomSaveStateDot != null) BottomSaveStateDot.Fill = brush;
         }
 
         private void RememberCurrentDocument()

@@ -2,54 +2,104 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="配对活动设置"
-        Width="760"
-        Height="620"
-        MinWidth="620"
-        MinHeight="440"
+        Width="780"
+        Height="650"
+        MinWidth="640"
+        MinHeight="480"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource WindowBrush}"
-        FontFamily="Microsoft YaHei UI"
+        FontFamily="{StaticResource UiFont}"
         Foreground="{StaticResource PrimaryTextBrush}">
-    <Grid Margin="24">
+    <Window.Resources>
+        <Style x:Key="PairTextBox" TargetType="TextBox" BasedOn="{StaticResource FieldTextBox}">
+            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="Padding" Value="10,7" />
+        </Style>
+        <Style x:Key="ActivityDangerButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+            <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+            <Setter Property="Padding" Value="10,7" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock Grid.Row="0" Text="配对活动" FontSize="22" FontWeight="SemiBold" />
-        <TextBlock Grid.Row="1" Text="填写左右对应内容。授课时右侧内容会随机排列，学生选择一组对应项完成匹配。"
-                   TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,8,0,16" />
-        <Grid Grid.Row="2">
+
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,0,0,1" Padding="26,18">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Width="36" Height="36" Background="#E7F8F2" CornerRadius="9"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <TextBlock Text="↔" FontSize="21" FontWeight="SemiBold"
+                               Foreground="#19A866" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="配对活动" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="设置课堂互动内容，授课时可以直接运行。"
+                               FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="24,18,24,16">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <Grid Grid.Row="0" Margin="4,0,4,6">
+
+            <Border Grid.Row="0" Background="#EDF6FF" BorderBrush="#D8E9FC" BorderThickness="1"
+                    CornerRadius="9" Padding="12,9" Margin="0,0,0,12">
+                <TextBlock Text="填写左右对应内容。授课时右侧内容会随机排列，学生依次完成匹配。"
+                           TextWrapping="Wrap" FontSize="11.5"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
+            </Border>
+
+            <Grid Grid.Row="1" Margin="4,0,4,7">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="42" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="42" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="1" Text="题目 / 提示" Foreground="{StaticResource SecondaryTextBrush}" />
-                <TextBlock Grid.Column="2" Text="对应内容" Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock Grid.Column="1" Text="题目 / 提示" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
+                <TextBlock Grid.Column="2" Text="对应内容" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{StaticResource SecondaryTextBrush}" />
             </Grid>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="PairRowsPanel" />
-            </ScrollViewer>
+
+            <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource DividerBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="6">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="PairRowsPanel" />
+                </ScrollViewer>
+            </Border>
         </Grid>
-        <DockPanel Grid.Row="3" Margin="0,16,0,0" LastChildFill="False">
-            <Button x:Name="AddPairButton" DockPanel.Dock="Left" Style="{StaticResource ToolbarButton}"
-                    Content="＋ 添加一组" BorderBrush="{StaticResource DividerBrush}" BorderThickness="1"
-                    Click="AddPair_Click" />
-            <Button x:Name="RemoveActivityButton" DockPanel.Dock="Left" Style="{StaticResource ToolbarButton}"
-                    Content="移除活动" Margin="12,0,0,0" Click="RemoveActivity_Click" />
-            <Button DockPanel.Dock="Right" Style="{StaticResource ToolbarButton}" Content="取消"
-                    BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" Click="Cancel_Click" />
-            <Button DockPanel.Dock="Right" Style="{StaticResource ToolbarButton}" Content="保存活动"
-                    Background="{StaticResource AccentBrush}" Foreground="White" Margin="8,0,0,0"
-                    Click="Save_Click" />
-        </DockPanel>
+
+        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0" Padding="24,12">
+            <Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Button x:Name="AddPairButton" Style="{StaticResource PanelButton}"
+                            Content="＋ 添加一组" MinWidth="106" Height="36" Click="AddPair_Click" />
+                    <Button x:Name="RemoveActivityButton" Style="{StaticResource ActivityDangerButton}"
+                            Content="移除活动" Margin="9,0,0,0" Height="36" Click="RemoveActivity_Click" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{StaticResource SecondaryButton}" Content="取消"
+                            MinWidth="80" Height="36" Click="Cancel_Click" />
+                    <Button Style="{StaticResource TeachButton}" Content="保存活动"
+                            MinWidth="100" Height="36" Margin="9,0,0,0" Click="Save_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

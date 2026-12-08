@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>Whiteboard.App</RootNamespace>
     <AssemblyName>Whiteboard.App</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <PlatformTarget Condition="'$(Configuration)' == 'Release'">x64</PlatformTarget>
@@ -14,5 +14,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
     <Reference Include="Microsoft.VisualBasic" />
+    <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 </Project>

@@ -1,11 +1,16 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$InstallerPath
+    [string]$InstallerPath,
+    [string]$PreviousInstallerPath = ""
 )
 
 $ErrorActionPreference = "Stop"
 $installerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
+$firstInstallerPath = $installerPath
+if (-not [string]::IsNullOrWhiteSpace($PreviousInstallerPath)) {
+    $firstInstallerPath = (Resolve-Path -LiteralPath $PreviousInstallerPath).Path
+}
 $testId = [Guid]::NewGuid().ToString("N")
 $sandboxRoot = [System.IO.Path]::GetFullPath((Join-Path ([System.IO.Path]::GetTempPath()) ("WhiteboardInstallerTest-" + $testId)))
 $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
@@ -53,9 +58,21 @@ try {
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
         "/DIR=$installRoot", "/TASKS=associate", "/LOG=$installerLog"
     )
-    $installProcess = Start-Process -FilePath $installerPath -ArgumentList $installArguments `
+    $installProcess = Start-Process -FilePath $firstInstallerPath -ArgumentList $installArguments `
         -PassThru -Wait -WindowStyle Hidden
     if ($installProcess.ExitCode -ne 0) { throw "静默安装失败，退出代码：$($installProcess.ExitCode)" }
+
+    $associationChanged = $true
+    $backupBeforeUpgrade = Get-ItemProperty -LiteralPath $installerBackupKeyPath
+    $upgradeProcess = Start-Process -FilePath $installerPath -ArgumentList $installArguments `
+        -PassThru -Wait -WindowStyle Hidden
+    if ($upgradeProcess.ExitCode -ne 0) { throw "覆盖安装失败，退出代码：$($upgradeProcess.ExitCode)" }
+    $backupAfterUpgrade = Get-ItemProperty -LiteralPath $installerBackupKeyPath
+    foreach ($name in @("PreviousWboardKeyExists", "PreviousWboardAssociationExists", "PreviousWboardAssociation")) {
+        if ($backupAfterUpgrade.$name -ne $backupBeforeUpgrade.$name) {
+            throw "覆盖安装修改了原文件关联备份：$name"
+        }
+    }
 
     foreach ($requiredFile in @("Whiteboard.App.exe", "Whiteboard.Core.dll", "README.md", "快速开始.md", "unins000.exe")) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $requiredFile) -PathType Leaf)) {
@@ -122,4 +139,4 @@ finally {
     }
 }
 
-Write-Output "安装、文件部署、开始菜单入口、卸载注册和静默卸载验证通过。"
+Write-Output "安装、覆盖安装、关联备份保留、文件部署、开始菜单入口、卸载注册和静默卸载验证通过。"

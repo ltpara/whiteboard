@@ -3,7 +3,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 
 #ifndef RepositoryRoot
@@ -85,11 +85,16 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   PreviousAssociation: string;
   BackupKey: string;
+  AssociationBackupExists: Cardinal;
 begin
   if (CurStep <> ssInstall) or (not WizardIsTaskSelected('associate')) then
     Exit;
 
   BackupKey := 'Software\ltpara\Whiteboard\Installer';
+  // Keep the association saved by the first installation across upgrades.
+  if RegQueryDWordValue(HKCU, BackupKey, 'PreviousWboardKeyExists', AssociationBackupExists) then
+    Exit;
+
   if RegKeyExists(HKCU, 'Software\Classes\.wboard') then
     RegWriteDWordValue(HKCU, BackupKey, 'PreviousWboardKeyExists', 1)
   else
