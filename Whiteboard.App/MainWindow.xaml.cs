@@ -34,8 +34,8 @@ namespace Whiteboard.App
         {
             Interval = TimeSpan.FromSeconds(30)
         };
-        private readonly Dictionary<string, TextBlock> _textVisuals = new Dictionary<string, TextBlock>();
-        private readonly Dictionary<string, TextBlock> _thumbnailTextVisuals = new Dictionary<string, TextBlock>();
+        private readonly Dictionary<string, RichTextBox> _textVisuals = new Dictionary<string, RichTextBox>();
+        private readonly Dictionary<string, RichTextBox> _thumbnailTextVisuals = new Dictionary<string, RichTextBox>();
         private readonly Dictionary<string, List<TextBlock>> _thumbnailTableCellVisuals = new Dictionary<string, List<TextBlock>>();
         private readonly Dictionary<string, Button> _pageButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, string> _pagePreviewKeys = new Dictionary<string, string>();
@@ -59,6 +59,12 @@ namespace Whiteboard.App
         private string _textEditOriginal;
         private BoardPage _textEditPage;
         private string _textEditElementId;
+        private RichTextBox _canvasTextEditor;
+        private BoardRichText _textEditRichOriginal;
+        private double _textEditOriginalWidth;
+        private double _textEditOriginalHeight;
+        private Border _canvasTextHost;
+        private UIElement _canvasTextDisplay;
         private bool _isDirty;
         private long _editRevision;
         private Task _recoveryWriteTask;
@@ -132,6 +138,9 @@ namespace Whiteboard.App
                 "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
             InitializeComponent();
+            foreach (string family in Fonts.SystemFontFamilies.Select(font => font.Source)
+                .Where(BoardElement.IsValidFontFamily).Distinct().OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase))
+                ElementFontFamilyCombo.Items.Add(family);
             WindowSizing.FitOnFirstShow(this);
             BoardCanvas.ContextMenu = new ContextMenu
             {
@@ -676,6 +685,7 @@ namespace Whiteboard.App
 
         private void EnterTeachingMode()
         {
+            CancelFormatPainter();
             if (_isTeachingMode) return;
             FileMenuPopup.IsOpen = false;
             ShapeMenuPopup.IsOpen = false;
@@ -699,6 +709,9 @@ namespace Whiteboard.App
             _previousViewportCornerRadius = BoardViewportFrame.CornerRadius;
 
             _isTeachingMode = true;
+            _textMaskReveals.Clear();
+            _textMaskSession++;
+            RenderCanvas();
             UpdateCanvasInputMode();
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
@@ -1605,9 +1618,15 @@ namespace Whiteboard.App
             var element = FindElement(_selectedElementId);
             var item = ElementTextColorCombo.SelectedItem as ComboBoxItem;
             string newColor = item == null ? null : item.Tag as string;
-            if (element == null || string.IsNullOrWhiteSpace(newColor) ||
-                string.Equals(element.TextColor, newColor, StringComparison.OrdinalIgnoreCase)) return;
+            if (element == null || string.IsNullOrWhiteSpace(newColor)) return;
+            if (element.Type == BoardElementType.Text)
+            {
+                ApplyTextStyle(style => style.Color = newColor, target => target.TextColor = newColor);
+                return;
+            }
+            if (string.Equals(element.TextColor, newColor, StringComparison.OrdinalIgnoreCase)) return;
 
+            CommitSelectedTextEdit();
             BoardPage page = ActivePage;
             string elementId = element.Id;
             string oldColor = element.TextColor;
@@ -1624,14 +1643,50 @@ namespace Whiteboard.App
             double newSize;
             if (element == null || item == null ||
                 !double.TryParse(item.Tag as string, NumberStyles.Float, CultureInfo.InvariantCulture, out newSize) ||
-                newSize <= 0 || Math.Abs(element.FontSize - newSize) < 0.01) return;
+                newSize < 1 || newSize > 1000) return;
+            ApplyFontSize(newSize);
+        }
 
+        private void ApplyFontSize(double newSize)
+        {
+            var element = FindElement(_selectedElementId);
+            if (element == null || element.IsLocked || _isTeachingMode || _isPreviewMode) return;
+            if (element.Type == BoardElementType.Text)
+            {
+                ApplyTextStyle(style => style.FontSize = newSize, target => target.FontSize = newSize);
+                return;
+            }
+            if (element.Type != BoardElementType.Table) return;
+            if (Math.Abs(element.FontSize - newSize) < 0.01) return;
+
+            CommitSelectedTextEdit();
             BoardPage page = ActivePage;
             string elementId = element.Id;
             double oldSize = element.FontSize;
             _history.Execute(new UndoableCommand("更改字号",
                 () => SetElementFontSize(page, elementId, newSize),
                 () => SetElementFontSize(page, elementId, oldSize)));
+        }
+
+        private void ElementTextAppearance_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            if (ReferenceEquals(sender, ElementFontFamilyCombo))
+            {
+                string family = ElementFontFamilyCombo.SelectedItem as string;
+                if (BoardElement.IsValidFontFamily(family))
+                    ApplyTextStyle(style => style.FontFamily = family, element => element.FontFamily = family);
+            }
+            else if (ReferenceEquals(sender, ElementBoldCheckBox))
+            {
+                bool value = ElementBoldCheckBox.IsChecked == true;
+                ApplyTextStyle(style => style.Bold = value, element => element.IsBold = value);
+            }
+            else if (ReferenceEquals(sender, ElementItalicCheckBox))
+            {
+                bool value = ElementItalicCheckBox.IsChecked == true;
+                ApplyTextStyle(style => style.Italic = value, element => element.IsItalic = value);
+            }
         }
 
         private void ReorderPage(string pageId, int insertionIndex)
@@ -1754,6 +1809,8 @@ namespace Whiteboard.App
 
         private void SetActiveTool(BoardTool tool)
         {
+            if (tool != BoardTool.Select) CancelFormatPainter();
+            EndCanvasTextEdit();
             if (_inputGesture) FinishInputGesture();
             if (tool != BoardTool.Pen)
                 TeachingPenOptionsPopup.IsOpen = false;
@@ -1907,7 +1964,9 @@ namespace Whiteboard.App
                 () => page.Elements.RemoveAll(item => item.Id == element.Id)));
             SelectOnly(element.Id);
             RenderAll();
-            if (element.Type == BoardElementType.Text || element.Type == BoardElementType.Table)
+            if (element.Type == BoardElementType.Text)
+                BeginCanvasTextEdit(element);
+            else if (element.Type == BoardElementType.Table)
             {
                 SelectedTextBox.Focus();
                 SelectedTextBox.SelectAll();
@@ -2363,6 +2422,18 @@ namespace Whiteboard.App
 
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && _formatPainterActive)
+            {
+                CancelFormatPainter();
+                e.Handled = true;
+                return;
+            }
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && e.Key == Key.S)
+            {
+                SaveCurrentDocument();
+                e.Handled = true;
+                return;
+            }
             if (!_isTeachingMode && e.Key == Key.F5)
             {
                 if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
@@ -2411,6 +2482,12 @@ namespace Whiteboard.App
             }
             if (IsTextInputFocused()) return;
 
+            if (!_isTeachingMode && e.Key == Key.F2)
+            {
+                BeginCanvasTextEdit(FindElement(_selectedElementId));
+                e.Handled = true;
+                return;
+            }
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             if (!_isTeachingMode && control && e.Key == Key.A)
@@ -2452,22 +2529,15 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            if (control && e.Key == Key.S)
+            if (control && e.Key == Key.Z)
             {
-                SaveCurrentDocument();
-                e.Handled = true;
-            }
-            else if (control && e.Key == Key.Z)
-            {
-                CommitSelectedTextEdit();
-                if (shift) _history.Redo();
-                else _history.Undo();
+                if (shift) Redo_Click(sender, e);
+                else Undo_Click(sender, e);
                 e.Handled = true;
             }
             else if (control && e.Key == Key.Y)
             {
-                CommitSelectedTextEdit();
-                _history.Redo();
+                Redo_Click(sender, e);
                 e.Handled = true;
             }
             else if (e.Key == Key.Delete && !string.IsNullOrWhiteSpace(_selectedElementId))
@@ -2486,19 +2556,25 @@ namespace Whiteboard.App
 
         private bool IsTextInputFocused()
         {
-            return SelectedTextBox.IsKeyboardFocusWithin || PageTitleTextBox.IsKeyboardFocusWithin ||
+            return Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase ||
+                (_canvasTextEditor != null && _canvasTextEditor.IsKeyboardFocusWithin) ||
+                SelectedTextBox.IsKeyboardFocusWithin || PageTitleTextBox.IsKeyboardFocusWithin ||
                 ElementXTextBox.IsKeyboardFocusWithin || ElementYTextBox.IsKeyboardFocusWithin ||
                 ElementWidthTextBox.IsKeyboardFocusWithin || ElementHeightTextBox.IsKeyboardFocusWithin;
         }
 
         private void Undo_Click(object sender, RoutedEventArgs e)
         {
+            if (_canvasTextEditor != null) { UndoCanvasText(); return; }
+            EndCanvasTextEdit();
             CommitSelectedTextEdit();
             _history.Undo();
         }
 
         private void Redo_Click(object sender, RoutedEventArgs e)
         {
+            if (_canvasTextEditor != null) { RedoCanvasText(); return; }
+            EndCanvasTextEdit();
             CommitSelectedTextEdit();
             _history.Redo();
         }
@@ -2510,8 +2586,7 @@ namespace Whiteboard.App
             _isDirty = true;
             if (_suppressHistoryRender)
             {
-                UndoButton.IsEnabled = _history.CanUndo;
-                RedoButton.IsEnabled = _history.CanRedo;
+                UpdateTextUndoButtons();
                 UpdateHeader();
                 UpdateTeachingToolbarState();
                 return;
@@ -2535,6 +2610,8 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            if (_canvasTextEditor != null && _canvasTextEditor.IsMouseOver) return;
+            EndCanvasTextEdit();
             if (IsInSelectionAdorner(e.OriginalSource as DependencyObject)) return;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
@@ -2646,6 +2723,7 @@ namespace Whiteboard.App
             }
             else if (_activeTool == BoardTool.Eraser)
             {
+                _gestureMaskBefore = new Dictionary<string, Geometry>();
                 _erasedStrokes = new List<ErasedStrokeRecord>();
                 _gestureStrokeIndices = _gesturePage.Strokes
                     .Select((stroke, index) => new { stroke.Id, index })
@@ -2698,6 +2776,7 @@ namespace Whiteboard.App
         {
             const double eraserRadius = 12;
             double radius = eraserRadius + 0.5;
+            EraseTextMasks(start, end, radius);
             for (int i = _gesturePage.Strokes.Count - 1; i >= 0; i--)
             {
                 BoardStroke stroke = _gesturePage.Strokes[i];
@@ -2721,6 +2800,9 @@ namespace Whiteboard.App
             BoardPage page = _gesturePage;
             BoardStroke stroke = _activeStroke;
             List<ErasedStrokeRecord> erased = _erasedStrokes;
+            Dictionary<string, Geometry> masksBefore = _gestureMaskBefore;
+            Dictionary<string, Geometry> masksAfter = masksBefore?.Keys.ToDictionary(id => id, id => _textMaskReveals[id]);
+            int maskSession = _textMaskSession;
 
             _inputGesture = false;
             _inputGestureFromStylus = false;
@@ -2729,6 +2811,7 @@ namespace Whiteboard.App
             _activeStrokeVisual = null;
             _erasedStrokes = null;
             _gestureStrokeIndices = null;
+            _gestureMaskBefore = null;
 
             if (BoardCanvas.IsMouseCaptured) BoardCanvas.ReleaseMouseCapture();
             if (BoardCanvas.IsStylusCaptured) BoardCanvas.ReleaseStylusCapture();
@@ -2740,16 +2823,18 @@ namespace Whiteboard.App
                     () => page.Strokes.Add(stroke),
                     () => page.Strokes.RemoveAll(item => item.Id == stroke.Id)));
             }
-            else if (erased != null && erased.Count > 0)
+            else if (erased != null && (erased.Count > 0 || masksBefore?.Count > 0))
             {
-                _history.RecordApplied(new UndoableCommand("擦除笔迹",
+                _history.RecordApplied(new UndoableCommand("橡皮擦除",
                     () =>
                     {
+                        RestoreTextMasks(masksAfter, maskSession);
                         foreach (ErasedStrokeRecord item in erased)
                             page.Strokes.RemoveAll(strokeItem => strokeItem.Id == item.Stroke.Id);
                     },
                     () =>
                     {
+                        RestoreTextMasks(masksBefore, maskSession);
                         foreach (ErasedStrokeRecord item in erased.OrderBy(item => item.Index))
                             page.Strokes.Insert(Math.Min(item.Index, page.Strokes.Count), item.Stroke);
                     }));
@@ -2962,6 +3047,22 @@ namespace Whiteboard.App
             if (visual == null) return;
             var element = FindElement(visual.Tag as string);
             if (element == null) return;
+
+            if (_formatPainterActive && element.Type == BoardElementType.Text && !element.IsLocked)
+            {
+                SelectOnly(element.Id);
+                PasteTextFormat_Click(sender, e);
+                e.Handled = true;
+                return;
+            }
+
+            if (!_isTeachingMode && _activeTool == BoardTool.Select &&
+                element.Type == BoardElementType.Text && e.ClickCount == 2)
+            {
+                BeginCanvasTextEdit(element);
+                e.Handled = true;
+                return;
+            }
 
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             if (control)
@@ -3272,6 +3373,8 @@ namespace Whiteboard.App
         {
             visual.Width = element.Width;
             visual.Height = element.Height;
+            if (element.Type == BoardElementType.Text && visual is Border textHost && textHost.Child is TextPresentationView presentation)
+                presentation.Refresh();
             if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
             {
                 var border = visual as Border;
@@ -3380,21 +3483,33 @@ namespace Whiteboard.App
         private void SelectedTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_synchronizingProperties) return;
+            var input = sender as TextBox;
+            if (input == null) return;
             var element = FindElement(_selectedElementId);
             if (element == null || (element.Type != BoardElementType.Text && element.Type != BoardElementType.Table)) return;
 
             string oldContent = element.Content;
-            element.Content = SelectedTextBox.Text;
+            if (oldContent == input.Text) return;
+            element.Content = input.Text;
             string capacityError = DocumentCapacity.GetPageError(ActivePage);
             if (capacityError != null)
             {
                 element.Content = oldContent;
                 _synchronizingProperties = true;
-                SelectedTextBox.Text = oldContent;
+                input.Text = oldContent;
                 _synchronizingProperties = false;
                 CapacityRejected(capacityError);
                 return;
             }
+            _synchronizingProperties = true;
+            try
+            {
+                if (!ReferenceEquals(input, SelectedTextBox)) SelectedTextBox.Text = element.Content;
+                if (element.Type == BoardElementType.Text) element.RichText = null;
+            }
+            finally { _synchronizingProperties = false; }
+            // Live edits update cached visuals in place, so their old content key is no longer valid.
+            _pagePreviewKeys.Remove(ActivePage.Id);
             if (element.Type == BoardElementType.Table)
             {
                 if (!TryUpdateTableVisual(element))
@@ -3405,11 +3520,7 @@ namespace Whiteboard.App
             }
             else
             {
-                TextBlock visual;
-                if (_textVisuals.TryGetValue(element.Id, out visual))
-                    visual.Text = element.Content;
-                if (_thumbnailTextVisuals.TryGetValue(element.Id, out visual))
-                    visual.Text = element.Content;
+                RefreshTextViews(element);
             }
             _isDirty = true;
             _editRevision++;
@@ -3419,6 +3530,11 @@ namespace Whiteboard.App
         private void SelectedTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             CommitSelectedTextEdit();
+        }
+
+        private void EditCanvasText_Click(object sender, RoutedEventArgs e)
+        {
+            BeginCanvasTextEdit(FindElement(_selectedElementId));
         }
 
         private void CommitSelectedTextEdit()
@@ -3437,8 +3553,17 @@ namespace Whiteboard.App
 
             string oldText = _textEditOriginal;
             string newText = element.Content ?? string.Empty;
+            BoardRichText oldRich = _textEditRichOriginal?.Clone();
+            BoardRichText newRich = element.RichText?.Clone();
+            double oldWidth = _textEditOriginalWidth;
+            double oldHeight = _textEditOriginalHeight;
+            double newWidth = element.Width;
+            double newHeight = element.Height;
             _textEditOriginal = newText;
-            if (oldText == newText) return;
+            _textEditRichOriginal = newRich?.Clone();
+            _textEditOriginalWidth = newWidth;
+            _textEditOriginalHeight = newHeight;
+            if (oldText == newText && BoardRichText.AreEqual(oldRich, newRich)) return;
 
             string elementId = element.Id;
             BoardPage page = _textEditPage;
@@ -3447,8 +3572,8 @@ namespace Whiteboard.App
             try
             {
                 _history.RecordApplied(new UndoableCommand(element.Type == BoardElementType.Table ? "编辑表格" : "编辑文字",
-                    () => SetElementText(page, elementId, newText),
-                    () => SetElementText(page, elementId, oldText)));
+                    () => SetElementText(page, elementId, newText, newRich, newWidth, newHeight),
+                    () => SetElementText(page, elementId, oldText, oldRich, oldWidth, oldHeight)));
             }
             finally
             {
@@ -3485,6 +3610,10 @@ namespace Whiteboard.App
                 UpdateSelectionPanel();
                 return;
             }
+
+            if (Math.Abs(element.Left - left) < 0.01 && Math.Abs(element.Top - top) < 0.01 &&
+                Math.Abs(element.Width - width) < 0.01 && Math.Abs(element.Height - height) < 0.01)
+                return;
 
             width = Math.Max(1, Math.Min(_document.CanvasWidth, width));
             height = Math.Max(1, Math.Min(_document.CanvasHeight, height));
@@ -3570,13 +3699,22 @@ namespace Whiteboard.App
             if (element != null) element.FontSize = fontSize;
         }
 
-        private void SetElementText(BoardPage page, string elementId, string text)
+        private void SetElementText(BoardPage page, string elementId, string text, BoardRichText rich = null,
+            double width = double.NaN, double height = double.NaN)
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
             if (element == null) return;
             element.Content = text;
+            element.RichText = rich?.Clone();
+            if (!double.IsNaN(width)) element.Width = width;
+            if (!double.IsNaN(height)) element.Height = height;
             if (_textEditPage == page && _textEditElementId == elementId)
+            {
                 _textEditOriginal = text;
+                _textEditRichOriginal = rich?.Clone();
+                _textEditOriginalWidth = element.Width;
+                _textEditOriginalHeight = element.Height;
+            }
         }
 
         private void SelectPage(string pageId)
@@ -3596,8 +3734,7 @@ namespace Whiteboard.App
             RenderCanvas();
             UpdateSelectionPanel();
             UpdateElementSelectionVisuals();
-            UndoButton.IsEnabled = _history.CanUndo;
-            RedoButton.IsEnabled = _history.CanRedo;
+            UpdateTextUndoButtons();
             UpdateHeader();
 
             UpdateTeachingToolbarState();
@@ -3720,14 +3857,39 @@ namespace Whiteboard.App
                     if (value != null) foreach (char character in value) hash = (hash ^ character) * 1099511628211UL;
                 }
             }
+            void Effects(BoardTextEffects fx)
+            {
+                if (fx == null) { Number(-1); return; }
+                Number(fx.Opacity); Text(fx.ShadowColor); Number(fx.ShadowAngle); Number(fx.ShadowBlur);
+                Number(fx.ShadowDistance); Number(fx.ShadowOpacity); Number(fx.ReflectionOpacity);
+                Number(fx.ReflectionLength); Number(fx.ReflectionDistance); Text(fx.OutlineColor);
+                Number(fx.OutlineWidth); Text(fx.GradientColor); Number(fx.Skew); Number(fx.Masked ? 1 : 0);
+            }
             Number(_document.CanvasWidth); Number(_document.CanvasHeight);
             Text(page.Title); Text(page.BackgroundColor); Text(page.BackgroundAssetId);
             foreach (BoardElement element in page.Elements)
             {
                 Text(element.Id); Number((int)element.Type); Text(element.Content); Text(element.AssetId);
                 Text(element.FillColor); Text(element.TextColor); Number(element.FontSize);
+                Text(element.FontFamily); Number(element.IsBold ? 1 : 0); Number(element.IsItalic ? 1 : 0);
                 Number(element.Left); Number(element.Top); Number(element.Width); Number(element.Height);
                 Number(element.Rotation); Number(element.StrokeThickness);
+                Number((int)element.TextVerticalAlignment);
+                Number((int)element.TextDirection);
+                Effects(element.TextEffects);
+                if (element.RichText != null)
+                    foreach (var paragraph in element.RichText.Paragraphs)
+                    {
+                        Number((int)paragraph.Alignment); Number(paragraph.LineSpacing);
+                        Number(paragraph.LeftIndent); Number(paragraph.FirstLineIndent); Number((int)paragraph.Marker);
+                        foreach (var run in paragraph.Runs)
+                        {
+                            Text(run.Text); Text(run.FontFamily); Text(run.Color); Number(run.FontSize);
+                            Number(run.Bold ? 1 : 0); Number(run.Italic ? 1 : 0);
+                            Number(run.Underline ? 1 : 0); Number(run.Strikethrough ? 1 : 0); Number((int)run.Script);
+                            Effects(run.Effects);
+                        }
+                    }
             }
             foreach (BoardStroke stroke in page.Strokes)
             {
@@ -3817,17 +3979,14 @@ namespace Whiteboard.App
                 }
                 else if (element.Type == BoardElementType.Text)
                 {
-                    var textThumbnail = new TextBlock
-                    {
-                        Text = element.Content,
-                        FontSize = Math.Max(3, element.FontSize * scale),
-                        Foreground = ToBrush(element.TextColor, Brushes.DarkSlateGray),
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        Width = element.Width * scale,
-                        Height = element.Height * scale
-                    };
+                    var textThumbnail = RichTextAdapter.CreateView(element);
+                    RichTextAdapter.AlignView(textThumbnail, element);
                     _thumbnailTextVisuals[element.Id] = textThumbnail;
-                    thumbnail = textThumbnail;
+                    thumbnail = new Viewbox
+                    {
+                        Width = element.Width * scale, Height = element.Height * scale,
+                        Child = TextPresentation.Create(element, textThumbnail)
+                    };
                 }
                 else if (element.Type == BoardElementType.Image)
                 {
@@ -4027,6 +4186,7 @@ namespace Whiteboard.App
 
         private void RenderCanvas()
         {
+            EndCanvasTextEdit();
             var page = ActivePage;
             BoardCanvas.Width = _document.CanvasWidth;
             BoardCanvas.Height = _document.CanvasHeight;
@@ -4047,15 +4207,8 @@ namespace Whiteboard.App
                 FrameworkElement visual;
                 if (element.Type == BoardElementType.Text)
                 {
-                    var text = new TextBlock
-                    {
-                        Text = element.Content,
-                        FontSize = element.FontSize,
-                        Foreground = ToBrush(element.TextColor, Brushes.Black),
-                        TextWrapping = TextWrapping.Wrap,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(6)
-                    };
+                    var text = RichTextAdapter.CreateView(element);
+                    RichTextAdapter.AlignView(text, element);
                     _textVisuals[element.Id] = text;
                     visual = new Border
                     {
@@ -4064,8 +4217,9 @@ namespace Whiteboard.App
                         Background = Brushes.Transparent,
                         BorderBrush = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
-                        Child = text
+                        Child = TextPresentation.Create(element, text)
                     };
+                    RefreshTextMask(element.Id);
                 }
                 else if (element.Type == BoardElementType.Table)
                 {
@@ -4174,6 +4328,9 @@ namespace Whiteboard.App
                 .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
             ElementFillColorLabel.Text = "填充颜色";
             ElementLineWidthRow.Visibility = Visibility.Collapsed;
+            ElementFontFamilyRow.Visibility = Visibility.Collapsed;
+            EditCanvasTextButton.Visibility = Visibility.Collapsed;
+            TextParagraphPanel.Visibility = Visibility.Collapsed;
             ElementLineWidthCombo.SelectedItem = null;
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
@@ -4253,6 +4410,24 @@ namespace Whiteboard.App
                     : element.Type == BoardElementType.Arrow ? "箭头对象" : "矩形对象";
                 SelectedElementTypeText.Text = elementType + (element.IsLocked ? "（已锁定）" : string.Empty);
                 bool isText = element.Type == BoardElementType.Text;
+                ElementFontFamilyRow.Visibility = isText ? Visibility.Visible : Visibility.Collapsed;
+                EditCanvasTextButton.Visibility = isText ? Visibility.Visible : Visibility.Collapsed;
+                TextParagraphPanel.Visibility = isText ? Visibility.Visible : Visibility.Collapsed;
+                if (isText)
+                {
+                    SyncTextEffectControls(element);
+                    string family = element.FontFamily ?? BoardElement.DefaultFontFamily;
+                    if (!ElementFontFamilyCombo.Items.Contains(family)) ElementFontFamilyCombo.Items.Add(family);
+                    ElementFontFamilyCombo.SelectedItem = family;
+                    ElementBoldCheckBox.IsChecked = element.IsBold;
+                    ElementItalicCheckBox.IsChecked = element.IsItalic;
+                    BoardTextRun firstStyle = (element.RichText ?? BoardRichText.FromPlainText(element)).Paragraphs[0].Runs[0];
+                    ElementUnderlineCheckBox.IsChecked = firstStyle.Underline;
+                    ElementStrikeCheckBox.IsChecked = firstStyle.Strikethrough;
+                    TextVerticalCombo.SelectedIndex = (int)element.TextVerticalAlignment;
+                    TextLineSpacingCombo.SelectedItem = TextLineSpacingCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i =>
+                        (string)i.Tag == (element.RichText?.Paragraphs[0].LineSpacing ?? 1).ToString("0.##", CultureInfo.InvariantCulture));
+                }
                 bool isTable = element.Type == BoardElementType.Table;
                 bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
                 bool isLine = element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow;
@@ -4262,7 +4437,10 @@ namespace Whiteboard.App
                     ? Visibility.Visible : Visibility.Collapsed;
                 SelectedTextLabel.Text = isText ? "文本内容"
                     : isTable ? "表格内容（单元格用 | 分隔）" : "此对象没有可编辑文本";
-                SelectedTextBox.IsEnabled = isText || isTable;
+                SelectedTextBox.IsEnabled = isTable;
+                SelectedTextBox.Visibility = isTable ? Visibility.Visible : Visibility.Collapsed;
+                SelectedTextBox.ToolTip = isText ? "双击画布文本框编辑，选中文字后可单独设置格式。"
+                    : "表格单元格用 | 分隔，每行代表一行单元格。";
                 SelectedTextBox.Text = isText || isTable ? (element.Content ?? string.Empty) : string.Empty;
                 ElementAppearancePanel.Visibility = isShape || isLine || isText || isTable
                     ? Visibility.Visible : Visibility.Collapsed;
@@ -4294,6 +4472,9 @@ namespace Whiteboard.App
                 ElementHeightTextBox.Text = element.Height.ToString("0.##", CultureInfo.CurrentCulture);
                 DeleteSelectedButton.IsEnabled = true;
                 _textEditOriginal = isText || isTable ? (element.Content ?? string.Empty) : null;
+                _textEditRichOriginal = isText ? element.RichText?.Clone() : null;
+                _textEditOriginalWidth = element.Width;
+                _textEditOriginalHeight = element.Height;
                 _textEditPage = isText || isTable ? ActivePage : null;
                 _textEditElementId = isText || isTable ? element.Id : null;
             }
@@ -4324,6 +4505,7 @@ namespace Whiteboard.App
             MoveLayerBackwardButton.IsEnabled = canArrange && selectedIndex > 0;
             MoveLayerToBackButton.IsEnabled = canArrange && selectedIndex > 0;
             _synchronizingProperties = false;
+            SyncTextFormatControls();
         }
 
         private void UpdateElementSelectionVisuals()
@@ -4527,6 +4709,13 @@ namespace Whiteboard.App
                 FillColor = source.FillColor,
                 TextColor = source.TextColor,
                 FontSize = source.FontSize,
+                FontFamily = source.FontFamily,
+                IsBold = source.IsBold,
+                IsItalic = source.IsItalic,
+                RichText = source.RichText?.Clone(),
+                TextVerticalAlignment = source.TextVerticalAlignment,
+                TextDirection = source.TextDirection,
+                TextEffects = source.TextEffects?.Clone(),
                 StrokeThickness = source.StrokeThickness,
                 AssetId = source.AssetId,
                 IsLocked = source.IsLocked,

@@ -47,6 +47,9 @@ namespace Whiteboard.Core.Tests
                 LegacyPackageOpensWithoutAssetMetadata();
                 SchemaTwoPackagesMigrateWithoutLosingActivities();
                 SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities();
+                SchemaFourTextOpensWithDefaultFormatting();
+                SchemaFiveTextRetainsWholeObjectStyles();
+                RichTextPackagesPreserveFormattingAndRejectInvalidRuns();
                 CoursewareFileOperationsRenameAndDuplicateSafely();
                 SavingReplacesAnExistingPackage();
                 OversizedJsonIsRejectedBeforeReplacingDocuments();
@@ -89,6 +92,9 @@ namespace Whiteboard.Core.Tests
                 original.CanvasHeight = 768;
                 var groupedText = BoardElement.CreateText(40, 50);
                 groupedText.GroupId = "group-a";
+                groupedText.FontFamily = "Arial";
+                groupedText.IsBold = true;
+                groupedText.IsItalic = true;
                 original.Pages[0].Elements.Add(groupedText);
                 var lockedEllipse = BoardElement.CreateShape(BoardElementType.Ellipse, 200, 120);
                 lockedEllipse.IsLocked = true;
@@ -153,6 +159,11 @@ namespace Whiteboard.Core.Tests
                        preview.Assets[0].Data.SequenceEqual(imageAsset.Data),
                     "Reading the first-page preview did not preserve its objects, background, and referenced image.");
                 Assert(loaded.Pages[0].Elements.Count == 6, "First page elements did not round-trip.");
+                Assert(loaded.Pages[0].Elements[0].FontFamily == "Arial" &&
+                    loaded.Pages[0].Elements[0].IsBold && loaded.Pages[0].Elements[0].IsItalic &&
+                    preview.FirstPage.Elements[0].FontFamily == "Arial" &&
+                    preview.FirstPage.Elements[0].IsBold && preview.FirstPage.Elements[0].IsItalic,
+                    "Text formatting was lost by saving or reading the home preview.");
                 Assert(loaded.Pages[0].Elements[1].Type == BoardElementType.Ellipse, "Element type did not round-trip.");
                 Assert(loaded.Pages[0].Elements[1].IsLocked, "Element lock state did not round-trip.");
                 Assert(loaded.Pages[0].Elements[0].GroupId == "group-a" &&
@@ -187,6 +198,120 @@ namespace Whiteboard.Core.Tests
             {
                 DeleteIfExists(path);
             }
+        }
+
+        private static void RichTextPackagesPreserveFormattingAndRejectInvalidRuns()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                BoardDocument document = BoardDocument.CreateNew("字符格式");
+                BoardElement element = BoardElement.CreateText(10, 10);
+                element.Content = "普通文字\n强调文字";
+                element.RichText = BoardRichText.FromPlainText(element);
+                BoardTextRun run = element.RichText.Paragraphs[1].Runs[0];
+                run.Bold = true;
+                run.Italic = true;
+                run.Underline = true;
+                run.Strikethrough = true;
+                run.Script = BoardTextScript.Superscript;
+                run.Color = "#FFAA3300";
+                run.Effects = new BoardTextEffects { ShadowColor = "#FF112233", ReflectionOpacity = 0.5,
+                    OutlineColor = "#FF778899", GradientColor = "#FFFFAA33", Skew = -15 };
+                element.RichText.Paragraphs[1].Alignment = BoardTextAlignment.Right;
+                element.RichText.Paragraphs[1].LineSpacing = 2;
+                element.RichText.Paragraphs[1].Marker = BoardTextMarker.Decimal;
+                element.RichText.Paragraphs[1].LeftIndent = 28;
+                element.TextVerticalAlignment = BoardTextVerticalAlignment.Bottom;
+                document.Pages[0].Elements.Add(element);
+                var store = new BoardDocumentStore();
+                store.Save(path, document);
+                BoardElement loaded = store.Open(path).Pages[0].Elements[0];
+                Assert(BoardRichText.AreEqual(element.RichText, loaded.RichText) &&
+                    loaded.TextVerticalAlignment == BoardTextVerticalAlignment.Bottom,
+                    "Package round trip lost rich text or vertical alignment.");
+                Assert(BoardRichText.AreEqual(element.RichText, store.ReadPreview(path).FirstPage.Elements[0].RichText),
+                    "Home preview lost rich text.");
+                long richBytes = DocumentCapacity.EstimatePageBytes(document.Pages[0]);
+                BoardRichText retained = element.RichText;
+                element.RichText = null;
+                Assert(richBytes > DocumentCapacity.EstimatePageBytes(document.Pages[0]),
+                    "Capacity checks must account for formatted runs.");
+                element.RichText = retained;
+                run.Effects.ShadowBlur = double.NaN;
+                AssertThrows<InvalidOperationException>(document.Validate, "Invalid per-character effects must be rejected.");
+                run.Effects.ShadowBlur = 5;
+                run.FontSize = double.NaN;
+                AssertThrows<InvalidOperationException>(document.Validate, "NaN font size must be rejected.");
+                run.FontSize = 28;
+                run.FontFamily = "https://untrusted/font";
+                AssertThrows<InvalidOperationException>(document.Validate, "Remote font sources must be rejected.");
+                run.FontFamily = BoardElement.DefaultFontFamily;
+                element.Content = "不一致";
+                AssertThrows<InvalidOperationException>(document.Validate, "Conflicting plain and rich text must be rejected.");
+                element.Content = element.RichText.PlainText;
+                element.RichText.Paragraphs[1].LineSpacing = 0;
+                AssertThrows<InvalidOperationException>(document.Validate, "Invalid paragraph metrics must be rejected.");
+            }
+            finally { File.Delete(path); }
+        }
+
+        private static void SchemaFourTextOpensWithDefaultFormatting()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":4,\"DocumentId\":\"legacy-text\",\"Title\":\"旧文字课件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                    WriteEntry(archive, "pages/page-0001.json",
+                        "{\"Id\":\"page-1\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[{\"Id\":\"text-1\",\"Type\":0,\"Content\":\"旧课件文字\",\"Left\":10,\"Top\":10,\"Width\":300,\"Height\":64,\"FontSize\":28,\"TextColor\":\"#FF202733\"}]}");
+                }
+                var store = new BoardDocumentStore();
+                BoardDocument document = store.Open(path);
+                BoardElement text = document.Pages[0].Elements.Single();
+                Assert(document.SchemaVersion == BoardDocument.CurrentSchemaVersion && text.FontFamily == null &&
+                    !text.IsBold && !text.IsItalic && text.Content == "旧课件文字",
+                    "A schema 4 text object must preserve its content and default formatting.");
+                text.FontFamily = "Microsoft YaHei UI";
+                text.IsBold = true;
+                store.Save(path, document);
+                Assert(store.Open(path).Pages[0].Elements[0].IsBold,
+                    "An upgraded text document did not preserve new formatting.");
+                text.FontFamily = "invalid\nfont";
+                AssertThrows<InvalidOperationException>(() => document.Validate(),
+                    "Invalid font names must be rejected before saving.");
+            }
+            finally { DeleteIfExists(path); }
+        }
+
+        private static void SchemaFiveTextRetainsWholeObjectStyles()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                using (var file = File.Create(path))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":5,\"DocumentId\":\"schema-five\",\"Title\":\"旧字体课件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                    WriteEntry(archive, "pages/page-0001.json",
+                        "{\"Id\":\"page-1\",\"Title\":\"页面 1\",\"Elements\":[{\"Id\":\"text-1\",\"Type\":0,\"Content\":\"保留旧格式\",\"Left\":10,\"Top\":10,\"Width\":300,\"Height\":64,\"FontFamily\":\"Arial\",\"IsBold\":true,\"IsItalic\":true,\"FontSize\":37.5,\"TextColor\":\"#FF112233\"}]}");
+                }
+                var store = new BoardDocumentStore();
+                BoardDocument document = store.Open(path);
+                BoardElement element = document.Pages[0].Elements[0];
+                BoardTextRun run = BoardRichText.FromPlainText(element).Paragraphs[0].Runs[0];
+                Assert(document.SchemaVersion == 6 && element.RichText == null && run.FontFamily == "Arial" && run.Bold && run.Italic &&
+                    run.FontSize == 37.5 && run.Color == "#FF112233", "Schema 5 migration lost the existing font or character appearance.");
+                element.RichText = BoardRichText.FromPlainText(element);
+                store.Save(path, document);
+                Assert(BoardRichText.AreEqual(element.RichText, store.Open(path).Pages[0].Elements[0].RichText),
+                    "Migrated schema 5 text did not survive rich text storage.");
+            }
+            finally { DeleteIfExists(path); }
         }
 
         private static void SavingReplacesAnExistingPackage()

@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Whiteboard.Core.Models;
+
+namespace Whiteboard.App
+{
+    public partial class MainWindow
+    {
+        private readonly Dictionary<string, Geometry> _textMaskReveals = new Dictionary<string, Geometry>();
+        private Dictionary<string, Geometry> _gestureMaskBefore;
+        private int _textMaskSession;
+
+        private void EraseTextMasks(Point start, Point end, double radius)
+        {
+            if (!_isTeachingMode || _isPreviewMode) return;
+            foreach (BoardElement element in _gesturePage.Elements)
+            {
+                if (element.Type != BoardElementType.Text || element.TextEffects?.Masked != true) continue;
+                var inverse = new RotateTransform(-element.Rotation, element.Left + element.Width / 2, element.Top + element.Height / 2);
+                Point first = inverse.Transform(start) - new Vector(element.Left, element.Top);
+                Point last = inverse.Transform(end) - new Vector(element.Left, element.Top);
+                var stroke = new GeometryGroup { FillRule = FillRule.Nonzero };
+                stroke.Children.Add(new EllipseGeometry(first, radius, radius));
+                stroke.Children.Add(new EllipseGeometry(last, radius, radius));
+                if (first != last)
+                    stroke.Children.Add(new LineGeometry(first, last).GetWidenedPathGeometry(new Pen(Brushes.Black, radius * 2)));
+                if (!stroke.Bounds.IntersectsWith(new Rect(0, 0, element.Width, element.Height))) continue;
+                _textMaskReveals.TryGetValue(element.Id, out Geometry previous);
+                if (!_gestureMaskBefore.ContainsKey(element.Id)) _gestureMaskBefore[element.Id] = previous;
+                Geometry revealed = previous == null ? stroke : Geometry.Combine(previous, stroke, GeometryCombineMode.Union, null);
+                revealed.Freeze();
+                _textMaskReveals[element.Id] = revealed;
+                RefreshTextMask(element.Id);
+            }
+        }
+
+        private void RestoreTextMasks(Dictionary<string, Geometry> masks, int session)
+        {
+            if (session != _textMaskSession) return;
+            foreach (var pair in masks)
+            {
+                if (pair.Value == null) _textMaskReveals.Remove(pair.Key);
+                else _textMaskReveals[pair.Key] = pair.Value;
+                RefreshTextMask(pair.Key);
+            }
+        }
+
+        private void RefreshTextMask(string id)
+        {
+            if (!_textVisuals.TryGetValue(id, out RichTextBox text)) return;
+            _textMaskReveals.TryGetValue(id, out Geometry revealed);
+            TextPresentation.FindView(text)?.SetMaskReveal(_isTeachingMode ? revealed : null);
+        }
+
+        private void TextDirection_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || TextDirectionCombo.SelectedIndex < 0) return;
+            BoardElement element = FindElement(_selectedElementId);
+            var direction = (BoardTextDirection)TextDirectionCombo.SelectedIndex;
+            if (element == null || element.TextDirection == direction) return;
+            EndCanvasTextEdit();
+            ChangeWholeText(element, copy => copy.TextDirection = direction);
+        }
+
+        private void ChangeTextEffects(Action<BoardTextEffects> change)
+        {
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null || element.Type != BoardElementType.Text || element.IsLocked || _isTeachingMode || _isPreviewMode) return;
+            ApplySelectedRichStyle(run =>
+            {
+                run.Effects = run.Effects ?? element.TextEffects?.Clone() ?? new BoardTextEffects();
+                change(run.Effects);
+                run.Effects.Validate();
+            });
+        }
+
+        private void TextEffectToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_synchronizingProperties) return;
+            var control = (CheckBox)sender;
+            bool value = control.IsChecked == true;
+            if (control == TextMaskCheckBox)
+            {
+                BoardElement element = FindElement(_selectedElementId);
+                if (element == null) return;
+                EndCanvasTextEdit();
+                ChangeWholeText(element, copy =>
+                {
+                    copy.TextEffects = copy.TextEffects ?? new BoardTextEffects();
+                    copy.TextEffects.Masked = value;
+                });
+                return;
+            }
+            ChangeTextEffects(fx =>
+            {
+                if (control == TextShadowCheckBox) fx.ShadowColor = value ? fx.ShadowColor ?? "#FF000000" : null;
+                else if (control == TextOutlineCheckBox) fx.OutlineColor = value ? fx.OutlineColor ?? "#FF000000" : null;
+                else if (control == TextGradientCheckBox) fx.GradientColor = value ? fx.GradientColor ?? "#FFFFFFFF" : null;
+            });
+        }
+
+        private void TextEffectColor_Click(object sender, RoutedEventArgs e)
+        {
+            using (var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true })
+            {
+                if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                string color = "#FF" + dialog.Color.R.ToString("X2") + dialog.Color.G.ToString("X2") + dialog.Color.B.ToString("X2");
+                string property = (string)((Button)sender).Tag;
+                ChangeTextEffects(fx =>
+                {
+                    if (property == "ShadowColor") fx.ShadowColor = color;
+                    else if (property == "OutlineColor") fx.OutlineColor = color;
+                    else if (property == "GradientColor") fx.GradientColor = color;
+                });
+            }
+        }
+
+        private void TextEffectNumber_Changed(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (_synchronizingProperties) return;
+            var input = (TextBox)sender;
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null || !double.TryParse(input.Text, out double value) || double.IsNaN(value) || double.IsInfinity(value)) return;
+            string property = (string)input.Tag;
+            double maximum = property == "ShadowAngle" ? 360 : property == "OutlineWidth" ? 10 : property == "Skew" ? 45 : 100;
+            value = Math.Max(property == "Skew" ? -45 : 0, Math.Min(maximum, value));
+            if (property.EndsWith("Opacity", StringComparison.Ordinal) || property == "ReflectionLength") value /= 100;
+            if (property == "Opacity") value = 1 - value;
+            BoardTextEffects old = CurrentTextEffects(element);
+            double previous = ReadEffectNumber(old, property);
+            if (Math.Abs(previous - value) < 0.00001 && CurrentTextRuns(element).All(run =>
+                Math.Abs(ReadEffectNumber(run.Effects ?? element.TextEffects ?? new BoardTextEffects(), property) - value) < 0.00001)) return;
+            ChangeTextEffects(fx =>
+            {
+                switch (property)
+                {
+                    case "Opacity": fx.Opacity = value; break;
+                    case "ShadowAngle": fx.ShadowAngle = value; break;
+                    case "ShadowBlur": fx.ShadowBlur = value; break;
+                    case "ShadowDistance": fx.ShadowDistance = value; break;
+                    case "ShadowOpacity": fx.ShadowOpacity = value; break;
+                    case "ReflectionOpacity": fx.ReflectionOpacity = value; break;
+                    case "ReflectionLength": fx.ReflectionLength = value; break;
+                    case "ReflectionDistance": fx.ReflectionDistance = value; break;
+                    case "OutlineWidth": fx.OutlineWidth = value; break;
+                    case "Skew": fx.Skew = value; break;
+                }
+            });
+        }
+
+        private static double ReadEffectNumber(BoardTextEffects fx, string property)
+        {
+            switch (property)
+            {
+                case "Opacity": return fx.Opacity;
+                case "ShadowAngle": return fx.ShadowAngle;
+                case "ShadowBlur": return fx.ShadowBlur;
+                case "ShadowDistance": return fx.ShadowDistance;
+                case "ShadowOpacity": return fx.ShadowOpacity;
+                case "ReflectionOpacity": return fx.ReflectionOpacity;
+                case "ReflectionLength": return fx.ReflectionLength;
+                case "ReflectionDistance": return fx.ReflectionDistance;
+                case "OutlineWidth": return fx.OutlineWidth;
+                case "Skew": return fx.Skew;
+                default: throw new ArgumentException("未知文字效果参数。", nameof(property));
+            }
+        }
+
+        private void TextPreset_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || !(TextPresetCombo.SelectedItem is ComboBoxItem item)) return;
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null || element.IsLocked) return;
+            string preset = (string)item.Tag;
+            ApplySelectedRichStyle(run =>
+            {
+                var fx = new BoardTextEffects();
+                run.Effects = fx;
+                if (preset == "None") return;
+                string color = preset.StartsWith("Green", StringComparison.Ordinal) ? "#FF27865B" :
+                    preset.StartsWith("Orange", StringComparison.Ordinal) ? "#FFE58A24" :
+                    preset.StartsWith("Black", StringComparison.Ordinal) ? "#FF202733" :
+                    preset.StartsWith("Yellow", StringComparison.Ordinal) ? "#FFFFC928" : "#FF2878D0";
+                run.Color = color;
+                run.Bold = true;
+                if (preset.Contains("Shadow")) { fx.ShadowColor = "#FF4A6075"; fx.ShadowBlur = preset.EndsWith("1", StringComparison.Ordinal) ? 0 : 5; }
+                if (preset.Contains("Frame")) { fx.OutlineColor = color; fx.OutlineWidth = 2; run.Color = "#FFFFFFFF"; }
+                if (preset.Contains("Halo")) { fx.ShadowColor = color; fx.ShadowDistance = 0; fx.ShadowBlur = 15; fx.ShadowOpacity = 1; }
+                if (preset.Contains("Perspective")) { fx.Skew = -20; fx.ShadowColor = "#FF758999"; fx.ShadowDistance = 8; }
+                if (preset.Contains("Reflection")) { fx.ReflectionOpacity = 0.5; fx.ReflectionLength = 0.6; }
+                if (preset.Contains("Gradient")) fx.GradientColor = "#FFFFFFFF";
+            });
+        }
+
+        private BoardTextEffects CurrentTextEffects(BoardElement element)
+        {
+            return _canvasTextEditor != null ?
+                RichTextAdapter.ReadStyle(_canvasTextEditor.Selection.Start.GetInsertionPosition(System.Windows.Documents.LogicalDirection.Forward).Parent, string.Empty).Effects ?? new BoardTextEffects() :
+                element.RichText?.Paragraphs[0].Runs[0].Effects ?? element.TextEffects ?? new BoardTextEffects();
+        }
+
+        private void SyncTextEffectControls(BoardElement element)
+        {
+            TextDirectionCombo.SelectedIndex = (int)element.TextDirection;
+            BoardTextEffects fx = CurrentTextEffects(element);
+            TextPresetCombo.SelectedItem = null;
+            TextShadowCheckBox.IsChecked = fx.ShadowColor != null;
+            TextOutlineCheckBox.IsChecked = fx.OutlineColor != null;
+            TextGradientCheckBox.IsChecked = fx.GradientColor != null;
+            TextMaskCheckBox.IsChecked = element.TextEffects?.Masked == true;
+            TextShadowAngleBox.Text = fx.ShadowAngle.ToString("0.##");
+            TextShadowBlurBox.Text = fx.ShadowBlur.ToString("0.##");
+            TextShadowDistanceBox.Text = fx.ShadowDistance.ToString("0.##");
+            TextShadowOpacityBox.Text = (fx.ShadowOpacity * 100).ToString("0.##");
+            TextReflectionOpacityBox.Text = (fx.ReflectionOpacity * 100).ToString("0.##");
+            TextReflectionLengthBox.Text = (fx.ReflectionLength * 100).ToString("0.##");
+            TextReflectionDistanceBox.Text = fx.ReflectionDistance.ToString("0.##");
+            TextOutlineWidthBox.Text = fx.OutlineWidth.ToString("0.##");
+            TextSkewBox.Text = fx.Skew.ToString("0.##");
+            TextOpacityBox.Text = ((1 - fx.Opacity) * 100).ToString("0.##");
+            var effects = CurrentTextRuns(element).Select(run => run.Effects ?? element.TextEffects ?? new BoardTextEffects()).ToList();
+            if (effects.Select(effect => effect.ShadowColor != null).Distinct().Count() > 1) TextShadowCheckBox.IsChecked = null;
+            if (effects.Select(effect => effect.OutlineColor != null).Distinct().Count() > 1) TextOutlineCheckBox.IsChecked = null;
+            if (effects.Select(effect => effect.GradientColor != null).Distinct().Count() > 1) TextGradientCheckBox.IsChecked = null;
+            foreach (TextBox input in new[] { TextShadowAngleBox, TextShadowBlurBox, TextShadowDistanceBox, TextShadowOpacityBox,
+                TextReflectionOpacityBox, TextReflectionLengthBox, TextReflectionDistanceBox, TextOutlineWidthBox, TextSkewBox, TextOpacityBox })
+                if (effects.Select(effect => ReadEffectNumber(effect, (string)input.Tag)).Distinct().Count() > 1) input.Text = string.Empty;
+        }
+    }
+}

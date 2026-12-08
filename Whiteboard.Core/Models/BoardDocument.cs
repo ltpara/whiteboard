@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 4;
+        public const int CurrentSchemaVersion = 6;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         [DataMember(Order = 0)]
@@ -125,6 +125,21 @@ namespace Whiteboard.Core.Models
                     if (element.GroupId != null &&
                         (string.IsNullOrWhiteSpace(element.GroupId) || element.GroupId.Length > 128))
                         throw new InvalidOperationException("页面对象的组合标识无效。");
+                    if (element.FontFamily != null && !BoardElement.IsValidFontFamily(element.FontFamily))
+                        throw new InvalidOperationException("文字字体名称无效。");
+                    if (element.RichText != null)
+                    {
+                        if (element.Type != BoardElementType.Text)
+                            throw new InvalidOperationException("富文本只能用于文字对象。");
+                        element.RichText.Validate();
+                        if (element.Content != element.RichText.PlainText)
+                            throw new InvalidOperationException("文字内容与字符格式不一致。");
+                    }
+                    if (!Enum.IsDefined(typeof(BoardTextVerticalAlignment), element.TextVerticalAlignment))
+                        throw new InvalidOperationException("文字垂直对齐方式无效。");
+                    if (!Enum.IsDefined(typeof(BoardTextDirection), element.TextDirection))
+                        throw new InvalidOperationException("文字方向无效。");
+                    element.TextEffects?.Validate();
                     if (element.Type == BoardElementType.Image &&
                         (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
                         throw new InvalidOperationException("图片对象引用的课件资源不存在。");
@@ -339,6 +354,8 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardElement
     {
+        public const string DefaultFontFamily = "Microsoft YaHei UI";
+
         [DataMember(Order = 0)]
         public string Id { get; set; }
 
@@ -384,6 +401,33 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 14, EmitDefaultValue = false)]
         public double StrokeThickness { get; set; }
 
+        [DataMember(Order = 15, EmitDefaultValue = false)]
+        public string FontFamily { get; set; }
+
+        [DataMember(Order = 16, EmitDefaultValue = false)]
+        public bool IsBold { get; set; }
+
+        [DataMember(Order = 17, EmitDefaultValue = false)]
+        public bool IsItalic { get; set; }
+
+        [DataMember(Order = 18, EmitDefaultValue = false)]
+        public BoardRichText RichText { get; set; }
+
+        [DataMember(Order = 19, EmitDefaultValue = false)]
+        public BoardTextVerticalAlignment TextVerticalAlignment { get; set; }
+
+        [DataMember(Order = 20, EmitDefaultValue = false)]
+        public BoardTextDirection TextDirection { get; set; }
+
+        [DataMember(Order = 21, EmitDefaultValue = false)]
+        public BoardTextEffects TextEffects { get; set; }
+
+        public static bool IsValidFontFamily(string name)
+        {
+            return !string.IsNullOrWhiteSpace(name) && name.Length <= 128 &&
+                !name.Any(char.IsControl) && name.IndexOfAny(new[] { ':', '/', '\\', '#' }) < 0;
+        }
+
         public static BoardElement CreateText(double left, double top)
         {
             return new BoardElement
@@ -394,7 +438,7 @@ namespace Whiteboard.Core.Models
                 Top = top,
                 Width = 300,
                 Height = 64,
-                Content = "双击画布对象并在右侧编辑文字",
+                Content = "双击编辑文字",
                 FillColor = "#00FFFFFF",
                 TextColor = "#FF202733",
                 FontSize = 28

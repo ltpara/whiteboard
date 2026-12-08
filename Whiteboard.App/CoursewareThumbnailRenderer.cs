@@ -102,17 +102,23 @@ namespace Whiteboard.App
 
             if (element.Type == BoardElementType.Text)
             {
-                var text = new FormattedText(element.Content ?? string.Empty, CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal,
-                        FontWeights.Normal, FontStretches.Normal),
-                    Math.Max(1, element.FontSize), ToBrush(element.TextColor, Brushes.Black), 1);
-                text.MaxTextWidth = Math.Max(1, bounds.Width - 8);
-                text.MaxTextHeight = Math.Max(1, bounds.Height - 4);
-                text.Trimming = TextTrimming.CharacterEllipsis;
-                drawing.PushClip(new RectangleGeometry(bounds));
-                drawing.DrawText(text, new Point(bounds.X + 4, bounds.Y + 2));
-                drawing.Pop();
+                var text = RichTextAdapter.CreateView(element);
+                RichTextAdapter.AlignView(text, element);
+                FrameworkElement host = TextPresentation.Create(element, text);
+                host.Measure(bounds.Size);
+                host.Arrange(new Rect(bounds.Size));
+                host.UpdateLayout();
+                var effects = (element.RichText ?? BoardRichText.FromPlainText(element)).Paragraphs.SelectMany(p => p.Runs)
+                    .Select(r => r.Effects ?? element.TextEffects).Where(fx => fx != null).ToList();
+                double reflectionHeight = effects.Any(fx => fx.ReflectionOpacity > 0) ?
+                    bounds.Height + effects.Max(fx => fx.ReflectionDistance) : 0;
+                double effectInset = effects.Count == 0 ? 0 : effects.Max(fx => Math.Max(fx.ShadowBlur, fx.OutlineWidth) +
+                    fx.ShadowDistance + Math.Abs(Math.Tan(fx.Skew * Math.PI / 180)) * bounds.Height);
+                var viewBox = new Rect(-effectInset, -effectInset,
+                    bounds.Width + effectInset * 2, bounds.Height + reflectionHeight + effectInset * 2);
+                drawing.DrawRectangle(new VisualBrush(host) { Stretch = Stretch.Fill,
+                    ViewboxUnits = BrushMappingMode.Absolute, Viewbox = viewBox }, null,
+                    new Rect(bounds.X + viewBox.X, bounds.Y + viewBox.Y, viewBox.Width, viewBox.Height));
             }
             else if (element.Type == BoardElementType.Image)
             {

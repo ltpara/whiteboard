@@ -61,8 +61,19 @@ namespace Whiteboard.Core.Models
             long bytes = 512 + TextBytes(page.Id) + TextBytes(page.Title) +
                 TextBytes(page.BackgroundColor) + TextBytes(page.BackgroundAssetId);
             foreach (BoardElement element in page.Elements)
+            {
                 bytes += 768 + TextBytes(element.Id) + TextBytes(element.Content) + TextBytes(element.AssetId) +
-                    TextBytes(element.GroupId) + TextBytes(element.FillColor) + TextBytes(element.TextColor);
+                    TextBytes(element.GroupId) + TextBytes(element.FillColor) + TextBytes(element.TextColor) +
+                    TextBytes(element.FontFamily);
+                if (element.TextEffects != null)
+                    bytes += 768 + TextBytes(element.TextEffects.ShadowColor) + TextBytes(element.TextEffects.OutlineColor) +
+                        TextBytes(element.TextEffects.GradientColor);
+                if (element.RichText != null)
+                    bytes += element.RichText.Paragraphs.Sum(paragraph => 256L + paragraph.Runs.Sum(run =>
+                        384L + TextBytes(run.Text) + TextBytes(run.FontFamily) + TextBytes(run.Color) +
+                        (run.Effects == null ? 0 : 768L + TextBytes(run.Effects.ShadowColor) +
+                            TextBytes(run.Effects.OutlineColor) + TextBytes(run.Effects.GradientColor))));
+            }
             foreach (BoardStroke stroke in page.Strokes)
                 bytes += StrokeBytes(stroke);
             if (page.MatchActivity != null)

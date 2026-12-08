@@ -651,6 +651,9 @@
                             <StackPanel>
                                 <StackPanel x:Name="SelectedTextSectionPanel">
                                     <TextBlock x:Name="SelectedTextLabel" Text="文本内容" Style="{StaticResource SectionTitle}" />
+                                    <Button x:Name="EditCanvasTextButton" Content="在画布中编辑" Margin="0,0,0,8"
+                                            Style="{StaticResource PanelButton}" Click="EditCanvasText_Click"
+                                            ToolTip="双击文本框或按 F2 也可编辑；Esc 或 Ctrl+Enter 完成编辑" />
                                     <TextBox x:Name="SelectedTextBox" Style="{StaticResource FieldTextBox}" IsEnabled="False"
                                              AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                              MinHeight="88" MaxHeight="200" VerticalContentAlignment="Top"
@@ -661,6 +664,34 @@
 
                                 <StackPanel x:Name="ElementAppearancePanel" Visibility="Collapsed" Margin="0,12,0,0">
                                     <TextBlock Text="外观" Style="{StaticResource SectionTitle}" />
+                                    <StackPanel x:Name="ElementFontFamilyRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="字体" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="ElementFontFamilyCombo" Style="{StaticResource FieldComboBox}"
+                                                  SelectionChanged="ElementTextAppearance_Changed" />
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <CheckBox x:Name="ElementBoldCheckBox" Content="加粗" Margin="0,0,16,0"
+                                                      MinHeight="32" VerticalContentAlignment="Center"
+                                                      Checked="ElementTextAppearance_Changed" Unchecked="ElementTextAppearance_Changed" />
+                                            <CheckBox x:Name="ElementItalicCheckBox" Content="斜体" MinHeight="32"
+                                                      VerticalContentAlignment="Center"
+                                                      Checked="ElementTextAppearance_Changed" Unchecked="ElementTextAppearance_Changed" />
+                                            <CheckBox x:Name="ElementUnderlineCheckBox" Content="下划线" Margin="12,0,0,0" MinHeight="32"
+                                                      Checked="TextDecoration_Changed" Unchecked="TextDecoration_Changed" />
+                                            <CheckBox x:Name="ElementStrikeCheckBox" Content="删除线" Margin="12,0,0,0" MinHeight="32"
+                                                      Checked="TextDecoration_Changed" Unchecked="TextDecoration_Changed" />
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <Button Content="上标" Tag="Superscript" Click="TextScript_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="下标" Tag="Subscript" Click="TextScript_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="清除格式" Click="ResetTextFormat_Click" Style="{StaticResource PanelButton}" />
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <Button x:Name="FormatPainterButton" Content="格式刷" Click="CopyTextFormat_Click" Style="{StaticResource PanelButton}"
+                                                    ToolTip="复制所选文字格式，再单击目标文本框或拖选目标文字。Esc 取消。" />
+                                            <Button x:Name="PasteTextFormatButton" Content="粘贴格式" IsEnabled="False"
+                                                    Click="PasteTextFormat_Click" Style="{StaticResource PanelButton}" />
+                                        </WrapPanel>
+                                    </StackPanel>
                                     <StackPanel x:Name="ElementFillColorRow" Margin="0,0,0,8">
                                         <TextBlock x:Name="ElementFillColorLabel" Text="填充颜色"
                                                    Style="{StaticResource FieldLabel}" />
@@ -696,10 +727,13 @@
                                             <ComboBoxItem Content="绿色" Tag="#FF27865B" />
                                             <ComboBoxItem Content="白色" Tag="#FFFFFFFF" />
                                         </ComboBox>
+                                        <Button Content="自定义文字颜色" Click="CustomTextColor_Click" Style="{StaticResource PanelButton}" />
                                     </StackPanel>
                                     <StackPanel x:Name="ElementFontSizeRow">
                                         <TextBlock Text="字号" Style="{StaticResource FieldLabel}" />
                                         <ComboBox x:Name="ElementFontSizeCombo" Style="{StaticResource FieldComboBox}"
+                                                  IsEditable="True" IsTextSearchEnabled="False"
+                                                  LostKeyboardFocus="TextFontSize_LostFocus" PreviewKeyDown="TextFontSize_KeyDown"
                                                   SelectionChanged="ElementFontSize_SelectionChanged">
                                             <ComboBoxItem Content="14" Tag="14" />
                                             <ComboBoxItem Content="18" Tag="18" />
@@ -708,6 +742,99 @@
                                             <ComboBoxItem Content="36" Tag="36" />
                                             <ComboBoxItem Content="48" Tag="48" />
                                         </ComboBox>
+                                        <WrapPanel>
+                                            <Button Content="增大字号" Tag="1" Click="TextFontSizeStep_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="减小字号" Tag="-1" Click="TextFontSizeStep_Click" Style="{StaticResource PanelButton}" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <StackPanel x:Name="TextParagraphPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                        <TextBlock Text="段落与布局" Style="{StaticResource SectionTitle}" />
+                                        <WrapPanel>
+                                            <Button Content="左对齐" Tag="Left" Click="TextAlignment_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="居中" Tag="Center" Click="TextAlignment_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="右对齐" Tag="Right" Click="TextAlignment_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="两端对齐" Tag="Justify" Click="TextAlignment_Click" Style="{StaticResource PanelButton}" />
+                                        </WrapPanel>
+                                        <TextBlock Text="垂直对齐" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="TextVerticalCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="TextVertical_Changed">
+                                            <ComboBoxItem Content="垂直居中" /><ComboBoxItem Content="顶部" /><ComboBoxItem Content="底部" />
+                                        </ComboBox>
+                                        <WrapPanel>
+                                            <Button Content="减少缩进" Tag="-28" Click="TextIndent_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="增加缩进" Tag="28" Click="TextIndent_Click" Style="{StaticResource PanelButton}" />
+                                            <Button Content="首行缩进" Tag="FirstLine" Click="TextIndent_Click" Style="{StaticResource PanelButton}" />
+                                        </WrapPanel>
+                                        <TextBlock Text="项目符号与编号" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="TextMarkerCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="TextMarker_Changed">
+                                            <ComboBoxItem Content="无" Tag="None" /><ComboBoxItem Content="● 圆点" Tag="Disc" />
+                                            <ComboBoxItem Content="▶ 三角" Tag="Triangle" /><ComboBoxItem Content="✓ 勾选" Tag="Check" />
+                                            <ComboBoxItem Content="★ 星号" Tag="Star" /><ComboBoxItem Content="(1) (2) (3)" Tag="Parenthesis" />
+                                            <ComboBoxItem Content="① ② ③" Tag="Circle" />
+                                            <ComboBoxItem Content="■ 方块" Tag="Square" /><ComboBoxItem Content="1. 2. 3." Tag="Decimal" />
+                                            <ComboBoxItem Content="A. B. C." Tag="UpperLatin" /><ComboBoxItem Content="a. b. c." Tag="LowerLatin" />
+                                        </ComboBox>
+                                        <TextBlock Text="行距" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="TextLineSpacingCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="TextLineSpacing_Changed">
+                                            <ComboBoxItem Content="0.5 倍" Tag="0.5" /><ComboBoxItem Content="0.75 倍" Tag="0.75" />
+                                            <ComboBoxItem Content="1 倍" Tag="1" /><ComboBoxItem Content="1.5 倍" Tag="1.5" />
+                                            <ComboBoxItem Content="2 倍" Tag="2" /><ComboBoxItem Content="2.5 倍" Tag="2.5" />
+                                            <ComboBoxItem Content="3 倍" Tag="3" /><ComboBoxItem Content="4 倍" Tag="4" />
+                                        </ComboBox>
+                                        <TextBlock Text="文字方向" Style="{StaticResource FieldLabel}" Margin="0,10,0,5" />
+                                        <ComboBox x:Name="TextDirectionCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="TextDirection_Changed">
+                                            <ComboBoxItem Content="横排" /><ComboBoxItem Content="竖排，从右向左" /><ComboBoxItem Content="竖排，从左向右" />
+                                        </ComboBox>
+                                        <TextBlock Text="文字样式" Style="{StaticResource FieldLabel}" Margin="0,10,0,5" />
+                                        <ComboBox x:Name="TextPresetCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="TextPreset_Changed">
+                                            <ComboBoxItem Content="无效果" Tag="None" /><ComboBoxItem Content="蓝色柔和阴影" Tag="BlueShadow0" />
+                                            <ComboBoxItem Content="蓝色硬边阴影" Tag="BlueShadow1" /><ComboBoxItem Content="黑色阴影" Tag="BlackShadow" />
+                                            <ComboBoxItem Content="橙色描边" Tag="OrangeFrame" /><ComboBoxItem Content="蓝色填充" Tag="BlueFill" />
+                                            <ComboBoxItem Content="绿色光晕" Tag="GreenHalo" /><ComboBoxItem Content="蓝色光晕" Tag="BlueHalo" />
+                                            <ComboBoxItem Content="绿色填充" Tag="GreenFill" /><ComboBoxItem Content="橙色填充" Tag="OrangeFill" />
+                                            <ComboBoxItem Content="蓝色透视" Tag="BluePerspective" /><ComboBoxItem Content="绿色透视" Tag="GreenPerspective" />
+                                            <ComboBoxItem Content="蓝色倒影" Tag="BlueReflection" /><ComboBoxItem Content="橙色倒影" Tag="OrangeReflection" />
+                                            <ComboBoxItem Content="黄色渐变" Tag="YellowGradient" /><ComboBoxItem Content="绿色渐变" Tag="GreenGradient" />
+                                        </ComboBox>
+                                        <Expander Header="阴影" Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <CheckBox x:Name="TextShadowCheckBox" Content="启用阴影" Checked="TextEffectToggle_Changed" Unchecked="TextEffectToggle_Changed" />
+                                                <Button Content="阴影颜色" Tag="ShadowColor" Click="TextEffectColor_Click" Style="{StaticResource PanelButton}" />
+                                                <TextBlock Text="角度（0–360）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextShadowAngleBox" Tag="ShadowAngle" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <TextBlock Text="模糊（0–100）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextShadowBlurBox" Tag="ShadowBlur" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <TextBlock Text="偏移（0–100）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextShadowDistanceBox" Tag="ShadowDistance" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <TextBlock Text="不透明度（0–100%）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextShadowOpacityBox" Tag="ShadowOpacity" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander Header="倒影" Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="不透明度（0–100%，0 关闭）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextReflectionOpacityBox" Tag="ReflectionOpacity" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <TextBlock Text="长度（0–100%）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextReflectionLengthBox" Tag="ReflectionLength" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <TextBlock Text="距离（0–100）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextReflectionDistanceBox" Tag="ReflectionDistance" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                            </StackPanel>
+                                        </Expander>
+                                        <Expander Header="描边与渐变" Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <CheckBox x:Name="TextOutlineCheckBox" Content="启用描边" Checked="TextEffectToggle_Changed" Unchecked="TextEffectToggle_Changed" />
+                                                <Button Content="描边颜色" Tag="OutlineColor" Click="TextEffectColor_Click" Style="{StaticResource PanelButton}" />
+                                                <TextBlock Text="描边宽度（0–10）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextOutlineWidthBox" Tag="OutlineWidth" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                                <CheckBox x:Name="TextGradientCheckBox" Content="启用渐变" Checked="TextEffectToggle_Changed" Unchecked="TextEffectToggle_Changed" />
+                                                <Button Content="渐变结束颜色" Tag="GradientColor" Click="TextEffectColor_Click" Style="{StaticResource PanelButton}" />
+                                                <TextBlock Text="透视倾斜（−45–45）" Style="{StaticResource FieldLabel}" />
+                                                <TextBox x:Name="TextSkewBox" Tag="Skew" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                            </StackPanel>
+                                        </Expander>
+                                        <TextBlock Text="透明度（0–100%）" Style="{StaticResource FieldLabel}" Margin="0,10,0,5" />
+                                        <TextBox x:Name="TextOpacityBox" Tag="Opacity" Style="{StaticResource FieldTextBox}" LostKeyboardFocus="TextEffectNumber_Changed" />
+                                        <CheckBox x:Name="TextMaskCheckBox" Content="蒙层（授课时用橡皮擦开）" Margin="0,8,0,0"
+                                                  Checked="TextEffectToggle_Changed" Unchecked="TextEffectToggle_Changed" />
                                     </StackPanel>
                                 </StackPanel>
                             </StackPanel>
@@ -831,7 +958,7 @@
                         </Border>
 
                         <Border Background="{StaticResource HoverBrush}" CornerRadius="8" Padding="10,8" Margin="0,2,0,0">
-                            <TextBlock Text="拖动对象可移动；边框控制点调整大小，上方控制点旋转。文字内容在上方文本框编辑。"
+                            <TextBlock Text="拖动对象可移动；边框控制点调整大小，上方控制点旋转。双击文字或按 F2 可直接编辑。"
                                        TextWrapping="Wrap" FontSize="11" LineHeight="18"
                                        Foreground="{StaticResource SecondaryTextBrush}" />
                         </Border>

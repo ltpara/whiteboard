@@ -607,10 +607,15 @@
                                     </ControlTemplate>
                                 </ToggleButton.Template>
                             </ToggleButton>
-                            <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                            <ContentPresenter x:Name="SelectionPresenter" Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                               Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                               HorizontalAlignment="Left" IsHitTestVisible="False" />
+                            <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" BorderThickness="0"
+                                     Background="Transparent" Foreground="{TemplateBinding Foreground}"
+                                     FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}"
+                                     Margin="10,0,28,0" VerticalContentAlignment="Center"
+                                     IsReadOnly="{TemplateBinding IsReadOnly}" />
                             <Path Data="M1 1.5 L5 5.5 L9 1.5" Stroke="#8A96A6" StrokeThickness="1.6"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"
@@ -631,6 +636,10 @@
                             </Popup>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter TargetName="SelectionPresenter" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="#CBD6E4" />
                             </Trigger>

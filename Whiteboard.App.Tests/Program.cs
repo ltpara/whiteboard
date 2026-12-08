@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -46,6 +47,14 @@ namespace Whiteboard.App.Tests
                 ImageInsertionUndoPreservesAssets();
                 MatchActivitySelectionDoesNotRevealAnswers();
                 CompactLayoutAndTeachingToolbarRemainUsable();
+                CanvasTextEditingSupportsHistorySaveAndRecovery();
+                TextFormattingSurvivesCopyAndRendering();
+                RichTextSelectionAndParagraphsSurviveHistoryAndStorage();
+                RichTextEffectsAndVerticalLayoutRenderAndPersist();
+                RichTextClipboardAndCaretStylesPreserveFormatting();
+                TextOverflowEffectsAndTeachingMasksRemainConsistent();
+                TextEditingBoundaryCasesRemainConsistent();
+                if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();
                 Console.WriteLine("All application verification checks passed.");
                 return 0;
@@ -68,6 +77,592 @@ namespace Whiteboard.App.Tests
                 if (fullPath.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase))
                     Directory.Delete(fullPath, true);
             }
+        }
+
+        private static void CanvasTextEditingSupportsHistorySaveAndRecovery()
+        {
+            var document = BoardDocument.CreateNew();
+            document.Pages.Add(BoardPage.Create("第二页"));
+            var recovery = new RecoveryStore(Path.Combine(_directory, "canvas-text"));
+            MainWindow window = CreateWindow(document, recovery, () => MessageBoxResult.Cancel);
+            Call(window, "AddText_Click", null, new RoutedEventArgs());
+            BoardElement element = document.Pages[0].Elements.Single();
+            string original = element.Content;
+            RichTextBox editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            Assert(editor != null, "Inserting text must start editing on the canvas.");
+            SetEditorText(editor, "直接编辑第一行\n第二行");
+            Assert(element.Content == EditorText(editor) && ((TextBox)window.FindName("SelectedTextBox")).Text == EditorText(editor),
+                "Canvas text and the properties editor diverged.");
+            Call(window, "EndCanvasTextEdit");
+            CommandHistory history = Get<CommandHistory>(window, "_history");
+            history.Undo();
+            Assert(element.Content == original && document.Pages[0].Elements.Count == 1,
+                "Undoing text must restore content without removing its object.");
+            Assert(EditorText(Get<Dictionary<string, RichTextBox>>(window, "_thumbnailTextVisuals")[element.Id]) == original,
+                "Undo restored canvas text but left a stale page thumbnail.");
+            history.Redo();
+            Assert(element.Content == "直接编辑第一行\n第二行", "Redo did not restore the text edit.");
+            Assert(EditorText(Get<Dictionary<string, RichTextBox>>(window, "_thumbnailTextVisuals")[element.Id]) == element.Content,
+                "Redo did not refresh the text thumbnail.");
+
+            Call(window, "BeginCanvasTextEdit", element);
+            editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SetEditorText(editor, "保存时仍在编辑");
+            string path = Path.Combine(_directory, "canvas-text.wboard");
+            Set(window, "_documentPath", path);
+            Assert((bool)Call(window, "SaveCurrentDocument") &&
+                new BoardDocumentStore().Open(path).Pages[0].Elements[0].Content == EditorText(editor),
+                "Saving during canvas editing lost the active text.");
+            SetEditorText(editor, "自动恢复时仍在编辑");
+            WaitForRecovery(window);
+            Assert(recovery.Open().Pages[0].Elements[0].Content == EditorText(editor) &&
+                ReferenceEquals(Get<RichTextBox>(window, "_canvasTextEditor"), editor),
+                "Recovery must include current text and keep its editor open.");
+            SetEditorText(editor, "切页前最后一次修改");
+            Call(window, "SelectPage", document.Pages[1].Id);
+            Assert(Get<RichTextBox>(window, "_canvasTextEditor") == null && element.Content == "切页前最后一次修改",
+                "Switching pages left a stale text editor or lost its changes.");
+            history.Undo();
+            Assert(element.Content == "自动恢复时仍在编辑", "Text undo targeted the wrong page after switching pages.");
+            Call(window, "SelectPage", document.Pages[0].Id);
+            Set(window, "_isPreviewMode", true);
+            Call(window, "EnterTeachingMode");
+            Call(window, "BeginCanvasTextEdit", element);
+            Assert(Get<RichTextBox>(window, "_canvasTextEditor") == null, "Read-only preview allowed text editing.");
+            Call(window, "ExitTeachingMode");
+        }
+
+        private static void TextFormattingSurvivesCopyAndRendering()
+        {
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(80, 90);
+            element.Content = "Formatting example";
+            element.Width = 650;
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-format")),
+                () => MessageBoxResult.Cancel);
+            Call(window, "SelectOnly", element.Id);
+            Call(window, "UpdateSelectionPanel");
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Text format verification")
+            {
+                Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000)
+            }))
+            {
+                source.RootVisual = canvas;
+                byte[] plainPixels = ExportPixels(window);
+                var pageButtons = Get<Dictionary<string, Button>>(window, "_pageButtons");
+                Button plainThumbnail = pageButtons[document.Pages[0].Id];
+                ((ComboBox)window.FindName("ElementFontFamilyCombo")).SelectedItem = "Arial";
+                ((CheckBox)window.FindName("ElementBoldCheckBox")).IsChecked = true;
+                ((CheckBox)window.FindName("ElementItalicCheckBox")).IsChecked = true;
+                Assert(element.FontFamily == "Arial" && element.IsBold && element.IsItalic,
+                    "The text formatting controls did not update the document.");
+                Assert(!ReferenceEquals(plainThumbnail, pageButtons[document.Pages[0].Id]),
+                    "Text formatting did not invalidate the page thumbnail.");
+                byte[] formattedPixels = ExportPixels(window);
+                Assert(!plainPixels.SequenceEqual(formattedPixels), "PNG export ignored text formatting.");
+                Call(window, "BeginCanvasTextEdit", element);
+                RichTextBox editor = Get<RichTextBox>(window, "_canvasTextEditor");
+                Assert(editor.Document.FontFamily.Source == "Arial" && editor.Document.FontWeight == FontWeights.Bold &&
+                    editor.Document.FontStyle == FontStyles.Italic, "The canvas editor lost text formatting.");
+                Assert(formattedPixels.SequenceEqual(ExportPixels(window)),
+                    "PNG export included the live editor or its selection.");
+                CommandHistory history = Get<CommandHistory>(window, "_history");
+                history.Undo();
+                Assert(!element.IsItalic && element.IsBold, "Formatting undo changed unrelated style properties.");
+                history.Redo();
+                Call(window, "CopySelectedElement");
+                Call(window, "PasteClipboardElement");
+                BoardElement copy = document.Pages[0].Elements.Last();
+                Assert(copy.Id != element.Id && copy.FontFamily == "Arial" && copy.IsBold && copy.IsItalic,
+                    "Copy/paste lost text formatting.");
+                Call(window, "DuplicatePage", document.Pages[0].Id);
+                Assert(document.Pages.Last().Elements.All(text => text.FontFamily == "Arial" && text.IsBold && text.IsItalic),
+                    "Duplicating a page lost text formatting.");
+                WaitForRecovery(window);
+                Assert(Get<RecoveryStore>(window, "_recoveryStore").Open().Pages[0].Elements[0].IsItalic,
+                    "Background snapshot cloning lost text formatting.");
+            }
+        }
+
+        private static void SetEditorText(RichTextBox editor, string text)
+        {
+            editor.BeginChange();
+            editor.Document.Blocks.Clear();
+            editor.Document.Blocks.Add(new Paragraph(new Run(text)));
+            editor.EndChange();
+        }
+
+        private static void SelectText(RichTextBox editor, int start, int length)
+        {
+            var position = typeof(MainWindow).GetMethod("PositionAt", BindingFlags.Static | BindingFlags.NonPublic);
+            editor.Selection.Select((TextPointer)position.Invoke(null, new object[] { editor.Document, start }),
+                (TextPointer)position.Invoke(null, new object[] { editor.Document, start + length }));
+        }
+
+        private static void RichTextSelectionAndParagraphsSurviveHistoryAndStorage()
+        {
+            var document = BoardDocument.CreateNew("富文本回归");
+            var element = BoardElement.CreateText(40, 40);
+            element.Content = "甲乙丙丁\n第二段";
+            element.Width = 500;
+            element.Height = 250;
+            document.Pages[0].Elements.Add(element);
+            var recovery = new RecoveryStore(Path.Combine(_directory, "rich-text"));
+            MainWindow window = CreateWindow(document, recovery, () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 1, 2);
+            ((CheckBox)window.FindName("ElementBoldCheckBox")).IsChecked = true;
+            Assert(element.RichText.Paragraphs[0].Runs.Count == 3 &&
+                !element.RichText.Paragraphs[0].Runs[0].Bold && element.RichText.Paragraphs[0].Runs[1].Text == "乙丙" &&
+                element.RichText.Paragraphs[0].Runs[1].Bold && !element.RichText.Paragraphs[0].Runs[2].Bold,
+                "Changing selection formatting modified characters outside the selected range.");
+            ((CheckBox)window.FindName("ElementUnderlineCheckBox")).IsChecked = true;
+            Call(window, "UndoCanvasText");
+            Assert(!element.RichText.Paragraphs[0].Runs[1].Underline && element.RichText.Paragraphs[0].Runs[1].Bold,
+                "Native rich text undo did not reverse one complete formatting operation.");
+            Call(window, "RedoCanvasText");
+            Assert(element.RichText.Paragraphs[0].Runs[1].Underline, "Rich text redo lost underline.");
+            SelectText(editor, 5, 3);
+            Call(window, "TextAlignment_Click", new Button { Tag = "Right" }, new RoutedEventArgs());
+            Assert(element.RichText.Paragraphs[0].Alignment == BoardTextAlignment.Left &&
+                element.RichText.Paragraphs[1].Alignment == BoardTextAlignment.Right,
+                "Paragraph alignment affected an unselected paragraph.");
+            Call(window, "UndoCanvasText");
+            Assert(element.RichText.Paragraphs[1].Alignment == BoardTextAlignment.Left,
+                "Paragraph formatting cannot be undone while typing.");
+            Call(window, "RedoCanvasText");
+            SelectText(editor, 5, 3);
+            var spacing = (ComboBox)window.FindName("TextLineSpacingCombo");
+            spacing.SelectedItem = spacing.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "1.5");
+            Assert(element.RichText.Paragraphs[1].LineSpacing == 1.5 && element.RichText.Paragraphs[0].LineSpacing == 1,
+                "Line spacing lost the paragraph selection.");
+            var marker = (ComboBox)window.FindName("TextMarkerCombo");
+            marker.SelectedItem = marker.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "Decimal");
+            Assert(element.RichText.Paragraphs[1].Marker == BoardTextMarker.Decimal &&
+                element.Content == "甲乙丙丁\n第二段", "Numbering altered the source text or wrong paragraph.");
+            string path = Path.Combine(_directory, "rich-text.wboard");
+            Set(window, "_documentPath", path);
+            Assert((bool)Call(window, "SaveCurrentDocument"), "Rich text save failed.");
+            BoardElement loaded = new BoardDocumentStore().Open(path).Pages[0].Elements[0];
+            Assert(BoardRichText.AreEqual(element.RichText, loaded.RichText), "Rich text did not survive a package round trip.");
+            WaitForRecovery(window);
+            // Save clears recovery. A further change exercises the snapshot clone.
+            SelectText(editor, 0, 1);
+            ((CheckBox)window.FindName("ElementItalicCheckBox")).IsChecked = true;
+            WaitForRecovery(window);
+            Assert(BoardRichText.AreEqual(element.RichText, recovery.Open().Pages[0].Elements[0].RichText),
+                "Recovery lost character or paragraph formats.");
+            Call(window, "EndCanvasTextEdit");
+            Call(window, "CopySelectedElement");
+            Call(window, "PasteClipboardElement");
+            BoardElement copy = document.Pages[0].Elements.Last();
+            Assert(BoardRichText.AreEqual(element.RichText, copy.RichText) && !ReferenceEquals(element.RichText, copy.RichText),
+                "Object clipboard did not deep copy the rich text document.");
+            copy.RichText.Paragraphs[0].Runs[0].Text = "独立副本";
+            copy.Content = copy.RichText.PlainText;
+            Assert(element.Content == "甲乙丙丁\n第二段", "Editing copied text mutated its source.");
+        }
+
+        private static string EditorText(RichTextBox editor)
+        {
+            string text = new TextRange(editor.Document.ContentStart, editor.Document.ContentEnd).Text;
+            if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text.Substring(0, text.Length - 2);
+            return text.Replace("\r\n", "\n");
+        }
+
+        private static void RenderTextVerificationGallery()
+        {
+            var document = BoardDocument.CreateNew("文字功能验证");
+            document.CanvasWidth = 1200;
+            document.CanvasHeight = 900;
+            var effects = new[]
+            {
+                new BoardTextEffects(),
+                new BoardTextEffects { ShadowColor = "#FF222222", ShadowBlur = 5, ShadowDistance = 5 },
+                new BoardTextEffects { OutlineColor = "#FFE58A24", OutlineWidth = 2 },
+                new BoardTextEffects { ReflectionOpacity = 0.7, ReflectionLength = 0.7 },
+                new BoardTextEffects { GradientColor = "#FFFFCC33" },
+                new BoardTextEffects { ShadowColor = "#FF27865B", ShadowDistance = 0, ShadowBlur = 15, ShadowOpacity = 1 }
+            };
+            for (int i = 0; i < effects.Length; i++)
+            {
+                var element = BoardElement.CreateText(30 + (i % 3) * 390, 25 + (i / 3) * 180);
+                element.Width = 350; element.Height = 80; element.FontSize = 34;
+                element.Content = "局部效果 English";
+                element.RichText = BoardRichText.FromPlainText(element);
+                BoardTextRun first = element.RichText.Paragraphs[0].Runs[0];
+                first.Text = "局部效果"; first.Bold = true; first.Color = "#FF2878D0"; first.Effects = effects[i];
+                element.RichText.Paragraphs[0].Runs.Add(BoardTextRun.FromElement(element, " English"));
+                document.Pages[0].Elements.Add(element);
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                var element = BoardElement.CreateText(30 + i * 390, 430);
+                element.Width = 350; element.Height = 340;
+                element.Content = "中文竖排 ABC 123\n第二段文字测试。";
+                element.TextDirection = i == 0 ? BoardTextDirection.VerticalRightToLeft : BoardTextDirection.VerticalLeftToRight;
+                element.RichText = BoardRichText.FromPlainText(element);
+                element.RichText.Paragraphs[0].Runs[0].Color = "#FF2878D0";
+                document.Pages[0].Elements.Add(element);
+            }
+            var list = BoardElement.CreateText(830, 430);
+            list.Width = 340; list.Height = 400;
+            list.Content = "圆点列表\n三角列表\n勾选列表\n星号列表\n圆圈编号\n括号编号\n普通编号";
+            list.RichText = BoardRichText.FromPlainText(list);
+            var markers = new[] { BoardTextMarker.Disc, BoardTextMarker.Triangle, BoardTextMarker.Check,
+                BoardTextMarker.Star, BoardTextMarker.Circle, BoardTextMarker.Parenthesis, BoardTextMarker.Decimal };
+            for (int i = 0; i < markers.Length; i++) list.RichText.Paragraphs[i].Marker = markers[i];
+            document.Pages[0].Elements.Add(list);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-gallery")), () => MessageBoxResult.Cancel);
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Text gallery")
+            { Width = 1200, Height = 900, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                string output = Path.GetFullPath(".build/text-gallery.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
+                var galleryEncoder = new PngBitmapEncoder();
+                galleryEncoder.Frames.Add(BitmapFrame.Create((BitmapSource)Call(window, "RenderCurrentPageBitmap")));
+                using (var stream = File.Create(output)) galleryEncoder.Save(stream);
+                new BoardDocumentStore().Save(Path.ChangeExtension(output, ".wboard"), document);
+                var renderer = typeof(MainWindow).Assembly.GetType("Whiteboard.App.CoursewareThumbnailRenderer");
+                var render = renderer.GetMethod("Render", new[] { typeof(BoardDocument), typeof(BoardPage), typeof(int), typeof(int) });
+                var bitmap = (BitmapSource)render.Invoke(null, new object[] { document, document.Pages[0], 1200, 900 });
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using (var stream = File.Create(Path.Combine(Path.GetDirectoryName(output), "text-gallery-preview.png"))) encoder.Save(stream);
+                Console.WriteLine("Text gallery saved to " + output);
+            }
+        }
+
+        private static void RichTextEffectsAndVerticalLayoutRenderAndPersist()
+        {
+            BoardDocument document = BoardDocument.CreateNew("文字效果");
+            BoardElement element = BoardElement.CreateText(100, 80);
+            element.Content = "中文竖排测试 ABC 123\n第二段内容";
+            element.Width = 380;
+            element.Height = 200;
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-effects")), () => MessageBoxResult.Cancel);
+            Call(window, "SelectOnly", element.Id);
+            Call(window, "UpdateSelectionPanel");
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Rich text visual verification")
+            { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                byte[] plain = ExportPixels(window);
+                var preset = (ComboBox)window.FindName("TextPresetCombo");
+                foreach (ComboBoxItem choice in preset.Items)
+                {
+                    if ((string)choice.Tag == "None") continue;
+                    preset.SelectedItem = choice;
+                    Assert(!plain.SequenceEqual(ExportPixels(window)), "Text preset produced no visual change: " + choice.Tag);
+                    document.Validate();
+                }
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "None");
+                var direction = (ComboBox)window.FindName("TextDirectionCombo");
+                direction.SelectedIndex = 1;
+                byte[] rtl = ExportPixels(window);
+                Assert(element.TextDirection == BoardTextDirection.VerticalRightToLeft && !plain.SequenceEqual(rtl),
+                    "Vertical text did not change the canvas output.");
+                direction.SelectedIndex = 2;
+                Assert(!rtl.SequenceEqual(ExportPixels(window)), "Both vertical column orders produced identical output.");
+                Call(window, "BeginCanvasTextEdit", element);
+                var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+                SelectText(editor, 0, 2);
+                ((CheckBox)window.FindName("ElementUnderlineCheckBox")).IsChecked = true;
+                Assert(element.RichText.Paragraphs[0].Runs[0].Underline && element.RichText.Paragraphs[0].Runs[0].Text == "中文",
+                    "Vertical text selection did not use original character positions.");
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "BlueShadow0");
+                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor != null &&
+                    element.RichText.Paragraphs[0].Runs[1].Effects.ShadowColor == null,
+                    "A text effect changed characters outside the selected range.");
+                Call(window, "UndoCanvasText");
+                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == null,
+                    "Undo did not restore selected character effects. " + string.Join(" | ", element.RichText.Paragraphs[0].Runs.Select(r =>
+                        r.Text + "/" + r.Effects?.ShadowColor + "/" + r.Underline)));
+                Call(window, "RedoCanvasText");
+                Call(window, "EndCanvasTextEdit");
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "BlueReflection");
+                string path = Path.Combine(_directory, "text-effects.wboard");
+                new BoardDocumentStore().Save(path, document);
+                BoardElement loaded = new BoardDocumentStore().Open(path).Pages[0].Elements[0];
+                Assert(loaded.TextDirection == element.TextDirection && BoardRichText.AreEqual(loaded.RichText, element.RichText),
+                    "Saving lost vertical direction or reflection settings.");
+                Call(window, "CopySelectedElement");
+                Call(window, "PasteClipboardElement");
+                BoardElement copy = document.Pages[0].Elements.Last();
+                Assert(copy.RichText.Paragraphs[0].Runs[0].Effects != element.RichText.Paragraphs[0].Runs[0].Effects && BoardRichText.AreEqual(copy.RichText, element.RichText),
+                    "Text effects were shared or lost during copy.");
+                var fontSize = (ComboBox)window.FindName("ElementFontSizeCombo");
+                fontSize.ApplyTemplate();
+                Assert(fontSize.Template.FindName("PART_EditableTextBox", fontSize) is TextBox,
+                    "The font size combo template is missing its editable text field.");
+                fontSize.Text = "37.5";
+                Call(window, "ApplyTypedFontSize");
+                Assert(copy.RichText.Paragraphs.SelectMany(p => p.Runs).All(r => r.FontSize == 37.5),
+                    "Custom decimal font sizes were not applied.");
+            }
+        }
+
+        private static void RichTextClipboardAndCaretStylesPreserveFormatting()
+        {
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(20, 20);
+            element.Content = "甲乙丙丁\n第二段\n结尾";
+            element.RichText = BoardRichText.FromPlainText(element);
+            element.RichText.Paragraphs[0].Runs[0].Effects = new BoardTextEffects { ShadowColor = "#FF123456" };
+            element.RichText.Paragraphs[1].Marker = BoardTextMarker.Star;
+            element.RichText.Paragraphs[1].LineSpacing = 1.5;
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "clipboard")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 1, 8);
+            var data = new DataObject();
+            data.SetData(DataFormats.UnicodeText, editor.Selection.Text);
+            Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(data, false));
+            Assert(data.GetDataPresent("Whiteboard.RichText.v1"), "Copy omitted the private rich text format.");
+            SelectText(editor, 0, element.Content.Length);
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(data, false, "Whiteboard.RichText.v1"));
+            Assert(element.Content == "乙丙丁\n第二段\n" && element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == "#FF123456" &&
+                element.RichText.Paragraphs[1].Marker == BoardTextMarker.Star && element.RichText.Paragraphs[1].LineSpacing == 1.5,
+                "Rich paste lost selected boundaries, effects or paragraph properties. " + element.Content);
+            Assert(((Button)window.FindName("UndoButton")).IsEnabled, "Text editing did not enable toolbar undo.");
+            Call(window, "Undo_Click", null, new RoutedEventArgs());
+            Assert(element.Content == "甲乙丙丁\n第二段\n结尾" && ReferenceEquals(Get<RichTextBox>(window, "_canvasTextEditor"), editor),
+                "Toolbar undo did not restore rich text in place.");
+            Call(window, "Redo_Click", null, new RoutedEventArgs());
+            Assert(element.Content == "乙丙丁\n第二段\n", "Toolbar redo did not restore pasted text.");
+            SelectText(editor, 0, 1);
+            ((CheckBox)window.FindName("ElementItalicCheckBox")).IsChecked = true;
+            Assert(element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == "#FF123456" &&
+                element.RichText.Paragraphs[0].Runs[1].Effects.ShadowColor == "#FF123456",
+                "Basic character formatting dropped existing effects when splitting runs.");
+            Call(window, "TextFontSizeStep_Click", new Button { Tag = "1" }, new RoutedEventArgs());
+            Assert(element.RichText.Paragraphs[0].Runs[0].FontSize == 29 && element.RichText.Paragraphs[0].Runs[1].FontSize == 28,
+                "Font size step changed characters outside the selection.");
+            SelectText(editor, 0, 0);
+            var preset = (ComboBox)window.FindName("TextPresetCombo");
+            preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "BlueReflection");
+            editor.CaretPosition.InsertTextInRun("新");
+            Assert(element.Content.StartsWith("新") && element.RichText.Paragraphs[0].Runs[0].Effects.ReflectionOpacity > 0,
+                "Typing at the caret did not retain the chosen text effect.");
+            var malformed = new DataObject();
+            malformed.SetData("Whiteboard.RichText.v1", "{\"Paragraphs\":[null]}");
+            malformed.SetData(DataFormats.UnicodeText, "回退文字");
+            editor.SelectAll();
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(malformed, false, "Whiteboard.RichText.v1"));
+            Assert(element.Content == "回退文字", "Invalid rich clipboard data did not fall back to plain text.");
+            Call(window, "CommitSelectedTextEdit");
+            Call(window, "Undo_Click", null, new RoutedEventArgs());
+            Assert(element.Content.StartsWith("新"), "Saving a live edit broke text undo.");
+            Call(window, "Redo_Click", null, new RoutedEventArgs());
+            Call(window, "EndCanvasTextEdit");
+            document.Validate();
+        }
+
+        private static void TextOverflowEffectsAndTeachingMasksRemainConsistent()
+        {
+            var document = BoardDocument.CreateNew();
+            BoardElement element = BoardElement.CreateText(100, 60);
+            element.Width = 230;
+            element.Content = "初始文字";
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-layout")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            double initialHeight = element.Height;
+            SetEditorText(editor, "第一段较长文字用于验证自动换行\n第二段\n第三段\n第四段");
+            double expandedHeight = element.Height;
+            Assert(expandedHeight > initialHeight, "Typing multiple lines left the text clipped in its original box.");
+            Assert(System.Windows.Input.ApplicationCommands.Undo.CanExecute(null, editor), "The text undo command is disabled.");
+            Call(window, "Undo_Click", null, new RoutedEventArgs());
+            Assert(element.Height == initialHeight && element.Content == "初始文字", "Text undo did not restore its original geometry.");
+            Call(window, "Redo_Click", null, new RoutedEventArgs());
+            Assert(element.Height == expandedHeight, "Text redo lost the expanded box.");
+            Call(window, "EndCanvasTextEdit");
+            Get<CommandHistory>(window, "_history").Undo();
+            Assert(element.Height == initialHeight, "Document undo did not restore the original text height.");
+            Get<CommandHistory>(window, "_history").Redo();
+            element.Content = "文字效果";
+            element.Height = 90;
+            element.RichText = BoardRichText.FromPlainText(element);
+            Call(window, "RenderAll");
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Text effects consistency")
+            { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                byte[] plain = ExportPixels(window);
+                var effects = new[]
+                {
+                    new BoardTextEffects { ShadowColor = "#FF000000", ShadowDistance = 10, ShadowBlur = 0, ShadowOpacity = 1 },
+                    new BoardTextEffects { OutlineColor = "#FFFF0000", OutlineWidth = 3 },
+                    new BoardTextEffects { ReflectionOpacity = 0.9, ReflectionLength = 1 },
+                    new BoardTextEffects { GradientColor = "#FFFF0000" },
+                    new BoardTextEffects { Opacity = 0.2 },
+                    new BoardTextEffects { Skew = -20 }
+                };
+                foreach (BoardTextEffects effect in effects)
+                {
+                    element.RichText.Paragraphs[0].Runs[0].Effects = effect;
+                    Call(window, "RenderAll");
+                    Assert(!plain.SequenceEqual(ExportPixels(window)), "An effect rendered no change without preset color changes.");
+                }
+                element.RichText.Paragraphs[0].Runs[0].Effects = effects[2];
+                element.TextEffects = new BoardTextEffects { Masked = true };
+                Call(window, "RenderAll");
+                var authoringHost = canvas.Children.OfType<Border>().Single(item => item.Tag as string == element.Id);
+                Assert(((Grid)((Grid)authoringHost.Child).Children[0]).Clip.IsEmpty(), "Authoring exposed masked text.");
+                Set(window, "_isTeachingMode", true);
+                Call(window, "RenderCanvas");
+                var host = canvas.Children.OfType<Border>().Single(item => item.Tag as string == element.Id);
+                var mask = (Grid)host.Child;
+                Assert(((Grid)mask.Children[0]).Clip.IsEmpty(), "Masked text still included visible glyphs or reflected effects.");
+                Call(window, "TeachingPen_Click", null, new RoutedEventArgs());
+                Assert(Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Count == 0, "Selecting the pen revealed text.");
+                Call(window, "TeachingEraser_Click", null, new RoutedEventArgs());
+                Call(window, "StartInputGesture", new Point(120, 85), false);
+                Call(window, "ProcessInputPoint", new Point(170, 85));
+                Call(window, "FinishInputGesture");
+                Geometry revealed = Get<Dictionary<string, Geometry>>(window, "_textMaskReveals")[element.Id];
+                Assert(revealed.FillContains(new Point(45, 25)) && !revealed.FillContains(new Point(200, 70)),
+                    "Eraser did not reveal only the swept portion of the mask.");
+                Assert(document.Pages[0].Strokes.Count == 0 && element.TextEffects.Masked,
+                    "Revealing text changed ink or persisted mask configuration.");
+                Get<CommandHistory>(window, "_history").Undo();
+                Assert(Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Count == 0, "Mask erasure could not be undone.");
+                Get<CommandHistory>(window, "_history").Redo();
+                Assert(Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Count == 1, "Mask erasure could not be redone.");
+                Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Clear();
+                Set(window, "_isPreviewMode", true);
+                Call(window, "StartInputGesture", new Point(150, 90), false);
+                Call(window, "FinishInputGesture");
+                Assert(Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Count == 0, "Read-only preview mutated reveal state.");
+                Set(window, "_isTeachingMode", false);
+                Set(window, "_isPreviewMode", false);
+            }
+        }
+
+        private static void TextEditingBoundaryCasesRemainConsistent()
+        {
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(20, 20);
+            element.Content = "甲乙\n\n丙丁\n";
+            element.RichText = BoardRichText.FromPlainText(element);
+            element.RichText.Paragraphs[0].Runs[0].Effects = new BoardTextEffects { ShadowColor = "#FF123456" };
+            var replacement = BoardElement.CreateText(0, 0);
+            replacement.Content = "外\n文";
+            Type clipboard = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextClipboard");
+            MethodInfo replace = clipboard.GetMethod("Replace");
+            for (int start = 0; start <= element.Content.Length; start++)
+                for (int end = start; end <= element.Content.Length; end++)
+                {
+                    var result = (BoardRichText)replace.Invoke(null, new object[] { element.RichText, start, end, BoardRichText.FromPlainText(replacement) });
+                    Assert(result.PlainText == element.Content.Substring(0, start) + replacement.Content + element.Content.Substring(end),
+                        "Rich replacement lost content at a paragraph boundary.");
+                    result.Validate();
+                }
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-boundaries")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 0, 1);
+            ((CheckBox)window.FindName("ElementBoldCheckBox")).IsChecked = true;
+            Call(window, "CopyTextFormat_Click", null, new RoutedEventArgs());
+            SelectText(editor, 5, 1);
+            Call(window, "PasteTextFormat_Click", null, new RoutedEventArgs());
+            Assert(element.RichText.Paragraphs[2].Runs.Last().Bold && element.RichText.Paragraphs[2].Runs.Last().Effects.ShadowColor == "#FF123456",
+                "Format painter lost character effects at its destination.");
+            Assert(!Get<bool>(window, "_formatPainterActive"), "Format painter remained active after applying.");
+            SelectText(editor, 2, 0);
+            int initialCaret = (int)typeof(MainWindow).GetMethod("PlainOffset", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { editor.Document, editor.Selection.Start });
+            Assert(initialCaret == 2, "Selecting paragraph end moved the caret: " + initialCaret);
+            var spacing = (ComboBox)window.FindName("TextLineSpacingCombo");
+            spacing.SelectedItem = spacing.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "1.5");
+            int spacingCaret = (int)typeof(MainWindow).GetMethod("PlainOffset", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { editor.Document, editor.Selection.Start });
+            Assert(spacingCaret == 2, "Spacing moved the caret: " + spacingCaret);
+            var marker = (ComboBox)window.FindName("TextMarkerCombo");
+            marker.SelectedItem = marker.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "Star");
+            int paragraphCaret = (int)typeof(MainWindow).GetMethod("PlainOffset", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { editor.Document, editor.Selection.Start });
+            Assert(paragraphCaret == 2, "Formatting moved the caret before paragraph insertion: " + paragraphCaret);
+            EditingCommands.EnterParagraphBreak.Execute(null, editor);
+            Assert(element.RichText.Paragraphs[1].Marker == BoardTextMarker.Star && element.RichText.Paragraphs[1].LineSpacing == 1.5,
+                "Entering a paragraph lost its list or spacing format. " + string.Join(" | ", element.RichText.Paragraphs.Select(p =>
+                    string.Concat(p.Runs.Select(r => r.Text)) + "/" + p.Marker + "/" + p.LineSpacing)));
+            SelectText(editor, 0, 1);
+            EditingCommands.ToggleItalic.Execute(null, editor);
+            Assert(element.RichText.Paragraphs[0].Runs[0].Italic && element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == "#FF123456",
+                "Keyboard character formatting discarded custom effects.");
+            SelectText(editor, 3, 0);
+            EditingCommands.EnterParagraphBreak.Execute(null, editor);
+            Assert(element.RichText.Paragraphs[1].Marker == BoardTextMarker.None, "Enter on an empty list item did not finish the list.");
+            element.RichText.Paragraphs[1].Runs[0].FontSize = 41;
+            Call(window, "EndCanvasTextEdit");
+            Call(window, "RenderAll");
+            Call(window, "BeginCanvasTextEdit", element);
+            editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 3, 0);
+            Assert(((ComboBox)window.FindName("ElementFontSizeCombo")).Text == "41", "Empty paragraph lost its character formatting.");
+            Call(window, "EndCanvasTextEdit");
+            element.Content = "甲乙丙丁戊己庚辛\n\n末段";
+            element.RichText = BoardRichText.FromPlainText(element);
+            element.TextDirection = BoardTextDirection.VerticalRightToLeft;
+            element.Width = 400;
+            element.Height = 140;
+            Call(window, "RenderAll");
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Vertical text caret verification")
+            { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                Call(window, "BeginCanvasTextEdit", element);
+                editor = Get<RichTextBox>(window, "_canvasTextEditor");
+                canvas.Measure(new Size(960, 540));
+                canvas.Arrange(new Rect(0, 0, 960, 540));
+                canvas.UpdateLayout();
+                new RenderTargetBitmap(960, 540, 96, 96, PixelFormats.Pbgra32).Render(canvas);
+                SelectText(editor, 2, 0);
+                Call(editor, "MoveVerticalCaret", System.Windows.Input.Key.Up, true);
+                Call(editor, "MoveVerticalCaret", System.Windows.Input.Key.Up, true);
+                Assert(editor.Selection.Text == "甲乙", "Backward vertical selection lost its anchor.");
+                Call(editor, "MoveVerticalCaret", System.Windows.Input.Key.Down, true);
+                Assert(editor.Selection.Text == "乙", "Reversing vertical selection did not contract it.");
+                SelectText(editor, 1, 0);
+                Call(editor, "MoveVerticalCaret", System.Windows.Input.Key.Left, false);
+                Assert(new TextRange(editor.Document.ContentStart, editor.CaretPosition).Text.Length > 1,
+                    "The vertical left key did not move to the adjacent column.");
+                object layout = Get<object>(editor, "_verticalLayout");
+                var cells = ((System.Collections.IEnumerable)layout.GetType().GetProperty("Cells").GetValue(layout)).Cast<object>();
+                object empty = cells.First(cell => (int)cell.GetType().GetField("Start").GetValue(cell) == 9 &&
+                    (int)cell.GetType().GetField("Length").GetValue(cell) == 0);
+                Rect bounds = (Rect)empty.GetType().GetField("Bounds").GetValue(empty);
+                Assert((int)layout.GetType().GetMethod("HitTest").Invoke(layout, new object[] { new Point(bounds.X, bounds.Y) }) == 9,
+                    "The empty vertical paragraph could not receive a caret.");
+            }
+            Call(window, "EndCanvasTextEdit");
+            var table = BoardElement.CreateTable(10, 10);
+            document.Pages[0].Elements.Add(table);
+            Call(window, "RenderAll");
+            Call(window, "SelectOnly", table.Id);
+            Call(window, "UpdateSelectionPanel");
+            ((ComboBox)window.FindName("ElementFontSizeCombo")).Text = "23.5";
+            Call(window, "ApplyTypedFontSize");
+            Assert(table.FontSize == 23.5, "Editable font size stopped working for tables.");
+            Call(window, "TextFontSizeStep_Click", new Button { Tag = "1" }, new RoutedEventArgs());
+            Assert(table.FontSize == 24.5, "Font size step stopped working for tables.");
         }
 
         private static MainWindow CreateWindow(BoardDocument document, RecoveryStore recovery,
