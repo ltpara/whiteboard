@@ -8,6 +8,8 @@
     <Version>0.1.2</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppConfig>App.config</AppConfig>
     <PlatformTarget Condition="'$(Configuration)' == 'Release'">x64</PlatformTarget>
     <Prefer32Bit Condition="'$(Configuration)' == 'Release'">false</Prefer32Bit>
   </PropertyGroup>

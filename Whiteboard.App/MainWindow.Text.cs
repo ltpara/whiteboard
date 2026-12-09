@@ -80,6 +80,15 @@ namespace Whiteboard.App
 
         private void CanvasTextEditor_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.ImeProcessed || e.ImeProcessedKey != Key.None) return;
+            if (e.Key == Key.Escape && _canvasTextEditor is BoardRichTextBox cancelledEditor &&
+                cancelledEditor.ConsumeImeCancellationEscape())
+            {
+                e.Handled = true;
+                return;
+            }
+            if ((e.Key == Key.Escape || e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0) &&
+                _canvasTextEditor is BoardRichTextBox activeEditor && activeEditor.IsImeCompositionActive) return;
             if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && (e.Key == Key.Z || e.Key == Key.Y))
             {
                 if (e.Key == Key.Y || (Keyboard.Modifiers & ModifierKeys.Shift) != 0) RedoCanvasText();
@@ -638,12 +647,14 @@ namespace Whiteboard.App
         {
             e.CancelCommand();
             if (_canvasTextEditor == null) return;
-            try
+            IDataObject source = e.SourceDataObject;
+            BoardRichText copied = RichTextClipboard.Deserialize(source.GetData(RichTextClipboard.Format) as string);
+            if (copied != null) { InsertRichText(copied); return; }
+
+            string rtf = source.GetData(DataFormats.Rtf) as string;
+            if (!string.IsNullOrEmpty(rtf) && rtf.Length <= 1024 * 1024)
             {
-                BoardRichText copied = RichTextClipboard.Deserialize(e.SourceDataObject.GetData(RichTextClipboard.Format) as string);
-                if (copied != null) { InsertRichText(copied); return; }
-                string rtf = e.SourceDataObject.GetData(DataFormats.Rtf) as string;
-                if (!string.IsNullOrEmpty(rtf) && rtf.Length <= 1024 * 1024)
+                try
                 {
                     var imported = new FlowDocument();
                     using (var input = new MemoryStream(Encoding.UTF8.GetBytes(rtf)))
@@ -651,18 +662,30 @@ namespace Whiteboard.App
                     BoardRichText rich = RichTextAdapter.Read(imported);
                     rich.Validate();
                     InsertRichText(rich);
+                    return;
                 }
-                else
+                catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException || exception is IOException)
                 {
-                    string plain = e.SourceDataObject.GetData(DataFormats.UnicodeText) as string;
-                    if (plain != null && plain.Length <= 1024 * 1024) _canvasTextEditor.Selection.Text = plain;
                 }
             }
-            catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException || exception is IOException)
+
+            string html = source.GetData(DataFormats.Html) as string;
+            if (!string.IsNullOrEmpty(html))
             {
-                string plain = e.SourceDataObject.GetData(DataFormats.UnicodeText) as string;
-                if (plain != null && plain.Length <= 1024 * 1024) _canvasTextEditor.Selection.Text = plain;
+                try
+                {
+                    TextPointer insertion = _canvasTextEditor.Selection.Start.GetInsertionPosition(LogicalDirection.Forward);
+                    BoardTextRun style = RichTextAdapter.ReadStyle(insertion.Parent, string.Empty);
+                    BoardRichText rich = HtmlRichTextClipboard.Parse(html, style);
+                    if (rich != null) { InsertRichText(rich); return; }
+                }
+                catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException)
+                {
+                }
             }
+
+            string plain = source.GetData(DataFormats.UnicodeText) as string;
+            if (plain != null && plain.Length <= 1024 * 1024) _canvasTextEditor.Selection.Text = plain;
         }
 
         private void CustomTextColor_Click(object sender, RoutedEventArgs e)

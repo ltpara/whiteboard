@@ -104,6 +104,7 @@ namespace Whiteboard.App
         private Point _lastInputPoint;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
+        private TabletDeviceType _inputGestureDeviceType;
         private int _strokePointBudget;
         private bool _strokeCapacityNotified;
         private string _activePenColor = "#FF202733";
@@ -2649,17 +2650,40 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewStylusDown(object sender, StylusDownEventArgs e)
         {
+            TabletDeviceType deviceType = e.StylusDevice.TabletDevice.Type;
+            if (ShouldIgnoreTouchForCanvasDrawing(deviceType, _activeTool))
+            {
+                e.Handled = true;
+                return;
+            }
             if (_activeTool == BoardTool.Select) return;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             StartInputGesture(e.GetPosition(BoardCanvas), true);
+            _inputGestureDeviceType = deviceType;
             if (_inputGesture) BoardCanvas.CaptureStylus();
             e.Handled = true;
         }
 
+        private static bool ShouldIgnoreTouchForCanvasDrawing(TabletDeviceType deviceType, BoardTool activeTool)
+        {
+            return deviceType == TabletDeviceType.Touch && activeTool != BoardTool.Select;
+        }
+
+        private static bool ShouldIgnoreTouchForActivePen(TabletDeviceType eventDeviceType,
+            TabletDeviceType gestureDeviceType, bool gestureActive)
+        {
+            return gestureActive && gestureDeviceType == TabletDeviceType.Stylus && eventDeviceType == TabletDeviceType.Touch;
+        }
+
         private void BoardCanvas_PreviewStylusMove(object sender, StylusEventArgs e)
         {
+            if (ShouldIgnoreTouchForActivePen(e.StylusDevice.TabletDevice.Type, _inputGestureDeviceType, _inputGesture))
+            {
+                e.Handled = true;
+                return;
+            }
             if (!_inputGesture || !_inputGestureFromStylus) return;
             StylusPointCollection points = e.GetStylusPoints(BoardCanvas);
             if (points.Count == 0)
@@ -2672,6 +2696,11 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewStylusUp(object sender, StylusEventArgs e)
         {
+            if (ShouldIgnoreTouchForActivePen(e.StylusDevice.TabletDevice.Type, _inputGestureDeviceType, _inputGesture))
+            {
+                e.Handled = true;
+                return;
+            }
             if (!_inputGesture || !_inputGestureFromStylus) return;
             FinishInputGesture();
             e.Handled = true;
@@ -2708,6 +2737,7 @@ namespace Whiteboard.App
             _gesturePage = ActivePage;
             _inputGesture = true;
             _inputGestureFromStylus = fromStylus;
+            _inputGestureDeviceType = fromStylus ? TabletDeviceType.Stylus : TabletDeviceType.Touch;
             _lastInputPoint = ClampToCanvas(point);
 
             if (_activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter)

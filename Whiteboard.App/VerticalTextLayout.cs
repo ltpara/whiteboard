@@ -173,6 +173,15 @@ namespace Whiteboard.App
             return target.Start + (y > target.Bounds.Top + target.Bounds.Height / 2 ? target.Length : 0);
         }
 
+        public Rect CaretBounds(int offset)
+        {
+            Cell next = Cells.FirstOrDefault(cell => !cell.IsMarker && cell.Start >= offset);
+            if (next != null) return new Rect(next.Bounds.Left, next.Bounds.Top, Math.Max(1, next.Bounds.Width), 1);
+            Cell previous = Cells.LastOrDefault(cell => !cell.IsMarker && cell.Start + cell.Length <= offset);
+            if (previous != null) return new Rect(previous.Bounds.Left, previous.Bounds.Bottom, Math.Max(1, previous.Bounds.Width), 1);
+            return new Rect(6, 6, 20, 1);
+        }
+
         private Cell CaretCell(int offset) => Cells.FirstOrDefault(cell => !cell.IsMarker && cell.Start >= offset) ??
             Cells.LastOrDefault(cell => !cell.IsMarker);
 

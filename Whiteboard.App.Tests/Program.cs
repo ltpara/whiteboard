@@ -2,13 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -52,6 +55,9 @@ namespace Whiteboard.App.Tests
                 RichTextSelectionAndParagraphsSurviveHistoryAndStorage();
                 RichTextEffectsAndVerticalLayoutRenderAndPersist();
                 RichTextClipboardAndCaretStylesPreserveFormatting();
+                HtmlClipboardImportsCommonFormatting();
+                RichTextImeCompositionEventsTrackLifecycle();
+                TouchAndPenInputRemainSeparated();
                 TextOverflowEffectsAndTeachingMasksRemainConsistent();
                 TextEditingBoundaryCasesRemainConsistent();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
@@ -466,6 +472,157 @@ namespace Whiteboard.App.Tests
             Call(window, "Redo_Click", null, new RoutedEventArgs());
             Call(window, "EndCanvasTextEdit");
             document.Validate();
+        }
+
+        private static void HtmlClipboardImportsCommonFormatting()
+        {
+            var fallback = new BoardTextRun
+            {
+                Text = string.Empty, FontFamily = BoardElement.DefaultFontFamily, FontSize = 28,
+                Color = "#FF202733", Script = BoardTextScript.Normal
+            };
+            Type parser = typeof(MainWindow).Assembly.GetType("Whiteboard.App.HtmlRichTextClipboard");
+            MethodInfo parse = parser.GetMethod("Parse", BindingFlags.Static | BindingFlags.Public);
+            string html = "<html><body><p style=\"text-align:center; margin-left:20px; line-height:1.5\">" +
+                "<span style=\"font-family:Arial;font-size:24px;color:#ff0000\"><strong>Red &amp; bold</strong></span> plain<br>next</p>" +
+                "<ol type=\"A\"><li><u>one</u></li><li>two</li></ol></body></html>";
+            BoardRichText rich = (BoardRichText)parse.Invoke(null, new object[] { html, fallback });
+            Assert(rich != null && rich.Paragraphs.Count == 4,
+                "HTML paragraphs and list items were not imported. " + (rich?.PlainText ?? "<null>"));
+            Assert(rich.PlainText == "Red & bold plain\nnext\none\ntwo", "HTML entities or block boundaries were lost: " + rich.PlainText);
+            BoardTextParagraph first = rich.Paragraphs[0];
+            BoardTextRun heading = first.Runs.First(run => run.Text.Contains("Red"));
+            Assert(first.Alignment == BoardTextAlignment.Center && first.LeftIndent == 20 && first.LineSpacing == 1.5 &&
+                heading.Bold && heading.FontFamily == "Arial" && heading.FontSize == 24 && heading.Color == "#FFFF0000" &&
+                first.Runs.First(run => run.Text.Contains("plain")).Bold == false,
+                "HTML character or paragraph formatting did not remain scoped to its source tags.");
+            Assert(rich.Paragraphs[2].Marker == BoardTextMarker.UpperLatin && rich.Paragraphs[2].Runs[0].Underline &&
+                rich.Paragraphs[3].Marker == BoardTextMarker.UpperLatin,
+                "HTML ordered list markers or underline formatting were not imported.");
+            var table = (BoardRichText)parse.Invoke(null, new object[]
+            {
+                "<table><tr><td>A</td><td><b>B</b></td></tr><tr><td>C</td><td>D</td></tr></table>", fallback
+            });
+            Assert(table.PlainText == "A\tB\nC\tD" && table.Paragraphs.Count == 2 && table.Paragraphs[0].Runs.Last().Bold,
+                "HTML table rows, cell boundaries or character formatting were not imported.");
+            var scripted = (BoardRichText)parse.Invoke(null, new object[]
+            {
+                "<p>safe<script>ignored()</script><style>.hidden{display:none}</style>text</p>", fallback
+            });
+            Assert(scripted.PlainText == "safetext", "Non-text HTML content leaked into the pasted text.");
+
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(20, 20);
+            element.Content = "replace this";
+            element.RichText = BoardRichText.FromPlainText(element);
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "html-clipboard")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            RichTextBox editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 0, element.Content.Length);
+            var data = new DataObject();
+            const string startMarker = "<!--StartFragment-->";
+            const string endMarker = "<!--EndFragment-->";
+            string fragment = "<p><b>粘贴</b>成功</p>";
+            string htmlDocument = "<html><body>" + startMarker + fragment + endMarker + "</body></html>";
+            string headerFormat = "Version:0.9\r\nStartHTML:{0:D8}\r\nEndHTML:{1:D8}\r\nStartFragment:{2:D8}\r\nEndFragment:{3:D8}\r\n";
+            int headerLength = Encoding.UTF8.GetByteCount(string.Format(CultureInfo.InvariantCulture, headerFormat, 0, 0, 0, 0));
+            int startFragment = headerLength + Encoding.UTF8.GetByteCount("<html><body>" + startMarker);
+            int endFragment = startFragment + Encoding.UTF8.GetByteCount(fragment);
+            string header = string.Format(CultureInfo.InvariantCulture, headerFormat, headerLength,
+                headerLength + Encoding.UTF8.GetByteCount(htmlDocument), startFragment, endFragment);
+            data.SetData(DataFormats.Html, header + htmlDocument);
+            data.SetData(DataFormats.UnicodeText, "plain fallback");
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(data, false, DataFormats.Html));
+            Assert(element.Content == "粘贴成功" && element.RichText.Paragraphs[0].Runs[0].Bold,
+                "The HTML clipboard format was not preferred or parsed.");
+            Call(window, "EndCanvasTextEdit");
+        }
+
+        private static void TouchAndPenInputRemainSeparated()
+        {
+            Type boardTool = typeof(MainWindow).GetNestedType("BoardTool", BindingFlags.NonPublic);
+            MethodInfo shouldIgnore = typeof(MainWindow).GetMethod("ShouldIgnoreTouchForCanvasDrawing",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo shouldIgnoreActivePen = typeof(MainWindow).GetMethod("ShouldIgnoreTouchForActivePen",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            object pen = Enum.Parse(boardTool, "Pen");
+            object select = Enum.Parse(boardTool, "Select");
+            object[][] downCases =
+            {
+                new object[] { TabletDeviceType.Touch, pen },
+                new object[] { TabletDeviceType.Touch, Enum.Parse(boardTool, "Eraser") },
+                new object[] { TabletDeviceType.Touch, select },
+            };
+            bool[] downExpected = { true, true, false };
+            object[][] moveAndUpCases =
+            {
+                new object[] { TabletDeviceType.Touch, TabletDeviceType.Stylus, true },
+                new object[] { TabletDeviceType.Touch, TabletDeviceType.Stylus, false },
+                new object[] { TabletDeviceType.Stylus, TabletDeviceType.Stylus, true },
+                new object[] { TabletDeviceType.Touch, TabletDeviceType.Touch, true }
+            };
+            bool[] moveAndUpExpected = { true, false, false, false };
+            Assert(downCases.Select((testCase, index) => (bool)shouldIgnore.Invoke(null, testCase) == downExpected[index]).All(value => value) &&
+                moveAndUpCases.Select((testCase, index) =>
+                    (bool)shouldIgnoreActivePen.Invoke(null, testCase) == moveAndUpExpected[index]).All(value => value),
+                "Touch contacts were not separated from pen-tool input and pen-gesture ownership.");
+        }
+
+        private static void RichTextImeCompositionEventsTrackLifecycle()
+        {
+            var document = BoardDocument.CreateNew();
+            BoardElement element = BoardElement.CreateText(20, 20);
+            element.Content = "竖排输入法";
+            element.TextDirection = BoardTextDirection.VerticalRightToLeft;
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "ime-composition")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            var composition = new TextComposition(InputManager.Current, editor, string.Empty);
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent
+            });
+            Assert(Get<bool>(editor, "_imeCompositionActive"), "IME composition start was not tracked.");
+            using (var source = new HwndSource(new HwndSourceParameters("IME composition input verification")
+            { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                Call(window, "CanvasTextEditor_PreviewKeyDown", editor, escape);
+                Assert(Get<RichTextBox>(window, "_canvasTextEditor") == editor && !escape.Handled,
+                    "Escape ended text editing during an active IME composition.");
+            }
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputUpdateEvent
+            });
+            Assert(Get<bool>(editor, "_imeCompositionActive"), "IME composition update ended composition tracking.");
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputEvent
+            });
+            Assert(!Get<bool>(editor, "_imeCompositionActive"), "IME composition completion left composition tracking active.");
+
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputStartEvent
+            });
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            {
+                RoutedEvent = TextCompositionManager.PreviewTextInputEvent
+            });
+            using (var source = new HwndSource(new HwndSourceParameters("IME cancellation input verification")
+            { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                var escape = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                Call(window, "CanvasTextEditor_PreviewKeyDown", editor, escape);
+                Assert(Get<RichTextBox>(window, "_canvasTextEditor") == editor && escape.Handled,
+                    "Escape used to cancel IME composition also ended text editing.");
+            }
+            Call(window, "EndCanvasTextEdit");
         }
 
         private static void TextOverflowEffectsAndTeachingMasksRemainConsistent()

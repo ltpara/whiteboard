@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Linq;
 using System.Windows.Controls;
@@ -87,20 +88,22 @@ namespace Whiteboard.App
             var panel = new Grid { Width = Math.Max(1, element.Width), Height = Math.Max(1, element.Height), ClipToBounds = false };
             var glyphs = new Grid { Width = panel.Width, Height = panel.Height };
             glyphs.Children.Add(text);
+            glyphs.Measure(new Size(panel.Width, panel.Height));
+            glyphs.Arrange(new Rect(0, 0, panel.Width, panel.Height));
+            glyphs.UpdateLayout();
             var content = new Grid { Width = panel.Width, Height = panel.Height };
             if (effects.OutlineColor != null && effects.OutlineWidth > 0)
             {
-                foreach (Vector offset in new[] { new Vector(-1, -1), new Vector(0, -1), new Vector(1, -1),
-                    new Vector(-1, 0), new Vector(1, 0), new Vector(-1, 1), new Vector(0, 1), new Vector(1, 1) })
+                Brush outlineBrush = RichTextAdapter.Brush(effects.OutlineColor);
+                foreach (Vector offset in OutlineOffsets())
                 {
-                    var outline = new Rectangle
+                    content.Children.Add(new Rectangle
                     {
-                        Fill = RichTextAdapter.Brush(effects.OutlineColor), IsHitTestVisible = false,
+                        Fill = outlineBrush, IsHitTestVisible = false,
                         OpacityMask = new VisualBrush(glyphs) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
                             Viewbox = new Rect(0, 0, panel.Width, panel.Height) },
                         RenderTransform = new TranslateTransform(offset.X * effects.OutlineWidth, offset.Y * effects.OutlineWidth)
-                    };
-                    content.Children.Add(outline);
+                    });
                 }
             }
             content.Children.Add(glyphs);
@@ -137,6 +140,16 @@ namespace Whiteboard.App
                 panel.Children.Add(reflection);
             }
             return panel;
+        }
+
+        private static IEnumerable<Vector> OutlineOffsets()
+        {
+            const int steps = 24;
+            for (int i = 0; i < steps; i++)
+            {
+                double angle = 2 * Math.PI * i / steps;
+                yield return new Vector(Math.Cos(angle), Math.Sin(angle));
+            }
         }
     }
 }
