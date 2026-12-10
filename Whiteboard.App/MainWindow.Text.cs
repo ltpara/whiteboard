@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -664,21 +663,22 @@ namespace Whiteboard.App
             BoardRichText seewo = SeewoRichTextClipboard.Parse(source.GetData(SeewoRichTextClipboard.Format) as string);
             if (seewo != null) { InsertRichText(seewo); return; }
 
-            string rtf = source.GetData(DataFormats.Rtf) as string;
-            if (!string.IsNullOrEmpty(rtf) && rtf.Length <= 1024 * 1024)
+            using (MemoryStream input = RtfRichTextClipboard.CreateInputStream(source.GetData(DataFormats.Rtf)))
             {
-                try
+                if (input != null)
                 {
-                    var imported = new FlowDocument();
-                    using (var input = new MemoryStream(Encoding.UTF8.GetBytes(rtf)))
+                    try
+                    {
+                        var imported = new FlowDocument();
                         new TextRange(imported.ContentStart, imported.ContentEnd).Load(input, DataFormats.Rtf);
-                    BoardRichText rich = RichTextAdapter.Read(imported);
-                    rich.Validate();
-                    InsertRichText(rich);
-                    return;
-                }
-                catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException || exception is IOException)
-                {
+                        BoardRichText rich = RichTextAdapter.Read(imported);
+                        rich.Validate();
+                        InsertRichText(rich);
+                        return;
+                    }
+                    catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException || exception is IOException)
+                    {
+                    }
                 }
             }
 

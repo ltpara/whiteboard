@@ -793,6 +793,23 @@ namespace Whiteboard.App.Tests
             Assert(!string.IsNullOrEmpty(rtf) && rtf.StartsWith("{\\rtf", StringComparison.Ordinal),
                 "Copy did not produce a standard RTF payload.");
 
+            MethodInfo createRtfInput = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RtfRichTextClipboard")
+                .GetMethod("CreateInputStream");
+            byte[] rtfBytes = Encoding.UTF8.GetBytes(rtf);
+            using (var originalStream = new MemoryStream(rtfBytes))
+            {
+                originalStream.Position = Math.Min(5, originalStream.Length);
+                long originalPosition = originalStream.Position;
+                using (var copiedStream = (MemoryStream)createRtfInput.Invoke(null, new object[] { originalStream }))
+                    Assert(copiedStream != null && copiedStream.ToArray().SequenceEqual(rtfBytes) &&
+                        originalStream.Position == originalPosition,
+                        "Reading RTF from a stream changed its contents or source position.");
+            }
+            int maximumClipboardBytes = (int)typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextClipboard")
+                .GetField("MaximumBytes", BindingFlags.NonPublic | BindingFlags.Static).GetRawConstantValue();
+            Assert(createRtfInput.Invoke(null, new object[] { new byte[maximumClipboardBytes + 1] }) == null,
+                "An oversized RTF clipboard payload was not rejected.");
+
             var document = new FlowDocument();
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(rtf)))
                 new TextRange(document.ContentStart, document.ContentEnd).Load(stream, DataFormats.Rtf);
@@ -823,6 +840,21 @@ namespace Whiteboard.App.Tests
             Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(source, false, DataFormats.Rtf));
             Assert(target.Content == rich.PlainText && target.RichText.Paragraphs[0].Runs[0].Underline,
                 "Pasting an Office/WPS RTF payload lost its text or inherited underline formatting.");
+
+            editor.SelectAll();
+            var streamSource = new DataObject();
+            streamSource.SetData(DataFormats.Rtf, new MemoryStream(Encoding.UTF8.GetBytes(rtf)));
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(streamSource, false, DataFormats.Rtf));
+            Assert(target.Content == rich.PlainText && target.RichText.Paragraphs[1].Runs[0].Italic,
+                "Pasting an RTF stream lost its text or character formatting.");
+
+            editor.SelectAll();
+            var byteSource = new DataObject();
+            byteSource.SetData(DataFormats.Rtf, Encoding.UTF8.GetBytes(rtf));
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(byteSource, false, DataFormats.Rtf));
+            Assert(target.Content == rich.PlainText && target.RichText.Paragraphs[0].Runs[0].Bold,
+                "Pasting an RTF byte payload lost its text or character formatting.");
+
             editor.SelectAll();
             var copied = new DataObject();
             Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(copied, false));
