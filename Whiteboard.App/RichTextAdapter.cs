@@ -19,6 +19,8 @@ namespace Whiteboard.App
             "Marker", typeof(BoardTextMarker), typeof(RichTextAdapter), new FrameworkPropertyMetadata(BoardTextMarker.None));
         public static readonly DependencyProperty EffectsProperty = DependencyProperty.RegisterAttached(
             "Effects", typeof(BoardTextEffects), typeof(RichTextAdapter), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+        private static readonly DependencyProperty OriginalColorProperty = DependencyProperty.RegisterAttached(
+            "OriginalColor", typeof(string), typeof(RichTextAdapter), new PropertyMetadata(null));
 
         public static FlowDocument CreateDocument(BoardElement element, BoardTextEffects effectLayer = null)
         {
@@ -202,7 +204,7 @@ namespace Whiteboard.App
         {
             var runs = new List<BoardTextRun>();
             ReadInlines(paragraph.Inlines, runs);
-            double size = runs.Count == 0 ? paragraph.FontSize : runs.Max(r => r.FontSize);
+            double size = runs.Count == 0 ? paragraph.Inlines.FirstInline?.FontSize ?? paragraph.FontSize : runs.Max(r => r.FontSize);
             paragraph.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             paragraph.LineHeight = size * 1.2 * (double)paragraph.GetValue(LineSpacingProperty);
         }
@@ -224,18 +226,17 @@ namespace Whiteboard.App
         public static void AlignView(RichTextBox view, BoardElement element)
         {
             view.Margin = new Thickness(0);
+            view.Width = Math.Max(1, element.Width);
+            view.MaxHeight = Math.Max(1, element.Height);
             if (element.TextDirection != BoardTextDirection.Horizontal)
             {
                 view.Height = Math.Max(1, element.Height);
-                view.Margin = new Thickness(0);
+                view.VerticalAlignment = VerticalAlignment.Top;
                 return;
             }
             view.Height = double.NaN;
-            view.Measure(new Size(Math.Max(1, element.Width), double.PositiveInfinity));
-            double free = Math.Max(0, element.Height - view.DesiredSize.Height);
-            double top = element.TextVerticalAlignment == BoardTextVerticalAlignment.Top ? 0 :
-                element.TextVerticalAlignment == BoardTextVerticalAlignment.Bottom ? free : free / 2;
-            view.Margin = new Thickness(0, top, 0, 0);
+            view.VerticalAlignment = element.TextVerticalAlignment == BoardTextVerticalAlignment.Top ? VerticalAlignment.Top :
+                element.TextVerticalAlignment == BoardTextVerticalAlignment.Bottom ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         }
 
         public static Brush Brush(string color) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(color ?? "#FF202733"));
@@ -243,16 +244,54 @@ namespace Whiteboard.App
         public static Brush RenderingBrush(BoardTextRun run, BoardTextEffects effects, BoardTextEffects layer)
         {
             if (layer != null && !layer.Equals(effects)) return Brushes.Transparent;
-            Brush brush = effects?.GradientColor == null ? Brush(run.Color) : new LinearGradientBrush(
-                ((SolidColorBrush)Brush(run.Color)).Color, ((SolidColorBrush)Brush(effects.GradientColor)).Color, 90);
+            string color = effects?.FillColor ?? run.Color;
+            Brush brush = effects?.GradientColor == null ? Brush(color) : new LinearGradientBrush(
+                ((SolidColorBrush)Brush(color)).Color, ((SolidColorBrush)Brush(effects.GradientColor)).Color, 90);
+            if (brush is GradientBrush gradient && effects.GradientMiddleColor != null)
+                gradient.GradientStops.Add(new GradientStop(((SolidColorBrush)Brush(effects.GradientMiddleColor)).Color, 0.5));
+            if (effects != null && effects.Texture != BoardTextTexture.None)
+                brush = TextureBrush(color, effects);
             if (layer == null && effects != null && !effects.HasDecoration) brush.Opacity = effects.Opacity;
+            // Preserve the source color through editor formatting and brush clones.
+            brush.SetValue(OriginalColorProperty, run.Color);
             return brush;
+        }
+
+        private static Brush TextureBrush(string background, BoardTextEffects effects)
+        {
+            double height = effects.Texture == BoardTextTexture.CrossHatch ? 5 : 8;
+            var tile = new DrawingGroup();
+            using (DrawingContext drawing = tile.Open())
+            {
+                drawing.DrawRectangle(Brush(background), null, new Rect(0, 0, 8, height));
+                var pen = new Pen(Brush(effects.TextureColor), effects.Texture == BoardTextTexture.CrossHatch ? 0.7 : 1.4);
+                if (effects.Texture == BoardTextTexture.Speckle)
+                {
+                    drawing.DrawEllipse(pen.Brush, null, new Point(1, 2), 0.6, 0.6);
+                    drawing.DrawEllipse(pen.Brush, null, new Point(5, 1), 0.8, 0.5);
+                    drawing.DrawEllipse(pen.Brush, null, new Point(3, 6), 0.5, 0.8);
+                    drawing.DrawEllipse(pen.Brush, null, new Point(7, 5), 0.7, 0.6);
+                }
+                else drawing.DrawLine(pen, new Point(0, height), new Point(8, 0));
+                if (effects.Texture == BoardTextTexture.CrossHatch)
+                    drawing.DrawLine(pen, new Point(0, 0), new Point(8, height));
+            }
+            return new DrawingBrush(tile)
+            {
+                TileMode = TileMode.Tile, Stretch = Stretch.Fill,
+                ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 8, height),
+                ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, 8, height)
+            };
         }
 
         private static string ReadColor(Brush brush)
         {
+            if (brush?.GetValue(OriginalColorProperty) is string original) return original;
             if (brush is SolidColorBrush solid) return solid.Color.ToString();
             if (brush is GradientBrush gradient && gradient.GradientStops.Count > 0) return gradient.GradientStops[0].Color.ToString();
+            if (brush is DrawingBrush texture && texture.Drawing is DrawingGroup tile &&
+                tile.Children.FirstOrDefault() is GeometryDrawing background)
+                return ReadColor(background.Brush);
             return "#FF202733";
         }
 

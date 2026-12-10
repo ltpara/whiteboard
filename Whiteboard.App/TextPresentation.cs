@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Linq;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
@@ -25,6 +26,8 @@ namespace Whiteboard.App
             _showMask = showMask;
             Width = Math.Max(1, element.Width);
             Height = Math.Max(1, element.Height);
+            Children.Add(_content);
+            _content.Children.Add(_text);
             Refresh();
         }
 
@@ -51,9 +54,8 @@ namespace Whiteboard.App
             _text.Width = Width;
             _text.MaxHeight = Height;
             RichTextAdapter.AlignView(_text, _element);
-            Children.Clear();
-            _content.Children.Clear();
-            Children.Add(_content);
+            // Keep the active editor attached while refreshing effects so IME composition retains focus.
+            while (_content.Children.Count > 1) _content.Children.RemoveAt(0);
             var rich = _element.RichText ?? BoardRichText.FromPlainText(_element);
             foreach (BoardTextEffects effect in rich.Paragraphs.SelectMany(p => p.Runs).Select(r => r.Effects ?? _element.TextEffects)
                 .Where(fx => fx?.HasDecoration == true).Distinct())
@@ -62,9 +64,8 @@ namespace Whiteboard.App
                 RichTextAdapter.AlignView(layer, _element);
                 FrameworkElement decorated = TextPresentation.Decorate(_element, layer, effect);
                 decorated.IsHitTestVisible = false;
-                _content.Children.Add(decorated);
+                _content.Children.Insert(_content.Children.Count - 1, decorated);
             }
-            _content.Children.Add(_text);
             UpdateMask();
         }
     }
@@ -91,20 +92,36 @@ namespace Whiteboard.App
             glyphs.Measure(new Size(panel.Width, panel.Height));
             glyphs.Arrange(new Rect(0, 0, panel.Width, panel.Height));
             glyphs.UpdateLayout();
+            Rect textBounds = effects.ReflectionOpacity > 0 || effects.PerspectiveOpacity > 0
+                ? TextBounds(element, text, glyphs, effects) : Rect.Empty;
             var content = new Grid { Width = panel.Width, Height = panel.Height };
+            if (effects.HaloColor != null && effects.HaloRadius > 0 && effects.HaloOpacity > 0)
+            {
+                content.Children.Add(new Rectangle
+                {
+                    Fill = RichTextAdapter.Brush(effects.HaloColor), IsHitTestVisible = false,
+                    Opacity = effects.HaloOpacity,
+                    OpacityMask = new VisualBrush(glyphs) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
+                        Viewbox = new Rect(0, 0, panel.Width, panel.Height) },
+                    Effect = new BlurEffect { Radius = effects.HaloRadius, RenderingBias = RenderingBias.Quality }
+                });
+            }
             if (effects.OutlineColor != null && effects.OutlineWidth > 0)
             {
-                Brush outlineBrush = RichTextAdapter.Brush(effects.OutlineColor);
+                Color outlineColor = ((SolidColorBrush)RichTextAdapter.Brush(effects.OutlineColor)).Color;
+                var outline = new Grid { Opacity = outlineColor.A / 255d };
+                Brush outlineBrush = new SolidColorBrush(Color.FromRgb(outlineColor.R, outlineColor.G, outlineColor.B));
                 foreach (Vector offset in OutlineOffsets())
                 {
-                    content.Children.Add(new Rectangle
+                    outline.Children.Add(new Rectangle
                     {
                         Fill = outlineBrush, IsHitTestVisible = false,
                         OpacityMask = new VisualBrush(glyphs) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
                             Viewbox = new Rect(0, 0, panel.Width, panel.Height) },
-                        RenderTransform = new TranslateTransform(offset.X * effects.OutlineWidth, offset.Y * effects.OutlineWidth)
+                        RenderTransform = new TranslateTransform(offset.X * effects.OutlineWidth / 2, offset.Y * effects.OutlineWidth / 2)
                     });
                 }
+                content.Children.Add(outline);
             }
             content.Children.Add(glyphs);
             if (effects.ShadowColor != null)
@@ -117,18 +134,38 @@ namespace Whiteboard.App
                 };
             content.Opacity = effects.Opacity;
             if (effects.Skew != 0) content.RenderTransform = new SkewTransform(effects.Skew, 0, 0, panel.Height / 2);
+            if (!textBounds.IsEmpty && effects.PerspectiveColor != null && effects.PerspectiveDepth > 0 && effects.PerspectiveOpacity > 0)
+            {
+                double angle = Math.Max(1, Math.Min(179, effects.PerspectiveAngle)) * Math.PI / 180;
+                double shear = effects.PerspectiveDepth / Math.Tan(angle);
+                panel.Children.Add(new Rectangle
+                {
+                    Width = textBounds.Width, Height = textBounds.Height,
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                    Fill = RichTextAdapter.Brush(effects.PerspectiveColor),
+                    OpacityMask = new VisualBrush(glyphs) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
+                        Viewbox = textBounds },
+                    Opacity = effects.PerspectiveOpacity * effects.Opacity,
+                    Effect = new BlurEffect { Radius = effects.PerspectiveBlur, RenderingBias = RenderingBias.Quality },
+                    RenderTransform = new MatrixTransform(1, 0, shear, -effects.PerspectiveDepth,
+                        textBounds.Left - shear * textBounds.Height,
+                        textBounds.Bottom + effects.PerspectiveDepth * textBounds.Height),
+                    IsHitTestVisible = false
+                });
+            }
             panel.Children.Add(content);
-            if (effects.ReflectionOpacity > 0 && effects.ReflectionLength > 0)
+            if (!textBounds.IsEmpty && effects.ReflectionOpacity > 0 && effects.ReflectionLength > 0)
             {
                 var reflection = new Rectangle
                 {
-                    Width = panel.Width, Height = panel.Height, VerticalAlignment = VerticalAlignment.Top,
+                    Width = textBounds.Width, Height = textBounds.Height,
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
                     Fill = new VisualBrush(content) { Stretch = Stretch.Fill, ViewboxUnits = BrushMappingMode.Absolute,
-                        Viewbox = new Rect(0, 0, panel.Width, panel.Height) }, IsHitTestVisible = false,
+                        Viewbox = textBounds }, IsHitTestVisible = false,
                     RenderTransform = new TransformGroup
                     {
                         Children = new TransformCollection { new ScaleTransform(1, -1),
-                            new TranslateTransform(0, panel.Height * 2 + effects.ReflectionDistance) }
+                            new TranslateTransform(textBounds.Left, textBounds.Bottom + textBounds.Height + effects.ReflectionDistance) }
                     },
                     OpacityMask = new LinearGradientBrush(new GradientStopCollection
                     {
@@ -140,6 +177,35 @@ namespace Whiteboard.App
                 panel.Children.Add(reflection);
             }
             return panel;
+        }
+
+        private static Rect TextBounds(BoardElement element, RichTextBox text, FrameworkElement target, BoardTextEffects effects)
+        {
+            Rect bounds = Rect.Empty;
+            if (element.TextDirection != BoardTextDirection.Horizontal)
+            {
+                var layout = new VerticalTextLayout(element.RichText ?? BoardRichText.FromPlainText(element),
+                    element.Width, element.Height, element.TextDirection, element.TextVerticalAlignment,
+                    VisualTreeHelper.GetDpi(text).PixelsPerDip, element.TextEffects, effects);
+                foreach (VerticalTextLayout.Cell cell in layout.Cells.Where(cell => cell.MatchesEffectLayer)) bounds.Union(cell.Bounds);
+                return bounds;
+            }
+            Vector origin = (Vector)text.TranslatePoint(new Point(), target);
+            foreach (Run run in RichTextAdapter.Paragraphs(text.Document).SelectMany(paragraph => paragraph.Inlines.OfType<Run>()))
+            {
+                if (!effects.Equals(run.GetValue(RichTextAdapter.EffectsProperty)) || string.IsNullOrWhiteSpace(run.Text)) continue;
+                for (TextPointer position = run.ContentStart; position != null && position.CompareTo(run.ContentEnd) < 0;
+                    position = position.GetNextInsertionPosition(LogicalDirection.Forward))
+                {
+                    Rect first = position.GetCharacterRect(LogicalDirection.Forward);
+                    TextPointer next = position.GetNextInsertionPosition(LogicalDirection.Forward);
+                    if (next != null) first.Union(next.GetCharacterRect(LogicalDirection.Backward));
+                    if (first.IsEmpty) continue;
+                    first.Offset(origin);
+                    bounds.Union(first);
+                }
+            }
+            return bounds;
         }
 
         private static IEnumerable<Vector> OutlineOffsets()

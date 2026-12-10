@@ -19,6 +19,7 @@ namespace Whiteboard.App
             public bool Rotate;
             public double ScriptOffset;
             public bool IsMarker;
+            public bool MatchesEffectLayer;
             public int Column;
         }
 
@@ -148,6 +149,7 @@ namespace Whiteboard.App
                 size, foreground, pixelsPerDip);
             text.SetTextDecorations(RichTextAdapter.Decorations(style.Underline, style.Strikethrough));
             return new Cell { Start = start, Length = length, Text = text, Rotate = rotate,
+                MatchesEffectLayer = _effectLayer != null && _effectLayer.Equals(effects) && length > 0 && !string.IsNullOrWhiteSpace(value),
                 ScriptOffset = style.Script == BoardTextScript.Superscript ? style.FontSize * 0.2 :
                     style.Script == BoardTextScript.Subscript ? -style.FontSize * 0.2 : 0,
                 Bounds = new Rect(0, 0, Math.Max(style.FontSize, rotate ? text.Height : text.WidthIncludingTrailingWhitespace),

@@ -66,13 +66,11 @@ namespace Whiteboard.Core.Models
                     TextBytes(element.GroupId) + TextBytes(element.FillColor) + TextBytes(element.TextColor) +
                     TextBytes(element.FontFamily);
                 if (element.TextEffects != null)
-                    bytes += 768 + TextBytes(element.TextEffects.ShadowColor) + TextBytes(element.TextEffects.OutlineColor) +
-                        TextBytes(element.TextEffects.GradientColor);
+                    bytes += TextEffectsBytes(element.TextEffects);
                 if (element.RichText != null)
                     bytes += element.RichText.Paragraphs.Sum(paragraph => 256L + paragraph.Runs.Sum(run =>
                         384L + TextBytes(run.Text) + TextBytes(run.FontFamily) + TextBytes(run.Color) +
-                        (run.Effects == null ? 0 : 768L + TextBytes(run.Effects.ShadowColor) +
-                            TextBytes(run.Effects.OutlineColor) + TextBytes(run.Effects.GradientColor))));
+                        (run.Effects == null ? 0 : TextEffectsBytes(run.Effects))));
             }
             foreach (BoardStroke stroke in page.Strokes)
                 bytes += StrokeBytes(stroke);
@@ -81,6 +79,11 @@ namespace Whiteboard.Core.Models
                     TextBytes(pair.Prompt) + TextBytes(pair.Answer));
             return bytes;
         }
+
+        private static long TextEffectsBytes(BoardTextEffects effects) =>
+            1280L + TextBytes(effects.ShadowColor) + TextBytes(effects.OutlineColor) + TextBytes(effects.GradientColor) +
+            TextBytes(effects.GradientMiddleColor) + TextBytes(effects.HaloColor) + TextBytes(effects.TextureColor) +
+            TextBytes(effects.PerspectiveColor) + TextBytes(effects.FillColor);
 
         public static long StrokeBytes(BoardStroke stroke)
         {

@@ -217,7 +217,11 @@ namespace Whiteboard.Core.Tests
                 run.Script = BoardTextScript.Superscript;
                 run.Color = "#FFAA3300";
                 run.Effects = new BoardTextEffects { ShadowColor = "#FF112233", ReflectionOpacity = 0.5,
-                    OutlineColor = "#FF778899", GradientColor = "#FFFFAA33", Skew = -15 };
+                    OutlineColor = "#FF778899", GradientColor = "#FFFFAA33", Skew = -15,
+                    HaloColor = "#FF04D321", HaloRadius = 8, HaloOpacity = 1,
+                    Texture = BoardTextTexture.CrossHatch, TextureColor = "#FF548235",
+                    PerspectiveColor = "#FF236BAD", PerspectiveAngle = 30, PerspectiveDepth = 0.3,
+                    PerspectiveBlur = 1, PerspectiveOpacity = 1, GradientMiddleColor = "#FF4472C4", FillColor = "#FF203864" };
                 element.RichText.Paragraphs[1].Alignment = BoardTextAlignment.Right;
                 element.RichText.Paragraphs[1].LineSpacing = 2;
                 element.RichText.Paragraphs[1].Marker = BoardTextMarker.Decimal;

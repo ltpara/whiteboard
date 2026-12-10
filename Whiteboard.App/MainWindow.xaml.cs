@@ -1622,7 +1622,7 @@ namespace Whiteboard.App
             if (element == null || string.IsNullOrWhiteSpace(newColor)) return;
             if (element.Type == BoardElementType.Text)
             {
-                ApplyTextStyle(style => style.Color = newColor, target => target.TextColor = newColor);
+                ApplySelectedTextColor(newColor);
                 return;
             }
             if (string.Equals(element.TextColor, newColor, StringComparison.OrdinalIgnoreCase)) return;
@@ -3894,6 +3894,10 @@ namespace Whiteboard.App
                 Number(fx.ShadowDistance); Number(fx.ShadowOpacity); Number(fx.ReflectionOpacity);
                 Number(fx.ReflectionLength); Number(fx.ReflectionDistance); Text(fx.OutlineColor);
                 Number(fx.OutlineWidth); Text(fx.GradientColor); Number(fx.Skew); Number(fx.Masked ? 1 : 0);
+                Text(fx.HaloColor); Number(fx.HaloRadius); Number(fx.HaloOpacity);
+                Number((int)fx.Texture); Text(fx.TextureColor); Text(fx.GradientMiddleColor); Text(fx.FillColor);
+                Text(fx.PerspectiveColor); Number(fx.PerspectiveAngle); Number(fx.PerspectiveDepth);
+                Number(fx.PerspectiveBlur); Number(fx.PerspectiveOpacity);
             }
             Number(_document.CanvasWidth); Number(_document.CanvasHeight);
             Text(page.Title); Text(page.BackgroundColor); Text(page.BackgroundAssetId);

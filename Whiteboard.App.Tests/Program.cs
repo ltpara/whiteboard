@@ -56,11 +56,14 @@ namespace Whiteboard.App.Tests
                 RichTextEffectsAndVerticalLayoutRenderAndPersist();
                 RichTextClipboardAndCaretStylesPreserveFormatting();
                 HtmlClipboardImportsCommonFormatting();
+                SeewoClipboardPreservesCharacterFormatting();
                 RichTextImeCompositionEventsTrackLifecycle();
                 TouchAndPenInputRemainSeparated();
                 TextOverflowEffectsAndTeachingMasksRemainConsistent();
+                MultilineTextRemainsVisibleAfterEditing();
                 TextEditingBoundaryCasesRemainConsistent();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
+                if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();
                 Console.WriteLine("All application verification checks passed.");
                 return 0;
@@ -345,6 +348,54 @@ namespace Whiteboard.App.Tests
             }
         }
 
+        private static void RenderTextPresetGallery()
+        {
+            var document = BoardDocument.CreateNew("文字预设对照");
+            document.CanvasWidth = 1280;
+            document.CanvasHeight = 1200;
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "preset-gallery")), () => MessageBoxResult.Cancel);
+            var presets = (ComboBox)window.FindName("TextPresetCombo");
+            int index = 0;
+            foreach (ComboBoxItem choice in presets.Items)
+            {
+                double left = 20 + index % 2 * 640;
+                double top = 15 + index / 2 * 145;
+                var label = BoardElement.CreateText(left, top);
+                label.Content = choice.Content.ToString();
+                label.FontSize = 16;
+                label.Width = 600;
+                label.Height = 30;
+                document.Pages[0].Elements.Add(label);
+                var element = BoardElement.CreateText(left, top + 30);
+                element.Content = "课堂文字效果对照 你好 Aa123";
+                element.FontFamily = "Microsoft YaHei";
+                element.FontSize = 40;
+                element.TextColor = "#FF000000";
+                element.Width = 610;
+                element.Height = 95;
+                document.Pages[0].Elements.Add(element);
+                Call(window, "SelectOnly", element.Id);
+                Call(window, "UpdateSelectionPanel");
+                presets.SelectedItem = choice;
+                index++;
+            }
+            Call(window, "RenderAll");
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Preset comparison")
+            { Width = 1280, Height = 1200, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                string output = Path.GetFullPath("artifacts/text-presets.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create((BitmapSource)Call(window, "RenderCurrentPageBitmap")));
+                using (var stream = File.Create(output)) encoder.Save(stream);
+                new BoardDocumentStore().Save(Path.ChangeExtension(output, ".wboard"), document);
+                Console.WriteLine("Preset gallery saved to " + output);
+            }
+        }
+
         private static void RichTextEffectsAndVerticalLayoutRenderAndPersist()
         {
             BoardDocument document = BoardDocument.CreateNew("文字效果");
@@ -369,9 +420,25 @@ namespace Whiteboard.App.Tests
                     if ((string)choice.Tag == "None") continue;
                     preset.SelectedItem = choice;
                     Assert(!plain.SequenceEqual(ExportPixels(window)), "Text preset produced no visual change: " + choice.Tag);
+                    Assert(element.RichText.Paragraphs.SelectMany(p => p.Runs).All(run => !run.Bold),
+                        "Applying a text effect changed the existing normal font weight: " + choice.Tag);
+                    Assert(element.RichText.Paragraphs.SelectMany(p => p.Runs).All(run => run.Color == element.TextColor),
+                        "A preset overwrote the source text color: " + choice.Tag);
                     document.Validate();
                 }
+                foreach (string halo in new[] { "GreenHalo", "BlueHalo" })
+                {
+                    preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == halo);
+                    BoardTextEffects haloEffect = element.RichText.Paragraphs[0].Runs[0].Effects;
+                    Assert(haloEffect.HaloColor != null && haloEffect.HaloOpacity == 1 && haloEffect.ShadowColor == null,
+                        "Halo presets must retain their independent glow without enabling the editable shadow.");
+                    string haloPath = Path.Combine(_directory, halo + ".wboard");
+                    new BoardDocumentStore().Save(haloPath, document);
+                    Assert(BoardRichText.AreEqual(new BoardDocumentStore().Open(haloPath).Pages[0].Elements[0].RichText, element.RichText),
+                        "Saving lost the independent halo settings.");
+                }
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "None");
+                Assert(plain.SequenceEqual(ExportPixels(window)), "Clearing a preset did not restore the original text appearance.");
                 var direction = (ComboBox)window.FindName("TextDirectionCombo");
                 direction.SelectedIndex = 1;
                 byte[] rtl = ExportPixels(window);
@@ -423,7 +490,7 @@ namespace Whiteboard.App.Tests
             var element = BoardElement.CreateText(20, 20);
             element.Content = "甲乙丙丁\n第二段\n结尾";
             element.RichText = BoardRichText.FromPlainText(element);
-            element.RichText.Paragraphs[0].Runs[0].Effects = new BoardTextEffects { ShadowColor = "#FF123456" };
+            element.RichText.Paragraphs[0].Runs[0].Effects = new BoardTextEffects { ShadowColor = "#FF123456", FillColor = "#FFE58A24" };
             element.RichText.Paragraphs[1].Marker = BoardTextMarker.Star;
             element.RichText.Paragraphs[1].LineSpacing = 1.5;
             document.Pages[0].Elements.Add(element);
@@ -440,6 +507,9 @@ namespace Whiteboard.App.Tests
             Assert(element.Content == "乙丙丁\n第二段\n" && element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == "#FF123456" &&
                 element.RichText.Paragraphs[1].Marker == BoardTextMarker.Star && element.RichText.Paragraphs[1].LineSpacing == 1.5,
                 "Rich paste lost selected boundaries, effects or paragraph properties. " + element.Content);
+            Assert(element.RichText.Paragraphs[0].Runs[0].Color == element.TextColor &&
+                element.RichText.Paragraphs[0].Runs[0].Effects.FillColor == "#FFE58A24",
+                "Editing or copying replaced the original color with the effect fill.");
             Assert(((Button)window.FindName("UndoButton")).IsEnabled, "Text editing did not enable toolbar undo.");
             Call(window, "Undo_Click", null, new RoutedEventArgs());
             Assert(element.Content == "甲乙丙丁\n第二段\n结尾" && ReferenceEquals(Get<RichTextBox>(window, "_canvasTextEditor"), editor),
@@ -487,17 +557,17 @@ namespace Whiteboard.App.Tests
                 "<span style=\"font-family:Arial;font-size:24px;color:#ff0000\"><strong>Red &amp; bold</strong></span> plain<br>next</p>" +
                 "<ol type=\"A\"><li><u>one</u></li><li>two</li></ol></body></html>";
             BoardRichText rich = (BoardRichText)parse.Invoke(null, new object[] { html, fallback });
-            Assert(rich != null && rich.Paragraphs.Count == 4,
+            Assert(rich != null && rich.Paragraphs.Count == 3,
                 "HTML paragraphs and list items were not imported. " + (rich?.PlainText ?? "<null>"));
             Assert(rich.PlainText == "Red & bold plain\nnext\none\ntwo", "HTML entities or block boundaries were lost: " + rich.PlainText);
             BoardTextParagraph first = rich.Paragraphs[0];
             BoardTextRun heading = first.Runs.First(run => run.Text.Contains("Red"));
-            Assert(first.Alignment == BoardTextAlignment.Center && first.LeftIndent == 20 && first.LineSpacing == 1.5 &&
+            Assert(first.Alignment == BoardTextAlignment.Center && first.LeftIndent == 20 && first.LineSpacing == 1.25 &&
                 heading.Bold && heading.FontFamily == "Arial" && heading.FontSize == 24 && heading.Color == "#FFFF0000" &&
                 first.Runs.First(run => run.Text.Contains("plain")).Bold == false,
                 "HTML character or paragraph formatting did not remain scoped to its source tags.");
-            Assert(rich.Paragraphs[2].Marker == BoardTextMarker.UpperLatin && rich.Paragraphs[2].Runs[0].Underline &&
-                rich.Paragraphs[3].Marker == BoardTextMarker.UpperLatin,
+            Assert(rich.Paragraphs[1].Marker == BoardTextMarker.UpperLatin && rich.Paragraphs[1].Runs[0].Underline &&
+                rich.Paragraphs[2].Marker == BoardTextMarker.UpperLatin,
                 "HTML ordered list markers or underline formatting were not imported.");
             var table = (BoardRichText)parse.Invoke(null, new object[]
             {
@@ -510,6 +580,43 @@ namespace Whiteboard.App.Tests
                 "<p>safe<script>ignored()</script><style>.hidden{display:none}</style>text</p>", fallback
             });
             Assert(scripted.PlainText == "safetext", "Non-text HTML content leaked into the pasted text.");
+            var browserDefault = (BoardRichText)parse.Invoke(null, new object[]
+            {
+                "<p style='font-size:22px'>标题</p><ul style='font-size:medium'><li>项目</li></ul>" +
+                "<table style='font-size:medium'><tr><td>单元格</td></tr></table>", fallback
+            });
+            Assert(browserDefault.Paragraphs[0].Runs[0].FontSize == 22 &&
+                browserDefault.Paragraphs[1].Runs[0].FontSize == 16 && browserDefault.Paragraphs[2].Runs[0].FontSize == 16,
+                "Chrome's medium font size fell back to the destination text size.");
+            var inherited = (BoardRichText)parse.Invoke(null, new object[]
+            {
+                "<html><body style='font-size:18px;color:#123456'><p>未选中</p><p style='font-weight:bold'>" +
+                "前文<!--StartFragment--><span>选中文字</span><!--EndFragment-->后文</p></body></html>", fallback
+            });
+            Assert(inherited.PlainText == "选中文字" && inherited.Paragraphs[0].Runs[0].FontSize == 18 &&
+                inherited.Paragraphs[0].Runs[0].Color == "#FF123456" && inherited.Paragraphs[0].Runs[0].Bold,
+                "Extracting a CF_HTML selection lost ancestor formatting or included unselected content.");
+
+            MethodInfo serialize = parser.GetMethod("Serialize");
+            var outgoing = browserDefault.Clone();
+            outgoing.Paragraphs[0].Runs[0].Text = "中文  空格\t<&>\n换行😀";
+            outgoing.Paragraphs[0].Runs[0].Bold = true;
+            outgoing.Paragraphs[0].Runs[0].Color = "#FF123456";
+            outgoing.Paragraphs[0].LineSpacing = 1.5;
+            outgoing.Paragraphs[1].Marker = BoardTextMarker.UpperLatin;
+            string exported = (string)serialize.Invoke(null, new object[] { outgoing });
+            var roundTrip = (BoardRichText)parse.Invoke(null, new object[] { exported, fallback });
+            MethodInfo richSerialize = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextClipboard").GetMethod("Serialize");
+            Assert(BoardRichText.AreEqual(outgoing, roundTrip), "Exported HTML lost text, whitespace, list or character formatting.\n" +
+                richSerialize.Invoke(null, new object[] { outgoing }) + "\n" + richSerialize.Invoke(null, new object[] { roundTrip }));
+            byte[] exportedBytes = Encoding.UTF8.GetBytes(exported);
+            int startByte = int.Parse(System.Text.RegularExpressions.Regex.Match(exported, @"StartFragment:(\d+)").Groups[1].Value);
+            int endByte = int.Parse(System.Text.RegularExpressions.Regex.Match(exported, @"EndFragment:(\d+)").Groups[1].Value);
+            string markedFragment = exported.Substring(exported.IndexOf("<!--StartFragment-->", StringComparison.Ordinal) + 20);
+            markedFragment = markedFragment.Substring(0, markedFragment.IndexOf("<!--EndFragment-->", StringComparison.Ordinal));
+            Assert(Encoding.UTF8.GetString(exportedBytes, startByte, endByte - startByte) == markedFragment &&
+                int.Parse(System.Text.RegularExpressions.Regex.Match(exported, @"EndHTML:(\d+)").Groups[1].Value) == exportedBytes.Length,
+                "HTML fragment offsets do not describe the UTF-8 payload.");
 
             var document = BoardDocument.CreateNew();
             var element = BoardElement.CreateText(20, 20);
@@ -536,6 +643,113 @@ namespace Whiteboard.App.Tests
             Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(data, false, DataFormats.Html));
             Assert(element.Content == "粘贴成功" && element.RichText.Paragraphs[0].Runs[0].Bold,
                 "The HTML clipboard format was not preferred or parsed.");
+            SelectText(editor, 0, element.Content.Length);
+            var copied = new DataObject();
+            Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(copied, false));
+            Assert(copied.GetDataPresent(DataFormats.Html) &&
+                ((BoardRichText)parse.Invoke(null, new object[] { copied.GetData(DataFormats.Html), fallback })).PlainText == element.Content,
+                "The copy command did not publish usable HTML.");
+            Call(window, "EndCanvasTextEdit");
+        }
+
+        private static void SeewoClipboardPreservesCharacterFormatting()
+        {
+            Type adapter = typeof(MainWindow).Assembly.GetType("Whiteboard.App.SeewoRichTextClipboard");
+            MethodInfo parse = adapter.GetMethod("Parse");
+            MethodInfo serialize = adapter.GetMethod("Serialize");
+            const string sample = "<RichText><TextLines><TextLine><LineSpacing>1.5</LineSpacing><TextAlignment>Center</TextAlignment>" +
+                "<TextRuns><TextRun><Text>中文 &amp; English&#xD;&#xA;</Text><FontSize>40</FontSize><FontVariants>Superscript</FontVariants>" +
+                "<FontStyle>Italic</FontStyle><FontWeight>Bold</FontWeight><FontFamily><Source>Microsoft YaHei</Source></FontFamily>" +
+                "<Foreground><ColorBrush>#FFFF0000</ColorBrush></Foreground><Decoration>Underline,Strikethrough</Decoration>" +
+                "<TextEffects><TextHalo><Opacity>1</Opacity><Weight>8</Weight><Color>#FF04D321</Color></TextHalo>" +
+                "<TextFill><FillBrush><ColorBrush>#FFFFFFFF</ColorBrush></FillBrush></TextFill></TextEffects></TextRun></TextRuns>" +
+                "<MarginLeft>12</MarginLeft><Indent>4</Indent><TextMarker>None</TextMarker></TextLine>" +
+                "<TextLine><DefaultRunProperty><TextRun><Text></Text><FontSize>40</FontSize></TextRun></DefaultRunProperty></TextLine>" +
+                "</TextLines></RichText>";
+            var rich = (BoardRichText)parse.Invoke(null, new object[] { sample });
+            BoardTextRun first = rich.Paragraphs[0].Runs[0];
+            Assert(rich.PlainText == "中文 & English\n" && rich.Paragraphs.Count == 2 && rich.Paragraphs[0].LineSpacing == 1.5 &&
+                first.Bold && first.Italic && first.Underline && first.Strikethrough && first.Script == BoardTextScript.Superscript &&
+                first.FontSize == 40 && first.Color == "#FFFF0000" && first.Effects.FillColor == "#FFFFFFFF" && first.Effects.HaloRadius == 8,
+                "Seewo clipboard lost paragraph boundaries, character formatting or independent effects.");
+            var roundTrip = (BoardRichText)parse.Invoke(null, new object[] { serialize.Invoke(null, new object[] { rich }) });
+            Assert(BoardRichText.AreEqual(rich, roundTrip), "Seewo XML export did not preserve the parsed text model.");
+            var markerText = new BoardRichText
+            {
+                Paragraphs = new[] { BoardTextMarker.Disc, BoardTextMarker.Disc, BoardTextMarker.Square,
+                    BoardTextMarker.Triangle, BoardTextMarker.Check, BoardTextMarker.Star, BoardTextMarker.Decimal,
+                    BoardTextMarker.Parenthesis, BoardTextMarker.Circle, BoardTextMarker.UpperLatin, BoardTextMarker.LowerLatin }
+                    .Select((marker, index) => new BoardTextParagraph
+                    {
+                        Marker = marker, LeftIndent = 48, FirstLineIndent = 48,
+                        Runs = new List<BoardTextRun> { BoardTextRun.FromElement(BoardElement.CreateText(0, 0), "列表 " + index) }
+                    }).ToList()
+            };
+            string markerXml = (string)serialize.Invoke(null, new object[] { markerText });
+            var parsedMarkers = (BoardRichText)parse.Invoke(null, new object[] { markerXml });
+            Assert(parsedMarkers != null, "Seewo list marker XML could not be parsed after export.");
+            Assert(markerText.Paragraphs.Select(p => p.Marker).SequenceEqual(parsedMarkers.Paragraphs.Select(p => p.Marker)),
+                "Seewo list marker types changed during an XML round trip: " +
+                string.Join(",", markerText.Paragraphs.Select(p => p.Marker)) + " -> " +
+                string.Join(",", parsedMarkers.Paragraphs.Select(p => p.Marker)));
+            Assert(markerXml.Contains("<AutoNumberType>ArabicPeriod</AutoNumberType>") &&
+                markerXml.Contains("<TextMarker>Circle</TextMarker>") && markerXml.Contains("<TextMarker>Box</TextMarker>") &&
+                !markerXml.Contains("•\t列表"), "Seewo list markers were flattened into text instead of native paragraph markers.");
+            Assert(markerXml.Contains("<TextMarker>Rect</TextMarker>") && markerXml.Contains("<TextMarker>Tick</TextMarker>") &&
+                markerXml.Contains("<TextMarker>Square</TextMarker>") && markerXml.Contains("<Source>Wingdings 3</Source>") &&
+                markerXml.Contains("<Char>n</Char>") && markerXml.Contains("<Char>ü</Char>") && markerXml.Contains("<Char>«</Char>"),
+                "Seewo list serialization did not use the observed native glyph mappings.");
+            Assert(BoardRichText.AreEqual(markerText, parsedMarkers), "Seewo list text or paragraph formatting changed during an XML round trip.");
+            const string seewoBullet = "<RichText><TextLines><TextLine><LineSpacing>1</LineSpacing><TextRuns><TextRun>" +
+                "<Text>项目 A&#xD;&#xA;</Text><FontSize>40</FontSize><FontFamily><Source>Microsoft YaHei</Source></FontFamily>" +
+                "<Foreground><ColorBrush>#FF000000</ColorBrush></Foreground></TextRun></TextRuns><MarginLeft>48</MarginLeft><Indent>48</Indent>" +
+                "<TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>l</Char><FontSize>40</FontSize></TextMarkerStyle>" +
+                "<TextMarker>Circle</TextMarker><IndentType>Hanging</IndentType></TextLine></TextLines></RichText>";
+            var parsedBullet = (BoardRichText)parse.Invoke(null, new object[] { seewoBullet });
+            Assert(parsedBullet.Paragraphs[0].Marker == BoardTextMarker.Disc && parsedBullet.PlainText == "项目 A\n",
+                "Seewo's Wingdings circle bullet was confused with the whiteboard's circled-number marker.");
+            string[] nativeMarkerSamples =
+            {
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>n</Char></TextMarkerStyle><TextMarker>Rect</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Wingdings 3</Source></FontFamily><Char>u</Char></TextMarkerStyle><TextMarker>Box</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>ü</Char></TextMarkerStyle><TextMarker>Tick</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>«</Char></TextMarkerStyle><TextMarker>Square</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Microsoft YaHei</Source></FontFamily><Char>&#x32B1;</Char></TextMarkerStyle><TextMarker>Box</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Microsoft YaHei</Source></FontFamily><Char>&#x32BF;</Char></TextMarkerStyle><TextMarker>Box</TextMarker></TextLine></TextLines></RichText>",
+                "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Microsoft YaHei</Source></FontFamily><Char>&#x32A0;</Char></TextMarkerStyle><TextMarker>Box</TextMarker></TextLine></TextLines></RichText>"
+            };
+            BoardTextMarker[] nativeMarkerTypes =
+            {
+                BoardTextMarker.Square, BoardTextMarker.Triangle, BoardTextMarker.Check, BoardTextMarker.Star,
+                BoardTextMarker.Circle, BoardTextMarker.Circle, BoardTextMarker.None
+            };
+            for (int index = 0; index < nativeMarkerSamples.Length; index++)
+            {
+                var nativeMarker = (BoardRichText)parse.Invoke(null, new object[] { nativeMarkerSamples[index] });
+                Assert(nativeMarker?.Paragraphs[0].Marker == nativeMarkerTypes[index],
+                    "A Seewo-native list marker mapped to the wrong whiteboard marker at sample " + index + ".");
+            }
+            foreach (string invalid in new[] { "<RichText>", "<!DOCTYPE RichText [<!ENTITY x 'bad'>]><RichText>&x;</RichText>",
+                sample.Replace("<FontSize>40</FontSize>", "<FontSize>NaN</FontSize>") })
+                Assert(parse.Invoke(null, new object[] { invalid }) == null, "Malformed Seewo data bypassed the text fallback.");
+
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(20, 20);
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "seewo-clipboard")), () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", element);
+            var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            editor.SelectAll();
+            var data = new DataObject();
+            data.SetData("CVTEWindowsTextEditor", sample);
+            data.SetData(DataFormats.UnicodeText, "plain fallback");
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(data, false, DataFormats.UnicodeText));
+            Assert(element.Content == rich.PlainText && BoardRichText.AreEqual(rich, element.RichText),
+                "Pasting Seewo XML lost text, paragraph or character formatting.");
+            editor.SelectAll();
+            var copied = new DataObject();
+            Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(copied, false));
+            Assert(copied.GetDataPresent("CVTEWindowsTextEditor"), "Copy did not publish the Seewo text format.");
             Call(window, "EndCanvasTextEdit");
         }
 
@@ -666,7 +880,9 @@ namespace Whiteboard.App.Tests
                     new BoardTextEffects { ReflectionOpacity = 0.9, ReflectionLength = 1 },
                     new BoardTextEffects { GradientColor = "#FFFF0000" },
                     new BoardTextEffects { Opacity = 0.2 },
-                    new BoardTextEffects { Skew = -20 }
+                    new BoardTextEffects { Skew = -20 },
+                    new BoardTextEffects { PerspectiveColor = "#FF333333", PerspectiveAngle = 30,
+                        PerspectiveDepth = 0.3, PerspectiveOpacity = 1 }
                 };
                 foreach (BoardTextEffects effect in effects)
                 {
@@ -674,6 +890,15 @@ namespace Whiteboard.App.Tests
                     Call(window, "RenderAll");
                     Assert(!plain.SequenceEqual(ExportPixels(window)), "An effect rendered no change without preset color changes.");
                 }
+                element.TextVerticalAlignment = BoardTextVerticalAlignment.Top;
+                element.RichText.Paragraphs[0].Runs[0].Effects = effects[2];
+                Call(window, "RenderAll");
+                byte[] shortReflection = ExportPixels(window);
+                element.Height = 180;
+                Call(window, "RenderAll");
+                Assert(shortReflection.SequenceEqual(ExportPixels(window)),
+                    "Adding empty space below top-aligned text moved its reflection.");
+                element.Height = 90;
                 element.RichText.Paragraphs[0].Runs[0].Effects = effects[2];
                 element.TextEffects = new BoardTextEffects { Masked = true };
                 Call(window, "RenderAll");
@@ -706,6 +931,54 @@ namespace Whiteboard.App.Tests
                 Assert(Get<Dictionary<string, Geometry>>(window, "_textMaskReveals").Count == 0, "Read-only preview mutated reveal state.");
                 Set(window, "_isTeachingMode", false);
                 Set(window, "_isPreviewMode", false);
+            }
+        }
+
+        private static void MultilineTextRemainsVisibleAfterEditing()
+        {
+            var document = BoardDocument.CreateNew();
+            var element = BoardElement.CreateText(100, 80);
+            document.Pages[0].Elements.Add(element);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "multiline-layout")),
+                () => MessageBoxResult.Cancel);
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            using (var source = new HwndSource(new HwndSourceParameters("Multiline text layout verification")
+            { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                foreach (BoardTextVerticalAlignment alignment in Enum.GetValues(typeof(BoardTextVerticalAlignment)))
+                {
+                    element.TextVerticalAlignment = alignment;
+                    Call(window, "RenderAll");
+                    canvas.Measure(new Size(960, 540));
+                    canvas.Arrange(new Rect(0, 0, 960, 540));
+                    canvas.UpdateLayout();
+                    Call(window, "BeginCanvasTextEdit", element);
+                    var editor = Get<RichTextBox>(window, "_canvasTextEditor");
+                    SetEditorText(editor, "第一行\n第二行\n第三行\n第四行\n最后一行");
+                    editor.CaretPosition = editor.Document.ContentEnd.GetInsertionPosition(LogicalDirection.Backward);
+                    Call(window, "InsertTextParagraph");
+                    editor.Selection.Text = "新增一行";
+                    canvas.UpdateLayout();
+                    var added = (Paragraph)editor.Document.Blocks.LastBlock;
+                    var previous = (Paragraph)added.PreviousBlock;
+                    double lineDistance = added.ContentStart.GetCharacterRect(LogicalDirection.Forward).Top -
+                        previous.ContentEnd.GetCharacterRect(LogicalDirection.Backward).Top;
+                    Assert(lineDistance >= 28, "Typing in a new paragraph overlapped the preceding line.");
+                    Call(window, "EndCanvasTextEdit");
+                    canvas.UpdateLayout();
+                    RichTextBox display = Get<Dictionary<string, RichTextBox>>(window, "_textVisuals")[element.Id];
+                    Rect last = display.Document.ContentEnd.GetCharacterRect(LogicalDirection.Backward);
+                    Border host = canvas.Children.OfType<Border>().Single(item => item.Tag as string == element.Id);
+                    double bottom = last.IsEmpty ? double.PositiveInfinity : display.TranslatePoint(last.BottomLeft, host).Y;
+                    Assert(!last.IsEmpty && bottom <= element.Height + 1,
+                        "Ending text editing clipped the last line for " + alignment +
+                        ": bottom=" + bottom + ", height=" + element.Height);
+                    element.Content = "短文字";
+                    element.RichText = BoardRichText.FromPlainText(element);
+                    element.Height = 64;
+                }
             }
         }
 

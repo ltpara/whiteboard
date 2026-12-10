@@ -13,6 +13,77 @@ namespace Whiteboard.App
     {
         internal const int MaximumBytes = 1024 * 1024;
 
+        public static string Serialize(BoardRichText text)
+        {
+            text.Validate();
+            var fragment = new StringBuilder();
+            BoardTextMarker activeMarker = BoardTextMarker.None;
+            string listTag = null;
+            int number = 0;
+            foreach (BoardTextParagraph paragraph in text.Paragraphs)
+            {
+                if (paragraph.Marker != activeMarker)
+                {
+                    if (listTag != null) fragment.Append("</").Append(listTag).Append('>');
+                    activeMarker = paragraph.Marker;
+                    listTag = null;
+                    number = 0;
+                    if (activeMarker != BoardTextMarker.None)
+                    {
+                        bool ordered = activeMarker == BoardTextMarker.Decimal || activeMarker == BoardTextMarker.UpperLatin ||
+                            activeMarker == BoardTextMarker.LowerLatin;
+                        listTag = ordered ? "ol" : "ul";
+                        string marker = activeMarker == BoardTextMarker.UpperLatin ? "upper-alpha" :
+                            activeMarker == BoardTextMarker.LowerLatin ? "lower-alpha" : ordered ? "decimal" :
+                            activeMarker == BoardTextMarker.Disc ? "disc" : activeMarker == BoardTextMarker.Square ? "square" :
+                            activeMarker == BoardTextMarker.Circle ? "circle" : "none";
+                        string type = activeMarker == BoardTextMarker.UpperLatin ? "A" : activeMarker == BoardTextMarker.LowerLatin ? "a" :
+                            ordered ? "1" : marker;
+                        fragment.Append('<').Append(listTag).Append(" type=\"").Append(type)
+                            .Append("\" style=\"margin:0;padding-left:28px;list-style-type:").Append(marker).Append("\">");
+                    }
+                }
+                string tag = listTag == null ? "p" : "li";
+                fragment.Append('<').Append(tag).Append(" style=\"margin:0;margin-left:").Append(Number(paragraph.LeftIndent))
+                    .Append("px;text-indent:").Append(Number(paragraph.FirstLineIndent)).Append("px;text-align:")
+                    .Append(paragraph.Alignment.ToString().ToLowerInvariant()).Append(";line-height:")
+                    .Append(Number(paragraph.LineSpacing * 1.2)).Append(";white-space:pre-wrap\">");
+                number++;
+                if (activeMarker == BoardTextMarker.Triangle || activeMarker == BoardTextMarker.Check ||
+                    activeMarker == BoardTextMarker.Star || activeMarker == BoardTextMarker.Parenthesis)
+                    fragment.Append(WebUtility.HtmlEncode(BoardRichTextBox.MarkerLabel(activeMarker, number))).Append(' ');
+                foreach (BoardTextRun run in paragraph.Runs)
+                {
+                    var color = ((System.Windows.Media.SolidColorBrush)RichTextAdapter.Brush(run.Effects?.FillColor ?? run.Color)).Color;
+                    string font = run.FontFamily.Replace("\\", "\\\\").Replace("'", "\\27 ");
+                    fragment.Append("<span style=\"font-family:'").Append(WebUtility.HtmlEncode(font)).Append("';font-size:")
+                        .Append(Number(run.FontSize)).Append("px;color:rgba(").Append(color.R).Append(',').Append(color.G).Append(',')
+                        .Append(color.B).Append(',').Append(Number(color.A / 255d * (run.Effects?.Opacity ?? 1))).Append(");font-weight:")
+                        .Append(run.Bold ? "bold" : "normal").Append(";font-style:").Append(run.Italic ? "italic" : "normal")
+                        .Append(";text-decoration:").Append(run.Underline ? "underline " : string.Empty)
+                        .Append(run.Strikethrough ? "line-through" : run.Underline ? string.Empty : "none")
+                        .Append(";vertical-align:").Append(run.Script == BoardTextScript.Superscript ? "super" :
+                            run.Script == BoardTextScript.Subscript ? "sub" : "baseline")
+                        .Append("\">").Append(WebUtility.HtmlEncode(run.Text).Replace("\n", "<br>")).Append("</span>");
+                }
+                fragment.Append("</").Append(tag).Append('>');
+                if (fragment.Length > MaximumBytes) return null;
+            }
+            if (listTag != null) fragment.Append("</").Append(listTag).Append('>');
+            const string prefix = "<html><body><!--StartFragment-->";
+            const string suffix = "<!--EndFragment--></body></html>";
+            const string header = "Version:1.0\r\nStartHTML:{0:D10}\r\nEndHTML:{1:D10}\r\nStartFragment:{2:D10}\r\nEndFragment:{3:D10}\r\n";
+            int startHtml = Encoding.UTF8.GetByteCount(string.Format(CultureInfo.InvariantCulture, header, 0, 0, 0, 0));
+            int startFragment = startHtml + Encoding.UTF8.GetByteCount(prefix);
+            int endFragment = startFragment + Encoding.UTF8.GetByteCount(fragment.ToString());
+            int endHtml = endFragment + Encoding.UTF8.GetByteCount(suffix);
+            if (endHtml > MaximumBytes) return null;
+            return string.Format(CultureInfo.InvariantCulture, header, startHtml, endHtml, startFragment, endFragment) +
+                prefix + fragment + suffix;
+        }
+
+        private static string Number(double value) => value.ToString("0.########", CultureInfo.InvariantCulture);
+
         private static readonly HashSet<string> VoidTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
@@ -22,8 +93,9 @@ namespace Whiteboard.App
         {
             public BoardTextRun Run;
             public BoardTextParagraph Paragraph;
+            public bool PreserveWhitespace;
 
-            public TextState Clone() => new TextState { Run = Run.Clone(), Paragraph = Paragraph.Clone() };
+            public TextState Clone() => new TextState { Run = Run.Clone(), Paragraph = Paragraph.Clone(), PreserveWhitespace = PreserveWhitespace };
         }
 
         private sealed class Frame
@@ -54,7 +126,7 @@ namespace Whiteboard.App
                 {
                     int nextTag = fragment.IndexOf('<', offset);
                     if (nextTag < 0) nextTag = fragment.Length;
-                    if (suppressed == 0) AppendText(current, state.Run, fragment.Substring(offset, nextTag - offset));
+                    if (suppressed == 0) AppendText(current, state.Run, fragment.Substring(offset, nextTag - offset), !state.PreserveWhitespace);
                     offset = nextTag;
                     continue;
                 }
@@ -103,7 +175,7 @@ namespace Whiteboard.App
             int start = value.IndexOf(startMarker, StringComparison.OrdinalIgnoreCase);
             int end = value.IndexOf(endMarker, StringComparison.OrdinalIgnoreCase);
             if (start >= 0 && end > start)
-                return value.Substring(start + startMarker.Length, end - start - startMarker.Length);
+                return IncludeAncestors(value, start + startMarker.Length, end);
 
             Match startOffset = Regex.Match(value, @"(?:^|\r?\n)StartFragment:\s*(\d+)", RegexOptions.IgnoreCase);
             Match endOffset = Regex.Match(value, @"(?:^|\r?\n)EndFragment:\s*(\d+)", RegexOptions.IgnoreCase);
@@ -113,19 +185,44 @@ namespace Whiteboard.App
             {
                 byte[] bytes = Encoding.UTF8.GetBytes(value);
                 if (startByte >= 0 && endByte >= startByte && endByte <= bytes.Length)
-                    return Encoding.UTF8.GetString(bytes, startByte, endByte - startByte);
+                    return IncludeAncestors(value, Encoding.UTF8.GetCharCount(bytes, 0, startByte),
+                        Encoding.UTF8.GetCharCount(bytes, 0, endByte));
             }
 
+            int htmlStart = value.IndexOf("<html", StringComparison.OrdinalIgnoreCase);
+            if (htmlStart >= 0) return value.Substring(htmlStart);
             int bodyStart = value.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
-            if (bodyStart >= 0)
-            {
-                int contentStart = value.IndexOf('>', bodyStart);
-                int bodyEnd = value.IndexOf("</body", contentStart + 1, StringComparison.OrdinalIgnoreCase);
-                if (contentStart >= 0 && bodyEnd > contentStart)
-                    return value.Substring(contentStart + 1, bodyEnd - contentStart - 1);
-            }
+            return bodyStart >= 0 ? value.Substring(bodyStart) : value;
+        }
 
-            return value;
+        private static string IncludeAncestors(string html, int start, int end)
+        {
+            var ancestors = new List<KeyValuePair<string, string>>();
+            int offset = 0;
+            while (offset < start)
+            {
+                int opening = html.IndexOf('<', offset);
+                if (opening < 0 || opening >= start) break;
+                if (html.IndexOf("<!--", opening, StringComparison.Ordinal) == opening)
+                {
+                    int commentEnd = html.IndexOf("-->", opening + 4, StringComparison.Ordinal);
+                    offset = commentEnd < 0 ? start : commentEnd + 3;
+                    continue;
+                }
+                int tagEnd = FindTagEnd(html, opening + 1);
+                if (tagEnd < 0 || tagEnd >= start) break;
+                offset = tagEnd + 1;
+                string raw = html.Substring(opening + 1, tagEnd - opening - 1);
+                if (!TryReadTag(raw, out string name, out bool closing, out bool selfClosing, out _)) continue;
+                if (closing)
+                {
+                    int index = ancestors.FindLastIndex(item => item.Key == name);
+                    if (index >= 0) ancestors.RemoveRange(index, ancestors.Count - index);
+                }
+                else if (!selfClosing && !VoidTags.Contains(name))
+                    ancestors.Add(new KeyValuePair<string, string>(name, "<" + raw + ">"));
+            }
+            return string.Concat(ancestors.Select(item => item.Value)) + html.Substring(start, end - start);
         }
 
         private static void OpenTag(string name, IDictionary<string, string> attributes, bool selfClosing,
@@ -167,8 +264,7 @@ namespace Whiteboard.App
             }
             else if (name == "br")
             {
-                result.Paragraphs.Add(current);
-                current = CreateParagraph(state, BoardTextMarker.None, lists.Count);
+                AppendText(current, state.Run, "\n", false);
             }
             else if (name == "td" || name == "th")
             {
@@ -222,7 +318,8 @@ namespace Whiteboard.App
                 case "sup": state.Run.Script = BoardTextScript.Superscript; break;
                 case "sub": state.Run.Script = BoardTextScript.Subscript; break;
                 case "a": state.Run.Underline = true; state.Run.Color = "#FF0563C1"; break;
-                case "code": case "pre": state.Run.FontFamily = "Consolas"; break;
+                case "code": state.Run.FontFamily = "Consolas"; break;
+                case "pre": state.Run.FontFamily = "Consolas"; state.PreserveWhitespace = true; break;
                 case "h1": state.Run.Bold = true; state.Run.FontSize = Math.Min(1000, state.Run.FontSize * 2); break;
                 case "h2": state.Run.Bold = true; state.Run.FontSize = Math.Min(1000, state.Run.FontSize * 1.5); break;
                 case "h3": state.Run.Bold = true; state.Run.FontSize = Math.Min(1000, state.Run.FontSize * 1.25); break;
@@ -245,6 +342,9 @@ namespace Whiteboard.App
                 string value = declaration.Substring(colon + 1).Trim();
                 switch (property)
                 {
+                    case "white-space":
+                        state.PreserveWhitespace = value == "pre" || value == "pre-wrap" || value == "break-spaces";
+                        break;
                     case "font-family":
                         string family = value.Trim('\'', '"').Split(',')[0].Trim().Trim('\'', '"');
                         if (BoardElement.IsValidFontFamily(family)) state.Run.FontFamily = family;
@@ -284,7 +384,7 @@ namespace Whiteboard.App
                         break;
                     case "line-height":
                         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double spacing))
-                            state.Paragraph.LineSpacing = Math.Max(0.5, Math.Min(4, spacing));
+                            state.Paragraph.LineSpacing = Math.Max(0.5, Math.Min(4, spacing / 1.2));
                         else if (TryLength(value, state.Run.FontSize, out double lineHeight))
                             state.Paragraph.LineSpacing = Math.Max(0.5, Math.Min(4, lineHeight / (state.Run.FontSize * 1.2)));
                         break;
@@ -322,6 +422,7 @@ namespace Whiteboard.App
                 Color = "#FF202733", Script = BoardTextScript.Normal
             };
             run.Text = string.Empty;
+            run.Effects = null;
             return new TextState { Run = run, Paragraph = new BoardTextParagraph { Runs = new List<BoardTextRun> { run.Clone() } } };
         }
 
@@ -370,6 +471,19 @@ namespace Whiteboard.App
         private static bool TryFontSize(string value, double current, out double result)
         {
             result = current;
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "xx-small": result = 9; return true;
+                case "x-small": result = 10; return true;
+                case "small": result = 13; return true;
+                case "medium": result = 16; return true;
+                case "large": result = 18; return true;
+                case "x-large": result = 24; return true;
+                case "xx-large": result = 32; return true;
+                case "xxx-large": result = 48; return true;
+                case "smaller": result = Math.Max(1, current / 1.2); return true;
+                case "larger": result = Math.Min(1000, current * 1.2); return true;
+            }
             Match match = Regex.Match(value, @"^\s*([0-9]+(?:\.[0-9]+)?)\s*(px|pt|em|rem|%)?\s*$", RegexOptions.IgnoreCase);
             if (!match.Success || !double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) return false;
             string unit = match.Groups[2].Value.ToLowerInvariant();

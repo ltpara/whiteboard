@@ -182,18 +182,98 @@ namespace Whiteboard.App
                 var fx = new BoardTextEffects();
                 run.Effects = fx;
                 if (preset == "None") return;
-                string color = preset.StartsWith("Green", StringComparison.Ordinal) ? "#FF27865B" :
-                    preset.StartsWith("Orange", StringComparison.Ordinal) ? "#FFE58A24" :
-                    preset.StartsWith("Black", StringComparison.Ordinal) ? "#FF202733" :
-                    preset.StartsWith("Yellow", StringComparison.Ordinal) ? "#FFFFC928" : "#FF2878D0";
-                run.Color = color;
-                run.Bold = true;
-                if (preset.Contains("Shadow")) { fx.ShadowColor = "#FF4A6075"; fx.ShadowBlur = preset.EndsWith("1", StringComparison.Ordinal) ? 0 : 5; }
-                if (preset.Contains("Frame")) { fx.OutlineColor = color; fx.OutlineWidth = 2; run.Color = "#FFFFFFFF"; }
-                if (preset.Contains("Halo")) { fx.ShadowColor = color; fx.ShadowDistance = 0; fx.ShadowBlur = 15; fx.ShadowOpacity = 1; }
-                if (preset.Contains("Perspective")) { fx.Skew = -20; fx.ShadowColor = "#FF758999"; fx.ShadowDistance = 8; }
-                if (preset.Contains("Reflection")) { fx.ReflectionOpacity = 0.5; fx.ReflectionLength = 0.6; }
-                if (preset.Contains("Gradient")) fx.GradientColor = "#FFFFFFFF";
+                if (preset.Contains("Shadow"))
+                {
+                    bool first = preset == "BlueShadow0";
+                    fx.FillColor = first ? "#FF5B9BD5" : "#FF2E75B6";
+                    fx.ShadowColor = first ? "#FF333333" : "#FF71AADC";
+                    fx.ShadowAngle = first ? 225 : 315;
+                    fx.ShadowDistance = 6;
+                    fx.ShadowBlur = 1;
+                    fx.ShadowOpacity = first ? 0.4 : 0.6;
+                    if (preset == "BlackShadow")
+                    {
+                        fx.FillColor = "#FF333333";
+                        fx.ShadowColor = "#FF333333";
+                        fx.ShadowBlur = 3;
+                        fx.ShadowOpacity = 0.4;
+                    }
+                }
+                if (preset.Contains("Frame")) { fx.OutlineColor = "#FFED7D31"; fx.OutlineWidth = 5; fx.FillColor = "#FFFFFFFF"; }
+                if (preset.Contains("Halo"))
+                {
+                    bool green = preset.StartsWith("Green", StringComparison.Ordinal);
+                    fx.FillColor = "#FFFFFFFF";
+                    fx.HaloColor = green ? "#FF04D321" : "#FF81C4FF";
+                    fx.HaloRadius = green ? 8 : 10;
+                    fx.HaloOpacity = 1;
+                    if (!green)
+                    {
+                        fx.OutlineColor = "#802E75B6";
+                        fx.OutlineWidth = 2.5;
+                    }
+                }
+                if (preset == "GreenFill" || preset == "OrangeFill")
+                {
+                    bool green = preset == "GreenFill";
+                    fx.FillColor = green ? "#FFC6DEB5" : "#FFF8D5BA";
+                    fx.Texture = green ? BoardTextTexture.CrossHatch : BoardTextTexture.Diagonal;
+                    fx.TextureColor = green ? "#FF548235" : "#FFF2A56F";
+                    fx.OutlineColor = green ? "#FF548235" : "#FFED7D31";
+                    fx.OutlineWidth = green ? 0.5 : 1.6;
+                    fx.ShadowColor = fx.OutlineColor;
+                    fx.ShadowDistance = 6;
+                    fx.ShadowBlur = 1;
+                    fx.ShadowOpacity = 0.8;
+                }
+                if (preset == "BlueFill")
+                {
+                    fx.FillColor = "#FFF5F8FD";
+                    fx.Texture = BoardTextTexture.Speckle;
+                    fx.TextureColor = "#FF4472C4";
+                    fx.OutlineColor = "#FF4472C4";
+                    fx.OutlineWidth = 2;
+                }
+                if (preset.Contains("Perspective"))
+                {
+                    bool green = preset == "GreenPerspective";
+                    fx.FillColor = green ? "#FF92D050" : "#FFFFFFFF";
+                    fx.OutlineColor = green ? "#FF385723" : "#80236BAD";
+                    fx.OutlineWidth = 2;
+                    fx.PerspectiveColor = green ? "#FFA9D18E" : "#FF236BAD";
+                    fx.PerspectiveAngle = green ? 150 : 30;
+                    fx.PerspectiveDepth = 0.3;
+                    fx.PerspectiveBlur = 1;
+                    fx.PerspectiveOpacity = 1;
+                    if (!green)
+                    {
+                        fx.HaloColor = "#FF81C4FF";
+                        fx.HaloRadius = 8;
+                        fx.HaloOpacity = 1;
+                    }
+                }
+                if (preset.Contains("Reflection"))
+                {
+                    bool blue = preset == "BlueReflection";
+                    fx.FillColor = blue ? "#FF203864" : "#FFED7D31";
+                    fx.ReflectionOpacity = blue ? 1 : 0.4;
+                    fx.ReflectionLength = blue ? 0.7 : 0.3;
+                    fx.ReflectionDistance = blue ? 5 : 8;
+                    if (blue)
+                    {
+                        fx.GradientMiddleColor = "#FF4472C4";
+                        fx.GradientColor = "#FF8FAADC";
+                    }
+                }
+                if (preset.Contains("Gradient"))
+                {
+                    bool green = preset == "GreenGradient";
+                    fx.FillColor = green ? "#FF70AD47" : "#FFFFC000";
+                    fx.GradientMiddleColor = green ? "#FF70AD47" : "#FFFFD966";
+                    fx.GradientColor = green ? "#FFE2F0D9" : "#FFFFF2CC";
+                    fx.OutlineColor = green ? "#FF92D050" : "#FFFFC000";
+                    fx.OutlineWidth = green ? 2 : 1;
+                }
             });
         }
 

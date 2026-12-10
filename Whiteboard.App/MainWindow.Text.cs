@@ -260,7 +260,7 @@ namespace Whiteboard.App
             });
         }
 
-        private void ApplySelectedRichStyle(Action<BoardTextRun> change)
+        private void ApplySelectedRichStyle(Action<BoardTextRun> change, Action<BoardElement> updateDefault = null)
         {
             BoardElement element = FindElement(_selectedElementId);
             if (element == null || element.IsLocked || _isTeachingMode || _isPreviewMode) return;
@@ -270,6 +270,7 @@ namespace Whiteboard.App
                 {
                     copy.RichText = copy.RichText ?? BoardRichText.FromPlainText(copy);
                     foreach (BoardTextRun run in copy.RichText.Paragraphs.SelectMany(p => p.Runs)) change(run);
+                    updateDefault?.Invoke(copy);
                 });
                 return;
             }
@@ -286,6 +287,8 @@ namespace Whiteboard.App
                     var inline = new Run(string.Empty, editor.CaretPosition);
                     ApplyRangeStyle(new TextRange(inline.ContentStart, inline.ContentEnd), style);
                     inline.SetValue(RichTextAdapter.EffectsProperty, style.Effects?.Clone());
+                    if (style.Effects?.HasDecoration == true)
+                        inline.TextEffects = new TextEffectCollection { new TextEffect(null, Brushes.Transparent, null, 0, int.MaxValue) };
                     editor.CaretPosition = inline.ContentStart;
                 }
                 finally { editor.EndChange(); }
@@ -358,7 +361,7 @@ namespace Whiteboard.App
             range.ApplyPropertyValue(TextElement.FontSizeProperty, style.FontSize * (style.Script == BoardTextScript.Normal ? 1 : 0.65));
             range.ApplyPropertyValue(TextElement.FontWeightProperty, style.Bold ? FontWeights.Bold : FontWeights.Normal);
             range.ApplyPropertyValue(TextElement.FontStyleProperty, style.Italic ? FontStyles.Italic : FontStyles.Normal);
-            range.ApplyPropertyValue(TextElement.ForegroundProperty, RichTextAdapter.Brush(style.Color));
+            range.ApplyPropertyValue(TextElement.ForegroundProperty, RichTextAdapter.RenderingBrush(style, style.Effects, null));
             range.ApplyPropertyValue(Inline.TextDecorationsProperty, RichTextAdapter.Decorations(style.Underline, style.Strikethrough));
             range.ApplyPropertyValue(Inline.BaselineAlignmentProperty, style.Script == BoardTextScript.Superscript ? BaselineAlignment.Superscript :
                 style.Script == BoardTextScript.Subscript ? BaselineAlignment.Subscript : BaselineAlignment.Baseline);
@@ -486,8 +489,9 @@ namespace Whiteboard.App
                     ElementItalicCheckBox.IsChecked = runs.All(r => r.Italic == first.Italic) ? first.Italic : (bool?)null;
                     ElementUnderlineCheckBox.IsChecked = runs.All(r => r.Underline == first.Underline) ? first.Underline : (bool?)null;
                     ElementStrikeCheckBox.IsChecked = runs.All(r => r.Strikethrough == first.Strikethrough) ? first.Strikethrough : (bool?)null;
-                    ElementTextColorCombo.SelectedItem = runs.All(r => r.Color == first.Color) ?
-                        ElementTextColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == first.Color) : null;
+                    string firstColor = first.Effects?.FillColor ?? first.Color;
+                    ElementTextColorCombo.SelectedItem = runs.All(r => (r.Effects?.FillColor ?? r.Color) == firstColor) ?
+                        ElementTextColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == firstColor) : null;
                     BoardTextMarker marker = element.RichText?.Paragraphs[0].Marker ?? BoardTextMarker.None;
                     TextMarkerCombo.SelectedItem = TextMarkerCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == marker.ToString());
                     return;
@@ -508,8 +512,9 @@ namespace Whiteboard.App
                 object baseline = selection.GetPropertyValue(Inline.BaselineAlignmentProperty);
                 bool script = baseline is BaselineAlignment align && (align == BaselineAlignment.Superscript || align == BaselineAlignment.Subscript);
                 ElementFontSizeCombo.Text = size is double value ? (value / (script ? 0.65 : 1)).ToString("0.##") : string.Empty;
-                object color = selection.GetPropertyValue(TextElement.ForegroundProperty);
-                string hex = (color as SolidColorBrush)?.Color.ToString();
+                List<BoardTextRun> selectedRuns = CurrentTextRuns(element);
+                string hex = selectedRuns.Select(run => run.Effects?.FillColor ?? run.Color).Distinct().Count() == 1
+                    ? selectedRuns[0].Effects?.FillColor ?? selectedRuns[0].Color : null;
                 ElementTextColorCombo.SelectedItem = ElementTextColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == hex);
                 Paragraph paragraph = selection.Start.Paragraph;
                 if (paragraph != null)
@@ -605,6 +610,10 @@ namespace Whiteboard.App
                 PlainOffset(editor.Document, editor.Selection.Start), PlainOffset(editor.Document, editor.Selection.End));
             string json = RichTextClipboard.Serialize(selected);
             if (json != null) e.DataObject.SetData(RichTextClipboard.Format, json);
+            string html = HtmlRichTextClipboard.Serialize(selected);
+            if (html != null) e.DataObject.SetData(DataFormats.Html, html);
+            string seewo = SeewoRichTextClipboard.Serialize(selected);
+            if (seewo != null) e.DataObject.SetData(SeewoRichTextClipboard.Format, seewo);
         }
 
         private void InsertRichText(BoardRichText inserted)
@@ -650,6 +659,8 @@ namespace Whiteboard.App
             IDataObject source = e.SourceDataObject;
             BoardRichText copied = RichTextClipboard.Deserialize(source.GetData(RichTextClipboard.Format) as string);
             if (copied != null) { InsertRichText(copied); return; }
+            BoardRichText seewo = SeewoRichTextClipboard.Parse(source.GetData(SeewoRichTextClipboard.Format) as string);
+            if (seewo != null) { InsertRichText(seewo); return; }
 
             string rtf = source.GetData(DataFormats.Rtf) as string;
             if (!string.IsNullOrEmpty(rtf) && rtf.Length <= 1024 * 1024)
@@ -694,8 +705,17 @@ namespace Whiteboard.App
             {
                 if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
                 string color = "#FF" + dialog.Color.R.ToString("X2") + dialog.Color.G.ToString("X2") + dialog.Color.B.ToString("X2");
-                ApplyTextStyle(s => s.Color = color, element => element.TextColor = color);
+                ApplySelectedTextColor(color);
             }
+        }
+
+        private void ApplySelectedTextColor(string color)
+        {
+            ApplySelectedRichStyle(run =>
+            {
+                run.Color = color;
+                if (run.Effects?.FillColor != null) run.Effects.FillColor = color;
+            }, element => element.TextColor = color);
         }
 
         private void TextFontSize_LostFocus(object sender, KeyboardFocusChangedEventArgs e) { ApplyTypedFontSize(); }
