@@ -288,8 +288,7 @@ namespace Whiteboard.App
                     break;
                 case BoardTextMarker.Triangle:
                     markerType = "Box";
-                    fontFamily = "Wingdings 3";
-                    character = "u";
+                    character = "▶";
                     break;
                 case BoardTextMarker.Check:
                     markerType = "Tick";

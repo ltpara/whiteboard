@@ -696,9 +696,10 @@ namespace Whiteboard.App.Tests
                 markerXml.Contains("<TextMarker>Circle</TextMarker>") && markerXml.Contains("<TextMarker>Box</TextMarker>") &&
                 !markerXml.Contains("•\t列表"), "Seewo list markers were flattened into text instead of native paragraph markers.");
             Assert(markerXml.Contains("<TextMarker>Rect</TextMarker>") && markerXml.Contains("<TextMarker>Tick</TextMarker>") &&
-                markerXml.Contains("<TextMarker>Square</TextMarker>") && markerXml.Contains("<Source>Wingdings 3</Source>") &&
-                markerXml.Contains("<Char>n</Char>") && markerXml.Contains("<Char>ü</Char>") && markerXml.Contains("<Char>«</Char>"),
-                "Seewo list serialization did not use the observed native glyph mappings.");
+                markerXml.Contains("<TextMarker>Square</TextMarker>") && markerXml.Contains("<Char>▶</Char>") &&
+                !markerXml.Contains("<Source>Wingdings 3</Source>") && markerXml.Contains("<Char>n</Char>") &&
+                markerXml.Contains("<Char>ü</Char>") && markerXml.Contains("<Char>«</Char>"),
+                "Seewo list serialization did not preserve the mapped paragraph markers.");
             Assert(BoardRichText.AreEqual(markerText, parsedMarkers), "Seewo list text or paragraph formatting changed during an XML round trip.");
             const string seewoBullet = "<RichText><TextLines><TextLine><LineSpacing>1</LineSpacing><TextRuns><TextRun>" +
                 "<Text>项目 A&#xD;&#xA;</Text><FontSize>40</FontSize><FontFamily><Source>Microsoft YaHei</Source></FontFamily>" +
