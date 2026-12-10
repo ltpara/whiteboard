@@ -439,8 +439,12 @@ namespace Whiteboard.App.Tests
                         "Saving lost the independent halo settings.");
                 }
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "BluePerspective");
-                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.HaloColor == null,
-                    "The blue perspective preset added a separate, overly strong halo.");
+                BoardTextEffects bluePerspective = element.RichText.Paragraphs[0].Runs[0].Effects;
+                Assert(bluePerspective.HaloColor == "#FF81C4FF" && bluePerspective.HaloRadius == 8 &&
+                    bluePerspective.HaloOpacity == 1 && bluePerspective.OutlineColor == "#80236BAD" &&
+                    bluePerspective.OutlineWidth == 2 && bluePerspective.PerspectiveColor == "#FF236BAD" &&
+                    bluePerspective.PerspectiveAngle == 30 && bluePerspective.PerspectiveDepth == 0.3,
+                    "The blue perspective preset diverged from the settings saved by Seewo.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "GreenFill");
                 BoardTextEffects greenFill = element.RichText.Paragraphs[0].Runs[0].Effects;
                 Assert(greenFill.Texture == BoardTextTexture.CrossHatch && greenFill.TextureColor.StartsWith("#80", StringComparison.Ordinal) &&

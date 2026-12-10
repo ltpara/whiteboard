@@ -245,6 +245,12 @@ namespace Whiteboard.App
                     fx.PerspectiveDepth = 0.3;
                     fx.PerspectiveBlur = 1;
                     fx.PerspectiveOpacity = 1;
+                    if (!green)
+                    {
+                        fx.HaloColor = "#FF81C4FF";
+                        fx.HaloRadius = 8;
+                        fx.HaloOpacity = 1;
+                    }
                 }
                 if (preset.Contains("Reflection"))
                 {
