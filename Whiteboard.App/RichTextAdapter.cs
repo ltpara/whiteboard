@@ -148,14 +148,34 @@ namespace Whiteboard.App
 
         private static void ReadInlines(InlineCollection inlines, List<BoardTextRun> output)
         {
+            ReadInlines(inlines, output, null);
+        }
+
+        private static void ReadInlines(InlineCollection inlines, List<BoardTextRun> output, BoardTextRun inheritedStyle)
+        {
             foreach (Inline inline in inlines)
             {
                 var span = inline as Span;
-                if (span != null) { ReadInlines(span.Inlines, output); continue; }
+                if (span != null)
+                {
+                    BoardTextRun spanStyle = ReadStyle(span, string.Empty);
+                    if (span.ReadLocalValue(Inline.TextDecorationsProperty) == DependencyProperty.UnsetValue)
+                    {
+                        spanStyle.Underline = inheritedStyle?.Underline == true;
+                        spanStyle.Strikethrough = inheritedStyle?.Strikethrough == true;
+                    }
+                    ReadInlines(span.Inlines, output, spanStyle);
+                    continue;
+                }
                 var run = inline as Run;
                 string text = run != null ? run.Text : inline is LineBreak ? "\n" : string.Empty;
                 if (text.Length == 0) continue;
                 BoardTextRun item = ReadStyle(inline, text);
+                if (inheritedStyle != null && inline.ReadLocalValue(Inline.TextDecorationsProperty) == DependencyProperty.UnsetValue)
+                {
+                    item.Underline = inheritedStyle.Underline;
+                    item.Strikethrough = inheritedStyle.Strikethrough;
+                }
                 if (output.Count > 0 && output[output.Count - 1].SameStyle(item)) output[output.Count - 1].Text += text;
                 else output.Add(item);
             }

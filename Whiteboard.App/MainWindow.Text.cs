@@ -612,6 +612,8 @@ namespace Whiteboard.App
             if (json != null) e.DataObject.SetData(RichTextClipboard.Format, json);
             string html = HtmlRichTextClipboard.Serialize(selected);
             if (html != null) e.DataObject.SetData(DataFormats.Html, html);
+            string rtf = RtfRichTextClipboard.Serialize(selected);
+            if (rtf != null) e.DataObject.SetData(DataFormats.Rtf, rtf);
             string seewo = SeewoRichTextClipboard.Serialize(selected);
             if (seewo != null) e.DataObject.SetData(SeewoRichTextClipboard.Format, seewo);
         }

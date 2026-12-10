@@ -56,6 +56,7 @@ namespace Whiteboard.App.Tests
                 RichTextEffectsAndVerticalLayoutRenderAndPersist();
                 RichTextClipboardAndCaretStylesPreserveFormatting();
                 HtmlClipboardImportsCommonFormatting();
+                RtfClipboardExportsCommonFormatting();
                 SeewoClipboardPreservesCharacterFormatting();
                 RichTextImeCompositionEventsTrackLifecycle();
                 TouchAndPenInputRemainSeparated();
@@ -437,6 +438,14 @@ namespace Whiteboard.App.Tests
                     Assert(BoardRichText.AreEqual(new BoardDocumentStore().Open(haloPath).Pages[0].Elements[0].RichText, element.RichText),
                         "Saving lost the independent halo settings.");
                 }
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "BluePerspective");
+                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.HaloColor == null,
+                    "The blue perspective preset added a separate, overly strong halo.");
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "GreenFill");
+                BoardTextEffects greenFill = element.RichText.Paragraphs[0].Runs[0].Effects;
+                Assert(greenFill.Texture == BoardTextTexture.CrossHatch && greenFill.TextureColor.StartsWith("#80", StringComparison.Ordinal) &&
+                    greenFill.ShadowOpacity == 0.45,
+                    "The green textured fill preset used excessive texture and shadow contrast.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "None");
                 Assert(plain.SequenceEqual(ExportPixels(window)), "Clearing a preset did not restore the original text appearance.");
                 var direction = (ComboBox)window.FindName("TextDirectionCombo");
@@ -754,6 +763,74 @@ namespace Whiteboard.App.Tests
             Call(window, "EndCanvasTextEdit");
         }
 
+        private static void RtfClipboardExportsCommonFormatting()
+        {
+            var rich = new BoardRichText
+            {
+                Paragraphs = new List<BoardTextParagraph>
+                {
+                    new BoardTextParagraph
+                    {
+                        Alignment = BoardTextAlignment.Center,
+                        Runs = new List<BoardTextRun>
+                        {
+                            new BoardTextRun { Text = "Office 粗体", FontFamily = "Arial", FontSize = 24,
+                                Color = "#FFCC0000", Bold = true, Underline = true }
+                        }
+                    },
+                    new BoardTextParagraph
+                    {
+                        Runs = new List<BoardTextRun>
+                        {
+                            new BoardTextRun { Text = "WPS italic", FontFamily = "Calibri", FontSize = 18,
+                                Color = "#FF006699", Italic = true }
+                        }
+                    }
+                }
+            };
+            Type rtfClipboard = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RtfRichTextClipboard");
+            string rtf = (string)rtfClipboard.GetMethod("Serialize").Invoke(null, new object[] { rich });
+            Assert(!string.IsNullOrEmpty(rtf) && rtf.StartsWith("{\\rtf", StringComparison.Ordinal),
+                "Copy did not produce a standard RTF payload.");
+
+            var document = new FlowDocument();
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(rtf)))
+                new TextRange(document.ContentStart, document.ContentEnd).Load(stream, DataFormats.Rtf);
+            MethodInfo readRichText = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextAdapter").GetMethod("Read");
+            BoardRichText roundTrip = (BoardRichText)readRichText.Invoke(null, new object[] { document });
+            Assert(roundTrip.PlainText == rich.PlainText && roundTrip.Paragraphs.Count == 2 &&
+                roundTrip.Paragraphs[0].Alignment == BoardTextAlignment.Center &&
+                roundTrip.Paragraphs[0].Runs[0].Bold && roundTrip.Paragraphs[0].Runs[0].Underline &&
+                roundTrip.Paragraphs[0].Runs[0].Color == "#FFCC0000" && roundTrip.Paragraphs[1].Runs[0].Italic &&
+                roundTrip.Paragraphs[1].Runs[0].FontFamily == "Calibri",
+                "The RTF clipboard payload lost common Office/WPS paragraph or character formatting. " +
+                string.Join(" | ", roundTrip.Paragraphs.Select(paragraph => paragraph.Alignment + ":" + string.Join(",",
+                    paragraph.Runs.Select(run => run.Text + "/" + run.FontFamily + "/" + run.FontSize + "/" + run.Color + "/" +
+                        run.Bold + "/" + run.Italic + "/" + run.Underline)))));
+
+            var board = BoardDocument.CreateNew();
+            BoardElement target = BoardElement.CreateText(20, 20);
+            target.Content = "replace this";
+            target.RichText = BoardRichText.FromPlainText(target);
+            board.Pages[0].Elements.Add(target);
+            MainWindow window = CreateWindow(board, new RecoveryStore(Path.Combine(_directory, "rtf-clipboard")),
+                () => MessageBoxResult.Cancel);
+            Call(window, "BeginCanvasTextEdit", target);
+            RichTextBox editor = Get<RichTextBox>(window, "_canvasTextEditor");
+            SelectText(editor, 0, target.Content.Length);
+            var source = new DataObject();
+            source.SetData(DataFormats.Rtf, rtf);
+            Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(source, false, DataFormats.Rtf));
+            Assert(target.Content == rich.PlainText && target.RichText.Paragraphs[0].Runs[0].Underline,
+                "Pasting an Office/WPS RTF payload lost its text or inherited underline formatting.");
+            editor.SelectAll();
+            var copied = new DataObject();
+            Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(copied, false));
+            Assert(copied.GetDataPresent(DataFormats.Rtf) && copied.GetDataPresent(DataFormats.Html),
+                "Copying rich text did not publish both RTF and CF_HTML formats.");
+            Call(window, "EndCanvasTextEdit");
+        }
+
         private static void TouchAndPenInputRemainSeparated()
         {
             Type boardTool = typeof(MainWindow).GetNestedType("BoardTool", BindingFlags.NonPublic);
@@ -803,6 +880,11 @@ namespace Whiteboard.App.Tests
             using (var source = new HwndSource(new HwndSourceParameters("IME composition input verification")
             { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) }))
             {
+                var enter = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                Call(window, "CanvasTextEditor_PreviewKeyDown", editor, enter);
+                Assert(Get<RichTextBox>(window, "_canvasTextEditor") == editor && !enter.Handled,
+                    "Enter during IME composition ended text editing or was consumed before the IME committed.");
                 var escape = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 Call(window, "CanvasTextEditor_PreviewKeyDown", editor, escape);
@@ -814,11 +896,21 @@ namespace Whiteboard.App.Tests
                 RoutedEvent = TextCompositionManager.PreviewTextInputUpdateEvent
             });
             Assert(Get<bool>(editor, "_imeCompositionActive"), "IME composition update ended composition tracking.");
-            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
+            var committedComposition = new TextComposition(InputManager.Current, editor, "你好");
+            editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, committedComposition)
             {
                 RoutedEvent = TextCompositionManager.PreviewTextInputEvent
             });
             Assert(!Get<bool>(editor, "_imeCompositionActive"), "IME composition completion left composition tracking active.");
+            using (var source = new HwndSource(new HwndSourceParameters("IME committed Enter verification")
+            { Width = 1, Height = 1, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                var enter = new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Enter)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                Call(window, "CanvasTextEditor_PreviewKeyDown", editor, enter);
+                Assert(Get<RichTextBox>(window, "_canvasTextEditor") == editor && !enter.Handled,
+                    "Enter after an IME commit ended text editing instead of leaving paragraph input available.");
+            }
 
             editor.RaiseEvent(new TextCompositionEventArgs(Keyboard.PrimaryDevice, composition)
             {

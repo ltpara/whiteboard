@@ -218,13 +218,13 @@ namespace Whiteboard.App
                     bool green = preset == "GreenFill";
                     fx.FillColor = green ? "#FFC6DEB5" : "#FFF8D5BA";
                     fx.Texture = green ? BoardTextTexture.CrossHatch : BoardTextTexture.Diagonal;
-                    fx.TextureColor = green ? "#FF548235" : "#FFF2A56F";
+                    fx.TextureColor = green ? "#80548235" : "#FFF2A56F";
                     fx.OutlineColor = green ? "#FF548235" : "#FFED7D31";
                     fx.OutlineWidth = green ? 0.5 : 1.6;
                     fx.ShadowColor = fx.OutlineColor;
                     fx.ShadowDistance = 6;
                     fx.ShadowBlur = 1;
-                    fx.ShadowOpacity = 0.8;
+                    fx.ShadowOpacity = 0.45;
                 }
                 if (preset == "BlueFill")
                 {
@@ -245,12 +245,6 @@ namespace Whiteboard.App
                     fx.PerspectiveDepth = 0.3;
                     fx.PerspectiveBlur = 1;
                     fx.PerspectiveOpacity = 1;
-                    if (!green)
-                    {
-                        fx.HaloColor = "#FF81C4FF";
-                        fx.HaloRadius = 8;
-                        fx.HaloOpacity = 1;
-                    }
                 }
                 if (preset.Contains("Reflection"))
                 {
