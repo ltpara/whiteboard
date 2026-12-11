@@ -1767,8 +1767,15 @@ namespace Whiteboard.App.Tests
             Assert(line.StrokeThickness == 8 && arrow.StrokeThickness == 8,
                 "The common line thickness did not update every selected line.");
             history.Undo();
-            Assert(line.StrokeThickness == 3 && arrow.StrokeThickness == 3,
+            Assert(line.StrokeThickness == 2 && arrow.StrokeThickness == 2,
                 "Undo did not restore each selected line's thickness.");
+            lineWidth.SelectedItem = lineWidth.Items.OfType<ComboBoxItem>()
+                .First(item => string.Equals(item.Tag as string, "3", StringComparison.Ordinal));
+            Assert(line.StrokeThickness == 3 && arrow.StrokeThickness == 3,
+                "The existing width of 3 is no longer available for selected lines.");
+            history.Undo();
+            Assert(line.StrokeThickness == 2 && arrow.StrokeThickness == 2,
+                "Undo did not restore the matched default width.");
 
             var imageAsset = new BoardAsset
             {
@@ -2201,7 +2208,7 @@ namespace Whiteboard.App.Tests
             BoardElement line = document.Pages[0].Elements.Single();
             Assert(line.Type == BoardElementType.Line && line.Left == 110 && line.Top == 90 &&
                 line.Width == 300 && line.Height == 170 && line.LineStartX == 0 && line.LineStartY == 0 &&
-                line.LineEndX == 1 && line.LineEndY == 1,
+                line.LineEndX == 1 && line.LineEndY == 1 && line.StrokeThickness == 2,
                 "Dragging a straight line did not persist the pointer endpoints.");
             history.Undo();
             Assert(document.Pages[0].Elements.Count == 0, "Undo did not remove a drawn straight line.");
@@ -2215,9 +2222,15 @@ namespace Whiteboard.App.Tests
             Call(window, "FinishLineGesture");
             BoardElement arrow = document.Pages[0].Elements.Last();
             Assert(arrow.Type == BoardElementType.Arrow && arrow.LineStartX == 1 && arrow.LineStartY == 1 &&
-                arrow.LineEndX == 0 && arrow.LineEndY == 0,
+                arrow.LineEndX == 0 && arrow.LineEndY == 0 && arrow.StrokeThickness == 2,
                 "Dragging an arrow did not preserve its reverse/up-left direction.");
             Type geometryBuilder = typeof(MainWindow).Assembly.GetType("Whiteboard.App.BoardLineGeometryBuilder");
+            MethodInfo getArrowHead = geometryBuilder.GetMethod("GetArrowHead",
+                new[] { typeof(Point), typeof(Point), typeof(double) });
+            PointCollection arrowHead = (PointCollection)getArrowHead.Invoke(null,
+                new object[] { new Point(0, 0), new Point(100, 0), 1.0 });
+            Assert(Math.Abs(arrowHead.Max(point => point.X) - arrowHead.Min(point => point.X) - 12) < 0.001,
+                "The default arrowhead is larger than the matched reference size.");
             Point tip = (Point)geometryBuilder.GetMethod("GetEnd").Invoke(null,
                 new object[] { arrow, arrow.Width, arrow.Height });
             Assert(Math.Abs(tip.X) < 0.001 && Math.Abs(tip.Y) < 0.001,

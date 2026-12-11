@@ -7,6 +7,8 @@ namespace Whiteboard.App
 {
     internal static class BoardLineGeometryBuilder
     {
+        private const double ArrowHeadLength = 12;
+
         public static Point GetStart(BoardElement element, double width, double height)
         {
             return new Point(width * element.LineStartX, height * element.LineStartY);
@@ -30,7 +32,7 @@ namespace Whiteboard.App
             if (length < 0.001) return new PointCollection();
 
             direction.Normalize();
-            double headLength = Math.Min(18 * scale, length * 0.35);
+            double headLength = Math.Min(ArrowHeadLength * scale, length * 0.35);
             double halfWidth = headLength * 0.48;
             Point basePoint = end - direction * headLength;
             Vector perpendicular = new Vector(-direction.Y, direction.X) * halfWidth;
@@ -109,7 +111,7 @@ namespace Whiteboard.App
                 double length = direction.Length;
                 if (length < 0.001) return Geometry.Empty;
                 direction.Normalize();
-                double headLength = Math.Min(18 * scale, length * 0.35);
+                double headLength = Math.Min(ArrowHeadLength * scale, length * 0.35);
                 double halfWidth = headLength * 0.48;
                 Point center = end - direction * (headLength * 0.5);
                 var oval = new EllipseGeometry(new Rect(center.X - headLength / 2,

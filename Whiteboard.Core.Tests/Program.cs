@@ -94,6 +94,9 @@ namespace Whiteboard.Core.Tests
                 var original = BoardDocument.CreateNew("单元测试课件");
                 original.CanvasWidth = 1024;
                 original.CanvasHeight = 768;
+                Assert(BoardElement.CreateShape(BoardElementType.Line, 0, 0).StrokeThickness == 2 &&
+                    BoardElement.CreateShape(BoardElementType.Arrow, 0, 0).StrokeThickness == 2,
+                    "New straight lines and arrows do not use the matched default width.");
                 var groupedText = BoardElement.CreateText(40, 50);
                 groupedText.GroupId = "group-a";
                 groupedText.FontFamily = "Arial";
@@ -1204,11 +1207,13 @@ namespace Whiteboard.Core.Tests
                 oldArrow.LineStartY = 0;
                 oldArrow.LineEndX = 0;
                 oldArrow.LineEndY = 0;
+                oldArrow.StrokeThickness = 0;
                 legacy.Pages[0].Elements.Add(oldArrow);
                 legacy.Validate();
                 Assert(legacy.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
                     oldArrow.LineStartX == 0 && oldArrow.LineStartY == 1 &&
                     oldArrow.LineEndX == 1 && oldArrow.LineEndY == 0 &&
+                    oldArrow.StrokeThickness == 3 &&
                     oldArrow.LineDashStyle == BoardLineDashStyle.Solid &&
                     oldArrow.LineStartHead == BoardLineHeadStyle.None &&
                     oldArrow.LineEndHead == BoardLineHeadStyle.Triangle,

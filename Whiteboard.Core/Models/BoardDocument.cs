@@ -651,7 +651,7 @@ namespace Whiteboard.Core.Models
                 FillColor = "#FFB7D9F5",
                 TextColor = "#FF202733",
                 FontSize = 22,
-                StrokeThickness = type == BoardElementType.Line || type == BoardElementType.Arrow ? 3 : 2,
+                StrokeThickness = 2,
                 LineStartX = 0,
                 LineStartY = 1,
                 LineEndX = 1,

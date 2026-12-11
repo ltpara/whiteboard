@@ -129,6 +129,7 @@ namespace Whiteboard.App
         private bool _strokeCapacityNotified;
         private string _activePenColor = "#FF202733";
         private double _activePenThickness = 3;
+        private double _activeLineThickness = 2;
         private bool _isRecoveredDocument;
         private DateTime? _lastAutoSaveTime;
         private bool _isTeachingMode;
@@ -170,6 +171,7 @@ namespace Whiteboard.App
                 "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
             InitializeComponent();
+            _activeLineThickness = 2;
             foreach (string family in Fonts.SystemFontFamilies.Select(font => font.Source)
                 .Where(BoardElement.IsValidFontFamily).Distinct().OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase))
                 ElementFontFamilyCombo.Items.Add(family);
@@ -1059,7 +1061,10 @@ namespace Whiteboard.App
             double thickness;
             if (item != null && double.TryParse(item.Tag as string, NumberStyles.Float,
                 CultureInfo.InvariantCulture, out thickness) && thickness > 0)
+            {
                 _activePenThickness = thickness;
+                _activeLineThickness = thickness;
+            }
             UpdateTeachingPenPaletteState();
         }
 
@@ -3371,7 +3376,7 @@ namespace Whiteboard.App
             _activeLineElement.Width = 1;
             _activeLineElement.Height = 1;
             _activeLineElement.FillColor = _activePenColor;
-            _activeLineElement.StrokeThickness = Math.Max(1, _activePenThickness);
+            _activeLineElement.StrokeThickness = Math.Max(1, _activeLineThickness);
             UpdateLineGesture(_lineGestureStartPoint);
             _activeLineVisual = new Border
             {
