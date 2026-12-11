@@ -124,6 +124,47 @@ namespace Whiteboard.App
             ShowEditor(BoardDocument.CreateNew(), null);
         }
 
+        private void TemplateLibrary_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new TemplateLibraryWindow { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                BoardDocument document = dialog.CreateSelectedDocument();
+                if (document != null) ShowEditor(document, null);
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to create courseware from a template.", exception);
+                MessageBox.Show(this, "无法使用此模板创建课件。\n\n" + exception.Message,
+                    "模板创建失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void RecoveryManager_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new RecoveryManagerWindow { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            RecoveryStore recoveryStore = dialog.RecoveredStore;
+            try
+            {
+                ShowEditor(dialog.RecoveredDocument, null, recoveryStore);
+                recoveryStore = null;
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to open the selected recovery snapshot.", exception);
+                MessageBox.Show(this, "无法打开恢复副本。副本仍保留在原位置。\n\n" + exception.Message,
+                    "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                recoveryStore?.Dispose();
+            }
+        }
+
         private void OpenFile_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
@@ -301,12 +342,22 @@ namespace Whiteboard.App
             OpenDocument(path);
         }
 
-        private void ShowEditor(BoardDocument document, string documentPath)
+        private void ShowEditor(BoardDocument document, string documentPath, RecoveryStore recoveryStore = null)
         {
-            var editor = new MainWindow(this, document, documentPath, _recentDocumentStore)
+            MainWindow editor;
+            try
             {
-                Owner = this
-            };
+                editor = new MainWindow(this, document, documentPath, _recentDocumentStore,
+                    recoveryStore, null, recoveryStore != null)
+                {
+                    Owner = this
+                };
+            }
+            catch
+            {
+                recoveryStore?.Dispose();
+                throw;
+            }
             Hide();
             editor.Show();
             editor.Activate();

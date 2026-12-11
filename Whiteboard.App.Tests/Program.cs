@@ -45,7 +45,11 @@ namespace Whiteboard.App.Tests
                 AutosavePreservesOriginalAndCanceledNavigationKeepsRecovery();
                 PageAndObjectCommandsRoundTripThroughHistory();
                 InkGesturesAndErasingSupportUndo();
+                StrokeSelectionEditingSupportsHistoryAndStorage();
+                SelectedObjectOpacityRotationAndCommonStylesSupportHistory();
                 StrokeGeometrySmoothsCurvesAndUsesStylusPressure();
+                CoursewareTemplatesCreateValidEditableDocuments();
+                RecoveryManagerHandoffSkipsDuplicatePrompts();
                 BackgroundRecoveryDoesNotLoseConcurrentEdits();
                 ThumbnailCacheTracksEditsUndoAndPageSize();
                 ImageInsertionUndoPreservesAssets();
@@ -1355,12 +1359,12 @@ namespace Whiteboard.App.Tests
         }
 
         private static MainWindow CreateWindow(BoardDocument document, RecoveryStore recovery,
-            Func<MessageBoxResult> prompt)
+            Func<MessageBoxResult> prompt, bool recoveredDocument = false)
         {
             var recent = new RecentDocumentStore(Path.Combine(_directory, "recent"),
                 Path.Combine(_directory, "library"));
             var window = (MainWindow)Activator.CreateInstance(typeof(MainWindow), PrivateInstance, null,
-                new object[] { null, document, null, recent, recovery, prompt }, null);
+                new object[] { null, document, null, recent, recovery, prompt, recoveredDocument }, null);
             Get<DispatcherTimer>(window, "_autoSaveTimer").Stop();
             Windows.Add(window);
             return window;
@@ -1444,6 +1448,10 @@ namespace Whiteboard.App.Tests
             var first = BoardElement.CreateShape(BoardElementType.Rectangle, 100, 100);
             var second = BoardElement.CreateShape(BoardElementType.Ellipse, 400, 100);
             document.Pages[0].Elements.AddRange(new[] { first, second });
+            BoardStroke stroke = BoardStroke.Create("#FF202733", 4);
+            stroke.Points.Add(new BoardStrokePoint { X = 160, Y = 300 });
+            stroke.Points.Add(new BoardStrokePoint { X = 280, Y = 320 });
+            document.Pages[0].Strokes.Add(stroke);
             MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "export")),
                 () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
@@ -1459,6 +1467,11 @@ namespace Whiteboard.App.Tests
                 source.RootVisual = canvas;
                 canvas.Measure(new Size(document.CanvasWidth, document.CanvasHeight));
                 canvas.Arrange(new Rect(0, 0, document.CanvasWidth, document.CanvasHeight));
+                var strokeVisual = Get<Dictionary<string, System.Windows.Shapes.Path>>(window, "_strokeVisuals")[stroke.Id];
+                HitTestResult strokeHit = VisualTreeHelper.HitTest(canvas,
+                    new Point(220, 310));
+                Assert(strokeVisual.IsHitTestVisible && ReferenceEquals(strokeHit?.VisualHit, strokeVisual),
+                    "The rendered ink visual could not be hit-tested for selection.");
                 byte[] baseline = ExportPixels(window);
                 Assert(baseline.Distinct().Count() > 2, "The export baseline did not render page content.");
 
@@ -1475,6 +1488,15 @@ namespace Whiteboard.App.Tests
                 Assert(baseline.SequenceEqual(ExportPixels(window)), "PNG includes multi-selection decorations.");
                 Assert(Get<HashSet<string>>(window, "_selectedElementIds").SetEquals(new[] { first.Id, second.Id }) &&
                     Get<string>(window, "_selectedElementId") == second.Id, "PNG export did not restore multi-selection.");
+
+                Call(window, "SelectStrokes", new[] { stroke }, stroke.Id);
+                Call(window, "UpdateSelectionPanel");
+                Call(window, "UpdateElementSelectionVisuals");
+                Assert(baseline.SequenceEqual(ExportPixels(window)),
+                    "PNG includes the selection frame around selected ink.");
+                Assert(Get<HashSet<string>>(window, "_selectedStrokeIds").SetEquals(new[] { stroke.Id }) &&
+                    Get<Canvas>(window, "_selectionAdorner") != null,
+                    "PNG export did not restore stroke selection.");
             }
         }
 
@@ -1589,6 +1611,196 @@ namespace Whiteboard.App.Tests
             document.Validate();
         }
 
+        private static void StrokeSelectionEditingSupportsHistoryAndStorage()
+        {
+            var document = BoardDocument.CreateNew();
+            BoardPage page = document.Pages[0];
+            BoardStroke first = BoardStroke.Create("#FF202733", 3);
+            first.PressureSensitive = true;
+            first.Points.Add(new BoardStrokePoint { X = 100, Y = 100, Pressure = 0.35 });
+            first.Points.Add(new BoardStrokePoint { X = 180, Y = 120, Pressure = 0.85 });
+            BoardStroke second = BoardStroke.Create("#FF202733", 3);
+            second.Points.Add(new BoardStrokePoint { X = 220, Y = 160 });
+            second.Points.Add(new BoardStrokePoint { X = 280, Y = 180 });
+            page.Strokes.AddRange(new[] { first, second });
+
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "stroke-edit")),
+                () => MessageBoxResult.Cancel);
+            Call(window, "SelectStrokes", new[] { first, second }, second.Id);
+            Call(window, "UpdateSelectionPanel");
+            Call(window, "UpdateElementSelectionVisuals");
+            Assert(Get<HashSet<string>>(window, "_selectedStrokeIds").SetEquals(new[] { first.Id, second.Id }) &&
+                Get<string>(window, "_selectedStrokeId") == second.Id,
+                "Multi-selecting ink did not preserve the primary stroke.");
+            Assert(((Button)window.FindName("CopySelectedButton")).IsEnabled &&
+                ((Button)window.FindName("DeleteSelectedButton")).IsEnabled,
+                "Selected ink did not enable its copy and delete operations.");
+
+            var colorCombo = (ComboBox)window.FindName("ElementFillColorCombo");
+            colorCombo.SelectedItem = colorCombo.Items.OfType<ComboBoxItem>()
+                .First(item => string.Equals(item.Tag as string, "#FF000000", StringComparison.OrdinalIgnoreCase));
+            Assert(page.Strokes.All(stroke => stroke.Color == "#FF000000"),
+                "The shared stroke color control did not update every selected stroke.");
+            Get<CommandHistory>(window, "_history").Undo();
+            Assert(page.Strokes.All(stroke => stroke.Color == "#FF202733"),
+                "Undo did not restore each selected stroke's original color.");
+
+            var widthCombo = (ComboBox)window.FindName("ElementLineWidthCombo");
+            widthCombo.SelectedItem = widthCombo.Items.OfType<ComboBoxItem>()
+                .First(item => string.Equals(item.Tag as string, "18", StringComparison.Ordinal));
+            Assert(page.Strokes.All(stroke => stroke.Thickness == 18),
+                "The shared stroke width control did not update every selected stroke.");
+            Get<CommandHistory>(window, "_history").Undo();
+            Assert(page.Strokes.All(stroke => stroke.Thickness == 3),
+                "Undo did not restore each selected stroke's original width.");
+
+            Call(window, "CopySelectedElement");
+            List<BoardStroke> clipboard = Get<List<BoardStroke>>(window, "_clipboardStrokes");
+            Assert(clipboard.Count == 2 && clipboard[0].Id == first.Id &&
+                clipboard[0].PressureSensitive && clipboard[0].Points[0].Pressure == 0.35,
+                "Copying ink lost the saved pressure data.");
+            Call(window, "PasteClipboardElement");
+            Assert(page.Strokes.Count == 4 && page.Strokes[2].Id != first.Id &&
+                page.Strokes[2].Points[0].X > first.Points[0].X &&
+                page.Strokes[2].Points[0].Pressure == first.Points[0].Pressure,
+                "Pasting ink did not create offset copies with independent IDs and pressure data.");
+
+            CommandHistory history = Get<CommandHistory>(window, "_history");
+            history.Undo();
+            Assert(page.Strokes.Count == 2 &&
+                Get<HashSet<string>>(window, "_selectedStrokeIds").SetEquals(new[] { first.Id, second.Id }),
+                "Undoing ink paste did not restore the previous selection.");
+            history.Redo();
+            string[] pastedIds = Get<HashSet<string>>(window, "_selectedStrokeIds").ToArray();
+            Call(window, "DeleteSelectedElement");
+            Assert(page.Strokes.Count == 2, "Deleting selected ink did not remove all selected strokes.");
+            history.Undo();
+            Assert(page.Strokes.Count == 4 && pastedIds.All(id => page.Strokes.Any(stroke => stroke.Id == id)),
+                "Undo did not restore deleted strokes and their IDs.");
+
+            double originalX = page.Strokes.First(stroke => stroke.Id == pastedIds[0]).Points[0].X;
+            Call(window, "NudgeSelectedStrokes", 10.0, 0.0);
+            Assert(page.Strokes.First(stroke => stroke.Id == pastedIds[0]).Points[0].X == originalX + 10,
+                "Nudging selected ink did not move its points.");
+            history.Undo();
+            Assert(page.Strokes.First(stroke => stroke.Id == pastedIds[0]).Points[0].X == originalX,
+                "Undo did not restore the stroke's original point positions.");
+
+            string path = Path.Combine(_directory, "stroke-edit.wboard");
+            new BoardDocumentStore().Save(path, document);
+            BoardStroke reopened = new BoardDocumentStore().Open(path).Pages[0].Strokes
+                .First(stroke => stroke.Id == first.Id);
+            Assert(reopened.PressureSensitive && reopened.Points[0].Pressure == 0.35,
+                "Editing selected strokes corrupted the saved pressure data.");
+            document.Validate();
+        }
+
+        private static void SelectedObjectOpacityRotationAndCommonStylesSupportHistory()
+        {
+            var document = BoardDocument.CreateNew("对象属性编辑");
+            BoardPage page = document.Pages[0];
+            BoardElement firstShape = BoardElement.CreateShape(BoardElementType.Rectangle, 100, 100);
+            BoardElement secondShape = BoardElement.CreateShape(BoardElementType.Ellipse, 320, 100);
+            BoardElement line = BoardElement.CreateShape(BoardElementType.Line, 100, 300);
+            BoardElement arrow = BoardElement.CreateShape(BoardElementType.Arrow, 320, 300);
+            page.Elements.AddRange(new[] { firstShape, secondShape, line, arrow });
+
+            MainWindow window = CreateWindow(document,
+                new RecoveryStore(Path.Combine(_directory, "element-properties")),
+                () => MessageBoxResult.Cancel);
+            CommandHistory history = Get<CommandHistory>(window, "_history");
+
+            Call(window, "SelectOnly", firstShape.Id);
+            Call(window, "UpdateSelectionPanel");
+            TextBox rotationBox = (TextBox)window.FindName("ElementRotationTextBox");
+            rotationBox.Text = "45";
+            Call(window, "CommitSelectedElementRotation");
+            Assert(firstShape.Rotation == 45, "The numeric rotation field did not update the selected shape.");
+            history.Undo();
+            Assert(firstShape.Rotation == 0, "Undo did not restore numeric shape rotation.");
+
+            TextBox opacityBox = (TextBox)window.FindName("ElementOpacityTextBox");
+            opacityBox.Text = "35";
+            Call(window, "CommitSelectedElementOpacity");
+            Assert(Math.Abs(firstShape.Opacity - 0.35) < 0.0001,
+                "The opacity field did not update the selected shape.");
+            history.Undo();
+            Assert(firstShape.Opacity == 1, "Undo did not restore the selected shape's opacity.");
+
+            Call(window, "SelectMany", new[] { firstShape, secondShape }, secondShape.Id);
+            Call(window, "UpdateSelectionPanel");
+            StackPanel appearancePanel = (StackPanel)window.FindName("ElementAppearancePanel");
+            StackPanel fillRow = (StackPanel)window.FindName("ElementFillColorRow");
+            Assert(appearancePanel.Visibility == Visibility.Visible && fillRow.Visibility == Visibility.Visible,
+                "Multi-selecting shapes did not expose their common fill color property.");
+            ComboBox fillColor = (ComboBox)window.FindName("ElementFillColorCombo");
+            fillColor.SelectedItem = fillColor.Items.OfType<ComboBoxItem>()
+                .First(item => string.Equals(item.Tag as string, "#FFFF1000", StringComparison.OrdinalIgnoreCase));
+            Assert(firstShape.FillColor == "#FFFF1000" && secondShape.FillColor == "#FFFF1000",
+                "The common fill color did not update every selected shape.");
+            history.Undo();
+            Assert(firstShape.FillColor == "#FFB7D9F5" && secondShape.FillColor == "#FFB7D9F5",
+                "Undo did not restore each selected shape's fill color.");
+
+            opacityBox.Text = "60";
+            Call(window, "CommitSelectedElementOpacity");
+            Assert(Math.Abs(firstShape.Opacity - 0.6) < 0.0001 &&
+                Math.Abs(secondShape.Opacity - 0.6) < 0.0001,
+                "The common opacity property did not update every selected shape.");
+            history.Undo();
+            Assert(firstShape.Opacity == 1 && secondShape.Opacity == 1,
+                "Undo did not restore opacity for every selected shape.");
+
+            Call(window, "SelectMarqueeContents", new Rect(90, 90, 420, 150));
+            Assert(Get<HashSet<string>>(window, "_selectedElementIds").SetEquals(
+                new[] { firstShape.Id, secondShape.Id }),
+                "Marquee selection did not select each shape intersecting the selection rectangle.");
+
+            Call(window, "SelectMany", new[] { line, arrow }, arrow.Id);
+            Call(window, "UpdateSelectionPanel");
+            StackPanel lineWidthRow = (StackPanel)window.FindName("ElementLineWidthRow");
+            Assert(lineWidthRow.Visibility == Visibility.Visible,
+                "Multi-selecting lines did not expose their shared thickness property.");
+            ComboBox lineWidth = (ComboBox)window.FindName("ElementLineWidthCombo");
+            lineWidth.SelectedItem = lineWidth.Items.OfType<ComboBoxItem>()
+                .First(item => string.Equals(item.Tag as string, "8", StringComparison.Ordinal));
+            Assert(line.StrokeThickness == 8 && arrow.StrokeThickness == 8,
+                "The common line thickness did not update every selected line.");
+            history.Undo();
+            Assert(line.StrokeThickness == 3 && arrow.StrokeThickness == 3,
+                "Undo did not restore each selected line's thickness.");
+
+            var imageAsset = new BoardAsset
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                FileName = "opacity-pixel.png",
+                ContentType = "image/png",
+                Data = Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qU1cAAAAASUVORK5CYII=")
+            };
+            BoardElement imageElement = BoardElement.CreateImage(imageAsset.Id, 550, 300, 60, 60);
+            document.Assets.Add(imageAsset);
+            page.Elements.Add(imageElement);
+            Call(window, "RenderAll");
+            Call(window, "SelectOnly", imageElement.Id);
+            Call(window, "UpdateSelectionPanel");
+            StackPanel opacityRow = (StackPanel)window.FindName("ElementOpacityRow");
+            Assert(opacityRow.Visibility == Visibility.Visible,
+                "Selecting an image did not expose the opacity control.");
+            opacityBox.Text = "25";
+            Call(window, "CommitSelectedElementOpacity");
+            FrameworkElement imageVisual = ((Canvas)window.FindName("BoardCanvas")).Children
+                .OfType<FrameworkElement>().First(visual => visual.Tag as string == imageElement.Id);
+            Assert(Math.Abs(imageElement.Opacity - 0.25) < 0.0001 &&
+                Math.Abs(imageVisual.Opacity - 0.25) < 0.0001,
+                "Image opacity was not applied to the rendered image visual.");
+            history.Undo();
+            Assert(imageElement.Opacity == 1,
+                "Undo did not restore the image opacity.");
+
+            document.Validate();
+        }
+
         private static void StrokeGeometrySmoothsCurvesAndUsesStylusPressure()
         {
             var stroke = BoardStroke.Create("#FF202733", 12);
@@ -1625,6 +1837,53 @@ namespace Whiteboard.App.Tests
             Assert(curvedCenterline.Count > curvedStroke.Points.Count &&
                 curvedCenterline[0] == new Point(20, 20) && curvedCenterline[curvedCenterline.Count - 1] == new Point(100, 20),
                 "Curved ink did not receive interpolated samples while preserving its endpoints.");
+        }
+
+        private static void CoursewareTemplatesCreateValidEditableDocuments()
+        {
+            Assert(CoursewareTemplateCatalog.Templates.Count == 5,
+                "The template catalog is missing one or more built-in templates.");
+            var store = new BoardDocumentStore();
+            int index = 0;
+            foreach (CoursewareTemplate template in CoursewareTemplateCatalog.Templates)
+            {
+                BoardDocument document = template.CreateDocument();
+                document.Validate();
+                Assert(document.Pages.Count > 0 && document.Title == template.Title,
+                    "A courseware template did not create a titled document with pages.");
+
+                string path = Path.Combine(_directory, "template-" + index++ + ".wboard");
+                store.Save(path, document);
+                BoardDocument reopened = store.Open(path);
+                Assert(reopened.Title == document.Title && reopened.Pages.Count == document.Pages.Count,
+                    "A template document did not survive a save and reopen round trip.");
+            }
+
+            Assert(CoursewareTemplateCatalog.Templates.Any(template =>
+                    template.CreateDocument().Pages.Any(page => page.MatchActivity != null)) &&
+                CoursewareTemplateCatalog.Templates.Any(template =>
+                    template.CreateDocument().Pages.Any(page => page.ChoiceActivity != null)),
+                "The template catalog did not provide both interactive activity types.");
+        }
+
+        private static void RecoveryManagerHandoffSkipsDuplicatePrompts()
+        {
+            var original = new RecoveryStore(Path.Combine(_directory, "recovery-manager-handoff"));
+            original.Save(BoardDocument.CreateNew("管理器恢复课件"));
+            string recoveryPath = original.RecoveryPath;
+            original.Dispose();
+
+            RecoveryStore claimed = RecoveryStore.TryClaim(recoveryPath);
+            Assert(claimed != null, "The recovery manager could not claim an available snapshot.");
+            int promptCount = 0;
+            BoardDocument recovered = claimed.Open();
+            MainWindow window = CreateWindow(recovered, claimed,
+                () => { promptCount++; return MessageBoxResult.Cancel; }, true);
+            Call(window, "MainWindow_Loaded", window, new RoutedEventArgs());
+
+            Assert(Get<bool>(window, "_isRecoveredDocument") && promptCount == 0 &&
+                RecoveryStore.TryClaim(recoveryPath) == null,
+                "A manager-restored snapshot prompted again or lost its exclusive lease.");
         }
 
         private static void BackgroundRecoveryDoesNotLoseConcurrentEdits()
@@ -1975,6 +2234,14 @@ namespace Whiteboard.App.Tests
             Assert(arrow.LineDashStyle == BoardLineDashStyle.Solid,
                 "Undo did not restore the previous line style.");
             history.Redo();
+            dashCombo.SelectedItem = dashCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "DashDot");
+            Assert(arrow.LineDashStyle == BoardLineDashStyle.DashDot,
+                "The line properties panel did not apply the dash-dot style.");
+            history.Undo();
+            Assert(arrow.LineDashStyle == BoardLineDashStyle.Dotted,
+                "Undo did not restore the dotted line style.");
+            history.Redo();
 
             ComboBox startHeadCombo = Get<ComboBox>(window, "ElementLineStartHeadCombo");
             startHeadCombo.SelectedItem = startHeadCombo.Items.OfType<ComboBoxItem>()
@@ -1986,14 +2253,26 @@ namespace Whiteboard.App.Tests
                 arrow.LineEndHead == BoardLineHeadStyle.None,
                 "The line properties panel did not apply endpoint arrowhead styles.");
 
+            startHeadCombo.SelectedItem = startHeadCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "Diamond");
+            Assert(arrow.LineStartHead == BoardLineHeadStyle.Diamond,
+                "The line properties panel did not apply a diamond arrowhead.");
+
             MethodInfo createLineDrawing = typeof(MainWindow).GetMethod("CreateLineDrawing",
                 BindingFlags.Static | BindingFlags.NonPublic);
             var drawing = (Canvas)createLineDrawing.Invoke(null, new object[] { arrow, 1.0 });
             System.Windows.Shapes.Line shaft = drawing.Children.OfType<System.Windows.Shapes.Line>().Single();
             List<System.Windows.Shapes.Path> heads = drawing.Children.OfType<System.Windows.Shapes.Path>().ToList();
-            Assert(shaft.StrokeDashArray != null && shaft.StrokeDashArray.Count == 2 && heads.Count == 1 &&
-                Math.Abs(heads[0].Data.GetArea()) < 0.001,
-                "The line renderer did not draw a dotted shaft with an open start arrowhead.");
+            Assert(shaft.StrokeDashArray != null && shaft.StrokeDashArray.Count == 4 && heads.Count == 1 &&
+                heads[0].Data.GetArea() > 0,
+                "The line renderer did not draw a dash-dot shaft with a filled diamond head.");
+
+            startHeadCombo.SelectedItem = startHeadCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "Oval");
+            drawing = (Canvas)createLineDrawing.Invoke(null, new object[] { arrow, 1.0 });
+            System.Windows.Shapes.Path ovalHead = drawing.Children.OfType<System.Windows.Shapes.Path>().Single();
+            Assert(arrow.LineStartHead == BoardLineHeadStyle.Oval && ovalHead.Data.GetArea() > 0,
+                "The line renderer did not draw a filled oval arrowhead.");
 
             Type thumbnailRenderer = typeof(MainWindow).Assembly.GetType("Whiteboard.App.CoursewareThumbnailRenderer");
             MethodInfo renderThumbnail = thumbnailRenderer.GetMethod("Render", new[]

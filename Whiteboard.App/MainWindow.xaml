@@ -156,7 +156,7 @@
                         <Button x:Name="SelectToolButton" Style="{StaticResource ToolButton}" Content="选择"
                                 Background="{StaticResource AccentSoftBrush}" Foreground="{StaticResource AccentBrush}"
                                 local:Icon.Path="M6 3 L18.5 11.5 L13 12.8 L16.2 19.2 L13.8 20.4 L10.6 14 L6.9 17.6 Z"
-                                Click="SelectTool_Click" ToolTip="选择工具：拖动对象；按住 Ctrl 单击可多选" />
+                                Click="SelectTool_Click" ToolTip="选择工具：拖动对象；按住 Ctrl 单击可多选；空白处拖动可框选" />
                         <Button x:Name="PenToolButton" Style="{StaticResource ToolButton}" Content="画笔"
                                 local:Icon.Path="M4.5 19.5 L5.6 14.8 L15.8 4.6 L19.4 8.2 L9.2 18.4 Z M14.4 6 L18 9.6"
                                 Click="PenTool_Click" ToolTip="画笔：按住并拖动即可书写" />
@@ -755,6 +755,12 @@
                                                    Style="{StaticResource FieldLabel}" />
                                         <ComboBox x:Name="ElementFillColorCombo" Style="{StaticResource FieldComboBox}"
                                                   SelectionChanged="ElementFillColor_SelectionChanged">
+                                            <ComboBoxItem Content="深灰" Tag="#FF202733" />
+                                            <ComboBoxItem Content="黑色" Tag="#FF000000" />
+                                            <ComboBoxItem Content="红色" Tag="#FFFF1000" />
+                                            <ComboBoxItem Content="橙色" Tag="#FFFF8B00" />
+                                            <ComboBoxItem Content="蓝色" Tag="#FF326ED9" />
+                                            <ComboBoxItem Content="深绿" Tag="#FF306C00" />
                                             <ComboBoxItem Content="浅蓝" Tag="#FFB7D9F5" />
                                             <ComboBoxItem Content="白色" Tag="#FFFFFFFF" />
                                             <ComboBoxItem Content="浅灰" Tag="#FFE5E9EF" />
@@ -772,6 +778,9 @@
                                             <ComboBoxItem Content="标准" Tag="3" />
                                             <ComboBoxItem Content="粗" Tag="5" />
                                             <ComboBoxItem Content="特粗" Tag="8" />
+                                            <ComboBoxItem Content="超粗" Tag="12" />
+                                            <ComboBoxItem Content="特大" Tag="18" />
+                                            <ComboBoxItem Content="加宽" Tag="24" />
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel x:Name="ElementLineDashRow" Margin="0,0,0,8" Visibility="Collapsed">
@@ -781,6 +790,11 @@
                                             <ComboBoxItem Content="实线" Tag="Solid" />
                                             <ComboBoxItem Content="虚线" Tag="Dashed" />
                                             <ComboBoxItem Content="点线" Tag="Dotted" />
+                                            <ComboBoxItem Content="点划线" Tag="DashDot" />
+                                            <ComboBoxItem Content="长虚线" Tag="LongDash" />
+                                            <ComboBoxItem Content="长虚点线" Tag="LongDashDot" />
+                                            <ComboBoxItem Content="长虚点点线" Tag="LongDashDotDot" />
+                                            <ComboBoxItem Content="点点划线" Tag="DashDotDot" />
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel x:Name="ElementLineStartHeadRow" Margin="0,0,0,8" Visibility="Collapsed">
@@ -790,6 +804,9 @@
                                             <ComboBoxItem Content="无" Tag="None" />
                                             <ComboBoxItem Content="实心箭头" Tag="Triangle" />
                                             <ComboBoxItem Content="开口箭头" Tag="Open" />
+                                            <ComboBoxItem Content="菱形" Tag="Diamond" />
+                                            <ComboBoxItem Content="椭圆" Tag="Oval" />
+                                            <ComboBoxItem Content="燕尾箭头" Tag="Stealth" />
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel x:Name="ElementLineEndHeadRow" Margin="0,0,0,8" Visibility="Collapsed">
@@ -799,7 +816,16 @@
                                             <ComboBoxItem Content="无" Tag="None" />
                                             <ComboBoxItem Content="实心箭头" Tag="Triangle" />
                                             <ComboBoxItem Content="开口箭头" Tag="Open" />
+                                            <ComboBoxItem Content="菱形" Tag="Diamond" />
+                                            <ComboBoxItem Content="椭圆" Tag="Oval" />
+                                            <ComboBoxItem Content="燕尾箭头" Tag="Stealth" />
                                         </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="ElementOpacityRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="透明度（0–100%）" Style="{StaticResource FieldLabel}" />
+                                        <TextBox x:Name="ElementOpacityTextBox" Style="{StaticResource FieldTextBox}"
+                                                 LostKeyboardFocus="ElementOpacity_LostKeyboardFocus"
+                                                 PreviewKeyDown="ElementOpacity_PreviewKeyDown" />
                                     </StackPanel>
                                     <StackPanel x:Name="ElementTextColorRow" Margin="0,0,0,8">
                                         <TextBlock Text="文字颜色" Style="{StaticResource FieldLabel}" />
@@ -957,6 +983,10 @@
                                              LostKeyboardFocus="ElementGeometry_LostKeyboardFocus"
                                              PreviewKeyDown="ElementGeometry_PreviewKeyDown" />
                                 </Grid>
+                                <TextBlock Text="旋转角度（度）" Style="{StaticResource FieldLabel}" Margin="0,9,0,5" />
+                                <TextBox x:Name="ElementRotationTextBox" Style="{StaticResource FieldTextBox}"
+                                         LostKeyboardFocus="ElementRotation_LostKeyboardFocus"
+                                         PreviewKeyDown="ElementRotation_PreviewKeyDown" />
                             </StackPanel>
                         </Border>
 

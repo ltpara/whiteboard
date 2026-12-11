@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 10;
+        public const int CurrentSchemaVersion = 12;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         [DataMember(Order = 0)]
@@ -59,6 +59,8 @@ namespace Whiteboard.Core.Models
                     MigrateLegacyLineDirection();
                 if (sourceSchemaVersion < 10)
                     MigrateLegacyLineStyles();
+                if (sourceSchemaVersion < 11)
+                    MigrateLegacyElementOpacity();
                 SchemaVersion = CurrentSchemaVersion;
             }
             if (SchemaVersion != CurrentSchemaVersion)
@@ -127,6 +129,7 @@ namespace Whiteboard.Core.Models
                     if (!IsFinite(element.Left) || !IsFinite(element.Top) ||
                         !IsFinite(element.Width) || !IsFinite(element.Height) ||
                         !IsFinite(element.Rotation) || !IsFinite(element.FontSize) ||
+                        !IsFinite(element.Opacity) || element.Opacity < 0 || element.Opacity > 1 ||
                         !IsFinite(element.StrokeThickness) || element.StrokeThickness < 0 || element.StrokeThickness > 100 ||
                         element.Width < 0 || element.Height < 0 || element.FontSize < 0)
                         throw new InvalidOperationException("页面对象的位置或尺寸无效。");
@@ -238,6 +241,12 @@ namespace Whiteboard.Core.Models
                         ? BoardLineHeadStyle.Triangle : BoardLineHeadStyle.None;
                 }
             }
+        }
+
+        private void MigrateLegacyElementOpacity()
+        {
+            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+                if (element != null) element.Opacity = 1;
         }
 
         private static void ValidateMatchActivity(BoardMatchActivity activity)
@@ -598,6 +607,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 28, EmitDefaultValue = false)]
         public BoardLineHeadStyle LineEndHead { get; set; }
 
+        [DataMember(Order = 29, EmitDefaultValue = false)]
+        public double Opacity { get; set; } = 1;
+
         public static bool IsValidFontFamily(string name)
         {
             return !string.IsNullOrWhiteSpace(name) && name.Length <= 128 &&
@@ -617,7 +629,8 @@ namespace Whiteboard.Core.Models
                 Content = "双击编辑文字",
                 FillColor = "#00FFFFFF",
                 TextColor = "#FF202733",
-                FontSize = 28
+                FontSize = 28,
+                Opacity = 1
             };
         }
 
@@ -644,7 +657,8 @@ namespace Whiteboard.Core.Models
                 LineEndX = 1,
                 LineEndY = 0,
                 LineEndHead = type == BoardElementType.Arrow
-                    ? BoardLineHeadStyle.Triangle : BoardLineHeadStyle.None
+                    ? BoardLineHeadStyle.Triangle : BoardLineHeadStyle.None,
+                Opacity = 1
             };
         }
 
@@ -664,7 +678,8 @@ namespace Whiteboard.Core.Models
                 Height = height,
                 FillColor = "#00FFFFFF",
                 TextColor = "#FF202733",
-                FontSize = 0
+                FontSize = 0,
+                Opacity = 1
             };
         }
 
@@ -681,7 +696,8 @@ namespace Whiteboard.Core.Models
                 Content = "标题 1|标题 2|标题 3\n内容|内容|内容\n内容|内容|内容",
                 FillColor = "#FFFFFFFF",
                 TextColor = "#FF202733",
-                FontSize = 14
+                FontSize = 14,
+                Opacity = 1
             };
         }
     }
@@ -720,7 +736,12 @@ namespace Whiteboard.Core.Models
     {
         [EnumMember] Solid,
         [EnumMember] Dashed,
-        [EnumMember] Dotted
+        [EnumMember] Dotted,
+        [EnumMember] DashDot,
+        [EnumMember] LongDash,
+        [EnumMember] LongDashDot,
+        [EnumMember] LongDashDotDot,
+        [EnumMember] DashDotDot
     }
 
     [DataContract]
@@ -728,6 +749,9 @@ namespace Whiteboard.Core.Models
     {
         [EnumMember] None,
         [EnumMember] Triangle,
-        [EnumMember] Open
+        [EnumMember] Open,
+        [EnumMember] Diamond,
+        [EnumMember] Oval,
+        [EnumMember] Stealth
     }
 }

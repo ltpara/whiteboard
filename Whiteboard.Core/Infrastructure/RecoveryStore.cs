@@ -14,8 +14,7 @@ namespace Whiteboard.Core.Infrastructure
         public RecoveryStore(string directoryPath = null)
         {
             DirectoryPath = string.IsNullOrWhiteSpace(directoryPath)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Whiteboard", "Recovery")
+                ? DefaultDirectoryPath
                 : Path.GetFullPath(directoryPath);
             Directory.CreateDirectory(DirectoryPath);
             RecoveryPath = Path.Combine(DirectoryPath, Guid.NewGuid().ToString("N") + ".recovery.wboard");
@@ -31,6 +30,15 @@ namespace Whiteboard.Core.Infrastructure
 
         public string DirectoryPath { get; private set; }
         public string RecoveryPath { get; private set; }
+
+        public static string DefaultDirectoryPath
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Whiteboard", "Recovery");
+            }
+        }
 
         public static IEnumerable<string> FindSnapshots(string directoryPath)
         {

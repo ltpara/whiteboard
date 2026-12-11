@@ -44,19 +44,26 @@ namespace Whiteboard.App
         private readonly Dictionary<string, ShapePath> _strokeVisuals = new Dictionary<string, ShapePath>();
         private readonly Dictionary<string, List<TextBlock>> _tableCellVisuals = new Dictionary<string, List<TextBlock>>();
         private readonly HashSet<string> _selectedElementIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _selectedStrokeIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, Point> _dragStartPositions = new Dictionary<string, Point>(StringComparer.Ordinal);
         private readonly Dictionary<string, FrameworkElement> _draggingVisuals = new Dictionary<string, FrameworkElement>(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<BoardStrokePoint>> _dragStartStrokePoints =
+            new Dictionary<string, List<BoardStrokePoint>>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ShapePath> _draggingStrokeVisuals =
+            new Dictionary<string, ShapePath>(StringComparer.Ordinal);
 
         private BoardDocument _document;
         private string _documentPath;
         private string _activePageId;
         private List<BoardElement> _clipboardElements = new List<BoardElement>();
+        private List<BoardStroke> _clipboardStrokes = new List<BoardStroke>();
         private Dictionary<string, BoardAsset> _clipboardAssets = new Dictionary<string, BoardAsset>(StringComparer.Ordinal);
         private int _pasteSequence;
         private int _teachingNavigationStartIndex;
         private BoardPage _pageTitleEditPage;
         private string _pageTitleEditOriginal;
         private string _selectedElementId;
+        private string _selectedStrokeId;
         private string _textEditOriginal;
         private BoardPage _textEditPage;
         private string _textEditElementId;
@@ -76,6 +83,14 @@ namespace Whiteboard.App
         private string _pageDragSourceId;
         private Point _pageDragStart;
         private FrameworkElement _draggingElement;
+        private ShapePath _draggingStrokeVisual;
+        private BoardPage _strokeDragPage;
+        private Point _strokeDragStartPointer;
+        private Rect _strokeSelectionBounds;
+        private Point _marqueeSelectionStart;
+        private Border _marqueeSelectionVisual;
+        private bool _isMarqueeSelecting;
+        private bool _marqueeSelectionMoved;
         private Canvas _selectionAdorner;
         private Border _selectionFrame;
         private Line _rotationHandleLine;
@@ -138,8 +153,19 @@ namespace Whiteboard.App
         internal MainWindow(HomeWindow homeWindow, BoardDocument document, string documentPath,
             RecentDocumentStore recentDocumentStore, RecoveryStore recoveryStore = null,
             Func<MessageBoxResult> showSavePrompt = null)
+            : this(homeWindow, document, documentPath, recentDocumentStore, recoveryStore,
+                showSavePrompt, false)
+        {
+        }
+
+        internal MainWindow(HomeWindow homeWindow, BoardDocument document, string documentPath,
+            RecentDocumentStore recentDocumentStore, RecoveryStore recoveryStore,
+            Func<MessageBoxResult> showSavePrompt, bool recoveredDocument)
         {
             _recoveryStore = recoveryStore ?? new RecoveryStore();
+            _isRecoveredDocument = recoveredDocument;
+            if (recoveredDocument && _recoveryStore.Exists)
+                _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
             _showSavePrompt = showSavePrompt ?? (() => MessageBox.Show(this,
                 "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
@@ -193,47 +219,50 @@ namespace Whiteboard.App
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            foreach (string path in RecoveryStore.FindSnapshots(_recoveryStore.DirectoryPath))
+            if (!_isRecoveredDocument)
             {
-                RecoveryStore candidate = RecoveryStore.TryClaim(path);
-                if (candidate == null) continue;
-                try
+                foreach (string path in RecoveryStore.FindSnapshots(_recoveryStore.DirectoryPath))
                 {
-                    BoardDocument recovered = candidate.Open();
-                    var result = MessageBox.Show(this,
-                        "发现恢复副本“" + recovered.Title + "”。是否恢复？\n选择“否”删除该副本，选择“取消”保留并稍后处理。",
-                        "恢复课件", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-                    if (result == MessageBoxResult.Cancel) break;
-                    if (result == MessageBoxResult.No)
+                    RecoveryStore candidate = RecoveryStore.TryClaim(path);
+                    if (candidate == null) continue;
+                    try
                     {
-                        candidate.Delete();
-                        continue;
-                    }
+                        BoardDocument recovered = candidate.Open();
+                        var result = MessageBox.Show(this,
+                            "发现恢复副本“" + recovered.Title + "”。是否恢复？\n选择“否”删除该副本，选择“取消”保留并稍后处理。",
+                            "恢复课件", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                        if (result == MessageBoxResult.Cancel) break;
+                        if (result == MessageBoxResult.No)
+                        {
+                            candidate.Delete();
+                            continue;
+                        }
 
-                    var imageSources = LoadDocumentImages(recovered);
-                    _recoveryStore.Dispose();
-                    _recoveryStore = candidate;
-                    candidate = null;
-                    _document = recovered;
-                    _imageSources.Clear();
-                    foreach (var pair in imageSources) _imageSources.Add(pair.Key, pair.Value);
-                    _documentPath = null;
-                    _activePageId = _document.Pages[0].Id;
-                    SelectOnly(null);
-                    _isDirty = false;
-                    _isRecoveredDocument = true;
-                    _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
-                    ResetHistory();
-                    RenderAll();
-                    return;
+                        var imageSources = LoadDocumentImages(recovered);
+                        _recoveryStore.Dispose();
+                        _recoveryStore = candidate;
+                        candidate = null;
+                        _document = recovered;
+                        _imageSources.Clear();
+                        foreach (var pair in imageSources) _imageSources.Add(pair.Key, pair.Value);
+                        _documentPath = null;
+                        _activePageId = _document.Pages[0].Id;
+                        SelectOnly(null);
+                        _isDirty = false;
+                        _isRecoveredDocument = true;
+                        _lastAutoSaveTime = File.GetLastWriteTime(_recoveryStore.RecoveryPath);
+                        ResetHistory();
+                        RenderAll();
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        ApplicationLog.Error("Failed to restore a recovery snapshot.", exception);
+                        MessageBox.Show(this, "恢复副本无法读取，已保留在原位置：\n" + path + "\n\n" + exception.Message,
+                            "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                    finally { candidate?.Dispose(); }
                 }
-                catch (Exception exception)
-                {
-                    ApplicationLog.Error("Failed to restore a recovery snapshot.", exception);
-                    MessageBox.Show(this, "恢复副本无法读取，已保留在原位置：\n" + path + "\n\n" + exception.Message,
-                        "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-                finally { candidate?.Dispose(); }
             }
             RememberCurrentDocument();
         }
@@ -478,6 +507,8 @@ namespace Whiteboard.App
             CommitSelectedElementGeometry();
             string originalPrimarySelection = _selectedElementId;
             string[] originalSelection = _selectedElementIds.ToArray();
+            string originalPrimaryStrokeSelection = _selectedStrokeId;
+            string[] originalStrokeSelection = _selectedStrokeIds.ToArray();
             try
             {
                 SelectOnly(null);
@@ -494,8 +525,12 @@ namespace Whiteboard.App
             }
             finally
             {
-                SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
-                    originalPrimarySelection);
+                if (originalStrokeSelection.Length > 0)
+                    SelectStrokes(ActivePage.Strokes.Where(item => originalStrokeSelection.Contains(item.Id)),
+                        originalPrimaryStrokeSelection);
+                else
+                    SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
+                        originalPrimarySelection);
                 BoardPageFrame.InvalidateMeasure();
                 RenderAll();
             }
@@ -517,6 +552,8 @@ namespace Whiteboard.App
             string originalPageId = _activePageId;
             string originalPrimarySelection = _selectedElementId;
             string[] originalSelection = _selectedElementIds.ToArray();
+            string originalPrimaryStrokeSelection = _selectedStrokeId;
+            string[] originalStrokeSelection = _selectedStrokeIds.ToArray();
             try
             {
                 CommitSelectedTextEdit();
@@ -568,8 +605,12 @@ namespace Whiteboard.App
             finally
             {
                 _activePageId = originalPageId;
-                SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
-                    originalPrimarySelection);
+                if (originalStrokeSelection.Length > 0)
+                    SelectStrokes(ActivePage.Strokes.Where(item => originalStrokeSelection.Contains(item.Id)),
+                        originalPrimaryStrokeSelection);
+                else
+                    SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
+                        originalPrimarySelection);
                 RenderAll();
             }
         }
@@ -1645,6 +1686,42 @@ namespace Whiteboard.App
         private void ElementFillColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_synchronizingProperties || _document == null) return;
+            List<BoardStroke> strokes = GetSelectedStrokes();
+            if (strokes.Count > 0)
+            {
+                ComboBoxItem strokeItem = ElementFillColorCombo.SelectedItem as ComboBoxItem;
+                string strokeColor = strokeItem == null ? null : strokeItem.Tag as string;
+                if (string.IsNullOrWhiteSpace(strokeColor) || strokes.All(item =>
+                    string.Equals(item.Color, strokeColor, StringComparison.OrdinalIgnoreCase))) return;
+                BoardPage strokePage = ActivePage;
+                string[] strokeIds = strokes.Select(item => item.Id).ToArray();
+                var oldColors = strokes.ToDictionary(item => item.Id, item => item.Color, StringComparer.Ordinal);
+                var newColors = strokeIds.ToDictionary(id => id, id => strokeColor, StringComparer.Ordinal);
+                _history.Execute(new UndoableCommand(strokes.Count == 1 ? "更改笔迹颜色" : "更改多条笔迹颜色",
+                    () => SetStrokeColors(strokePage, newColors),
+                    () => SetStrokeColors(strokePage, oldColors)));
+                return;
+            }
+
+            List<BoardElement> elements = GetSelectedElements();
+            if (elements.Count > 1)
+            {
+                bool allLines = elements.All(IsLineElement);
+                bool allShapes = elements.All(item => item.Type == BoardElementType.Rectangle ||
+                    item.Type == BoardElementType.Ellipse);
+                ComboBoxItem selectedItem = ElementFillColorCombo.SelectedItem as ComboBoxItem;
+                string color = selectedItem?.Tag as string;
+                if ((!allLines && !allShapes) || string.IsNullOrWhiteSpace(color) ||
+                    elements.All(item => string.Equals(item.FillColor, color, StringComparison.OrdinalIgnoreCase))) return;
+                BoardPage selectedPage = ActivePage;
+                var oldColors = elements.ToDictionary(item => item.Id, item => item.FillColor, StringComparer.Ordinal);
+                var newColors = elements.ToDictionary(item => item.Id, item => color, StringComparer.Ordinal);
+                _history.Execute(new UndoableCommand(allLines ? "更改多条线颜色" : "更改多个对象填充颜色",
+                    () => SetElementFillColors(selectedPage, newColors),
+                    () => SetElementFillColors(selectedPage, oldColors)));
+                return;
+            }
+
             var element = FindElement(_selectedElementId);
             var item = ElementFillColorCombo.SelectedItem as ComboBoxItem;
             string newColor = item == null ? null : item.Tag as string;
@@ -1664,12 +1741,44 @@ namespace Whiteboard.App
         private void ElementLineWidth_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_synchronizingProperties || _document == null) return;
-            BoardElement element = FindElement(_selectedElementId);
             ComboBoxItem item = ElementLineWidthCombo.SelectedItem as ComboBoxItem;
             double newThickness;
+            if (item == null || !double.TryParse(item.Tag as string, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out newThickness) || newThickness <= 0) return;
+
+            List<BoardStroke> strokes = GetSelectedStrokes();
+            if (strokes.Count > 0)
+            {
+                if (strokes.All(stroke => Math.Abs(stroke.Thickness - newThickness) < 0.01)) return;
+                BoardPage strokePage = ActivePage;
+                string[] strokeIds = strokes.Select(stroke => stroke.Id).ToArray();
+                var oldThicknesses = strokes.ToDictionary(stroke => stroke.Id,
+                    stroke => stroke.Thickness, StringComparer.Ordinal);
+                var newThicknesses = strokeIds.ToDictionary(id => id, id => newThickness, StringComparer.Ordinal);
+                _history.Execute(new UndoableCommand(strokes.Count == 1 ? "更改笔迹粗细" : "更改多条笔迹粗细",
+                    () => SetStrokeThicknesses(strokePage, newThicknesses),
+                    () => SetStrokeThicknesses(strokePage, oldThicknesses)));
+                return;
+            }
+
+            List<BoardElement> selectedElements = GetSelectedElements();
+            if (selectedElements.Count > 1)
+            {
+                if (!selectedElements.All(IsLineElement) || selectedElements.All(item =>
+                    Math.Abs(item.StrokeThickness - newThickness) < 0.01)) return;
+                BoardPage selectedPage = ActivePage;
+                var oldThicknesses = selectedElements.ToDictionary(item => item.Id,
+                    item => item.StrokeThickness, StringComparer.Ordinal);
+                var newThicknesses = selectedElements.ToDictionary(item => item.Id,
+                    item => newThickness, StringComparer.Ordinal);
+                _history.Execute(new UndoableCommand("更改多条线粗细",
+                    () => SetElementStrokeThicknesses(selectedPage, newThicknesses),
+                    () => SetElementStrokeThicknesses(selectedPage, oldThicknesses)));
+                return;
+            }
+
+            BoardElement element = FindElement(_selectedElementId);
             if (element == null || (element.Type != BoardElementType.Line && element.Type != BoardElementType.Arrow) ||
-                item == null || !double.TryParse(item.Tag as string, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out newThickness) || newThickness <= 0 ||
                 Math.Abs(element.StrokeThickness - newThickness) < 0.01) return;
 
             BoardPage page = ActivePage;
@@ -1729,6 +1838,83 @@ namespace Whiteboard.App
             _history.Execute(new UndoableCommand("更改线条终点样式",
                 () => SetElementLineEndHead(page, elementId, newStyle),
                 () => SetElementLineEndHead(page, elementId, oldStyle)));
+        }
+
+        private void ElementOpacity_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            CommitSelectedElementOpacity();
+        }
+
+        private void ElementOpacity_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            CommitSelectedElementOpacity();
+            e.Handled = true;
+        }
+
+        private void CommitSelectedElementOpacity()
+        {
+            if (_synchronizingProperties || _document == null) return;
+            List<BoardElement> selection = GetSelectedElements();
+            if (selection.Count == 0 || !selection.All(IsElementOpacityEditable)) return;
+
+            double percentage;
+            if (!TryReadGeometryValue(ElementOpacityTextBox.Text, out percentage) ||
+                percentage < 0 || percentage > 100)
+            {
+                UpdateSelectionPanel();
+                return;
+            }
+
+            double opacity = percentage / 100;
+            if (selection.All(item => Math.Abs(item.Opacity - opacity) < 0.0001)) return;
+
+            BoardPage page = ActivePage;
+            var oldValues = selection.ToDictionary(item => item.Id, item => item.Opacity, StringComparer.Ordinal);
+            var newValues = selection.ToDictionary(item => item.Id, item => opacity, StringComparer.Ordinal);
+            _history.Execute(new UndoableCommand(selection.Count == 1 ? "更改对象透明度" : "更改多个对象透明度",
+                () => SetElementOpacities(page, newValues),
+                () => SetElementOpacities(page, oldValues)));
+        }
+
+        private void ElementRotation_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            CommitSelectedElementRotation();
+        }
+
+        private void ElementRotation_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            CommitSelectedElementRotation();
+            e.Handled = true;
+        }
+
+        private void CommitSelectedElementRotation()
+        {
+            if (_synchronizingProperties || _document == null) return;
+            BoardElement element = FindElement(_selectedElementId);
+            if (element == null || element.IsLocked || _isTeachingMode) return;
+
+            double degrees;
+            if (!TryReadGeometryValue(ElementRotationTextBox.Text, out degrees))
+            {
+                UpdateSelectionPanel();
+                return;
+            }
+
+            double rotation = NormalizeAngle(degrees);
+            if (Math.Abs(element.Rotation - rotation) < 0.01)
+            {
+                ElementRotationTextBox.Text = rotation.ToString("0.##", CultureInfo.CurrentCulture);
+                return;
+            }
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            double oldRotation = element.Rotation;
+            _history.Execute(new UndoableCommand("设置对象旋转角度",
+                () => SetElementRotation(page, elementId, rotation),
+                () => SetElementRotation(page, elementId, oldRotation)));
         }
 
         private void ElementTextColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2323,6 +2509,13 @@ namespace Whiteboard.App
 
         private void DeleteSelectedElement()
         {
+            List<BoardStroke> strokes = GetSelectedStrokes();
+            if (strokes.Count > 0)
+            {
+                DeleteSelectedStrokes(strokes);
+                return;
+            }
+
             List<BoardElement> elements = GetSelectedElements();
             if (elements.Count == 0 && !string.IsNullOrWhiteSpace(_selectedElementId))
             {
@@ -2359,6 +2552,33 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void DeleteSelectedStrokes(List<BoardStroke> strokes)
+        {
+            BoardPage page = ActivePage;
+            var indexedStrokes = strokes
+                .Select(stroke => new { Stroke = stroke, Index = page.Strokes.IndexOf(stroke) })
+                .Where(item => item.Index >= 0)
+                .OrderBy(item => item.Index)
+                .ToList();
+            if (indexedStrokes.Count == 0) return;
+
+            string[] deletedIds = indexedStrokes.Select(item => item.Stroke.Id).ToArray();
+            string previousPrimaryId = _selectedStrokeId;
+            _history.Execute(new UndoableCommand(indexedStrokes.Count == 1 ? "删除笔迹" : "删除多条笔迹",
+                () =>
+                {
+                    page.Strokes.RemoveAll(item => deletedIds.Contains(item.Id));
+                    ClearSelectedStrokes();
+                },
+                () =>
+                {
+                    foreach (var item in indexedStrokes)
+                        page.Strokes.Insert(Math.Min(item.Index, page.Strokes.Count), item.Stroke);
+                    SelectStrokes(indexedStrokes.Select(item => item.Stroke), previousPrimaryId);
+                }));
+            RenderAll();
+        }
+
         private void CopySelected_Click(object sender, RoutedEventArgs e)
         {
             CopySelectedElement();
@@ -2374,6 +2594,17 @@ namespace Whiteboard.App
             if (_isTeachingMode) return;
             CommitSelectedTextEdit();
             CommitSelectedElementGeometry();
+
+            List<BoardStroke> selectedStrokes = GetSelectedStrokes();
+            if (selectedStrokes.Count > 0)
+            {
+                _clipboardStrokes = selectedStrokes.Select(stroke => CloneStroke(stroke, stroke.Id)).ToList();
+                _clipboardElements.Clear();
+                _clipboardAssets.Clear();
+                _pasteSequence = 0;
+                PasteElementButton.IsEnabled = true;
+                return;
+            }
 
             List<BoardElement> sources = GetSelectedElements();
             if (sources.Count == 0)
@@ -2393,6 +2624,7 @@ namespace Whiteboard.App
             }
 
             _clipboardElements = sources.Select(item => CloneElement(item, item.Id)).ToList();
+            _clipboardStrokes.Clear();
             _clipboardAssets = assets;
             _pasteSequence = 0;
             PasteElementButton.IsEnabled = true;
@@ -2400,11 +2632,18 @@ namespace Whiteboard.App
 
         private void PasteClipboardElement()
         {
-            if (_isTeachingMode || _document == null || _clipboardElements.Count == 0) return;
+            if (_isTeachingMode || _document == null ||
+                (_clipboardElements.Count == 0 && _clipboardStrokes.Count == 0)) return;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             SetActiveTool(BoardTool.Select);
+
+            if (_clipboardStrokes.Count > 0)
+            {
+                PasteClipboardStrokes();
+                return;
+            }
 
             BoardPage page = ActivePage;
             int cascade = (_pasteSequence % 8) + 1;
@@ -2496,6 +2735,48 @@ namespace Whiteboard.App
                 }));
 
             RenderAll();
+        }
+
+        private void PasteClipboardStrokes()
+        {
+            BoardPage page = ActivePage;
+            int cascade = (_pasteSequence % 8) + 1;
+            double requestedOffset = cascade * 20.0;
+            List<BoardStroke> pastedStrokes = _clipboardStrokes
+                .Select(stroke => CloneStroke(stroke, Guid.NewGuid().ToString("N")))
+                .ToList();
+            Rect sourceBounds = GetStrokeBounds(pastedStrokes);
+            double deltaX = Clamp(requestedOffset, -sourceBounds.Left,
+                _document.CanvasWidth - sourceBounds.Right);
+            double deltaY = Clamp(requestedOffset, -sourceBounds.Top,
+                _document.CanvasHeight - sourceBounds.Bottom);
+            foreach (BoardStroke stroke in pastedStrokes)
+                stroke.Points = OffsetStrokePoints(stroke.Points, deltaX, deltaY);
+
+            string previousPrimaryId = _selectedStrokeId;
+            string[] previousSelectionIds = _selectedStrokeIds.ToArray();
+            string previousElementPrimaryId = _selectedElementId;
+            string[] previousElementSelectionIds = _selectedElementIds.ToArray();
+            string pastedPrimaryId = pastedStrokes[pastedStrokes.Count - 1].Id;
+            bool applied = _history.Execute(new UndoableCommand(
+                pastedStrokes.Count == 1 ? "粘贴笔迹" : "粘贴多条笔迹",
+                () =>
+                {
+                    page.Strokes.AddRange(pastedStrokes);
+                    SelectStrokes(pastedStrokes, pastedPrimaryId);
+                },
+                () =>
+                {
+                    var pastedIds = new HashSet<string>(pastedStrokes.Select(stroke => stroke.Id), StringComparer.Ordinal);
+                    page.Strokes.RemoveAll(stroke => pastedIds.Contains(stroke.Id));
+                    if (previousElementSelectionIds.Length > 0)
+                        SelectMany(page.Elements.Where(element => previousElementSelectionIds.Contains(element.Id)),
+                            previousElementPrimaryId);
+                    else
+                        SelectStrokes(page.Strokes.Where(stroke => previousSelectionIds.Contains(stroke.Id)),
+                            previousPrimaryId);
+                }));
+            if (applied) _pasteSequence++;
         }
 
         private void MoveLayerForward_Click(object sender, RoutedEventArgs e)
@@ -2837,7 +3118,10 @@ namespace Whiteboard.App
             {
                 CommitSelectedTextEdit();
                 List<BoardElement> elements = ActivePage.Elements;
-                SelectMany(elements, elements.LastOrDefault()?.Id);
+                if (elements.Count > 0)
+                    SelectMany(elements, elements.LastOrDefault()?.Id);
+                else
+                    SelectStrokes(ActivePage.Strokes, ActivePage.Strokes.LastOrDefault()?.Id);
                 UpdateSelectionPanel();
                 UpdateElementSelectionVisuals();
                 e.Handled = true;
@@ -2851,22 +3135,27 @@ namespace Whiteboard.App
             }
             if (!_isTeachingMode && !control &&
                 (e.Key == Key.Left || e.Key == Key.Right || e.Key == Key.Up || e.Key == Key.Down) &&
-                GetSelectedElements().Count > 0)
+                (GetSelectedElements().Count > 0 || GetSelectedStrokes().Count > 0))
             {
                 double distance = shift ? 10 : 1;
                 double deltaX = e.Key == Key.Left ? -distance : e.Key == Key.Right ? distance : 0;
                 double deltaY = e.Key == Key.Up ? -distance : e.Key == Key.Down ? distance : 0;
-                NudgeSelectedElements(deltaX, deltaY);
+                if (GetSelectedStrokes().Count > 0)
+                    NudgeSelectedStrokes(deltaX, deltaY);
+                else
+                    NudgeSelectedElements(deltaX, deltaY);
                 e.Handled = true;
                 return;
             }
-            if (!_isTeachingMode && control && e.Key == Key.C && !string.IsNullOrWhiteSpace(_selectedElementId))
+            if (!_isTeachingMode && control && e.Key == Key.C &&
+                (GetSelectedElements().Count > 0 || GetSelectedStrokes().Count > 0))
             {
                 CopySelectedElement();
                 e.Handled = true;
                 return;
             }
-            else if (!_isTeachingMode && control && e.Key == Key.V && _clipboardElements.Count > 0)
+            else if (!_isTeachingMode && control && e.Key == Key.V &&
+                (_clipboardElements.Count > 0 || _clipboardStrokes.Count > 0))
             {
                 PasteClipboardElement();
                 e.Handled = true;
@@ -2883,12 +3172,14 @@ namespace Whiteboard.App
                 Redo_Click(sender, e);
                 e.Handled = true;
             }
-            else if (e.Key == Key.Delete && !string.IsNullOrWhiteSpace(_selectedElementId))
+            else if (e.Key == Key.Delete &&
+                (GetSelectedElements().Count > 0 || GetSelectedStrokes().Count > 0))
             {
                 DeleteSelectedElement();
                 e.Handled = true;
             }
-            else if (e.Key == Key.Escape && !string.IsNullOrWhiteSpace(_selectedElementId))
+            else if (e.Key == Key.Escape &&
+                (!string.IsNullOrWhiteSpace(_selectedElementId) || _selectedStrokeIds.Count > 0))
             {
                 SelectOnly(null);
                 UpdateSelectionPanel();
@@ -2964,7 +3255,16 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            if (_activeTool == BoardTool.Select) return;
+            if (_activeTool == BoardTool.Select)
+            {
+                if (_isTeachingMode || e.OriginalSource != BoardCanvas) return;
+                _marqueeSelectionStart = e.GetPosition(BoardCanvas);
+                _marqueeSelectionMoved = false;
+                _isMarqueeSelecting = true;
+                BoardCanvas.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
 
             if (IsLineTool(_activeTool))
             {
@@ -2982,6 +3282,12 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewMouseMove(object sender, MouseEventArgs e)
         {
+            if (_isMarqueeSelecting && e.LeftButton == MouseButtonState.Pressed)
+            {
+                UpdateMarqueeSelection(e.GetPosition(BoardCanvas));
+                e.Handled = true;
+                return;
+            }
             if (!_inputGesture) return;
             if (_inputGestureFromStylus)
             {
@@ -2996,6 +3302,12 @@ namespace Whiteboard.App
 
         private void BoardCanvas_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (_isMarqueeSelecting)
+            {
+                FinishMarqueeSelection(e.GetPosition(BoardCanvas));
+                e.Handled = true;
+                return;
+            }
             if (!_inputGesture) return;
             if (!_inputGestureFromStylus)
             {
@@ -3448,7 +3760,7 @@ namespace Whiteboard.App
             {
                 Data = StrokeGeometryBuilder.Create(stroke, coordinateScale),
                 Fill = ToBrush(stroke.Color, Brushes.Black),
-                IsHitTestVisible = false,
+                IsHitTestVisible = true,
                 Tag = stroke.Id
             };
         }
@@ -3489,6 +3801,289 @@ namespace Whiteboard.App
             }
         }
 
+        private void UpdateMarqueeSelection(Point current)
+        {
+            if (Math.Abs(current.X - _marqueeSelectionStart.X) < 3 &&
+                Math.Abs(current.Y - _marqueeSelectionStart.Y) < 3) return;
+
+            _marqueeSelectionMoved = true;
+            Rect bounds = CreateMarqueeBounds(_marqueeSelectionStart, current);
+            if (_marqueeSelectionVisual == null)
+            {
+                _marqueeSelectionVisual = new Border
+                {
+                    BorderBrush = (Brush)FindResource("AccentBrush"),
+                    BorderThickness = new Thickness(1),
+                    Background = new SolidColorBrush(Color.FromArgb(32, 49, 130, 206)),
+                    IsHitTestVisible = false
+                };
+                Panel.SetZIndex(_marqueeSelectionVisual, int.MaxValue);
+                BoardCanvas.Children.Add(_marqueeSelectionVisual);
+            }
+
+            _marqueeSelectionVisual.Width = Math.Max(1, bounds.Width);
+            _marqueeSelectionVisual.Height = Math.Max(1, bounds.Height);
+            Canvas.SetLeft(_marqueeSelectionVisual, bounds.Left);
+            Canvas.SetTop(_marqueeSelectionVisual, bounds.Top);
+        }
+
+        private void FinishMarqueeSelection(Point current)
+        {
+            UpdateMarqueeSelection(current);
+            bool moved = _marqueeSelectionMoved;
+            Rect bounds = CreateMarqueeBounds(_marqueeSelectionStart, current);
+            _isMarqueeSelecting = false;
+            _marqueeSelectionMoved = false;
+            if (BoardCanvas.IsMouseCaptured) BoardCanvas.ReleaseMouseCapture();
+            if (_marqueeSelectionVisual != null)
+            {
+                BoardCanvas.Children.Remove(_marqueeSelectionVisual);
+                _marqueeSelectionVisual = null;
+            }
+
+            if (moved) SelectMarqueeContents(bounds);
+            else SelectOnly(null);
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+        }
+
+        private void SelectMarqueeContents(Rect bounds)
+        {
+            List<BoardElement> elements = ActivePage.Elements
+                .Where(element => bounds.IntersectsWith(GetElementMarqueeBounds(element))).ToList();
+            if (elements.Count > 0)
+            {
+                SelectMany(elements, elements.Last().Id);
+                return;
+            }
+
+            List<BoardStroke> strokes = ActivePage.Strokes
+                .Where(stroke => bounds.IntersectsWith(GetStrokeBounds(new[] { stroke }))).ToList();
+            if (strokes.Count > 0)
+                SelectStrokes(strokes, strokes.Last().Id);
+            else
+                SelectOnly(null);
+        }
+
+        private static Rect CreateMarqueeBounds(Point start, Point end)
+        {
+            return new Rect(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y),
+                Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y));
+        }
+
+        private static Rect GetElementMarqueeBounds(BoardElement element)
+        {
+            var bounds = new Rect(element.Left, element.Top, element.Width, element.Height);
+            return Math.Abs(element.Rotation) < 0.01
+                ? bounds
+                : new RotateTransform(element.Rotation,
+                    element.Left + element.Width / 2, element.Top + element.Height / 2).TransformBounds(bounds);
+        }
+
+        private void Stroke_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var visual = sender as ShapePath;
+            if (visual == null || _isTeachingMode || _activeTool != BoardTool.Select) return;
+            BoardStroke stroke = ActivePage.Strokes.FirstOrDefault(item => item.Id == visual.Tag as string);
+            if (stroke == null) return;
+
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (control)
+            {
+                List<BoardStroke> selection = GetSelectedStrokes();
+                if (_selectedStrokeIds.Contains(stroke.Id))
+                {
+                    selection.RemoveAll(item => item.Id == stroke.Id);
+                    SelectStrokes(selection, _selectedStrokeId == stroke.Id ? null : _selectedStrokeId);
+                }
+                else
+                {
+                    selection.Add(stroke);
+                    SelectStrokes(selection, stroke.Id);
+                }
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+                e.Handled = true;
+                return;
+            }
+
+            if (!_selectedStrokeIds.Contains(stroke.Id))
+                SelectStrokes(new[] { stroke }, stroke.Id);
+            else
+                _selectedStrokeId = stroke.Id;
+            UpdateSelectionPanel();
+            UpdateElementSelectionVisuals();
+
+            _draggingStrokeVisual = visual;
+            _strokeDragPage = ActivePage;
+            _strokeDragStartPointer = e.GetPosition(BoardCanvas);
+            _dragStartStrokePoints.Clear();
+            _draggingStrokeVisuals.Clear();
+            foreach (BoardStroke selected in GetSelectedStrokes())
+            {
+                ShapePath selectedVisual;
+                if (!_strokeVisuals.TryGetValue(selected.Id, out selectedVisual)) continue;
+                _dragStartStrokePoints.Add(selected.Id, CloneStrokePoints(selected.Points));
+                _draggingStrokeVisuals.Add(selected.Id, selectedVisual);
+            }
+            if (_draggingStrokeVisuals.Count == 0)
+            {
+                _draggingStrokeVisual = null;
+                _strokeDragPage = null;
+                e.Handled = true;
+                return;
+            }
+
+            visual.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void Stroke_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (_draggingStrokeVisual == null || e.LeftButton != MouseButtonState.Pressed) return;
+            Point delta = GetStrokeDragOffset(e.GetPosition(BoardCanvas));
+            foreach (ShapePath visual in _draggingStrokeVisuals.Values)
+                visual.RenderTransform = new TranslateTransform(delta.X, delta.Y);
+            if (_selectionAdorner != null)
+            {
+                Canvas.SetLeft(_selectionAdorner, _strokeSelectionBounds.Left + delta.X);
+                Canvas.SetTop(_selectionAdorner, _strokeSelectionBounds.Top + delta.Y);
+            }
+        }
+
+        private void Stroke_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_draggingStrokeVisual == null) return;
+            Point delta = GetStrokeDragOffset(e.GetPosition(BoardCanvas));
+            ShapePath capturedVisual = _draggingStrokeVisual;
+            BoardPage page = _strokeDragPage;
+            var oldPoints = _dragStartStrokePoints.ToDictionary(pair => pair.Key,
+                pair => CloneStrokePoints(pair.Value), StringComparer.Ordinal);
+            var newPoints = oldPoints.ToDictionary(pair => pair.Key,
+                pair => OffsetStrokePoints(pair.Value, delta.X, delta.Y), StringComparer.Ordinal);
+            bool changed = Math.Abs(delta.X) >= 0.5 || Math.Abs(delta.Y) >= 0.5;
+
+            _draggingStrokeVisual = null;
+            _strokeDragPage = null;
+            foreach (ShapePath visual in _draggingStrokeVisuals.Values)
+                visual.RenderTransform = Transform.Identity;
+            _dragStartStrokePoints.Clear();
+            _draggingStrokeVisuals.Clear();
+            capturedVisual.ReleaseMouseCapture();
+            if (changed)
+            {
+                _history.Execute(new UndoableCommand(newPoints.Count == 1 ? "移动笔迹" : "移动多条笔迹",
+                    () => SetStrokePoints(page, newPoints),
+                    () => SetStrokePoints(page, oldPoints)));
+            }
+            else
+            {
+                UpdateElementSelectionVisuals();
+            }
+            e.Handled = true;
+        }
+
+        private void Stroke_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_draggingStrokeVisual == null) return;
+            foreach (ShapePath visual in _draggingStrokeVisuals.Values)
+                visual.RenderTransform = Transform.Identity;
+            _draggingStrokeVisual = null;
+            _strokeDragPage = null;
+            _dragStartStrokePoints.Clear();
+            _draggingStrokeVisuals.Clear();
+            UpdateElementSelectionVisuals();
+        }
+
+        private Point GetStrokeDragOffset(Point pointer)
+        {
+            double deltaX = pointer.X - _strokeDragStartPointer.X;
+            double deltaY = pointer.Y - _strokeDragStartPointer.Y;
+            Rect bounds = Rect.Empty;
+            foreach (ShapePath visual in _draggingStrokeVisuals.Values)
+                bounds.Union(visual.Data.Bounds);
+            if (!bounds.IsEmpty)
+            {
+                deltaX = Clamp(deltaX, -bounds.Left, BoardCanvas.Width - bounds.Right);
+                deltaY = Clamp(deltaY, -bounds.Top, BoardCanvas.Height - bounds.Bottom);
+            }
+            return new Point(deltaX, deltaY);
+        }
+
+        private void NudgeSelectedStrokes(double deltaX, double deltaY)
+        {
+            List<BoardStroke> strokes = GetSelectedStrokes();
+            if (strokes.Count == 0) return;
+            Rect bounds = GetStrokeBounds(strokes);
+            deltaX = Clamp(deltaX, -bounds.Left, _document.CanvasWidth - bounds.Right);
+            deltaY = Clamp(deltaY, -bounds.Top, _document.CanvasHeight - bounds.Bottom);
+            if (Math.Abs(deltaX) < 0.001 && Math.Abs(deltaY) < 0.001) return;
+
+            var oldPoints = strokes.ToDictionary(stroke => stroke.Id,
+                stroke => CloneStrokePoints(stroke.Points), StringComparer.Ordinal);
+            var newPoints = oldPoints.ToDictionary(pair => pair.Key,
+                pair => OffsetStrokePoints(pair.Value, deltaX, deltaY), StringComparer.Ordinal);
+            BoardPage page = ActivePage;
+            _history.Execute(new UndoableCommand(strokes.Count == 1 ? "微移笔迹" : "微移多条笔迹",
+                () => SetStrokePoints(page, newPoints),
+                () => SetStrokePoints(page, oldPoints)));
+        }
+
+        private static void SetStrokePoints(BoardPage page,
+            IDictionary<string, List<BoardStrokePoint>> pointSets)
+        {
+            foreach (var pair in pointSets)
+            {
+                BoardStroke stroke = page.Strokes.FirstOrDefault(item => item.Id == pair.Key);
+                if (stroke != null) stroke.Points = CloneStrokePoints(pair.Value);
+            }
+        }
+
+        private static List<BoardStrokePoint> OffsetStrokePoints(IEnumerable<BoardStrokePoint> points,
+            double deltaX, double deltaY)
+        {
+            return points.Select(point => new BoardStrokePoint
+            {
+                X = point.X + deltaX,
+                Y = point.Y + deltaY,
+                Pressure = point.Pressure
+            }).ToList();
+        }
+
+        private static List<BoardStrokePoint> CloneStrokePoints(IEnumerable<BoardStrokePoint> points)
+        {
+            return (points ?? Enumerable.Empty<BoardStrokePoint>()).Select(point => new BoardStrokePoint
+            {
+                X = point.X,
+                Y = point.Y,
+                Pressure = point.Pressure
+            }).ToList();
+        }
+
+        private static BoardStroke CloneStroke(BoardStroke source, string id)
+        {
+            return new BoardStroke
+            {
+                Id = id,
+                Color = source.Color,
+                Thickness = source.Thickness,
+                PressureSensitive = source.PressureSensitive,
+                Points = CloneStrokePoints(source.Points)
+            };
+        }
+
+        private static Rect GetStrokeBounds(IEnumerable<BoardStroke> strokes)
+        {
+            Rect bounds = Rect.Empty;
+            foreach (BoardStroke stroke in strokes ?? Enumerable.Empty<BoardStroke>())
+            {
+                if (stroke?.Points == null || stroke.Points.Count == 0) continue;
+                Rect strokeBounds = StrokeGeometryBuilder.Create(stroke).Bounds;
+                bounds.Union(strokeBounds);
+            }
+            return bounds.IsEmpty ? new Rect(0, 0, 0, 0) : bounds;
+        }
+
         private void BoardCanvas_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
             if (_isTeachingMode || _activeTool != BoardTool.Select || _document == null)
@@ -3500,17 +4095,29 @@ namespace Whiteboard.App
             ContextMenu menu = BoardCanvas.ContextMenu;
             if (menu == null) return;
 
+            BoardStroke contextStroke = FindStrokeFromSource(e.OriginalSource as DependencyObject);
+            if (contextStroke != null && !_selectedStrokeIds.Contains(contextStroke.Id))
+            {
+                SelectStrokes(new[] { contextStroke }, contextStroke.Id);
+                UpdateSelectionPanel();
+                UpdateElementSelectionVisuals();
+            }
+
             menu.Items.Clear();
             List<BoardElement> selection = GetSelectedElements();
+            List<BoardStroke> strokeSelection = GetSelectedStrokes();
             BoardElement selectedElement = selection.Count == 1 ? selection[0] : null;
             int selectedIndex = selectedElement == null ? -1 : ActivePage.Elements.IndexOf(selectedElement);
 
+            if (selection.Count > 0 || strokeSelection.Count > 0)
+            {
+                menu.Items.Add(CreateContextMenuItem(strokeSelection.Count > 0 ? "复制笔迹" : "复制对象", "copy",
+                    (clickSender, args) => CopySelectedElement()));
+                menu.Items.Add(CreateContextMenuItem(strokeSelection.Count > 0 ? "删除笔迹" : "删除对象", "delete",
+                    (clickSender, args) => DeleteSelectedElement()));
+            }
             if (selection.Count > 0)
             {
-                menu.Items.Add(CreateContextMenuItem("复制对象", "copy",
-                    (clickSender, args) => CopySelectedElement()));
-                menu.Items.Add(CreateContextMenuItem("删除对象", "delete",
-                    (clickSender, args) => DeleteSelectedElement()));
                 menu.Items.Add(CreateContextMenuItem("组合对象", "group",
                     (clickSender, args) => ToggleGrouping_Click(clickSender, args)));
                 menu.Items.Add(CreateContextMenuItem(selectedElement != null && selectedElement.IsLocked
@@ -3547,7 +4154,8 @@ namespace Whiteboard.App
             foreach (MenuItem item in menu.Items.OfType<MenuItem>())
             {
                 string action = item.Tag as string;
-                if (action == "copy" || action == "delete") item.IsEnabled = selection.Count > 0;
+                if (action == "copy" || action == "delete")
+                    item.IsEnabled = selection.Count > 0 || strokeSelection.Count > 0;
                 else if (action == "group")
                 {
                     item.IsEnabled = selection.Count > 1;
@@ -3558,8 +4166,25 @@ namespace Whiteboard.App
                     item.IsEnabled = selectedElement != null && selectedIndex >= 0 &&
                         selectedIndex < ActivePage.Elements.Count - 1;
                 else if (action == "bottom") item.IsEnabled = selectedElement != null && selectedIndex > 0;
-                else if (action == "paste") item.IsEnabled = _clipboardElements.Count > 0;
+                else if (action == "paste")
+                    item.IsEnabled = _clipboardElements.Count > 0 || _clipboardStrokes.Count > 0;
             }
+        }
+
+        private BoardStroke FindStrokeFromSource(DependencyObject source)
+        {
+            while (source != null && !ReferenceEquals(source, BoardCanvas))
+            {
+                FrameworkElement visual = source as FrameworkElement;
+                string strokeId = visual?.Tag as string;
+                if (!string.IsNullOrWhiteSpace(strokeId))
+                {
+                    BoardStroke stroke = ActivePage.Strokes.FirstOrDefault(item => item.Id == strokeId);
+                    if (stroke != null) return stroke;
+                }
+                source = VisualTreeHelper.GetParent(source);
+            }
+            return null;
         }
 
         private void Element_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -4202,10 +4827,89 @@ namespace Whiteboard.App
             if (element != null) element.FillColor = color;
         }
 
+        private static void SetElementFillColors(BoardPage page, IDictionary<string, string> colors)
+        {
+            foreach (var pair in colors)
+            {
+                BoardElement element = page.Elements.FirstOrDefault(item => item.Id == pair.Key);
+                if (element != null) element.FillColor = pair.Value;
+            }
+        }
+
         private static void SetElementStrokeThickness(BoardPage page, string elementId, double thickness)
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
             if (element != null) element.StrokeThickness = thickness;
+        }
+
+        private static void SetElementStrokeThicknesses(BoardPage page, IDictionary<string, double> thicknesses)
+        {
+            foreach (var pair in thicknesses)
+            {
+                BoardElement element = page.Elements.FirstOrDefault(item => item.Id == pair.Key);
+                if (element != null) element.StrokeThickness = pair.Value;
+            }
+        }
+
+        private static void SetElementOpacities(BoardPage page, IDictionary<string, double> opacities)
+        {
+            foreach (var pair in opacities)
+            {
+                BoardElement element = page.Elements.FirstOrDefault(item => item.Id == pair.Key);
+                if (element != null) element.Opacity = pair.Value;
+            }
+        }
+
+        private static void SetElementRotation(BoardPage page, string elementId, double rotation)
+        {
+            BoardElement element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.Rotation = rotation;
+        }
+
+        private static void SetStrokeColors(BoardPage page, IDictionary<string, string> colors)
+        {
+            foreach (var pair in colors)
+            {
+                BoardStroke stroke = page.Strokes.FirstOrDefault(item => item.Id == pair.Key);
+                if (stroke != null) stroke.Color = pair.Value;
+            }
+        }
+
+        private static void SetStrokeThicknesses(BoardPage page, IDictionary<string, double> thicknesses)
+        {
+            foreach (var pair in thicknesses)
+            {
+                BoardStroke stroke = page.Strokes.FirstOrDefault(item => item.Id == pair.Key);
+                if (stroke != null) stroke.Thickness = pair.Value;
+            }
+        }
+
+        private static string GetCommonStrokeColor(IEnumerable<BoardStroke> strokes)
+        {
+            string[] colors = strokes.Select(stroke => stroke.Color)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return colors.Length == 1 ? colors[0] : null;
+        }
+
+        private static double? GetCommonStrokeThickness(IEnumerable<BoardStroke> strokes)
+        {
+            double[] thicknesses = strokes.Select(stroke => stroke.Thickness).Distinct().ToArray();
+            return thicknesses.Length == 1 ? (double?)thicknesses[0] : null;
+        }
+
+        private static double? GetCommonElementDouble(IEnumerable<BoardElement> elements,
+            Func<BoardElement, double> valueSelector)
+        {
+            double[] values = elements.Select(valueSelector).ToArray();
+            if (values.Length == 0 || values.Any(value => Math.Abs(value - values[0]) >= 0.0001)) return null;
+            return values[0];
+        }
+
+        private static bool IsElementOpacityEditable(BoardElement element)
+        {
+            return element != null && (element.Type == BoardElementType.Rectangle ||
+                element.Type == BoardElementType.Ellipse || element.Type == BoardElementType.Image ||
+                IsLineElement(element));
         }
 
         private static bool IsLineElement(BoardElement element)
@@ -4432,7 +5136,7 @@ namespace Whiteboard.App
                 Text(element.FillColor); Text(element.TextColor); Number(element.FontSize);
                 Text(element.FontFamily); Number(element.IsBold ? 1 : 0); Number(element.IsItalic ? 1 : 0);
                 Number(element.Left); Number(element.Top); Number(element.Width); Number(element.Height);
-                Number(element.Rotation); Number(element.StrokeThickness);
+                Number(element.Rotation); Number(element.StrokeThickness); Number(element.Opacity);
                 Number(element.LineStartX); Number(element.LineStartY);
                 Number(element.LineEndX); Number(element.LineEndY);
                 Number((int)element.LineDashStyle); Number((int)element.LineStartHead);
@@ -4598,6 +5302,7 @@ namespace Whiteboard.App
                 }
                 Canvas.SetLeft(thumbnail, element.Left * scale);
                 Canvas.SetTop(thumbnail, element.Top * scale);
+                thumbnail.Opacity = element.Opacity;
                 preview.Children.Add(thumbnail);
             }
 
@@ -4643,12 +5348,7 @@ namespace Whiteboard.App
 
         private static DoubleCollection GetLineDashArray(BoardLineDashStyle style)
         {
-            switch (style)
-            {
-                case BoardLineDashStyle.Dashed: return new DoubleCollection { 4, 2 };
-                case BoardLineDashStyle.Dotted: return new DoubleCollection { 1, 2 };
-                default: return null;
-            }
+            return BoardLineGeometryBuilder.GetDashArray(style);
         }
 
         private static void AddLineHead(Canvas drawing, BoardElement element, Point start, Point end,
@@ -4663,7 +5363,7 @@ namespace Whiteboard.App
             drawing.Children.Add(new ShapePath
             {
                 Data = geometry,
-                Fill = style == BoardLineHeadStyle.Triangle ? color : Brushes.Transparent,
+                Fill = style == BoardLineHeadStyle.Open ? Brushes.Transparent : color,
                 Stroke = color,
                 StrokeThickness = Math.Max(0.5, thickness * 0.35),
                 StrokeLineJoin = PenLineJoin.Round,
@@ -4860,6 +5560,7 @@ namespace Whiteboard.App
                 }
 
                 visual.Tag = element.Id;
+                visual.Opacity = element.Opacity;
                 if (Math.Abs(element.Rotation) > 0.01)
                 {
                     visual.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -4880,6 +5581,11 @@ namespace Whiteboard.App
                 ShapePath visual = CreateStrokeVisual(stroke);
                 _strokeVisuals[stroke.Id] = visual;
                 Panel.SetZIndex(visual, int.MaxValue);
+                visual.MouseLeftButtonDown += Stroke_MouseLeftButtonDown;
+                visual.MouseMove += Stroke_MouseMove;
+                visual.MouseLeftButtonUp += Stroke_MouseLeftButtonUp;
+                visual.LostMouseCapture += Stroke_LostMouseCapture;
+                visual.ContextMenu = BoardCanvas.ContextMenu;
                 BoardCanvas.Children.Add(visual);
             }
 
@@ -4891,16 +5597,19 @@ namespace Whiteboard.App
             CommitSelectedTextEdit();
             var element = FindElement(_selectedElementId);
             List<BoardElement> selectedElements = GetSelectedElements();
+            List<BoardStroke> selectedStrokes = GetSelectedStrokes();
             _synchronizingProperties = true;
             var pageBackground = PageBackgroundCombo.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, ActivePage.BackgroundColor, StringComparison.OrdinalIgnoreCase));
             var pageAspect = PageAspectCombo.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
             ElementFillColorLabel.Text = "填充颜色";
+            ElementLineWidthRow.Children.OfType<TextBlock>().FirstOrDefault().Text = "线条粗细";
             ElementLineWidthRow.Visibility = Visibility.Collapsed;
             ElementLineDashRow.Visibility = Visibility.Collapsed;
             ElementLineStartHeadRow.Visibility = Visibility.Collapsed;
             ElementLineEndHeadRow.Visibility = Visibility.Collapsed;
+            ElementOpacityRow.Visibility = Visibility.Collapsed;
             ElementFontFamilyRow.Visibility = Visibility.Collapsed;
             EditCanvasTextButton.Visibility = Visibility.Collapsed;
             TextParagraphPanel.Visibility = Visibility.Collapsed;
@@ -4908,27 +5617,141 @@ namespace Whiteboard.App
             ElementLineDashCombo.SelectedItem = null;
             ElementLineStartHeadCombo.SelectedItem = null;
             ElementLineEndHeadCombo.SelectedItem = null;
+            ElementOpacityTextBox.Text = string.Empty;
+            ElementRotationTextBox.Text = string.Empty;
+            ElementRotationTextBox.IsEnabled = false;
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
             bool hasBackgroundImage = !string.IsNullOrWhiteSpace(ActivePage.BackgroundAssetId);
             PageBackgroundImageButton.Content = hasBackgroundImage ? "更换背景图片" : "添加背景图片";
             ClearPageBackgroundImageButton.IsEnabled = hasBackgroundImage;
             PageAspectCombo.SelectedItem = pageAspect;
-            if (selectedElements.Count > 1)
+            if (selectedStrokes.Count > 0)
             {
                 PagePropertiesPanel.IsEnabled = false;
                 PagePropertiesCard.Visibility = Visibility.Collapsed;
-                ElementContentCard.Visibility = Visibility.Collapsed;
+                ElementContentCard.Visibility = Visibility.Visible;
+                SelectedTextSectionPanel.Visibility = Visibility.Collapsed;
+                SelectedTextBox.Text = string.Empty;
+                SelectedTextBox.IsEnabled = false;
+                ElementGeometryCard.Visibility = Visibility.Collapsed;
+                ElementArrangeCard.Visibility = Visibility.Visible;
+                ToggleElementLockButton.Visibility = Visibility.Collapsed;
+                SelectedElementTypeText.Text = selectedStrokes.Count == 1
+                    ? "笔迹" : selectedStrokes.Count + " 条笔迹已选中";
+                ElementAppearancePanel.Visibility = Visibility.Visible;
+                ElementFillColorLabel.Text = "笔迹颜色";
+                ElementFillColorRow.Visibility = Visibility.Visible;
+                ElementLineWidthRow.Visibility = Visibility.Visible;
+                ElementLineWidthRow.Children.OfType<TextBlock>().FirstOrDefault().Text = "笔迹粗细";
+                ElementLineDashRow.Visibility = Visibility.Collapsed;
+                ElementLineStartHeadRow.Visibility = Visibility.Collapsed;
+                ElementLineEndHeadRow.Visibility = Visibility.Collapsed;
+                ElementFontFamilyRow.Visibility = Visibility.Collapsed;
+                ElementTextColorRow.Visibility = Visibility.Collapsed;
+                ElementFontSizeRow.Visibility = Visibility.Collapsed;
+                TextParagraphPanel.Visibility = Visibility.Collapsed;
+                EditCanvasTextButton.Visibility = Visibility.Collapsed;
+                string commonStrokeColor = GetCommonStrokeColor(selectedStrokes);
+                ElementFillColorCombo.SelectedItem = commonStrokeColor != null
+                    ? ElementFillColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, commonStrokeColor, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                double? commonThickness = GetCommonStrokeThickness(selectedStrokes);
+                ElementLineWidthCombo.SelectedItem = commonThickness.HasValue
+                    ? ElementLineWidthCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string,
+                            commonThickness.Value.ToString("0.##", CultureInfo.InvariantCulture),
+                            StringComparison.OrdinalIgnoreCase))
+                    : null;
+                GroupingSection.Visibility = Visibility.Collapsed;
+                AlignmentSection.Visibility = Visibility.Collapsed;
+                DistributionSection.Visibility = Visibility.Collapsed;
+                LayerSection.Visibility = Visibility.Collapsed;
+                ObjectActionsSection.Visibility = Visibility.Visible;
+                DeleteSelectedButton.IsEnabled = true;
+                DeleteSelectedButton.Content = "删除笔迹";
+                ElementGeometryPanel.IsEnabled = false;
+                ToggleElementLockButton.IsEnabled = false;
+                ElementXTextBox.Text = string.Empty;
+                ElementYTextBox.Text = string.Empty;
+                ElementWidthTextBox.Text = string.Empty;
+                ElementHeightTextBox.Text = string.Empty;
+                _textEditOriginal = null;
+                _textEditPage = null;
+                _textEditElementId = null;
+            }
+            else if (selectedElements.Count > 1)
+            {
+                PagePropertiesPanel.IsEnabled = false;
+                PagePropertiesCard.Visibility = Visibility.Collapsed;
                 ElementGeometryCard.Visibility = Visibility.Collapsed;
                 ElementArrangeCard.Visibility = Visibility.Visible;
                 ToggleElementLockButton.Visibility = Visibility.Collapsed;
                 SelectedElementTypeText.Text = selectedElements.Count + " 个对象已选中";
-                SelectedTextLabel.Text = "多选时请使用画布拖动和对象操作按钮";
+                SelectedTextLabel.Text = "多选对象";
+                SelectedTextSectionPanel.Visibility = Visibility.Collapsed;
                 SelectedTextBox.Text = string.Empty;
                 SelectedTextBox.IsEnabled = false;
                 ElementGeometryPanel.IsEnabled = false;
-                ElementAppearancePanel.Visibility = Visibility.Collapsed;
-                ElementFillColorCombo.SelectedItem = null;
+                bool isLineSelection = selectedElements.All(IsLineElement);
+                bool isShapeSelection = selectedElements.All(item =>
+                    item.Type == BoardElementType.Rectangle || item.Type == BoardElementType.Ellipse);
+                bool supportsFillSelection = isLineSelection || isShapeSelection;
+                bool supportsOpacitySelection = selectedElements.All(IsElementOpacityEditable);
+                ElementContentCard.Visibility = supportsFillSelection || supportsOpacitySelection
+                    ? Visibility.Visible : Visibility.Collapsed;
+                ElementAppearancePanel.Visibility = supportsFillSelection || supportsOpacitySelection
+                    ? Visibility.Visible : Visibility.Collapsed;
+                ElementFillColorLabel.Text = isLineSelection ? "线条颜色" : "填充颜色";
+                ElementFillColorRow.Visibility = supportsFillSelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineWidthRow.Visibility = isLineSelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineWidthRow.Children.OfType<TextBlock>().FirstOrDefault().Text = "线条粗细";
+                ElementLineDashRow.Visibility = isLineSelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineStartHeadRow.Visibility = isLineSelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineEndHeadRow.Visibility = isLineSelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementTextColorRow.Visibility = Visibility.Collapsed;
+                ElementFontSizeRow.Visibility = Visibility.Collapsed;
+                TextParagraphPanel.Visibility = Visibility.Collapsed;
+                EditCanvasTextButton.Visibility = Visibility.Collapsed;
+                ElementOpacityRow.Visibility = supportsOpacitySelection ? Visibility.Visible : Visibility.Collapsed;
+                ElementOpacityTextBox.IsEnabled = !_isTeachingMode;
+                string[] commonFillColors = selectedElements.Select(item => item.FillColor)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                ElementFillColorCombo.SelectedItem = supportsFillSelection && commonFillColors.Length == 1
+                    ? ElementFillColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, commonFillColors[0], StringComparison.OrdinalIgnoreCase))
+                    : null;
+                double? commonElementThickness = GetCommonElementDouble(selectedElements,
+                    item => item.StrokeThickness);
+                ElementLineWidthCombo.SelectedItem = isLineSelection && commonElementThickness.HasValue
+                    ? ElementLineWidthCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string,
+                            commonElementThickness.Value.ToString("0.##", CultureInfo.InvariantCulture),
+                            StringComparison.OrdinalIgnoreCase))
+                    : null;
+                BoardLineDashStyle[] commonDashStyles = selectedElements.Select(item => item.LineDashStyle)
+                    .Distinct().ToArray();
+                ElementLineDashCombo.SelectedItem = isLineSelection && commonDashStyles.Length == 1
+                    ? ElementLineDashCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, commonDashStyles[0].ToString(), StringComparison.OrdinalIgnoreCase))
+                    : null;
+                BoardLineHeadStyle[] commonStartHeads = selectedElements.Select(item => item.LineStartHead)
+                    .Distinct().ToArray();
+                ElementLineStartHeadCombo.SelectedItem = isLineSelection && commonStartHeads.Length == 1
+                    ? ElementLineStartHeadCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, commonStartHeads[0].ToString(), StringComparison.OrdinalIgnoreCase))
+                    : null;
+                BoardLineHeadStyle[] commonEndHeads = selectedElements.Select(item => item.LineEndHead)
+                    .Distinct().ToArray();
+                ElementLineEndHeadCombo.SelectedItem = isLineSelection && commonEndHeads.Length == 1
+                    ? ElementLineEndHeadCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        string.Equals(item.Tag as string, commonEndHeads[0].ToString(), StringComparison.OrdinalIgnoreCase))
+                    : null;
+                double? commonOpacity = GetCommonElementDouble(selectedElements, item => item.Opacity);
+                ElementOpacityTextBox.Text = supportsOpacitySelection && commonOpacity.HasValue
+                    ? (commonOpacity.Value * 100).ToString("0.##", CultureInfo.CurrentCulture)
+                    : string.Empty;
                 ElementTextColorCombo.SelectedItem = null;
                 ElementFontSizeCombo.SelectedItem = null;
                 ToggleElementLockButton.IsEnabled = false;
@@ -4936,7 +5759,10 @@ namespace Whiteboard.App
                 ElementYTextBox.Text = string.Empty;
                 ElementWidthTextBox.Text = string.Empty;
                 ElementHeightTextBox.Text = string.Empty;
+                ElementRotationTextBox.Text = string.Empty;
+                ElementRotationTextBox.IsEnabled = false;
                 DeleteSelectedButton.IsEnabled = true;
+                DeleteSelectedButton.Content = "删除对象";
                 _textEditOriginal = null;
                 _textEditPage = null;
                 _textEditElementId = null;
@@ -4961,6 +5787,7 @@ namespace Whiteboard.App
                 ElementWidthTextBox.Text = string.Empty;
                 ElementHeightTextBox.Text = string.Empty;
                 DeleteSelectedButton.IsEnabled = false;
+                DeleteSelectedButton.Content = "删除对象";
                 ElementAppearancePanel.Visibility = Visibility.Collapsed;
                 ElementFillColorCombo.SelectedItem = null;
                 ElementTextColorCombo.SelectedItem = null;
@@ -5007,9 +5834,10 @@ namespace Whiteboard.App
                 bool isTable = element.Type == BoardElementType.Table;
                 bool isShape = element.Type == BoardElementType.Rectangle || element.Type == BoardElementType.Ellipse;
                 bool isLine = element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow;
+                bool supportsOpacity = IsElementOpacityEditable(element);
                 SelectedTextSectionPanel.Visibility = isText || isTable
                     ? Visibility.Visible : Visibility.Collapsed;
-                ElementContentCard.Visibility = isText || isTable || isShape || isLine
+                ElementContentCard.Visibility = isText || isTable || isShape || isLine || supportsOpacity
                     ? Visibility.Visible : Visibility.Collapsed;
                 SelectedTextLabel.Text = isText ? "文本内容"
                     : isTable ? "表格内容（单元格用 | 分隔）" : "此对象没有可编辑文本";
@@ -5018,7 +5846,7 @@ namespace Whiteboard.App
                 SelectedTextBox.ToolTip = isText ? "双击画布文本框编辑，选中文字后可单独设置格式。"
                     : "表格单元格用 | 分隔，每行代表一行单元格。";
                 SelectedTextBox.Text = isText || isTable ? (element.Content ?? string.Empty) : string.Empty;
-                ElementAppearancePanel.Visibility = isShape || isLine || isText || isTable
+                ElementAppearancePanel.Visibility = isShape || isLine || isText || isTable || supportsOpacity
                     ? Visibility.Visible : Visibility.Collapsed;
                 ElementFillColorLabel.Text = isLine ? "线条颜色" : "填充颜色";
                 ElementFillColorRow.Visibility = isShape || isLine ? Visibility.Visible : Visibility.Collapsed;
@@ -5026,6 +5854,11 @@ namespace Whiteboard.App
                 ElementLineDashRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
                 ElementLineStartHeadRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
                 ElementLineEndHeadRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
+                ElementOpacityRow.Visibility = supportsOpacity ? Visibility.Visible : Visibility.Collapsed;
+                ElementOpacityTextBox.Text = supportsOpacity
+                    ? (element.Opacity * 100).ToString("0.##", CultureInfo.CurrentCulture)
+                    : string.Empty;
+                ElementOpacityTextBox.IsEnabled = supportsOpacity && !_isTeachingMode && !element.IsLocked;
                 ElementTextColorRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFontSizeRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFillColorCombo.SelectedItem = ElementFillColorCombo.Items.OfType<ComboBoxItem>()
@@ -5052,6 +5885,8 @@ namespace Whiteboard.App
                     .FirstOrDefault(item => string.Equals(item.Tag as string, element.LineEndHead.ToString(),
                         StringComparison.OrdinalIgnoreCase));
                 ElementGeometryPanel.IsEnabled = !element.IsLocked;
+                ElementRotationTextBox.Text = element.Rotation.ToString("0.##", CultureInfo.CurrentCulture);
+                ElementRotationTextBox.IsEnabled = !element.IsLocked && !_isTeachingMode;
                 ToggleElementLockButton.IsEnabled = !_isTeachingMode;
                 ToggleElementLockButton.Content = element.IsLocked ? "解锁对象" : "锁定对象";
                 ElementXTextBox.Text = element.Left.ToString("0.##", CultureInfo.CurrentCulture);
@@ -5059,6 +5894,7 @@ namespace Whiteboard.App
                 ElementWidthTextBox.Text = element.Width.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementHeightTextBox.Text = element.Height.ToString("0.##", CultureInfo.CurrentCulture);
                 DeleteSelectedButton.IsEnabled = true;
+                DeleteSelectedButton.Content = "删除对象";
                 _textEditOriginal = isText || isTable ? (element.Content ?? string.Empty) : null;
                 _textEditRichOriginal = isText ? element.RichText?.Clone() : null;
                 _textEditOriginalWidth = element.Width;
@@ -5066,8 +5902,8 @@ namespace Whiteboard.App
                 _textEditPage = isText || isTable ? ActivePage : null;
                 _textEditElementId = isText || isTable ? element.Id : null;
             }
-            CopySelectedButton.IsEnabled = selectedElements.Count > 0 && !_isTeachingMode;
-            PasteElementButton.IsEnabled = _clipboardElements.Count > 0 && !_isTeachingMode;
+            CopySelectedButton.IsEnabled = (selectedElements.Count > 0 || selectedStrokes.Count > 0) && !_isTeachingMode;
+            PasteElementButton.IsEnabled = (_clipboardElements.Count > 0 || _clipboardStrokes.Count > 0) && !_isTeachingMode;
             int selectedIndex = selectedElements.Count == 1 ? ActivePage.Elements.IndexOf(element) : -1;
             bool canArrange = selectedIndex >= 0 && !_isTeachingMode;
             ToggleGroupingButton.IsEnabled = selectedElements.Count > 1 && !_isTeachingMode;
@@ -5147,6 +5983,39 @@ namespace Whiteboard.App
             var selectedElement = selectedElements.Count == 1 ? selectedElements[0] : null;
             if (selectedElement != null && _activeTool == BoardTool.Select)
                 CreateSelectionAdorner(selectedElement);
+            else if (selectedElements.Count == 0 && _activeTool == BoardTool.Select)
+            {
+                List<BoardStroke> selectedStrokes = GetSelectedStrokes();
+                if (selectedStrokes.Count > 0)
+                    CreateStrokeSelectionAdorner(selectedStrokes);
+            }
+        }
+
+        private void CreateStrokeSelectionAdorner(List<BoardStroke> strokes)
+        {
+            _strokeSelectionBounds = GetStrokeBounds(strokes);
+            var adorner = new Canvas
+            {
+                Width = Math.Max(1, _strokeSelectionBounds.Width),
+                Height = Math.Max(1, _strokeSelectionBounds.Height),
+                ClipToBounds = false,
+                IsHitTestVisible = false
+            };
+            _selectionAdorner = adorner;
+            Canvas.SetLeft(adorner, _strokeSelectionBounds.Left);
+            Canvas.SetTop(adorner, _strokeSelectionBounds.Top);
+            _selectionFrame = new Border
+            {
+                Width = Math.Max(1, _strokeSelectionBounds.Width),
+                Height = Math.Max(1, _strokeSelectionBounds.Height),
+                BorderBrush = (Brush)FindResource("AccentBrush"),
+                BorderThickness = new Thickness(1.5),
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false
+            };
+            adorner.Children.Add(_selectionFrame);
+            Panel.SetZIndex(adorner, int.MaxValue);
+            BoardCanvas.Children.Add(adorner);
         }
 
         private void CreateSelectionAdorner(BoardElement element)
@@ -5241,8 +6110,18 @@ namespace Whiteboard.App
                 : page.Elements.Where(item => _selectedElementIds.Contains(item.Id)).ToList();
         }
 
+        private List<BoardStroke> GetSelectedStrokes()
+        {
+            if (_document == null || string.IsNullOrWhiteSpace(_activePageId)) return new List<BoardStroke>();
+            BoardPage page = _document.Pages.FirstOrDefault(item => item.Id == _activePageId);
+            return page == null
+                ? new List<BoardStroke>()
+                : page.Strokes.Where(item => _selectedStrokeIds.Contains(item.Id)).ToList();
+        }
+
         private void SelectOnly(string elementId)
         {
+            ClearSelectedStrokes();
             _selectedElementIds.Clear();
             _selectedElementId = elementId;
             if (!string.IsNullOrWhiteSpace(elementId))
@@ -5251,6 +6130,7 @@ namespace Whiteboard.App
 
         private void SelectMany(IEnumerable<BoardElement> elements, string primaryElementId)
         {
+            ClearSelectedStrokes();
             _selectedElementIds.Clear();
             List<BoardElement> selection = (elements ?? Enumerable.Empty<BoardElement>())
                 .Where(element => element != null).ToList();
@@ -5258,6 +6138,25 @@ namespace Whiteboard.App
                 if (element != null) _selectedElementIds.Add(element.Id);
             _selectedElementId = _selectedElementIds.Contains(primaryElementId)
                 ? primaryElementId : selection.LastOrDefault()?.Id;
+        }
+
+        private void SelectStrokes(IEnumerable<BoardStroke> strokes, string primaryStrokeId)
+        {
+            _selectedElementIds.Clear();
+            _selectedElementId = null;
+            _selectedStrokeIds.Clear();
+            List<BoardStroke> selection = (strokes ?? Enumerable.Empty<BoardStroke>())
+                .Where(stroke => stroke != null).ToList();
+            foreach (BoardStroke stroke in selection)
+                _selectedStrokeIds.Add(stroke.Id);
+            _selectedStrokeId = _selectedStrokeIds.Contains(primaryStrokeId)
+                ? primaryStrokeId : selection.LastOrDefault()?.Id;
+        }
+
+        private void ClearSelectedStrokes()
+        {
+            _selectedStrokeIds.Clear();
+            _selectedStrokeId = null;
         }
 
         private static BoardPage ClonePage(BoardPage source, string title, bool preserveIds = false)
@@ -5300,6 +6199,7 @@ namespace Whiteboard.App
                 Width = source.Width,
                 Height = source.Height,
                 Rotation = source.Rotation,
+                Opacity = source.Opacity,
                 Content = source.Content,
                 FillColor = source.FillColor,
                 TextColor = source.TextColor,

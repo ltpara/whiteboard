@@ -249,9 +249,10 @@ namespace Whiteboard.Core.Tests
                 BoardElement importedArrow = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Arrow);
                 Assert(importedArrow.LineStartX == 1 && importedArrow.LineEndX == 0 && importedArrow.LineEndY == 0,
                     "PowerPoint connector flips or arrow-end direction were not preserved.");
-                Assert(importedArrow.LineEndHead == BoardLineHeadStyle.Triangle &&
+                Assert(importedArrow.LineDashStyle == BoardLineDashStyle.DashDot &&
+                    importedArrow.LineEndHead == BoardLineHeadStyle.Diamond &&
                     importedArrow.LineStartHead == BoardLineHeadStyle.None,
-                    "PowerPoint arrowhead placement was not preserved.");
+                    "PowerPoint dash-dot style or diamond arrowhead was not preserved.");
                 Assert(document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Image) &&
                     document.Assets.Count == 1 && document.Pages[0].Elements.Single(element =>
                         element.Type == BoardElementType.Image).AssetId == document.Assets[0].Id,
@@ -281,7 +282,7 @@ namespace Whiteboard.Core.Tests
             string content = includeImage
                 ? "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"><a:defRPr sz=\"2400\"/></a:pPr><a:r><a:rPr b=\"1\" sz=\"2400\"><a:solidFill><a:srgbClr val=\"CC3300\"/></a:solidFill></a:rPr><a:t>First slide</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Rectangle 1\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:solidFill><a:srgbClr val=\"0080FF\"/></a:solidFill><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp><p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"3\" name=\"Straight Connector 2\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"0\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"19050\"><a:solidFill><a:srgbClr val=\"222222\"/></a:solidFill><a:prstDash val=\"sysDot\"/></a:ln></p:spPr></p:cxnSp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"5\" name=\"Table 1\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"4572000\" y=\"3657600\"/><a:ext cx=\"1828800\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"914400\"/><a:gridCol w=\"914400\"/></a:tblGrid><a:tr h=\"457200\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>" + image
                 : "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"2000\"/><a:t>Second slide</a:t></a:r></a:p></p:txBody></p:sp>";
-            string importedArrow = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"6\" name=\"Arrow 1\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipH=\"1\"><a:off x=\"6400800\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"333333\"/></a:solidFill><a:tailEnd type=\"triangle\"/></a:ln></p:spPr></p:cxnSp>";
+            string importedArrow = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"6\" name=\"Arrow 1\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipH=\"1\"><a:off x=\"6400800\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"333333\"/></a:solidFill><a:prstDash val=\"dashDot\"/><a:tailEnd type=\"diamond\"/></a:ln></p:spPr></p:cxnSp>";
             if (includeImage) content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
             return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld></p:sld>";
         }
@@ -1180,19 +1181,21 @@ namespace Whiteboard.Core.Tests
                 arrow.LineStartY = 0;
                 arrow.LineEndX = 1;
                 arrow.LineEndY = 1;
-                arrow.LineDashStyle = BoardLineDashStyle.Dashed;
-                arrow.LineStartHead = BoardLineHeadStyle.Open;
-                arrow.LineEndHead = BoardLineHeadStyle.Triangle;
+                arrow.LineDashStyle = BoardLineDashStyle.DashDotDot;
+                arrow.LineStartHead = BoardLineHeadStyle.Diamond;
+                arrow.LineEndHead = BoardLineHeadStyle.Oval;
+                arrow.Opacity = 0.35;
                 document.Pages[0].Elements.Add(arrow);
                 var store = new BoardDocumentStore();
                 store.Save(path, document);
                 BoardElement reopened = store.Open(path).Pages[0].Elements.Single();
                 Assert(reopened.LineStartX == 0 && reopened.LineStartY == 0 &&
                     reopened.LineEndX == 1 && reopened.LineEndY == 1 &&
-                    reopened.LineDashStyle == BoardLineDashStyle.Dashed &&
-                    reopened.LineStartHead == BoardLineHeadStyle.Open &&
-                    reopened.LineEndHead == BoardLineHeadStyle.Triangle,
-                    "Directional line styles or endpoints did not survive a document round trip.");
+                    reopened.LineDashStyle == BoardLineDashStyle.DashDotDot &&
+                    reopened.LineStartHead == BoardLineHeadStyle.Diamond &&
+                    reopened.LineEndHead == BoardLineHeadStyle.Oval &&
+                    Math.Abs(reopened.Opacity - 0.35) < 0.0001,
+                    "Directional line styles, opacity, or endpoints did not survive a document round trip.");
 
                 var legacy = BoardDocument.CreateNew("旧版线条");
                 legacy.SchemaVersion = 7;
@@ -1215,6 +1218,15 @@ namespace Whiteboard.Core.Tests
                 oldArrow.LineEndY = oldArrow.LineStartY;
                 AssertThrows<InvalidOperationException>(legacy.Validate,
                     "A zero-length saved line should be rejected.");
+
+                var legacyOpacity = BoardDocument.CreateNew("旧版对象透明度");
+                legacyOpacity.SchemaVersion = 10;
+                BoardElement oldShape = BoardElement.CreateShape(BoardElementType.Rectangle, 20, 20);
+                oldShape.Opacity = 0;
+                legacyOpacity.Pages[0].Elements.Add(oldShape);
+                legacyOpacity.Validate();
+                Assert(legacyOpacity.SchemaVersion == BoardDocument.CurrentSchemaVersion && oldShape.Opacity == 1,
+                    "Schema 10 objects did not migrate to fully opaque rendering.");
             }
             finally
             {

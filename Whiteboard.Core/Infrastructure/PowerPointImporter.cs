@@ -570,9 +570,36 @@ namespace Whiteboard.Core.Infrastructure
             if (!string.IsNullOrWhiteSpace(dash))
             {
                 string normalized = dash.ToLowerInvariant();
-                element.LineDashStyle = normalized == "dot" || normalized == "sysdot"
-                    ? BoardLineDashStyle.Dotted
-                    : normalized == "solid" ? BoardLineDashStyle.Solid : BoardLineDashStyle.Dashed;
+                switch (normalized)
+                {
+                    case "solid":
+                        element.LineDashStyle = BoardLineDashStyle.Solid;
+                        break;
+                    case "dot":
+                    case "sysdot":
+                        element.LineDashStyle = BoardLineDashStyle.Dotted;
+                        break;
+                    case "dashdot":
+                    case "sysdashdot":
+                        element.LineDashStyle = BoardLineDashStyle.DashDot;
+                        break;
+                    case "dashdotdot":
+                    case "sysdashdotdot":
+                        element.LineDashStyle = BoardLineDashStyle.DashDotDot;
+                        break;
+                    case "lgdash":
+                        element.LineDashStyle = BoardLineDashStyle.LongDash;
+                        break;
+                    case "lgdashdot":
+                        element.LineDashStyle = BoardLineDashStyle.LongDashDot;
+                        break;
+                    case "lgdashdotdot":
+                        element.LineDashStyle = BoardLineDashStyle.LongDashDotDot;
+                        break;
+                    default:
+                        element.LineDashStyle = BoardLineDashStyle.Dashed;
+                        break;
+                }
             }
 
             element.LineStartHead = ReadLineHead(line?.Element(A + "headEnd"));
@@ -587,6 +614,12 @@ namespace Whiteboard.Core.Infrastructure
             if (string.Equals(type, "arrow", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(type, "open", StringComparison.OrdinalIgnoreCase))
                 return BoardLineHeadStyle.Open;
+            if (string.Equals(type, "diamond", StringComparison.OrdinalIgnoreCase))
+                return BoardLineHeadStyle.Diamond;
+            if (string.Equals(type, "oval", StringComparison.OrdinalIgnoreCase))
+                return BoardLineHeadStyle.Oval;
+            if (string.Equals(type, "stealth", StringComparison.OrdinalIgnoreCase))
+                return BoardLineHeadStyle.Stealth;
             return BoardLineHeadStyle.Triangle;
         }
 

@@ -164,6 +164,10 @@
                     <Button Style="{StaticResource SecondaryButton}" Content="打开课件" Padding="14,9"
                             local:Icon.Path="M3.5 7.5 H10 L12 9.5 H20.5 V19 H3.5 Z M3.5 7.5 V5.5 H9"
                             Click="OpenFile_Click" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="模板库" Margin="8,0,0,0" Padding="13,9"
+                            Click="TemplateLibrary_Click" />
+                    <Button Style="{StaticResource SecondaryButton}" Content="恢复副本" Margin="8,0,0,0" Padding="13,9"
+                            Click="RecoveryManager_Click" />
                     <Button Style="{StaticResource PrimaryButton}" Content="新建课件" Margin="10,0,0,0" Padding="16,9"
                             local:Icon.Path="M12 5.5 V18.5 M5.5 12 H18.5"
                             Click="CreateNew_Click" />

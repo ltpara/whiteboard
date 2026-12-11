@@ -38,6 +38,22 @@ namespace Whiteboard.App
             Point right = basePoint - perpendicular;
             if (style == BoardLineHeadStyle.Open)
                 return new PointCollection { left, end, right };
+            if (style == BoardLineHeadStyle.Diamond)
+                return new PointCollection
+                {
+                    end,
+                    left,
+                    basePoint - direction * (headLength * 0.4),
+                    right
+                };
+            if (style == BoardLineHeadStyle.Stealth)
+                return new PointCollection
+                {
+                    end,
+                    left,
+                    basePoint + direction * (headLength * 0.4),
+                    right
+                };
             return new PointCollection
             {
                 end,
@@ -65,24 +81,52 @@ namespace Whiteboard.App
 
         public static DashStyle GetDashStyle(BoardLineDashStyle style)
         {
+            DoubleCollection dashes = GetDashArray(style);
+            return dashes == null ? DashStyles.Solid : new DashStyle(dashes, 0);
+        }
+
+        public static DoubleCollection GetDashArray(BoardLineDashStyle style)
+        {
             switch (style)
             {
-                case BoardLineDashStyle.Dashed: return DashStyles.Dash;
-                case BoardLineDashStyle.Dotted: return DashStyles.Dot;
-                default: return DashStyles.Solid;
+                case BoardLineDashStyle.Dashed: return new DoubleCollection { 4, 2 };
+                case BoardLineDashStyle.Dotted: return new DoubleCollection { 1, 2 };
+                case BoardLineDashStyle.DashDot: return new DoubleCollection { 4, 2, 1, 2 };
+                case BoardLineDashStyle.DashDotDot: return new DoubleCollection { 4, 2, 1, 2, 1, 2 };
+                case BoardLineDashStyle.LongDash: return new DoubleCollection { 8, 2 };
+                case BoardLineDashStyle.LongDashDot: return new DoubleCollection { 8, 2, 1, 2 };
+                case BoardLineDashStyle.LongDashDotDot: return new DoubleCollection { 8, 2, 1, 2, 1, 2 };
+                default: return null;
             }
         }
 
         public static Geometry CreateArrowHeadGeometry(Point start, Point end, double scale,
             BoardLineHeadStyle style)
         {
+            if (style == BoardLineHeadStyle.Oval)
+            {
+                Vector direction = end - start;
+                double length = direction.Length;
+                if (length < 0.001) return Geometry.Empty;
+                direction.Normalize();
+                double headLength = Math.Min(18 * scale, length * 0.35);
+                double halfWidth = headLength * 0.48;
+                Point center = end - direction * (headLength * 0.5);
+                var oval = new EllipseGeometry(new Rect(center.X - headLength / 2,
+                    center.Y - halfWidth, headLength, halfWidth * 2));
+                double angle = Math.Atan2(direction.Y, direction.X) * 180 / Math.PI;
+                oval.Transform = new RotateTransform(angle, center.X, center.Y);
+                oval.Freeze();
+                return oval;
+            }
+
             PointCollection points = GetArrowHead(start, end, scale, style);
             if (points.Count < 3) return Geometry.Empty;
 
             var geometry = new StreamGeometry();
             using (StreamGeometryContext context = geometry.Open())
             {
-                bool isFilled = style == BoardLineHeadStyle.Triangle;
+                bool isFilled = style != BoardLineHeadStyle.Open && style != BoardLineHeadStyle.None;
                 context.BeginFigure(points[0], isFilled, isFilled);
                 for (int index = 1; index < points.Count; index++)
                     context.LineTo(points[index], true, true);

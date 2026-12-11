@@ -1,0 +1,58 @@
+<Window x:Class="Whiteboard.App.RecoveryManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="恢复副本"
+        Width="820"
+        Height="560"
+        MinWidth="700"
+        MinHeight="440"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{StaticResource WindowBrush}"
+        FontFamily="{StaticResource UiFont}"
+        Foreground="{StaticResource PrimaryTextBrush}"
+        Loaded="RecoveryManagerWindow_Loaded">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,16">
+            <TextBlock Text="恢复副本" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="查看自动保存的编辑副本，选择一个继续工作。"
+                       FontSize="12" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,6,0,0" />
+        </StackPanel>
+        <Grid Grid.Row="1">
+            <ListView x:Name="RecoveryList" SelectionChanged="RecoveryList_SelectionChanged"
+                      Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource DividerBrush}"
+                      BorderThickness="1">
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Header="课件" Width="250" DisplayMemberBinding="{Binding Title}" />
+                        <GridViewColumn Header="最后保存" Width="150" DisplayMemberBinding="{Binding LastSavedText}" />
+                        <GridViewColumn Header="页面" Width="62" DisplayMemberBinding="{Binding PageCountText}" />
+                        <GridViewColumn Header="状态" Width="190" DisplayMemberBinding="{Binding Status}" />
+                    </GridView>
+                </ListView.View>
+            </ListView>
+            <TextBlock x:Name="EmptyRecoveryText" Text="没有可管理的恢复副本。"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{StaticResource TertiaryTextBrush}" IsHitTestVisible="False" />
+        </Grid>
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <TextBlock x:Name="RecoveryStatusText" VerticalAlignment="Center" FontSize="11"
+                       Foreground="{StaticResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{StaticResource ToolbarButton}" Content="刷新" MinWidth="72"
+                        Click="Refresh_Click" />
+                <Button x:Name="DeleteRecoveryButton" Style="{StaticResource ToolbarButton}" Content="删除副本"
+                        MinWidth="88" Margin="6,0,0,0" IsEnabled="False" Click="Delete_Click" />
+                <Button x:Name="RestoreRecoveryButton" Style="{StaticResource PrimaryButton}" Content="恢复"
+                        MinWidth="88" Margin="6,0,0,0" IsEnabled="False" Click="Restore_Click" />
+                <Button Style="{StaticResource ToolbarButton}" Content="关闭" IsCancel="True" MinWidth="72"
+                        Margin="6,0,0,0" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
