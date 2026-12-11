@@ -54,6 +54,7 @@ namespace Whiteboard.App.Tests
                 TextFormattingSurvivesCopyAndRendering();
                 RichTextSelectionAndParagraphsSurviveHistoryAndStorage();
                 RichTextEffectsAndVerticalLayoutRenderAndPersist();
+                TextViewsHonorVerticalAlignment();
                 RichTextClipboardAndCaretStylesPreserveFormatting();
                 HtmlClipboardImportsCommonFormatting();
                 RtfClipboardExportsCommonFormatting();
@@ -525,6 +526,57 @@ namespace Whiteboard.App.Tests
                 Assert(copy.RichText.Paragraphs.SelectMany(p => p.Runs).All(r => r.FontSize == 37.5),
                     "Custom decimal font sizes were not applied.");
             }
+        }
+
+        private static void TextViewsHonorVerticalAlignment()
+        {
+            Type adapter = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextAdapter");
+            MethodInfo createView = adapter.GetMethod("CreateView");
+            MethodInfo alignView = adapter.GetMethod("AlignView");
+            var document = BoardDocument.CreateNew();
+            var sample = BoardElement.CreateText(80, 80);
+            sample.Content = "文字对齐";
+            sample.RichText = BoardRichText.FromPlainText(sample);
+            sample.Width = 826;
+            sample.Height = 112;
+            sample.FontSize = 30;
+            document.Pages[0].Elements.Add(sample);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-vertical-align")),
+                () => MessageBoxResult.Cancel);
+            var canvas = (Canvas)window.FindName("BoardCanvas");
+            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            var textTops = new Dictionary<BoardTextVerticalAlignment, double>();
+            using (var source = new HwndSource(new HwndSourceParameters("Text vertical alignment verification")
+            { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
+            {
+                source.RootVisual = canvas;
+                foreach (BoardTextVerticalAlignment alignment in Enum.GetValues(typeof(BoardTextVerticalAlignment)))
+                {
+                    sample.TextVerticalAlignment = alignment;
+                    var view = (RichTextBox)createView.Invoke(null, new object[] { sample, null });
+                    alignView.Invoke(null, new object[] { view, sample });
+                    VerticalAlignment expected = alignment == BoardTextVerticalAlignment.Top ? VerticalAlignment.Top :
+                        alignment == BoardTextVerticalAlignment.Bottom ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+                    Assert(double.IsNaN(view.Height) && view.VerticalAlignment == expected,
+                        "The text view did not place its content using " + alignment + " alignment.");
+
+                    Call(window, "RenderAll");
+                    canvas.Measure(new Size(960, 540));
+                    canvas.Arrange(new Rect(0, 0, 960, 540));
+                    canvas.UpdateLayout();
+                    RichTextBox display = Get<Dictionary<string, RichTextBox>>(window, "_textVisuals")[sample.Id];
+                    TextPointer character = display.Document.ContentStart.GetNextInsertionPosition(LogicalDirection.Forward);
+                    Rect characterBounds = character.GetCharacterRect(LogicalDirection.Forward);
+                    Border host = canvas.Children.OfType<Border>().Single(item => item.Tag as string == sample.Id);
+                    Assert(!characterBounds.IsEmpty, "The text view did not lay out its first character.");
+                    textTops[alignment] = display.TranslatePoint(characterBounds.TopLeft, host).Y;
+                }
+            }
+            double topToCenter = textTops[BoardTextVerticalAlignment.Center] - textTops[BoardTextVerticalAlignment.Top];
+            double centerToBottom = textTops[BoardTextVerticalAlignment.Bottom] - textTops[BoardTextVerticalAlignment.Center];
+            Assert(topToCenter >= 5 && centerToBottom >= 5,
+                "Top, center, and bottom alignment did not move the rendered text in the expected order: " +
+                string.Join(", ", textTops.Select(item => item.Key + "=" + item.Value.ToString("0.##", CultureInfo.InvariantCulture))));
         }
 
         private static void RichTextClipboardAndCaretStylesPreserveFormatting()
