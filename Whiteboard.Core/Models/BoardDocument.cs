@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument
     {
-        public const int CurrentSchemaVersion = 6;
+        public const int CurrentSchemaVersion = 10;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         [DataMember(Order = 0)]
@@ -50,8 +50,17 @@ namespace Whiteboard.Core.Models
 
         public void Validate()
         {
-            if (SchemaVersion >= 1 && SchemaVersion < CurrentSchemaVersion)
+            int sourceSchemaVersion = SchemaVersion;
+            if (sourceSchemaVersion >= 1 && sourceSchemaVersion < CurrentSchemaVersion)
+            {
+                if (sourceSchemaVersion < 7)
+                    MigrateLegacyStrokePressure();
+                if (sourceSchemaVersion < 8)
+                    MigrateLegacyLineDirection();
+                if (sourceSchemaVersion < 10)
+                    MigrateLegacyLineStyles();
                 SchemaVersion = CurrentSchemaVersion;
+            }
             if (SchemaVersion != CurrentSchemaVersion)
                 throw new InvalidOperationException("课件版本不受支持。");
             if (string.IsNullOrWhiteSpace(Id))
@@ -102,6 +111,8 @@ namespace Whiteboard.Core.Models
                     throw new InvalidOperationException("页面笔迹数量超出限制。");
                 if (page.MatchActivity != null)
                     ValidateMatchActivity(page.MatchActivity);
+                if (page.ChoiceActivity != null)
+                    ValidateChoiceActivity(page.ChoiceActivity);
                 if (!string.IsNullOrWhiteSpace(page.BackgroundAssetId) && !assetIds.Contains(page.BackgroundAssetId))
                     throw new InvalidOperationException("页面背景引用的图片资源不存在。");
 
@@ -119,9 +130,20 @@ namespace Whiteboard.Core.Models
                         !IsFinite(element.StrokeThickness) || element.StrokeThickness < 0 || element.StrokeThickness > 100 ||
                         element.Width < 0 || element.Height < 0 || element.FontSize < 0)
                         throw new InvalidOperationException("页面对象的位置或尺寸无效。");
-                    if ((element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow) &&
-                        element.StrokeThickness == 0)
-                        element.StrokeThickness = 3;
+                    if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
+                    {
+                        if (element.StrokeThickness == 0) element.StrokeThickness = 3;
+                        if (!IsFinite(element.LineStartX) || !IsFinite(element.LineStartY) ||
+                            !IsFinite(element.LineEndX) || !IsFinite(element.LineEndY) ||
+                            element.LineStartX < 0 || element.LineStartX > 1 || element.LineStartY < 0 || element.LineStartY > 1 ||
+                            element.LineEndX < 0 || element.LineEndX > 1 || element.LineEndY < 0 || element.LineEndY > 1 ||
+                            (element.LineStartX == element.LineEndX && element.LineStartY == element.LineEndY))
+                            throw new InvalidOperationException("页面线条端点无效。");
+                        if (!Enum.IsDefined(typeof(BoardLineDashStyle), element.LineDashStyle) ||
+                            !Enum.IsDefined(typeof(BoardLineHeadStyle), element.LineStartHead) ||
+                            !Enum.IsDefined(typeof(BoardLineHeadStyle), element.LineEndHead))
+                            throw new InvalidOperationException("页面线条样式无效。");
+                    }
                     if (element.GroupId != null &&
                         (string.IsNullOrWhiteSpace(element.GroupId) || element.GroupId.Length > 128))
                         throw new InvalidOperationException("页面对象的组合标识无效。");
@@ -165,9 +187,55 @@ namespace Whiteboard.Core.Models
                         // Resizing the page crops its display, just as it does for objects.
                         // Keep off-canvas ink so enlarging the page or undoing restores it.
                         if (point == null || !IsFinite(point.X) || !IsFinite(point.Y) ||
+                            !IsFinite(point.Pressure) || point.Pressure < 0 || point.Pressure > 1 ||
                             point.X < 0 || point.Y < 0)
                             throw new InvalidOperationException("页面笔迹坐标无效。");
                     }
+                }
+            }
+        }
+
+        private void MigrateLegacyStrokePressure()
+        {
+            foreach (BoardPage page in Pages ?? new List<BoardPage>())
+            {
+                foreach (BoardStroke stroke in page?.Strokes ?? new List<BoardStroke>())
+                {
+                    foreach (BoardStrokePoint point in stroke?.Points ?? new List<BoardStrokePoint>())
+                    {
+                        if (point != null) point.Pressure = 1;
+                    }
+                }
+            }
+        }
+
+        private void MigrateLegacyLineDirection()
+        {
+            foreach (BoardPage page in Pages ?? new List<BoardPage>())
+            {
+                foreach (BoardElement element in page?.Elements ?? new List<BoardElement>())
+                {
+                    if (element == null ||
+                        (element.Type != BoardElementType.Line && element.Type != BoardElementType.Arrow)) continue;
+                    element.LineStartX = 0;
+                    element.LineStartY = 1;
+                    element.LineEndX = 1;
+                    element.LineEndY = 0;
+                }
+            }
+        }
+
+        private void MigrateLegacyLineStyles()
+        {
+            foreach (BoardPage page in Pages ?? new List<BoardPage>())
+            {
+                foreach (BoardElement element in page?.Elements ?? new List<BoardElement>())
+                {
+                    if (element == null) continue;
+                    element.LineDashStyle = BoardLineDashStyle.Solid;
+                    element.LineStartHead = BoardLineHeadStyle.None;
+                    element.LineEndHead = element.Type == BoardElementType.Arrow
+                        ? BoardLineHeadStyle.Triangle : BoardLineHeadStyle.None;
                 }
             }
         }
@@ -189,6 +257,38 @@ namespace Whiteboard.Core.Models
                 totalTextLength += pair.Prompt.Length + pair.Answer.Length;
                 if (totalTextLength > 4800)
                     throw new InvalidOperationException("配对活动文字总长度超出限制。");
+            }
+        }
+
+        private static void ValidateChoiceActivity(BoardChoiceActivity activity)
+        {
+            if (activity.Questions == null || activity.Questions.Count < 1 || activity.Questions.Count > 50)
+                throw new InvalidOperationException("选择题活动必须包含 1 到 50 道题目。");
+
+            var questionIds = new HashSet<string>(StringComparer.Ordinal);
+            int totalTextLength = 0;
+            foreach (BoardChoiceQuestion question in activity.Questions)
+            {
+                if (question == null || string.IsNullOrWhiteSpace(question.Id) || question.Id.Length > 64 ||
+                    !questionIds.Add(question.Id) || string.IsNullOrWhiteSpace(question.Prompt) ||
+                    question.Prompt.Length > 2000 || question.Options == null ||
+                    question.Options.Count < 2 || question.Options.Count > 4)
+                    throw new InvalidOperationException("选择题题目数据无效。");
+
+                var localOptionIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (BoardChoiceOption option in question.Options)
+                {
+                    if (option == null || string.IsNullOrWhiteSpace(option.Id) || option.Id.Length > 64 ||
+                        !localOptionIds.Add(option.Id) || string.IsNullOrWhiteSpace(option.Text) || option.Text.Length > 200)
+                        throw new InvalidOperationException("选择题选项数据无效。");
+                    totalTextLength += option.Text.Length;
+                }
+
+                if (!localOptionIds.Contains(question.CorrectOptionId))
+                    throw new InvalidOperationException("选择题正确答案必须对应其中一个选项。");
+                totalTextLength += question.Prompt.Length;
+                if (totalTextLength > 20000)
+                    throw new InvalidOperationException("选择题活动文字总长度超出限制。");
             }
         }
 
@@ -253,6 +353,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 6, EmitDefaultValue = false)]
         public string BackgroundAssetId { get; set; }
 
+        [DataMember(Order = 7, EmitDefaultValue = false)]
+        public BoardChoiceActivity ChoiceActivity { get; set; }
+
         public static BoardPage Create(string title)
         {
             return new BoardPage
@@ -315,6 +418,52 @@ namespace Whiteboard.Core.Models
     }
 
     [DataContract]
+    public sealed class BoardChoiceActivity
+    {
+        [DataMember(Order = 0)]
+        public List<BoardChoiceQuestion> Questions { get; set; }
+
+        public BoardChoiceActivity Clone()
+        {
+            return new BoardChoiceActivity
+            {
+                Questions = Questions == null ? null : Questions.Select(question =>
+                    question == null ? null : question.Clone()).ToList()
+            };
+        }
+    }
+
+    [DataContract]
+    public sealed class BoardChoiceQuestion
+    {
+        [DataMember(Order = 0)] public string Id { get; set; }
+        [DataMember(Order = 1)] public string Prompt { get; set; }
+        [DataMember(Order = 2)] public List<BoardChoiceOption> Options { get; set; }
+        [DataMember(Order = 3)] public string CorrectOptionId { get; set; }
+
+        public BoardChoiceQuestion Clone()
+        {
+            return new BoardChoiceQuestion
+            {
+                Id = Id,
+                Prompt = Prompt,
+                CorrectOptionId = CorrectOptionId,
+                Options = Options == null ? null : Options.Select(option =>
+                    option == null ? null : option.Clone()).ToList()
+            };
+        }
+    }
+
+    [DataContract]
+    public sealed class BoardChoiceOption
+    {
+        [DataMember(Order = 0)] public string Id { get; set; }
+        [DataMember(Order = 1)] public string Text { get; set; }
+
+        public BoardChoiceOption Clone() => new BoardChoiceOption { Id = Id, Text = Text };
+    }
+
+    [DataContract]
     public sealed class BoardStroke
     {
         [DataMember(Order = 0)]
@@ -328,6 +477,9 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 3)]
         public List<BoardStrokePoint> Points { get; set; }
+
+        [DataMember(Order = 4, EmitDefaultValue = false)]
+        public bool PressureSensitive { get; set; }
 
         public static BoardStroke Create(string color, double thickness)
         {
@@ -349,6 +501,9 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 1)]
         public double Y { get; set; }
+
+        [DataMember(Order = 2)]
+        public double Pressure { get; set; } = 1;
     }
 
     [DataContract]
@@ -422,6 +577,27 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 21, EmitDefaultValue = false)]
         public BoardTextEffects TextEffects { get; set; }
 
+        [DataMember(Order = 22, EmitDefaultValue = false)]
+        public double LineStartX { get; set; } = 0;
+
+        [DataMember(Order = 23, EmitDefaultValue = false)]
+        public double LineStartY { get; set; }
+
+        [DataMember(Order = 24, EmitDefaultValue = false)]
+        public double LineEndX { get; set; }
+
+        [DataMember(Order = 25, EmitDefaultValue = false)]
+        public double LineEndY { get; set; } = 0;
+
+        [DataMember(Order = 26, EmitDefaultValue = false)]
+        public BoardLineDashStyle LineDashStyle { get; set; }
+
+        [DataMember(Order = 27, EmitDefaultValue = false)]
+        public BoardLineHeadStyle LineStartHead { get; set; }
+
+        [DataMember(Order = 28, EmitDefaultValue = false)]
+        public BoardLineHeadStyle LineEndHead { get; set; }
+
         public static bool IsValidFontFamily(string name)
         {
             return !string.IsNullOrWhiteSpace(name) && name.Length <= 128 &&
@@ -462,7 +638,13 @@ namespace Whiteboard.Core.Models
                 FillColor = "#FFB7D9F5",
                 TextColor = "#FF202733",
                 FontSize = 22,
-                StrokeThickness = type == BoardElementType.Line || type == BoardElementType.Arrow ? 3 : 2
+                StrokeThickness = type == BoardElementType.Line || type == BoardElementType.Arrow ? 3 : 2,
+                LineStartX = 0,
+                LineStartY = 1,
+                LineEndX = 1,
+                LineEndY = 0,
+                LineEndHead = type == BoardElementType.Arrow
+                    ? BoardLineHeadStyle.Triangle : BoardLineHeadStyle.None
             };
         }
 
@@ -531,5 +713,21 @@ namespace Whiteboard.Core.Models
         Line,
         [EnumMember]
         Arrow
+    }
+
+    [DataContract]
+    public enum BoardLineDashStyle
+    {
+        [EnumMember] Solid,
+        [EnumMember] Dashed,
+        [EnumMember] Dotted
+    }
+
+    [DataContract]
+    public enum BoardLineHeadStyle
+    {
+        [EnumMember] None,
+        [EnumMember] Triangle,
+        [EnumMember] Open
     }
 }

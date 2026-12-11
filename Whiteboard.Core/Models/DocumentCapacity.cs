@@ -77,6 +77,10 @@ namespace Whiteboard.Core.Models
             if (page.MatchActivity != null)
                 bytes += page.MatchActivity.Pairs.Sum(pair => 128 + TextBytes(pair.Id) +
                     TextBytes(pair.Prompt) + TextBytes(pair.Answer));
+            if (page.ChoiceActivity != null)
+                bytes += page.ChoiceActivity.Questions.Sum(question => 192 + TextBytes(question.Id) +
+                    TextBytes(question.Prompt) + TextBytes(question.CorrectOptionId) +
+                    question.Options.Sum(option => 96 + TextBytes(option.Id) + TextBytes(option.Text)));
             return bytes;
         }
 

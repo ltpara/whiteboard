@@ -182,57 +182,44 @@ namespace Whiteboard.App
 
         private static void DrawLine(DrawingContext drawing, BoardElement element, Rect bounds)
         {
-            double inset = Math.Min(2, Math.Min(bounds.Width, bounds.Height) * 0.08);
-            Point start = new Point(bounds.X + inset, bounds.Bottom - inset);
-            Point end = new Point(bounds.Right - inset, bounds.Y + inset);
+            Point start = BoardLineGeometryBuilder.GetStart(element, bounds.Width, bounds.Height);
+            Point end = BoardLineGeometryBuilder.GetEnd(element, bounds.Width, bounds.Height);
+            start.Offset(bounds.X, bounds.Y);
+            end.Offset(bounds.X, bounds.Y);
             Brush color = ToBrush(element.FillColor, Brushes.DarkSlateGray);
             var pen = new Pen(color, element.StrokeThickness > 0 ? element.StrokeThickness : 3)
             {
+                DashStyle = BoardLineGeometryBuilder.GetDashStyle(element.LineDashStyle),
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
                 LineJoin = PenLineJoin.Round
             };
             drawing.DrawLine(pen, start, end);
 
-            if (element.Type != BoardElementType.Arrow) return;
-            Vector direction = end - start;
-            double length = direction.Length;
-            if (length < 0.001) return;
-            direction.Normalize();
-            double headLength = Math.Min(18, length * 0.35);
-            double halfWidth = headLength * 0.48;
-            Point basePoint = end - direction * headLength;
-            Vector perpendicular = new Vector(-direction.Y, direction.X) * halfWidth;
-            drawing.DrawLine(pen, basePoint + perpendicular, end);
-            drawing.DrawLine(pen, end, basePoint - perpendicular);
+            var headPen = new Pen(color, pen.Thickness)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            DrawLineHead(drawing, element, bounds, headPen, color, true);
+            DrawLineHead(drawing, element, bounds, headPen, color, false);
+        }
+
+        private static void DrawLineHead(DrawingContext drawing, BoardElement element, Rect bounds,
+            Pen pen, Brush color, bool atStart)
+        {
+            BoardLineHeadStyle style = atStart ? element.LineStartHead : element.LineEndHead;
+            if (style == BoardLineHeadStyle.None) return;
+            Geometry geometry = BoardLineGeometryBuilder.CreateArrowHeadGeometry(element, bounds, atStart);
+            drawing.DrawGeometry(style == BoardLineHeadStyle.Triangle ? color : null, pen, geometry);
         }
 
         private static void DrawStroke(DrawingContext drawing, BoardStroke stroke)
         {
             if (stroke.Points == null || stroke.Points.Count == 0) return;
             Brush color = ToBrush(stroke.Color, Brushes.Black);
-            if (stroke.Points.Count == 1)
-            {
-                BoardStrokePoint point = stroke.Points[0];
-                drawing.DrawEllipse(color, null, new Point(point.X, point.Y), stroke.Thickness / 2, stroke.Thickness / 2);
-                return;
-            }
-
-            var geometry = new StreamGeometry();
-            using (StreamGeometryContext context = geometry.Open())
-            {
-                BoardStrokePoint first = stroke.Points[0];
-                context.BeginFigure(new Point(first.X, first.Y), false, false);
-                context.PolyLineTo(stroke.Points.Skip(1).Select(point => new Point(point.X, point.Y)).ToList(), true, false);
-            }
-            geometry.Freeze();
-            var pen = new Pen(color, stroke.Thickness)
-            {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round,
-                LineJoin = PenLineJoin.Round
-            };
-            drawing.DrawGeometry(null, pen, geometry);
+            drawing.DrawGeometry(color, null, StrokeGeometryBuilder.Create(stroke));
         }
 
         private static BitmapSource GetImage(string assetId, IDictionary<string, BoardAsset> assets,

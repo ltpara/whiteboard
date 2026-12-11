@@ -1,0 +1,55 @@
+<Window x:Class="Whiteboard.App.ChoiceActivityEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="选择题活动设置" Width="820" Height="760" MinWidth="680" MinHeight="560"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource WindowBrush}"
+        FontFamily="{StaticResource UiFont}" Foreground="{StaticResource PrimaryTextBrush}">
+    <Window.Resources>
+        <Style x:Key="ChoiceTextBox" TargetType="TextBox" BasedOn="{StaticResource FieldTextBox}">
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="Padding" Value="9,6" />
+        </Style>
+        <Style x:Key="ChoiceDangerButton" TargetType="Button" BasedOn="{StaticResource ToolbarButton}">
+            <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,0,0,1" Padding="26,18">
+            <StackPanel>
+                <TextBlock Text="选择题活动" FontSize="21" FontWeight="SemiBold" />
+                <TextBlock Text="添加问题与选项，标记正确答案。授课时逐题作答并即时反馈。"
+                           FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="1" Margin="24,18,24,16" Background="White"
+                BorderBrush="{StaticResource DividerBrush}" BorderThickness="1" CornerRadius="10" Padding="6">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="QuestionsPanel" />
+            </ScrollViewer>
+        </Border>
+        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0" Padding="24,12">
+            <Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Button x:Name="AddQuestionButton" Style="{StaticResource PanelButton}"
+                            Content="＋ 添加题目" MinWidth="106" Height="36" Click="AddQuestion_Click" />
+                    <Button x:Name="RemoveActivityButton" Style="{StaticResource ChoiceDangerButton}"
+                            Content="移除活动" Margin="9,0,0,0" Height="36" Click="RemoveActivity_Click" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{StaticResource SecondaryButton}" Content="取消"
+                            MinWidth="80" Height="36" Click="Cancel_Click" />
+                    <Button Style="{StaticResource TeachButton}" Content="保存活动"
+                            MinWidth="100" Height="36" Margin="9,0,0,0" Click="Save_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

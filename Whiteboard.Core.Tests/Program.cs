@@ -44,6 +44,9 @@ namespace Whiteboard.Core.Tests
             try
             {
                 DocumentPackageRoundTripsAllPagesAndElements();
+                PowerPointImportPreservesPagesAndSupportedObjects();
+                StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
+                LineEndpointsRoundTripAndLegacySchemaMigrates();
                 LegacyPackageOpensWithoutAssetMetadata();
                 SchemaTwoPackagesMigrateWithoutLosingActivities();
                 SchemaThreePackagesMigrateWithoutLosingBackgroundsOrActivities();
@@ -68,6 +71,7 @@ namespace Whiteboard.Core.Tests
                 RasterPdfWriterProducesMultiplePagesWithValidCrossReferences();
                 RasterPdfWriterRejectsInvalidPagesAndPreservesExistingOutput();
                 MatchActivitySessionTracksMatchesAndReplay();
+                ChoiceActivitiesRoundTripAndValidateAnswers();
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
@@ -200,6 +204,88 @@ namespace Whiteboard.Core.Tests
             }
         }
 
+        private static void PowerPointImportPreservesPagesAndSupportedObjects()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".pptx");
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "[Content_Types].xml",
+                        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"png\" ContentType=\"image/png\"/></Types>");
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldSz cx=\"12192000\" cy=\"6858000\"/><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/><p:sldId id=\"257\" r:id=\"rId2\"/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide2.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide2.xml", PowerPointTestSlideXml(true));
+                    WriteEntry(archive, "ppt/slides/slide1.xml", PowerPointTestSlideXml(false));
+                    WriteEntry(archive, "ppt/slides/_rels/slide2.xml.rels",
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdImage\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/pixel.png\"/></Relationships>");
+                    WriteEntry(archive, "ppt/media/pixel.png", Convert.FromBase64String(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nS8AAAAASUVORK5CYII="));
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                BoardDocument document = result.Document;
+                Assert(document.Pages.Count == 2 && document.CanvasWidth == 960 && document.CanvasHeight == 540,
+                    "PowerPoint import did not preserve slide order and widescreen dimensions.");
+                Assert(document.Pages[0].BackgroundColor == "#FFF2F2F2" &&
+                    document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Rectangle &&
+                        element.FillColor == "#FF0080FF"),
+                    "PowerPoint import did not preserve slide background or shape fill.");
+                BoardElement text = document.Pages[0].Elements.FirstOrDefault(element => element.Type == BoardElementType.Text);
+                Assert(text != null && text.Content == "First slide" && text.RichText != null &&
+                    text.RichText.Paragraphs[0].Runs[0].Bold && text.RichText.Paragraphs[0].Runs[0].FontSize == 24,
+                    "PowerPoint import did not preserve editable rich text formatting.");
+                Assert(document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Line) &&
+                    document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Arrow) &&
+                    document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Table),
+                    "PowerPoint import did not map line direction, arrowheads, and tables to editable objects.");
+                BoardElement importedLine = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Line);
+                Assert(importedLine.LineStartY == 0.5 && importedLine.LineEndY == 0.5 &&
+                    importedLine.LineDashStyle == BoardLineDashStyle.Dotted,
+                    "A horizontal dotted PowerPoint connector lost its orientation or style.");
+                BoardElement importedArrow = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Arrow);
+                Assert(importedArrow.LineStartX == 1 && importedArrow.LineEndX == 0 && importedArrow.LineEndY == 0,
+                    "PowerPoint connector flips or arrow-end direction were not preserved.");
+                Assert(importedArrow.LineEndHead == BoardLineHeadStyle.Triangle &&
+                    importedArrow.LineStartHead == BoardLineHeadStyle.None,
+                    "PowerPoint arrowhead placement was not preserved.");
+                Assert(document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Image) &&
+                    document.Assets.Count == 1 && document.Pages[0].Elements.Single(element =>
+                        element.Type == BoardElementType.Image).AssetId == document.Assets[0].Id,
+                    "PowerPoint import did not embed and link slide image resources.");
+                Assert(result.SkippedItemCount == 0, "PowerPoint import unexpectedly skipped a supported object.");
+
+                string outputPath = Path.ChangeExtension(path, ".wboard");
+                new BoardDocumentStore().Save(outputPath, document);
+                BoardDocument reopened = new BoardDocumentStore().Open(outputPath);
+                Assert(reopened.Pages.Count == 2 && reopened.Assets.Count == 1 &&
+                    reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
+                        reopened.Assets[0].Id,
+                    "Imported PowerPoint content did not survive saving as a whiteboard document.");
+                DeleteIfExists(outputPath);
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
+        }
+
+        private static string PowerPointTestSlideXml(bool includeImage)
+        {
+            string image = includeImage
+                ? "<p:pic><p:nvPicPr><p:cNvPr id=\"4\" name=\"Picture 1\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdImage\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
+                : string.Empty;
+            string content = includeImage
+                ? "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"><a:defRPr sz=\"2400\"/></a:pPr><a:r><a:rPr b=\"1\" sz=\"2400\"><a:solidFill><a:srgbClr val=\"CC3300\"/></a:solidFill></a:rPr><a:t>First slide</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Rectangle 1\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:solidFill><a:srgbClr val=\"0080FF\"/></a:solidFill><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp><p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"3\" name=\"Straight Connector 2\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"0\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"19050\"><a:solidFill><a:srgbClr val=\"222222\"/></a:solidFill><a:prstDash val=\"sysDot\"/></a:ln></p:spPr></p:cxnSp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"5\" name=\"Table 1\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"4572000\" y=\"3657600\"/><a:ext cx=\"1828800\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"914400\"/><a:gridCol w=\"914400\"/></a:tblGrid><a:tr h=\"457200\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>" + image
+                : "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"2000\"/><a:t>Second slide</a:t></a:r></a:p></p:txBody></p:sp>";
+            string importedArrow = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"6\" name=\"Arrow 1\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipH=\"1\"><a:off x=\"6400800\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"333333\"/></a:solidFill><a:tailEnd type=\"triangle\"/></a:ln></p:spPr></p:cxnSp>";
+            if (includeImage) content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
+            return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld></p:sld>";
+        }
+
         private static void RichTextPackagesPreserveFormattingAndRejectInvalidRuns()
         {
             string path = NewTemporaryPath();
@@ -308,7 +394,7 @@ namespace Whiteboard.Core.Tests
                 BoardDocument document = store.Open(path);
                 BoardElement element = document.Pages[0].Elements[0];
                 BoardTextRun run = BoardRichText.FromPlainText(element).Paragraphs[0].Runs[0];
-                Assert(document.SchemaVersion == 6 && element.RichText == null && run.FontFamily == "Arial" && run.Bold && run.Italic &&
+                Assert(document.SchemaVersion == BoardDocument.CurrentSchemaVersion && element.RichText == null && run.FontFamily == "Arial" && run.Bold && run.Italic &&
                     run.FontSize == 37.5 && run.Color == "#FF112233", "Schema 5 migration lost the existing font or character appearance.");
                 element.RichText = BoardRichText.FromPlainText(element);
                 store.Save(path, document);
@@ -1014,6 +1100,12 @@ namespace Whiteboard.Core.Tests
             AssertThrows<InvalidOperationException>(document.Validate, "Non-finite ink coordinates should be rejected.");
 
             document = BoardDocument.CreateNew();
+            invalidStroke = BoardStroke.Create("#FF202733", 3);
+            invalidStroke.Points.Add(new BoardStrokePoint { X = 10, Y = 10, Pressure = 1.1 });
+            document.Pages[0].Strokes.Add(invalidStroke);
+            AssertThrows<InvalidOperationException>(document.Validate, "Ink pressure above one should be rejected.");
+
+            document = BoardDocument.CreateNew();
             var invalidGroup = BoardElement.CreateText(0, 0);
             invalidGroup.GroupId = " ";
             document.Pages[0].Elements.Add(invalidGroup);
@@ -1035,6 +1127,99 @@ namespace Whiteboard.Core.Tests
             };
             AssertThrows<InvalidOperationException>(document.Validate,
                 "Matching activities with fewer than two pairs should be rejected.");
+        }
+
+        private static void StrokePressureRoundTripsAndLegacyInkKeepsItsWidth()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var document = BoardDocument.CreateNew("笔压笔迹");
+                var stroke = BoardStroke.Create("#FF202733", 4);
+                stroke.PressureSensitive = true;
+                stroke.Points.Add(new BoardStrokePoint { X = 20, Y = 24, Pressure = 0.2 });
+                stroke.Points.Add(new BoardStrokePoint { X = 80, Y = 96, Pressure = 0.8 });
+                stroke.Points.Add(new BoardStrokePoint { X = 120, Y = 136, Pressure = 1 });
+                document.Pages[0].Strokes.Add(stroke);
+
+                var store = new BoardDocumentStore();
+                store.Save(path, document);
+                BoardStroke reopened = store.Open(path).Pages[0].Strokes.Single();
+                Assert(reopened.PressureSensitive && reopened.Points[0].Pressure == 0.2 &&
+                    reopened.Points[1].Pressure == 0.8 && reopened.Points[2].Pressure == 1,
+                    "Pressure-sensitive ink did not preserve pressure across a courseware round trip.");
+
+                var legacy = BoardDocument.CreateNew("旧版笔迹");
+                legacy.SchemaVersion = 6;
+                var legacyStroke = BoardStroke.Create("#FF202733", 4);
+                legacyStroke.Points.Add(new BoardStrokePoint { X = 20, Y = 24, Pressure = 0 });
+                legacyStroke.Points.Add(new BoardStrokePoint { X = 80, Y = 96, Pressure = 0.3 });
+                legacy.Pages[0].Strokes.Add(legacyStroke);
+                legacy.Validate();
+                Assert(legacy.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
+                    legacy.Pages[0].Strokes[0].Points.All(point => point.Pressure == 1) &&
+                    !legacy.Pages[0].Strokes[0].PressureSensitive,
+                    "Legacy strokes must migrate to uniform-width rendering.");
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        private static void LineEndpointsRoundTripAndLegacySchemaMigrates()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var document = BoardDocument.CreateNew("方向线条");
+                BoardElement arrow = BoardElement.CreateShape(BoardElementType.Arrow, 50, 60);
+                arrow.Width = 280;
+                arrow.Height = 160;
+                arrow.LineStartX = 0;
+                arrow.LineStartY = 0;
+                arrow.LineEndX = 1;
+                arrow.LineEndY = 1;
+                arrow.LineDashStyle = BoardLineDashStyle.Dashed;
+                arrow.LineStartHead = BoardLineHeadStyle.Open;
+                arrow.LineEndHead = BoardLineHeadStyle.Triangle;
+                document.Pages[0].Elements.Add(arrow);
+                var store = new BoardDocumentStore();
+                store.Save(path, document);
+                BoardElement reopened = store.Open(path).Pages[0].Elements.Single();
+                Assert(reopened.LineStartX == 0 && reopened.LineStartY == 0 &&
+                    reopened.LineEndX == 1 && reopened.LineEndY == 1 &&
+                    reopened.LineDashStyle == BoardLineDashStyle.Dashed &&
+                    reopened.LineStartHead == BoardLineHeadStyle.Open &&
+                    reopened.LineEndHead == BoardLineHeadStyle.Triangle,
+                    "Directional line styles or endpoints did not survive a document round trip.");
+
+                var legacy = BoardDocument.CreateNew("旧版线条");
+                legacy.SchemaVersion = 7;
+                BoardElement oldArrow = BoardElement.CreateShape(BoardElementType.Arrow, 40, 40);
+                oldArrow.LineStartX = 0;
+                oldArrow.LineStartY = 0;
+                oldArrow.LineEndX = 0;
+                oldArrow.LineEndY = 0;
+                legacy.Pages[0].Elements.Add(oldArrow);
+                legacy.Validate();
+                Assert(legacy.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
+                    oldArrow.LineStartX == 0 && oldArrow.LineStartY == 1 &&
+                    oldArrow.LineEndX == 1 && oldArrow.LineEndY == 0 &&
+                    oldArrow.LineDashStyle == BoardLineDashStyle.Solid &&
+                    oldArrow.LineStartHead == BoardLineHeadStyle.None &&
+                    oldArrow.LineEndHead == BoardLineHeadStyle.Triangle,
+                    "Schema 7 lines did not migrate to their established default geometry and style.");
+
+                oldArrow.LineEndX = oldArrow.LineStartX;
+                oldArrow.LineEndY = oldArrow.LineStartY;
+                AssertThrows<InvalidOperationException>(legacy.Validate,
+                    "A zero-length saved line should be rejected.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
         }
 
         private static void CommandHistorySupportsUndoRedoAndBranching()
@@ -1235,6 +1420,70 @@ namespace Whiteboard.Core.Tests
             Assert(session.CompletedPairCount == 0 && !session.IsMatched("pair-1") &&
                    session.ShuffledAnswers.Select(pair => pair.Id).Distinct().Count() == activity.Pairs.Count,
                 "Restarting the activity did not reset match state and answer cards.");
+        }
+
+        private static void ChoiceActivitiesRoundTripAndValidateAnswers()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var document = BoardDocument.CreateNew("选择题课件");
+                document.Pages[0].ChoiceActivity = new BoardChoiceActivity
+                {
+                    Questions = new List<BoardChoiceQuestion>
+                    {
+                        new BoardChoiceQuestion
+                        {
+                            Id = "question-1",
+                            Prompt = "水的化学式是什么？",
+                            Options = new List<BoardChoiceOption>
+                            {
+                                new BoardChoiceOption { Id = "option-a", Text = "H₂O" },
+                                new BoardChoiceOption { Id = "option-b", Text = "CO₂" },
+                                new BoardChoiceOption { Id = "option-c", Text = "O₂" }
+                            },
+                            CorrectOptionId = "option-a"
+                        },
+                        new BoardChoiceQuestion
+                        {
+                            Id = "question-2",
+                            Prompt = "2 + 2 = ?",
+                            Options = new List<BoardChoiceOption>
+                            {
+                                new BoardChoiceOption { Id = "option-d", Text = "3" },
+                                new BoardChoiceOption { Id = "option-e", Text = "4" }
+                            },
+                            CorrectOptionId = "option-e"
+                        }
+                    }
+                };
+
+                var store = new BoardDocumentStore();
+                store.Save(path, document);
+                BoardChoiceActivity reopened = store.Open(path).Pages[0].ChoiceActivity;
+                Assert(reopened != null && reopened.Questions.Count == 2 &&
+                    reopened.Questions[0].Options.Count == 3 &&
+                    reopened.Questions[0].CorrectOptionId == "option-a" &&
+                    reopened.Questions[1].Options[1].Text == "4",
+                    "Choice activity did not survive saving and reopening a courseware package.");
+
+                reopened.Questions[0].CorrectOptionId = "missing-option";
+                BoardDocument invalid = BoardDocument.CreateNew("不正确答案");
+                invalid.Pages[0].ChoiceActivity = reopened;
+                AssertThrows<InvalidOperationException>(invalid.Validate,
+                    "Choice activities must reject answer IDs that do not reference an option.");
+
+                reopened.Questions[0].CorrectOptionId = "option-a";
+                reopened.Questions[0].Options.Add(new BoardChoiceOption { Id = "option-f", Text = "extra" });
+                reopened.Questions[0].Options.Add(new BoardChoiceOption { Id = "option-g", Text = "too many" });
+                invalid.Pages[0].ChoiceActivity = reopened;
+                AssertThrows<InvalidOperationException>(invalid.Validate,
+                    "Choice questions must reject more than four options.");
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
         }
 
         private static int CountOccurrences(string value, string token)

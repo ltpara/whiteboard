@@ -51,6 +51,8 @@ namespace Whiteboard.App
         {
             Width = Math.Max(1, _element.Width);
             Height = Math.Max(1, _element.Height);
+            _content.Background = string.IsNullOrWhiteSpace(_element.FillColor)
+                ? Brushes.Transparent : RichTextAdapter.Brush(_element.FillColor);
             _text.Width = Width;
             _text.MaxHeight = Height;
             RichTextAdapter.AlignView(_text, _element);

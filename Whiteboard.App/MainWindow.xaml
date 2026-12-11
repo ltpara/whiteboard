@@ -178,10 +178,16 @@
                         <Button Style="{StaticResource ToolButton}" Content="表格"
                                 local:Icon.Path="M4.5 5.5 H19.5 V18.5 H4.5 Z M4.5 10.2 H19.5 M4.5 14.8 H19.5 M10 5.5 V18.5 M14.5 5.5 V18.5"
                                 Click="AddTable_Click" ToolTip="插入表格" />
-                        <Button Style="{StaticResource ToolButton}" Content="课堂活动"
+                        <Button x:Name="ClassroomActivityButton" Style="{StaticResource ToolButton}" Content="课堂活动"
                                 local:Icon.Path="M9.5 8.5 H7 A3.5 3.5 0 0 0 7 15.5 H9.5 M14.5 8.5 H17 A3.5 3.5 0 0 1 17 15.5 H14.5 M8 12 H16"
-                                Click="ConfigureMatchActivity_Click"
-                                ToolTip="为当前页面设置可在授课时运行的配对活动" />
+                                Click="ShowClassroomActivityMenu_Click"
+                                ToolTip="为当前页面设置配对或选择题活动" />
+                        <Button Style="{StaticResource ToolButton}" Content="思维导图"
+                                local:Icon.Path="M12 12 A3 3 0 1 0 12 18 A3 3 0 1 0 12 12 M5 5 H8 M16 5 H19 M5 19 H8 M16 19 H19 M8 6.5 L10.2 10.2 M16 6.5 L13.8 10.2 M8 17.5 L10.2 14 M16 17.5 L13.8 14"
+                                Click="AddMindMap_Click" ToolTip="插入可编辑的中心主题与分支节点" />
+                        <Button x:Name="SubjectToolsButton" Style="{StaticResource ToolButton}" Content="学科工具"
+                                local:Icon.Path="M4 20 H20 M6 17 V11 M10 17 V7 M14 17 V4 M18 17 V9 M5 8 H8 M16 6 H19"
+                                Click="ShowSubjectTools_Click" ToolTip="插入基础数学坐标系或数轴" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -213,11 +219,55 @@
                                         local:Icon.Path="M12 5.5 C16.1 5.5 19.5 8.4 19.5 12 C19.5 15.6 16.1 18.5 12 18.5 C7.9 18.5 4.5 15.6 4.5 12 C4.5 8.4 7.9 5.5 12 5.5 Z" />
                                 <Button Style="{StaticResource ToolbarButton}" Height="46" Margin="2"
                                         Content="直线" Click="AddLineFromMenu_Click"
+                                        ToolTip="在画布上按住并拖动，设置直线起点和终点"
                                         local:Icon.Path="M5 19 L19 5" />
                                 <Button Style="{StaticResource ToolbarButton}" Height="46" Margin="2"
                                         Content="箭头" Click="AddArrowFromMenu_Click"
+                                        ToolTip="在画布上按住并拖动，箭头指向抬笔位置"
                                         local:Icon.Path="M5 19 L19 5 M12.5 5 H19 V11.5" />
                             </UniformGrid>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
+                <Popup x:Name="SubjectToolsPopup" PlacementTarget="{Binding ElementName=SubjectToolsButton}"
+                       Placement="Bottom" VerticalOffset="7" StaysOpen="False"
+                       AllowsTransparency="True" PopupAnimation="Fade">
+                    <Border Width="232" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
+                            CornerRadius="12" Padding="9" Margin="0,0,10,10">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.18" />
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="坐标系" Click="AddCoordinateGrid_Click"
+                                    ToolTip="插入带刻度的可编辑平面直角坐标系" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="数轴" Click="AddNumberLine_Click"
+                                    ToolTip="插入带整数刻度的可编辑数轴" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
+                <Popup x:Name="ClassroomActivityPopup" PlacementTarget="{Binding ElementName=ClassroomActivityButton}"
+                       Placement="Bottom" VerticalOffset="7" StaysOpen="False"
+                       AllowsTransparency="True" PopupAnimation="Fade">
+                    <Border Width="226" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
+                            CornerRadius="12" Padding="9" Margin="0,0,10,10">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.18" />
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Text="课堂活动" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="配对活动" Click="ConfigureMatchActivity_Click"
+                                    ToolTip="设置题目与配对内容" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="选择题" Click="ConfigureChoiceActivity_Click"
+                                    ToolTip="设置题目、选项和正确答案" />
                         </StackPanel>
                     </Border>
                 </Popup>
@@ -240,6 +290,10 @@
                             <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
                                     Content="打开课件" Click="OpenDocumentFromMenu_Click"
                                     local:Icon.Path="M3.5 7.5 H10 L12 9.5 H20.5 V19 H3.5 Z M3.5 7.5 V5.5 H9" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
+                                    Content="导入 PowerPoint" Click="ImportPowerPointFromMenu_Click"
+                                    ToolTip="导入 PPTX 幻灯片并转换为可编辑页面"
+                                    local:Icon.Path="M4.5 4.5 H14 L19 9.5 V19.5 H4.5 Z M14 4.5 V9.5 H19 M8 13 H15 M8 16 H13" />
                             <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
                                     Content="保存课件" Click="SaveDocumentFromMenu_Click"
                                     local:Icon.Path="M5 4.5 H16 L19 7.5 V19.5 H5 Z M8 4.5 V10 H15.5 V4.5 M8.5 14.5 H15.5 V19.5 H8.5 Z" />
@@ -422,6 +476,10 @@
                                     Content="活动" Visibility="Collapsed" Click="RunMatchActivity_Click"
                                     ToolTip="运行当前页面的配对课堂活动"
                                     local:Icon.Path="M9.5 8.5 H7 A3.5 3.5 0 0 0 7 15.5 H9.5 M14.5 8.5 H17 A3.5 3.5 0 0 1 17 15.5 H14.5 M8 12 H16" />
+                            <Button x:Name="TeachingChoiceActivityButton" Style="{StaticResource TeachingToolButton}"
+                                    Content="选择题" Visibility="Collapsed" Click="RunChoiceActivity_Click"
+                                    ToolTip="运行当前页面的选择题活动"
+                                    local:Icon.Path="M6 5 H18 V19 H6 Z M9 9 H15 M9 12 H15 M9 15 H13" />
                             <Border Width="1" Height="34" Background="{StaticResource DividerBrush}" Margin="7,0" />
                             <Button x:Name="TeachingUndoButton" Style="{StaticResource TeachingToolButton}"
                                     Content="撤销" Click="Undo_Click"
@@ -714,6 +772,33 @@
                                             <ComboBoxItem Content="标准" Tag="3" />
                                             <ComboBoxItem Content="粗" Tag="5" />
                                             <ComboBoxItem Content="特粗" Tag="8" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="ElementLineDashRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="线条样式" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="ElementLineDashCombo" Style="{StaticResource FieldComboBox}"
+                                                  SelectionChanged="ElementLineDash_SelectionChanged">
+                                            <ComboBoxItem Content="实线" Tag="Solid" />
+                                            <ComboBoxItem Content="虚线" Tag="Dashed" />
+                                            <ComboBoxItem Content="点线" Tag="Dotted" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="ElementLineStartHeadRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="起点样式" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="ElementLineStartHeadCombo" Style="{StaticResource FieldComboBox}"
+                                                  SelectionChanged="ElementLineStartHead_SelectionChanged">
+                                            <ComboBoxItem Content="无" Tag="None" />
+                                            <ComboBoxItem Content="实心箭头" Tag="Triangle" />
+                                            <ComboBoxItem Content="开口箭头" Tag="Open" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="ElementLineEndHeadRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="终点样式" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="ElementLineEndHeadCombo" Style="{StaticResource FieldComboBox}"
+                                                  SelectionChanged="ElementLineEndHead_SelectionChanged">
+                                            <ComboBoxItem Content="无" Tag="None" />
+                                            <ComboBoxItem Content="实心箭头" Tag="Triangle" />
+                                            <ComboBoxItem Content="开口箭头" Tag="Open" />
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel x:Name="ElementTextColorRow" Margin="0,0,0,8">

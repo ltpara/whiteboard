@@ -16,6 +16,7 @@ using System.Windows.Threading;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
+using ShapePath = System.Windows.Shapes.Path;
 
 namespace Whiteboard.App
 {
@@ -40,7 +41,7 @@ namespace Whiteboard.App
         private readonly Dictionary<string, Button> _pageButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, string> _pagePreviewKeys = new Dictionary<string, string>();
         private readonly Dictionary<string, BitmapImage> _imageSources = new Dictionary<string, BitmapImage>();
-        private readonly Dictionary<string, Polyline> _strokeVisuals = new Dictionary<string, Polyline>();
+        private readonly Dictionary<string, ShapePath> _strokeVisuals = new Dictionary<string, ShapePath>();
         private readonly Dictionary<string, List<TextBlock>> _tableCellVisuals = new Dictionary<string, List<TextBlock>>();
         private readonly HashSet<string> _selectedElementIds = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, Point> _dragStartPositions = new Dictionary<string, Point>(StringComparer.Ordinal);
@@ -102,9 +103,13 @@ namespace Whiteboard.App
         private List<ErasedStrokeRecord> _erasedStrokes;
         private Dictionary<string, int> _gestureStrokeIndices;
         private Point _lastInputPoint;
+        private double _currentInputPressure = 1;
         private bool _inputGesture;
         private bool _inputGestureFromStylus;
         private TabletDeviceType _inputGestureDeviceType;
+        private Point _lineGestureStartPoint;
+        private BoardElement _activeLineElement;
+        private Border _activeLineVisual;
         private int _strokePointBudget;
         private bool _strokeCapacityNotified;
         private string _activePenColor = "#FF202733";
@@ -358,6 +363,56 @@ namespace Whiteboard.App
             }
         }
 
+        private void ImportPowerPoint_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            if (!ConfirmCanLeaveCurrentDocument()) return;
+
+            var dialog = new OpenFileDialog
+            {
+                Title = "导入 PowerPoint",
+                Filter = "PowerPoint 演示文稿 (*.pptx)|*.pptx",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                PowerPointImportResult imported = PowerPointImporter.Import(dialog.FileName);
+                Dictionary<string, BitmapImage> imageSources = LoadDocumentImages(imported.Document);
+
+                CompleteRecoveryWrite();
+                _recoveryStore.Delete();
+                _document = imported.Document;
+                _imageSources.Clear();
+                foreach (var pair in imageSources)
+                    _imageSources.Add(pair.Key, pair.Value);
+                _documentPath = null;
+                _isRecoveredDocument = false;
+                _lastAutoSaveTime = null;
+                _activePageId = _document.Pages[0].Id;
+                SelectOnly(null);
+                ResetHistory();
+                _isDirty = true;
+                SetActiveTool(BoardTool.Select);
+                RenderAll();
+                UpdateHeader();
+
+                string message = "已导入 " + _document.Pages.Count + " 张幻灯片。请将课件保存为 .wboard 文件。";
+                if (imported.SkippedItemCount > 0)
+                    message += "\n有 " + imported.SkippedItemCount + " 个当前不支持的对象未导入。";
+                MessageBox.Show(this, message, "PowerPoint 导入完成", MessageBoxButton.OK,
+                    imported.SkippedItemCount > 0 ? MessageBoxImage.Information : MessageBoxImage.None);
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to import PowerPoint.", exception);
+                MessageBox.Show(this, "无法导入此 PowerPoint 文件。\n\n" + exception.Message,
+                    "导入失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
         private void SaveDocument_Click(object sender, RoutedEventArgs e)
         {
             SaveCurrentDocument();
@@ -585,6 +640,8 @@ namespace Whiteboard.App
         private void ShowFileMenu_Click(object sender, RoutedEventArgs e)
         {
             ShapeMenuPopup.IsOpen = false;
+            ClassroomActivityPopup.IsOpen = false;
+            SubjectToolsPopup.IsOpen = false;
             FileMenuPopup.PlacementTarget = FileMenuButton;
             FileMenuPopup.IsOpen = !FileMenuPopup.IsOpen;
         }
@@ -592,6 +649,8 @@ namespace Whiteboard.App
         private void ShowShapeMenu_Click(object sender, RoutedEventArgs e)
         {
             FileMenuPopup.IsOpen = false;
+            ClassroomActivityPopup.IsOpen = false;
+            SubjectToolsPopup.IsOpen = false;
             ShapeMenuPopup.PlacementTarget = ShapeMenuButton;
             ShapeMenuPopup.IsOpen = !ShapeMenuPopup.IsOpen;
         }
@@ -600,6 +659,12 @@ namespace Whiteboard.App
         {
             FileMenuPopup.IsOpen = false;
             OpenDocument_Click(sender, e);
+        }
+
+        private void ImportPowerPointFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ImportPowerPoint_Click(sender, e);
         }
 
         private void SaveDocumentFromMenu_Click(object sender, RoutedEventArgs e)
@@ -1045,6 +1110,8 @@ namespace Whiteboard.App
                 return;
             }
             TeachingMatchActivityButton.Visibility = ActivePage.MatchActivity == null
+                ? Visibility.Collapsed : Visibility.Visible;
+            TeachingChoiceActivityButton.Visibility = ActivePage.ChoiceActivity == null
                 ? Visibility.Collapsed : Visibility.Visible;
             TeachingPageText.Content = (pageIndex + 1) + " / " + _document.Pages.Count;
             TeachingPreviousButton.IsEnabled = pageIndex > 0;
@@ -1613,6 +1680,57 @@ namespace Whiteboard.App
                 () => SetElementStrokeThickness(page, elementId, oldThickness)));
         }
 
+        private void ElementLineDash_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            BoardElement element = FindElement(_selectedElementId);
+            ComboBoxItem item = ElementLineDashCombo.SelectedItem as ComboBoxItem;
+            BoardLineDashStyle newStyle;
+            if (!IsLineElement(element) || item == null ||
+                !Enum.TryParse(item.Tag as string, out newStyle) || element.LineDashStyle == newStyle) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            BoardLineDashStyle oldStyle = element.LineDashStyle;
+            _history.Execute(new UndoableCommand("更改线条样式",
+                () => SetElementLineDashStyle(page, elementId, newStyle),
+                () => SetElementLineDashStyle(page, elementId, oldStyle)));
+        }
+
+        private void ElementLineStartHead_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            BoardElement element = FindElement(_selectedElementId);
+            ComboBoxItem item = ElementLineStartHeadCombo.SelectedItem as ComboBoxItem;
+            BoardLineHeadStyle newStyle;
+            if (!IsLineElement(element) || item == null ||
+                !Enum.TryParse(item.Tag as string, out newStyle) || element.LineStartHead == newStyle) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            BoardLineHeadStyle oldStyle = element.LineStartHead;
+            _history.Execute(new UndoableCommand("更改线条起点样式",
+                () => SetElementLineStartHead(page, elementId, newStyle),
+                () => SetElementLineStartHead(page, elementId, oldStyle)));
+        }
+
+        private void ElementLineEndHead_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_synchronizingProperties || _document == null) return;
+            BoardElement element = FindElement(_selectedElementId);
+            ComboBoxItem item = ElementLineEndHeadCombo.SelectedItem as ComboBoxItem;
+            BoardLineHeadStyle newStyle;
+            if (!IsLineElement(element) || item == null ||
+                !Enum.TryParse(item.Tag as string, out newStyle) || element.LineEndHead == newStyle) return;
+
+            BoardPage page = ActivePage;
+            string elementId = element.Id;
+            BoardLineHeadStyle oldStyle = element.LineEndHead;
+            _history.Execute(new UndoableCommand("更改线条终点样式",
+                () => SetElementLineEndHead(page, elementId, newStyle),
+                () => SetElementLineEndHead(page, elementId, oldStyle)));
+        }
+
         private void ElementTextColor_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_synchronizingProperties || _document == null) return;
@@ -1734,14 +1852,14 @@ namespace Whiteboard.App
 
         private void AddLine_Click(object sender, RoutedEventArgs e)
         {
-            SetActiveTool(BoardTool.Select);
-            AddElement(BoardElement.CreateShape(BoardElementType.Line, 300, 180), "添加直线");
+            ShapeMenuPopup.IsOpen = false;
+            SetActiveTool(BoardTool.Line);
         }
 
         private void AddArrow_Click(object sender, RoutedEventArgs e)
         {
-            SetActiveTool(BoardTool.Select);
-            AddElement(BoardElement.CreateShape(BoardElementType.Arrow, 360, 220), "添加箭头");
+            ShapeMenuPopup.IsOpen = false;
+            SetActiveTool(BoardTool.Arrow);
         }
 
         private void AddTable_Click(object sender, RoutedEventArgs e)
@@ -1752,6 +1870,7 @@ namespace Whiteboard.App
 
         private void ConfigureMatchActivity_Click(object sender, RoutedEventArgs e)
         {
+            ClassroomActivityPopup.IsOpen = false;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
@@ -1771,11 +1890,226 @@ namespace Whiteboard.App
             RenderAll();
         }
 
+        private void AddMindMap_Click(object sender, RoutedEventArgs e)
+        {
+            SetActiveTool(BoardTool.Select);
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            string groupId = Guid.NewGuid().ToString("N");
+            var elements = new List<BoardElement>();
+
+            BoardElement root = CreateMindMapNode("中心主题", 300, 205, 220, 84, "#FFE7F2FF", groupId);
+            elements.Add(root);
+            string[] labels = { "分支一", "分支二", "分支三", "分支四" };
+            double[] tops = { 80, 180, 280, 380 };
+            for (int index = 0; index < labels.Length; index++)
+            {
+                BoardElement branch = CreateMindMapNode(labels[index], 620, tops[index], 180, 64,
+                    index % 2 == 0 ? "#FFF0F8EE" : "#FFFFF5DF", groupId);
+                elements.Add(branch);
+
+                BoardElement connector = BoardElement.CreateShape(BoardElementType.Arrow,
+                    490, tops[index] - 10);
+                connector.Width = 130;
+                connector.Height = Math.Max(36, 120 - Math.Abs(tops[index] - 205) * 0.35);
+                connector.FillColor = "#FF7A8FA8";
+                connector.StrokeThickness = 2;
+                connector.GroupId = groupId;
+                elements.Insert(elements.Count - 1, connector);
+            }
+
+            _history.Execute(new UndoableCommand("插入思维导图",
+                () => page.Elements.AddRange(elements),
+                () => elements.ForEach(element => page.Elements.Remove(element))));
+            SelectMany(elements, root.Id);
+            RenderAll();
+        }
+
+        private void ShowSubjectTools_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            FileMenuPopup.IsOpen = false;
+            ClassroomActivityPopup.IsOpen = false;
+            SubjectToolsPopup.PlacementTarget = SubjectToolsButton;
+            SubjectToolsPopup.IsOpen = !SubjectToolsPopup.IsOpen;
+        }
+
+        private void ShowClassroomActivityMenu_Click(object sender, RoutedEventArgs e)
+        {
+            ShapeMenuPopup.IsOpen = false;
+            FileMenuPopup.IsOpen = false;
+            SubjectToolsPopup.IsOpen = false;
+            ClassroomActivityPopup.PlacementTarget = ClassroomActivityButton;
+            ClassroomActivityPopup.IsOpen = !ClassroomActivityPopup.IsOpen;
+        }
+
+        private void AddCoordinateGrid_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            var elements = new List<BoardElement>();
+            const string gridColor = "#FFE0E5EB";
+            const string axisColor = "#FF33445A";
+            string toolGroupId = Guid.NewGuid().ToString("N");
+
+            for (int index = -5; index <= 5; index++)
+            {
+                double offset = index * 36;
+                if (index != 0)
+                {
+                    elements.Add(CreateSubjectLine(480 + offset, 90, 1, 360, gridColor, toolGroupId));
+                    elements.Add(CreateSubjectLine(300, 270 - offset, 360, 1, gridColor, toolGroupId));
+                    elements.Add(CreateSubjectLabel(index.ToString(CultureInfo.InvariantCulture),
+                        480 + offset - 13, 280, 28, toolGroupId));
+                    if (index > 0)
+                        elements.Add(CreateSubjectLabel(index.ToString(CultureInfo.InvariantCulture),
+                            448, 270 - offset - 10, 28, toolGroupId));
+                }
+            }
+
+            BoardElement xAxis = CreateSubjectLine(300, 270, 360, 1, axisColor, toolGroupId,
+                BoardElementType.Arrow);
+            BoardElement yAxis = CreateSubjectLine(480, 90, 1, 360, axisColor, toolGroupId,
+                BoardElementType.Arrow);
+            elements.Add(xAxis);
+            elements.Add(yAxis);
+            elements.Add(CreateSubjectLabel("x", 665, 265, 30, toolGroupId));
+            elements.Add(CreateSubjectLabel("y", 486, 73, 30, toolGroupId));
+            elements.Add(CreateSubjectLabel("O", 454, 280, 28, toolGroupId));
+            AddSubjectToolElements(elements, "插入坐标系");
+        }
+
+        private void AddNumberLine_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            var elements = new List<BoardElement>();
+            string groupId = Guid.NewGuid().ToString("N");
+            elements.Add(CreateSubjectLine(170, 270, 620, 1, "#FF33445A", groupId,
+                BoardElementType.Arrow));
+            for (int value = -5; value <= 5; value++)
+            {
+                double x = 480 + value * 58;
+                elements.Add(CreateSubjectLine(x, 258, 1, 24, "#FF52647A", groupId));
+                elements.Add(CreateSubjectLabel(value.ToString(CultureInfo.InvariantCulture),
+                    x - 14, 286, 30, groupId));
+            }
+            AddSubjectToolElements(elements, "插入数轴");
+        }
+
+        private static BoardElement CreateSubjectLine(double left, double top, double width,
+            double height, string color, string groupId, BoardElementType type = BoardElementType.Line)
+        {
+            BoardElement element = BoardElement.CreateShape(type, left, top);
+            element.Width = width;
+            element.Height = height;
+            element.FillColor = color;
+            element.StrokeThickness = type == BoardElementType.Arrow ? 2.5 : 1;
+            element.GroupId = groupId;
+            return element;
+        }
+
+        private static BoardElement CreateSubjectLabel(string text, double left, double top,
+            double width, string groupId)
+        {
+            BoardElement element = BoardElement.CreateText(left, top);
+            element.Content = text;
+            element.Width = width;
+            element.Height = 26;
+            element.FontFamily = "Cambria Math";
+            element.FontSize = 16;
+            element.TextColor = "#FF33445A";
+            element.GroupId = groupId;
+            return element;
+        }
+
+        private void AddSubjectToolElements(IList<BoardElement> elements, string commandName)
+        {
+            if (elements == null || elements.Count == 0) return;
+            SetActiveTool(BoardTool.Select);
+            BoardPage page = ActivePage;
+            _history.Execute(new UndoableCommand(commandName,
+                () => page.Elements.AddRange(elements),
+                () =>
+                {
+                    foreach (BoardElement element in elements)
+                        page.Elements.Remove(element);
+                }));
+            SelectMany(elements, elements.Last().Id);
+            RenderAll();
+        }
+
+        private static BoardElement CreateMindMapNode(string text, double left, double top,
+            double width, double height, string fillColor, string groupId)
+        {
+            BoardElement node = BoardElement.CreateText(left, top);
+            node.Width = width;
+            node.Height = height;
+            node.Content = text;
+            node.FillColor = fillColor;
+            node.TextColor = "#FF202733";
+            node.FontSize = 22;
+            node.IsBold = true;
+            node.GroupId = groupId;
+            node.RichText = null;
+            return node;
+        }
+
         private void RunMatchActivity_Click(object sender, RoutedEventArgs e)
         {
             if (ActivePage.MatchActivity == null) return;
             var window = new MatchActivityWindow(ActivePage.MatchActivity.Clone()) { Owner = this };
             window.ShowDialog();
+        }
+
+        private void ConfigureChoiceActivity_Click(object sender, RoutedEventArgs e)
+        {
+            ClassroomActivityPopup.IsOpen = false;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            var dialog = new ChoiceActivityEditorWindow(page.ChoiceActivity) { Owner = this };
+            if (dialog.ShowDialog() != true) return;
+
+            BoardChoiceActivity oldActivity = page.ChoiceActivity?.Clone();
+            BoardChoiceActivity newActivity = dialog.RemoveActivityRequested || dialog.ResultActivity == null
+                ? null : dialog.ResultActivity.Clone();
+            if (ChoiceActivitiesEqual(oldActivity, newActivity)) return;
+
+            _history.Execute(new UndoableCommand(newActivity == null ? "移除选择题活动" : "设置选择题活动",
+                () => page.ChoiceActivity = newActivity?.Clone(),
+                () => page.ChoiceActivity = oldActivity?.Clone()));
+            RenderAll();
+        }
+
+        private void RunChoiceActivity_Click(object sender, RoutedEventArgs e)
+        {
+            if (ActivePage.ChoiceActivity == null) return;
+            var window = new ChoiceActivityWindow(ActivePage.ChoiceActivity.Clone()) { Owner = this };
+            window.ShowDialog();
+        }
+
+        private static bool ChoiceActivitiesEqual(BoardChoiceActivity first, BoardChoiceActivity second)
+        {
+            if (ReferenceEquals(first, second)) return true;
+            if (first == null || second == null || first.Questions == null || second.Questions == null ||
+                first.Questions.Count != second.Questions.Count) return false;
+            for (int questionIndex = 0; questionIndex < first.Questions.Count; questionIndex++)
+            {
+                BoardChoiceQuestion left = first.Questions[questionIndex];
+                BoardChoiceQuestion right = second.Questions[questionIndex];
+                if (left == null || right == null || left.Id != right.Id || left.Prompt != right.Prompt ||
+                    left.CorrectOptionId != right.CorrectOptionId || left.Options == null || right.Options == null ||
+                    left.Options.Count != right.Options.Count) return false;
+                for (int optionIndex = 0; optionIndex < left.Options.Count; optionIndex++)
+                    if (left.Options[optionIndex] == null || right.Options[optionIndex] == null ||
+                        left.Options[optionIndex].Id != right.Options[optionIndex].Id ||
+                        left.Options[optionIndex].Text != right.Options[optionIndex].Text) return false;
+            }
+            return true;
         }
 
         private static bool MatchActivitiesEqual(BoardMatchActivity first, BoardMatchActivity second)
@@ -1833,6 +2167,13 @@ namespace Whiteboard.App
             PenToolButton.Foreground = tool == BoardTool.Pen ? (Brush)FindResource("AccentBrush") : inactiveForeground;
             EraserToolButton.Background = tool == BoardTool.Eraser ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
             EraserToolButton.Foreground = tool == BoardTool.Eraser ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            ShapeMenuButton.Background = IsLineTool(tool)
+                ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
+            ShapeMenuButton.Foreground = IsLineTool(tool)
+                ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            ShapeMenuButton.ToolTip = tool == BoardTool.Line ? "直线绘制中：按住并拖动设置起点和终点"
+                : tool == BoardTool.Arrow ? "箭头绘制中：按住并拖动，抬笔处为箭头尖端"
+                : "插入矩形、椭圆、直线或箭头";
             UpdateTeachingToolbarState();
         }
 
@@ -1842,7 +2183,8 @@ namespace Whiteboard.App
             SetPressAndHoldEnabledRecursively(BoardCanvas, allowContextMenu);
             BoardCanvas.Cursor = _activeTool == BoardTool.Pen || _activeTool == BoardTool.Highlighter
                 ? Cursors.Pen
-                : _activeTool == BoardTool.Eraser ? Cursors.Cross : Cursors.Arrow;
+                : _activeTool == BoardTool.Eraser || _activeTool == BoardTool.Line || _activeTool == BoardTool.Arrow
+                    ? Cursors.Cross : Cursors.Arrow;
         }
 
         private static void SetPressAndHoldEnabledRecursively(DependencyObject element, bool enabled)
@@ -2624,6 +2966,15 @@ namespace Whiteboard.App
             }
             if (_activeTool == BoardTool.Select) return;
 
+            if (IsLineTool(_activeTool))
+            {
+                StartLineGesture(e.GetPosition(BoardCanvas), false);
+                if (_inputGesture) BoardCanvas.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+
+            _currentInputPressure = 1;
             StartInputGesture(e.GetPosition(BoardCanvas), false);
             if (_inputGesture) BoardCanvas.CaptureMouse();
             e.Handled = true;
@@ -2637,14 +2988,20 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            if (e.LeftButton == MouseButtonState.Pressed)
+            if (IsLineTool(_activeTool) && e.LeftButton == MouseButtonState.Pressed)
+                UpdateLineGesture(e.GetPosition(BoardCanvas));
+            else if (e.LeftButton == MouseButtonState.Pressed)
                 ProcessInputPoint(e.GetPosition(BoardCanvas));
         }
 
         private void BoardCanvas_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!_inputGesture) return;
-            if (!_inputGestureFromStylus) FinishInputGesture();
+            if (!_inputGestureFromStylus)
+            {
+                if (_activeLineElement != null) FinishLineGesture();
+                else FinishInputGesture();
+            }
             e.Handled = true;
         }
 
@@ -2660,6 +3017,16 @@ namespace Whiteboard.App
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
+            if (IsLineTool(_activeTool))
+            {
+                StartLineGesture(e.GetPosition(BoardCanvas), true);
+                _inputGestureDeviceType = deviceType;
+                if (_inputGesture) BoardCanvas.CaptureStylus();
+                e.Handled = true;
+                return;
+            }
+            StylusPointCollection points = e.GetStylusPoints(BoardCanvas);
+            _currentInputPressure = points.Count == 0 ? 1 : points[0].PressureFactor;
             StartInputGesture(e.GetPosition(BoardCanvas), true);
             _inputGestureDeviceType = deviceType;
             if (_inputGesture) BoardCanvas.CaptureStylus();
@@ -2677,6 +3044,92 @@ namespace Whiteboard.App
             return gestureActive && gestureDeviceType == TabletDeviceType.Stylus && eventDeviceType == TabletDeviceType.Touch;
         }
 
+        private static bool IsLineTool(BoardTool tool) => tool == BoardTool.Line || tool == BoardTool.Arrow;
+
+        private void StartLineGesture(Point point, bool fromStylus)
+        {
+            _lineGestureStartPoint = ClampToCanvas(point);
+            _gesturePage = ActivePage;
+            _inputGesture = true;
+            _inputGestureFromStylus = fromStylus;
+            _inputGestureDeviceType = fromStylus ? TabletDeviceType.Stylus : TabletDeviceType.Touch;
+            _activeLineElement = BoardElement.CreateShape(
+                _activeTool == BoardTool.Arrow ? BoardElementType.Arrow : BoardElementType.Line,
+                _lineGestureStartPoint.X, _lineGestureStartPoint.Y);
+            _activeLineElement.Width = 1;
+            _activeLineElement.Height = 1;
+            _activeLineElement.FillColor = _activePenColor;
+            _activeLineElement.StrokeThickness = Math.Max(1, _activePenThickness);
+            UpdateLineGesture(_lineGestureStartPoint);
+            _activeLineVisual = new Border
+            {
+                Width = _activeLineElement.Width,
+                Height = _activeLineElement.Height,
+                Background = Brushes.Transparent,
+                Child = CreateLineDrawing(_activeLineElement, 1)
+            };
+            _activeLineVisual.Tag = _activeLineElement.Id;
+            Canvas.SetLeft(_activeLineVisual, _activeLineElement.Left);
+            Canvas.SetTop(_activeLineVisual, _activeLineElement.Top);
+            Panel.SetZIndex(_activeLineVisual, int.MaxValue);
+            BoardCanvas.Children.Add(_activeLineVisual);
+        }
+
+        private void UpdateLineGesture(Point point)
+        {
+            if (_activeLineElement == null) return;
+            Point end = ClampToCanvas(point);
+            double left = Math.Min(_lineGestureStartPoint.X, end.X);
+            double top = Math.Min(_lineGestureStartPoint.Y, end.Y);
+            double width = Math.Max(1, Math.Abs(end.X - _lineGestureStartPoint.X));
+            double height = Math.Max(1, Math.Abs(end.Y - _lineGestureStartPoint.Y));
+            _activeLineElement.Left = left;
+            _activeLineElement.Top = top;
+            _activeLineElement.Width = width;
+            _activeLineElement.Height = height;
+            _activeLineElement.LineStartX = Math.Abs(end.X - _lineGestureStartPoint.X) < 0.001
+                ? 0.5 : (_lineGestureStartPoint.X - left) / width;
+            _activeLineElement.LineStartY = Math.Abs(end.Y - _lineGestureStartPoint.Y) < 0.001
+                ? 0.5 : (_lineGestureStartPoint.Y - top) / height;
+            _activeLineElement.LineEndX = Math.Abs(end.X - _lineGestureStartPoint.X) < 0.001
+                ? 0.5 : (end.X - left) / width;
+            _activeLineElement.LineEndY = Math.Abs(end.Y - _lineGestureStartPoint.Y) < 0.001
+                ? 0.5 : (end.Y - top) / height;
+
+            if (_activeLineVisual == null) return;
+            UpdateElementVisualSize(_activeLineElement, _activeLineVisual);
+            Canvas.SetLeft(_activeLineVisual, left);
+            Canvas.SetTop(_activeLineVisual, top);
+        }
+
+        private void FinishLineGesture()
+        {
+            if (!_inputGesture || _activeLineElement == null) return;
+            BoardPage page = _gesturePage;
+            BoardElement line = _activeLineElement;
+            double startX = line.Left + line.Width * line.LineStartX;
+            double startY = line.Top + line.Height * line.LineStartY;
+            double endX = line.Left + line.Width * line.LineEndX;
+            double endY = line.Top + line.Height * line.LineEndY;
+            bool hasLength = Math.Abs(endX - startX) + Math.Abs(endY - startY) >= 2;
+
+            _inputGesture = false;
+            _inputGestureFromStylus = false;
+            _gesturePage = null;
+            _activeLineElement = null;
+            if (_activeLineVisual != null) BoardCanvas.Children.Remove(_activeLineVisual);
+            _activeLineVisual = null;
+            if (BoardCanvas.IsMouseCaptured) BoardCanvas.ReleaseMouseCapture();
+            if (BoardCanvas.IsStylusCaptured) BoardCanvas.ReleaseStylusCapture();
+            if (!hasLength) return;
+
+            _history.Execute(new UndoableCommand(line.Type == BoardElementType.Arrow ? "绘制箭头" : "绘制直线",
+                () => page.Elements.Add(line),
+                () => page.Elements.RemoveAll(element => element.Id == line.Id)));
+            SelectOnly(line.Id);
+            RenderAll();
+        }
+
         private void BoardCanvas_PreviewStylusMove(object sender, StylusEventArgs e)
         {
             if (ShouldIgnoreTouchForActivePen(e.StylusDevice.TabletDevice.Type, _inputGestureDeviceType, _inputGesture))
@@ -2685,12 +3138,21 @@ namespace Whiteboard.App
                 return;
             }
             if (!_inputGesture || !_inputGestureFromStylus) return;
+            if (_activeLineElement != null)
+            {
+                UpdateLineGesture(e.GetPosition(BoardCanvas));
+                e.Handled = true;
+                return;
+            }
             StylusPointCollection points = e.GetStylusPoints(BoardCanvas);
             if (points.Count == 0)
                 ProcessInputPoint(e.GetPosition(BoardCanvas));
             else
                 foreach (StylusPoint point in points)
+                {
+                    _currentInputPressure = point.PressureFactor;
                     ProcessInputPoint(new Point(point.X, point.Y));
+                }
             e.Handled = true;
         }
 
@@ -2702,7 +3164,8 @@ namespace Whiteboard.App
                 return;
             }
             if (!_inputGesture || !_inputGestureFromStylus) return;
-            FinishInputGesture();
+            if (_activeLineElement != null) FinishLineGesture();
+            else FinishInputGesture();
             e.Handled = true;
         }
 
@@ -2746,8 +3209,9 @@ namespace Whiteboard.App
                 _activeStroke = BoardStroke.Create(
                     isHighlighter ? HighlighterColor : _activePenColor,
                     isHighlighter ? HighlighterThickness : _activePenThickness);
+                _activeStroke.PressureSensitive = fromStylus && !isHighlighter;
                 AddStrokePoint(_lastInputPoint);
-                _activeStrokeVisual = CreateStrokeVisual(_activeStroke);
+                _activeStrokeVisual = CreateActiveStrokeVisual(_activeStroke);
                 Panel.SetZIndex(_activeStrokeVisual, int.MaxValue);
                 BoardCanvas.Children.Add(_activeStrokeVisual);
             }
@@ -2789,17 +3253,31 @@ namespace Whiteboard.App
                 }
                 return;
             }
+            double pressure = !_activeStroke.PressureSensitive || double.IsNaN(_currentInputPressure) ||
+                double.IsInfinity(_currentInputPressure)
+                ? 1 : Math.Max(0, Math.Min(1, _currentInputPressure));
             if (_activeStroke.Points.Count > 0)
             {
                 BoardStrokePoint previous = _activeStroke.Points[_activeStroke.Points.Count - 1];
                 double dx = point.X - previous.X;
                 double dy = point.Y - previous.Y;
-                if (dx * dx + dy * dy < 0.25) return;
+                if (dx * dx + dy * dy < 0.25 &&
+                    Math.Abs(pressure - previous.Pressure) < 0.02) return;
             }
 
-            _activeStroke.Points.Add(new BoardStrokePoint { X = point.X, Y = point.Y });
+            _activeStroke.Points.Add(new BoardStrokePoint
+            {
+                X = point.X,
+                Y = point.Y,
+                Pressure = pressure
+            });
             if (_activeStrokeVisual != null)
+            {
                 _activeStrokeVisual.Points.Add(point);
+                if (_activeStroke.PressureSensitive)
+                    _activeStrokeVisual.StrokeThickness = _activeStroke.Thickness *
+                        StrokeGeometryBuilder.GetPressureWidthFactor(pressure);
+            }
         }
 
         private void EraseAlongSegment(Point start, Point end)
@@ -2810,12 +3288,16 @@ namespace Whiteboard.App
             for (int i = _gesturePage.Strokes.Count - 1; i >= 0; i--)
             {
                 BoardStroke stroke = _gesturePage.Strokes[i];
-                if (!StrokeTouchesEraser(stroke, start, end, radius + stroke.Thickness / 2)) continue;
+                double strokeThickness = stroke.Thickness;
+                if (stroke.PressureSensitive)
+                    strokeThickness *= StrokeGeometryBuilder.GetPressureWidthFactor(
+                        stroke.Points.Max(point => point.Pressure));
+                if (!StrokeTouchesEraser(stroke, start, end, radius + strokeThickness / 2)) continue;
 
                 int originalIndex = _gestureStrokeIndices[stroke.Id];
                 _erasedStrokes.Add(new ErasedStrokeRecord(stroke, originalIndex));
                 _gesturePage.Strokes.RemoveAt(i);
-                Polyline visual;
+                ShapePath visual;
                 if (_strokeVisuals.TryGetValue(stroke.Id, out visual))
                 {
                     BoardCanvas.Children.Remove(visual);
@@ -2827,6 +3309,11 @@ namespace Whiteboard.App
         private void FinishInputGesture()
         {
             if (!_inputGesture) return;
+            if (_activeLineElement != null)
+            {
+                FinishLineGesture();
+                return;
+            }
             BoardPage page = _gesturePage;
             BoardStroke stroke = _activeStroke;
             List<ErasedStrokeRecord> erased = _erasedStrokes;
@@ -2842,6 +3329,7 @@ namespace Whiteboard.App
             _erasedStrokes = null;
             _gestureStrokeIndices = null;
             _gestureMaskBefore = null;
+            _currentInputPressure = 1;
 
             if (BoardCanvas.IsMouseCaptured) BoardCanvas.ReleaseMouseCapture();
             if (BoardCanvas.IsStylusCaptured) BoardCanvas.ReleaseStylusCapture();
@@ -2954,9 +3442,20 @@ namespace Whiteboard.App
                    point.Y <= Math.Max(start.Y, end.Y) + 0.000001;
         }
 
-        private static Polyline CreateStrokeVisual(BoardStroke stroke)
+        private static ShapePath CreateStrokeVisual(BoardStroke stroke, double coordinateScale = 1)
         {
-            var visual = new Polyline
+            return new ShapePath
+            {
+                Data = StrokeGeometryBuilder.Create(stroke, coordinateScale),
+                Fill = ToBrush(stroke.Color, Brushes.Black),
+                IsHitTestVisible = false,
+                Tag = stroke.Id
+            };
+        }
+
+        private static Polyline CreateActiveStrokeVisual(BoardStroke stroke)
+        {
+            return new Polyline
             {
                 Stroke = ToBrush(stroke.Color, Brushes.Black),
                 StrokeThickness = stroke.Thickness,
@@ -2967,14 +3466,6 @@ namespace Whiteboard.App
                 IsHitTestVisible = false,
                 Tag = stroke.Id
             };
-            foreach (BoardStrokePoint point in stroke.Points)
-                visual.Points.Add(new Point(point.X, point.Y));
-            if (stroke.Points.Count == 1)
-            {
-                BoardStrokePoint point = stroke.Points[0];
-                visual.Points.Add(new Point(point.X + 0.01, point.Y + 0.01));
-            }
-            return visual;
         }
 
         private void ResetHistory()
@@ -3717,6 +4208,30 @@ namespace Whiteboard.App
             if (element != null) element.StrokeThickness = thickness;
         }
 
+        private static bool IsLineElement(BoardElement element)
+        {
+            return element != null &&
+                (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow);
+        }
+
+        private static void SetElementLineDashStyle(BoardPage page, string elementId, BoardLineDashStyle style)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.LineDashStyle = style;
+        }
+
+        private static void SetElementLineStartHead(BoardPage page, string elementId, BoardLineHeadStyle style)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.LineStartHead = style;
+        }
+
+        private static void SetElementLineEndHead(BoardPage page, string elementId, BoardLineHeadStyle style)
+        {
+            var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element != null) element.LineEndHead = style;
+        }
+
         private static void SetElementTextColor(BoardPage page, string elementId, string color)
         {
             var element = page.Elements.FirstOrDefault(item => item.Id == elementId);
@@ -3860,6 +4375,16 @@ namespace Whiteboard.App
                         Foreground = (Brush)FindResource("AccentBrush")
                     });
                 }
+                if (page.ChoiceActivity != null)
+                {
+                    content.Children.Add(new TextBlock
+                    {
+                        Text = "选择题 · " + page.ChoiceActivity.Questions.Count + " 道",
+                        FontSize = 10,
+                        Margin = new Thickness(2, 3, 0, 0),
+                        Foreground = (Brush)FindResource("AccentBrush")
+                    });
+                }
                 card.Child = content;
                 pageButton.Content = card;
                 pageButton.Click += (sender, args) => SelectPage(page.Id);
@@ -3908,6 +4433,10 @@ namespace Whiteboard.App
                 Text(element.FontFamily); Number(element.IsBold ? 1 : 0); Number(element.IsItalic ? 1 : 0);
                 Number(element.Left); Number(element.Top); Number(element.Width); Number(element.Height);
                 Number(element.Rotation); Number(element.StrokeThickness);
+                Number(element.LineStartX); Number(element.LineStartY);
+                Number(element.LineEndX); Number(element.LineEndY);
+                Number((int)element.LineDashStyle); Number((int)element.LineStartHead);
+                Number((int)element.LineEndHead);
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);
                 Effects(element.TextEffects);
@@ -3927,12 +4456,21 @@ namespace Whiteboard.App
             }
             foreach (BoardStroke stroke in page.Strokes)
             {
-                Text(stroke.Id); Text(stroke.Color); Number(stroke.Thickness); Number(stroke.Points.Count);
-                foreach (BoardStrokePoint point in stroke.Points) { Number(point.X); Number(point.Y); }
+                Text(stroke.Id); Text(stroke.Color); Number(stroke.Thickness);
+                Number(stroke.PressureSensitive ? 1 : 0); Number(stroke.Points.Count);
+                foreach (BoardStrokePoint point in stroke.Points)
+                { Number(point.X); Number(point.Y); Number(point.Pressure); }
             }
             if (page.MatchActivity != null)
                 foreach (BoardMatchPair pair in page.MatchActivity.Pairs)
                 { Text(pair.Id); Text(pair.Prompt); Text(pair.Answer); }
+            if (page.ChoiceActivity != null)
+                foreach (BoardChoiceQuestion question in page.ChoiceActivity.Questions)
+                {
+                    Text(question.Id); Text(question.Prompt); Text(question.CorrectOptionId);
+                    foreach (BoardChoiceOption option in question.Options)
+                    { Text(option.Id); Text(option.Text); }
+                }
             return hash.ToString("X16", CultureInfo.InvariantCulture);
         }
 
@@ -4065,13 +4603,7 @@ namespace Whiteboard.App
 
             foreach (BoardStroke stroke in page.Strokes)
             {
-                var thumbnail = CreateStrokeVisual(stroke);
-                thumbnail.StrokeThickness = Math.Max(0.35, stroke.Thickness * scale);
-                for (int i = 0; i < thumbnail.Points.Count; i++)
-                {
-                    Point point = thumbnail.Points[i];
-                    thumbnail.Points[i] = new Point(point.X * scale, point.Y * scale);
-                }
+                var thumbnail = CreateStrokeVisual(stroke, scale);
                 preview.Children.Add(thumbnail);
             }
         }
@@ -4080,59 +4612,63 @@ namespace Whiteboard.App
         {
             double width = Math.Max(1, element.Width * scale);
             double height = Math.Max(1, element.Height * scale);
-            double inset = Math.Min(2 * scale, Math.Min(width, height) * 0.08);
             var drawing = new Canvas
             {
                 Width = width,
                 Height = height,
                 IsHitTestVisible = false
             };
+            Point start = BoardLineGeometryBuilder.GetStart(element, width, height);
+            Point end = BoardLineGeometryBuilder.GetEnd(element, width, height);
             var shaft = new Line
             {
-                X1 = inset,
-                Y1 = height - inset,
-                X2 = width - inset,
-                Y2 = inset,
+                X1 = start.X,
+                Y1 = start.Y,
+                X2 = end.X,
+                Y2 = end.Y,
                 Stroke = ToBrush(element.FillColor, Brushes.DarkSlateGray),
                 StrokeThickness = Math.Max(0.45, (element.StrokeThickness > 0 ? element.StrokeThickness : 3) * scale),
+                StrokeDashArray = GetLineDashArray(element.LineDashStyle),
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 IsHitTestVisible = false
             };
             drawing.Children.Add(shaft);
 
-            if (element.Type == BoardElementType.Arrow)
-            {
-                double dx = shaft.X2 - shaft.X1;
-                double dy = shaft.Y2 - shaft.Y1;
-                double length = Math.Sqrt(dx * dx + dy * dy);
-                if (length > 0.001)
-                {
-                    double unitX = dx / length;
-                    double unitY = dy / length;
-                    double headLength = Math.Min(18 * scale, length * 0.35);
-                    double halfHeadWidth = headLength * 0.48;
-                    var tip = new Point(shaft.X2, shaft.Y2);
-                    var basePoint = new Point(tip.X - unitX * headLength, tip.Y - unitY * headLength);
-                    var head = new Polyline
-                    {
-                        Stroke = shaft.Stroke,
-                        StrokeThickness = shaft.StrokeThickness,
-                        StrokeStartLineCap = PenLineCap.Round,
-                        StrokeEndLineCap = PenLineCap.Round,
-                        StrokeLineJoin = PenLineJoin.Round,
-                        IsHitTestVisible = false
-                    };
-                    head.Points.Add(new Point(basePoint.X - unitY * halfHeadWidth,
-                        basePoint.Y + unitX * halfHeadWidth));
-                    head.Points.Add(tip);
-                    head.Points.Add(new Point(basePoint.X + unitY * halfHeadWidth,
-                        basePoint.Y - unitX * halfHeadWidth));
-                    drawing.Children.Add(head);
-                }
-            }
+            AddLineHead(drawing, element, start, end, scale, false, shaft.Stroke, shaft.StrokeThickness);
+            AddLineHead(drawing, element, start, end, scale, true, shaft.Stroke, shaft.StrokeThickness);
 
             return drawing;
+        }
+
+        private static DoubleCollection GetLineDashArray(BoardLineDashStyle style)
+        {
+            switch (style)
+            {
+                case BoardLineDashStyle.Dashed: return new DoubleCollection { 4, 2 };
+                case BoardLineDashStyle.Dotted: return new DoubleCollection { 1, 2 };
+                default: return null;
+            }
+        }
+
+        private static void AddLineHead(Canvas drawing, BoardElement element, Point start, Point end,
+            double scale, bool atStart, Brush color, double thickness)
+        {
+            BoardLineHeadStyle style = atStart ? element.LineStartHead : element.LineEndHead;
+            if (style == BoardLineHeadStyle.None) return;
+            Geometry geometry = atStart
+                ? BoardLineGeometryBuilder.CreateArrowHeadGeometry(end, start, scale, style)
+                : BoardLineGeometryBuilder.CreateArrowHeadGeometry(start, end, scale, style);
+            if (geometry == Geometry.Empty) return;
+            drawing.Children.Add(new ShapePath
+            {
+                Data = geometry,
+                Fill = style == BoardLineHeadStyle.Triangle ? color : Brushes.Transparent,
+                Stroke = color,
+                StrokeThickness = Math.Max(0.5, thickness * 0.35),
+                StrokeLineJoin = PenLineJoin.Round,
+                IsHitTestVisible = false
+            });
         }
 
         private static List<string[]> ParseTableContent(string content)
@@ -4341,7 +4877,7 @@ namespace Whiteboard.App
 
             foreach (BoardStroke stroke in page.Strokes)
             {
-                Polyline visual = CreateStrokeVisual(stroke);
+                ShapePath visual = CreateStrokeVisual(stroke);
                 _strokeVisuals[stroke.Id] = visual;
                 Panel.SetZIndex(visual, int.MaxValue);
                 BoardCanvas.Children.Add(visual);
@@ -4362,10 +4898,16 @@ namespace Whiteboard.App
                 .FirstOrDefault(item => string.Equals(item.Tag as string, GetPageAspectTag(), StringComparison.Ordinal));
             ElementFillColorLabel.Text = "填充颜色";
             ElementLineWidthRow.Visibility = Visibility.Collapsed;
+            ElementLineDashRow.Visibility = Visibility.Collapsed;
+            ElementLineStartHeadRow.Visibility = Visibility.Collapsed;
+            ElementLineEndHeadRow.Visibility = Visibility.Collapsed;
             ElementFontFamilyRow.Visibility = Visibility.Collapsed;
             EditCanvasTextButton.Visibility = Visibility.Collapsed;
             TextParagraphPanel.Visibility = Visibility.Collapsed;
             ElementLineWidthCombo.SelectedItem = null;
+            ElementLineDashCombo.SelectedItem = null;
+            ElementLineStartHeadCombo.SelectedItem = null;
+            ElementLineEndHeadCombo.SelectedItem = null;
             PageTitleTextBox.Text = ActivePage.Title ?? string.Empty;
             PageBackgroundCombo.SelectedItem = pageBackground;
             bool hasBackgroundImage = !string.IsNullOrWhiteSpace(ActivePage.BackgroundAssetId);
@@ -4481,6 +5023,9 @@ namespace Whiteboard.App
                 ElementFillColorLabel.Text = isLine ? "线条颜色" : "填充颜色";
                 ElementFillColorRow.Visibility = isShape || isLine ? Visibility.Visible : Visibility.Collapsed;
                 ElementLineWidthRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineDashRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineStartHeadRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
+                ElementLineEndHeadRow.Visibility = isLine ? Visibility.Visible : Visibility.Collapsed;
                 ElementTextColorRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFontSizeRow.Visibility = isText || isTable ? Visibility.Visible : Visibility.Collapsed;
                 ElementFillColorCombo.SelectedItem = ElementFillColorCombo.Items.OfType<ComboBoxItem>()
@@ -4496,6 +5041,15 @@ namespace Whiteboard.App
                 string lineWidthTag = element.StrokeThickness.ToString("0.##", CultureInfo.InvariantCulture);
                 ElementLineWidthCombo.SelectedItem = ElementLineWidthCombo.Items.OfType<ComboBoxItem>()
                     .FirstOrDefault(item => string.Equals(item.Tag as string, lineWidthTag,
+                        StringComparison.OrdinalIgnoreCase));
+                ElementLineDashCombo.SelectedItem = ElementLineDashCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, element.LineDashStyle.ToString(),
+                        StringComparison.OrdinalIgnoreCase));
+                ElementLineStartHeadCombo.SelectedItem = ElementLineStartHeadCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, element.LineStartHead.ToString(),
+                        StringComparison.OrdinalIgnoreCase));
+                ElementLineEndHeadCombo.SelectedItem = ElementLineEndHeadCombo.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, element.LineEndHead.ToString(),
                         StringComparison.OrdinalIgnoreCase));
                 ElementGeometryPanel.IsEnabled = !element.IsLocked;
                 ToggleElementLockButton.IsEnabled = !_isTeachingMode;
@@ -4713,6 +5267,7 @@ namespace Whiteboard.App
             clone.BackgroundColor = source.BackgroundColor;
             clone.BackgroundAssetId = source.BackgroundAssetId;
             clone.MatchActivity = source.MatchActivity == null ? null : source.MatchActivity.Clone();
+            clone.ChoiceActivity = source.ChoiceActivity == null ? null : source.ChoiceActivity.Clone();
             foreach (var item in source.Elements)
                 clone.Elements.Add(CloneElement(item, preserveIds ? item.Id : Guid.NewGuid().ToString("N")));
             foreach (var stroke in source.Strokes ?? new List<BoardStroke>())
@@ -4722,7 +5277,13 @@ namespace Whiteboard.App
                     Id = preserveIds ? stroke.Id : Guid.NewGuid().ToString("N"),
                     Color = stroke.Color,
                     Thickness = stroke.Thickness,
-                    Points = stroke.Points.Select(point => new BoardStrokePoint { X = point.X, Y = point.Y }).ToList()
+                    PressureSensitive = stroke.PressureSensitive,
+                    Points = stroke.Points.Select(point => new BoardStrokePoint
+                    {
+                        X = point.X,
+                        Y = point.Y,
+                        Pressure = point.Pressure
+                    }).ToList()
                 });
             }
             return clone;
@@ -4751,6 +5312,13 @@ namespace Whiteboard.App
                 TextDirection = source.TextDirection,
                 TextEffects = source.TextEffects?.Clone(),
                 StrokeThickness = source.StrokeThickness,
+                LineStartX = source.LineStartX,
+                LineStartY = source.LineStartY,
+                LineEndX = source.LineEndX,
+                LineEndY = source.LineEndY,
+                LineDashStyle = source.LineDashStyle,
+                LineStartHead = source.LineStartHead,
+                LineEndHead = source.LineEndHead,
                 AssetId = source.AssetId,
                 IsLocked = source.IsLocked,
                 GroupId = source.GroupId
@@ -4893,7 +5461,9 @@ namespace Whiteboard.App
             Select,
             Pen,
             Highlighter,
-            Eraser
+            Eraser,
+            Line,
+            Arrow
         }
 
         private enum TransformHandleKind

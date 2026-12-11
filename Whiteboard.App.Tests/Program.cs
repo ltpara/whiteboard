@@ -45,10 +45,14 @@ namespace Whiteboard.App.Tests
                 AutosavePreservesOriginalAndCanceledNavigationKeepsRecovery();
                 PageAndObjectCommandsRoundTripThroughHistory();
                 InkGesturesAndErasingSupportUndo();
+                StrokeGeometrySmoothsCurvesAndUsesStylusPressure();
                 BackgroundRecoveryDoesNotLoseConcurrentEdits();
                 ThumbnailCacheTracksEditsUndoAndPageSize();
                 ImageInsertionUndoPreservesAssets();
                 MatchActivitySelectionDoesNotRevealAnswers();
+                ChoiceActivityRunsFeedbackAcrossQuestions();
+                MindMapsAndSubjectToolsAreGroupedAndUndoable();
+                StraightLinesAndArrowsFollowDraggedEndpoints();
                 CompactLayoutAndTeachingToolbarRemainUsable();
                 CanvasTextEditingSupportsHistorySaveAndRecovery();
                 TextFormattingSurvivesCopyAndRendering();
@@ -1566,6 +1570,16 @@ namespace Whiteboard.App.Tests
             Assert(document.Pages[0].Strokes.Single().Id == stroke.Id, "Undo did not restore erased ink.");
 
             Call(window, "SetActiveTool", Enum.Parse(toolType, "Pen"));
+            Set(window, "_currentInputPressure", 0.2);
+            Call(window, "StartInputGesture", new Point(20, 20), true);
+            Set(window, "_currentInputPressure", 0.8);
+            Call(window, "ProcessInputPoint", new Point(60, 20));
+            Call(window, "FinishInputGesture");
+            BoardStroke pressureStroke = document.Pages[0].Strokes.Last();
+            Assert(pressureStroke.PressureSensitive && pressureStroke.Points[0].Pressure == 0.2 &&
+                pressureStroke.Points[1].Pressure == 0.8,
+                "Stylus input did not retain pressure samples in the saved stroke model.");
+
             Call(window, "StartInputGesture", new Point(20, 20), false);
             Set(window, "_strokePointBudget", 2);
             Call(window, "ProcessInputPoint", new Point(30, 30));
@@ -1573,6 +1587,44 @@ namespace Whiteboard.App.Tests
             Call(window, "FinishInputGesture");
             Assert(document.Pages[0].Strokes.Last().Points.Count == 2, "Input continued beyond its remaining point budget.");
             document.Validate();
+        }
+
+        private static void StrokeGeometrySmoothsCurvesAndUsesStylusPressure()
+        {
+            var stroke = BoardStroke.Create("#FF202733", 12);
+            stroke.PressureSensitive = true;
+            stroke.Points.Add(new BoardStrokePoint { X = 20, Y = 20, Pressure = 0.1 });
+            stroke.Points.Add(new BoardStrokePoint { X = 100, Y = 20, Pressure = 0.9 });
+
+            Type builder = typeof(MainWindow).Assembly.GetType("Whiteboard.App.StrokeGeometryBuilder");
+            MethodInfo create = builder.GetMethod("Create", BindingFlags.Public | BindingFlags.Static);
+            MethodInfo getCenterline = builder.GetMethod("GetSmoothedCenterline",
+                BindingFlags.NonPublic | BindingFlags.Static);
+            Geometry geometry = (Geometry)create.Invoke(null, new object[] { stroke, 1.0 });
+            IList<Point> centerline = (IList<Point>)getCenterline.Invoke(null, new object[] { stroke });
+
+            Assert(centerline.Count > stroke.Points.Count && centerline[0] == new Point(20, 20) &&
+                centerline[centerline.Count - 1] == new Point(100, 20),
+                "Ink smoothing did not interpolate a continuous centerline through the recorded endpoints.");
+            Assert(geometry.FillContains(new Point(20, 22)), "The low-pressure segment was narrower than expected.");
+            Assert(!geometry.FillContains(new Point(20, 23)), "The low-pressure segment was wider than expected.");
+            Assert(geometry.FillContains(new Point(95, 27)), "The high-pressure segment was narrower than expected.");
+            Assert(!geometry.FillContains(new Point(95, 31)), "The high-pressure segment was wider than expected.");
+
+            stroke.PressureSensitive = false;
+            Geometry uniformGeometry = (Geometry)create.Invoke(null, new object[] { stroke, 1.0 });
+            Assert(uniformGeometry.FillContains(new Point(20, 25)) &&
+                uniformGeometry.FillContains(new Point(100, 25)),
+                "Mouse and legacy strokes must keep a consistent selected width.");
+
+            var curvedStroke = BoardStroke.Create("#FF202733", 4);
+            curvedStroke.Points.Add(new BoardStrokePoint { X = 20, Y = 20 });
+            curvedStroke.Points.Add(new BoardStrokePoint { X = 60, Y = 60 });
+            curvedStroke.Points.Add(new BoardStrokePoint { X = 100, Y = 20 });
+            IList<Point> curvedCenterline = (IList<Point>)getCenterline.Invoke(null, new object[] { curvedStroke });
+            Assert(curvedCenterline.Count > curvedStroke.Points.Count &&
+                curvedCenterline[0] == new Point(20, 20) && curvedCenterline[curvedCenterline.Count - 1] == new Point(100, 20),
+                "Curved ink did not receive interpolated samples while preserving its endpoints.");
         }
 
         private static void BackgroundRecoveryDoesNotLoseConcurrentEdits()
@@ -1771,6 +1823,187 @@ namespace Whiteboard.App.Tests
                     "Playing the activity changed its saved configuration.");
             }
             finally { window.Close(); }
+        }
+
+        private static void ChoiceActivityRunsFeedbackAcrossQuestions()
+        {
+            BoardChoiceActivity activity = new BoardChoiceActivity
+            {
+                Questions = new List<BoardChoiceQuestion>
+                {
+                    new BoardChoiceQuestion
+                    {
+                        Id = "question-1",
+                        Prompt = "第一题",
+                        Options = new List<BoardChoiceOption>
+                        {
+                            new BoardChoiceOption { Id = "first-correct", Text = "正确" },
+                            new BoardChoiceOption { Id = "first-wrong", Text = "错误" }
+                        },
+                        CorrectOptionId = "first-correct"
+                    },
+                    new BoardChoiceQuestion
+                    {
+                        Id = "question-2",
+                        Prompt = "第二题",
+                        Options = new List<BoardChoiceOption>
+                        {
+                            new BoardChoiceOption { Id = "second-correct", Text = "正确" },
+                            new BoardChoiceOption { Id = "second-wrong", Text = "错误" }
+                        },
+                        CorrectOptionId = "second-correct"
+                    }
+                }
+            };
+            var window = new ChoiceActivityWindow(activity);
+            StackPanel options = (StackPanel)window.FindName("OptionsPanel");
+            TextBlock feedback = (TextBlock)window.FindName("FeedbackText");
+            TextBlock progress = (TextBlock)window.FindName("ProgressText");
+            Button next = (Button)window.FindName("NextButton");
+            var editor = new ChoiceActivityEditorWindow(activity);
+            Assert(((StackPanel)editor.FindName("QuestionsPanel")).Children.Count == 2,
+                "The choice activity editor did not restore each saved question.");
+            editor.Close();
+
+            try
+            {
+                Call(window, "ChooseOption", "first-wrong");
+                Assert(feedback.Text.Contains("正确") && next.IsEnabled && options.Children.Cast<Button>().All(button => !button.IsEnabled),
+                    "An incorrect choice did not reveal the answer and advance state.");
+                Call(window, "Next_Click", null, new RoutedEventArgs());
+                Assert(progress.Text == "第 2 / 2 题" && ((TextBlock)window.FindName("QuestionText")).Text == "第二题",
+                    "The choice activity did not advance to the next question.");
+                Call(window, "ChooseOption", "second-correct");
+                Call(window, "Next_Click", null, new RoutedEventArgs());
+                Assert(progress.Text == "活动已完成" && ((TextBlock)window.FindName("QuestionText")).Text == "本次答对 1 / 2 题",
+                    "The choice activity did not report its final score.");
+                Call(window, "Restart_Click", null, new RoutedEventArgs());
+                Assert(progress.Text == "第 1 / 2 题" && next.IsEnabled == false && feedback.Text.Length == 0,
+                    "Restarting the choice activity did not reset question state and score feedback.");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        private static void MindMapsAndSubjectToolsAreGroupedAndUndoable()
+        {
+            var document = BoardDocument.CreateNew();
+            var window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "diagram-tools")),
+                () => MessageBoxResult.Cancel);
+            var history = Get<CommandHistory>(window, "_history");
+
+            Call(window, "AddMindMap_Click", null, new RoutedEventArgs());
+            BoardElement[] mindMap = document.Pages[0].Elements.ToArray();
+            Assert(mindMap.Length == 9 && mindMap.Count(element => element.Type == BoardElementType.Arrow) == 4 &&
+                mindMap.Count(element => element.Type == BoardElementType.Text) == 5 &&
+                mindMap.Select(element => element.GroupId).Distinct().Count() == 1 &&
+                mindMap.All(element => !string.IsNullOrWhiteSpace(element.GroupId)),
+                "The mind map did not create a grouped center, branches, and connectors.");
+            Assert(mindMap.Where(element => element.Type == BoardElementType.Text)
+                    .All(element => element.FillColor != "#00FFFFFF"),
+                "Mind-map topic nodes do not carry their editable card fill.");
+            history.Undo();
+            Assert(document.Pages[0].Elements.Count == 0, "Undo did not remove the whole mind map.");
+            history.Redo();
+            Assert(document.Pages[0].Elements.Count == 9, "Redo did not restore the whole mind map.");
+
+            document.Pages[0].Elements.Clear();
+            history.Clear();
+            Call(window, "AddCoordinateGrid_Click", null, new RoutedEventArgs());
+            BoardElement[] coordinateGrid = document.Pages[0].Elements.ToArray();
+            Assert(coordinateGrid.Length >= 35 && coordinateGrid.Any(element => element.Type == BoardElementType.Arrow) &&
+                coordinateGrid.Any(element => element.Content == "x") && coordinateGrid.Any(element => element.Content == "y") &&
+                coordinateGrid.Select(element => element.GroupId).Distinct().Count() == 1,
+                "The coordinate-grid subject tool did not insert a cohesive, labeled grouped diagram.");
+            history.Undo();
+            Assert(document.Pages[0].Elements.Count == 0, "Undo did not remove the coordinate grid as one action.");
+
+            Call(window, "AddNumberLine_Click", null, new RoutedEventArgs());
+            BoardElement[] numberLine = document.Pages[0].Elements.ToArray();
+            Assert(numberLine.Length == 23 && numberLine.Any(element => element.Type == BoardElementType.Arrow) &&
+                numberLine.Any(element => element.Content == "-5") && numberLine.Any(element => element.Content == "5") &&
+                numberLine.Select(element => element.GroupId).Distinct().Count() == 1,
+                "The number-line subject tool did not insert grouped integer ticks and labels.");
+        }
+
+        private static void StraightLinesAndArrowsFollowDraggedEndpoints()
+        {
+            var document = BoardDocument.CreateNew();
+            var window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "line-tools")),
+                () => MessageBoxResult.Cancel);
+            var history = Get<CommandHistory>(window, "_history");
+
+            Call(window, "AddLine_Click", null, new RoutedEventArgs());
+            Call(window, "StartLineGesture", new Point(110, 90), false);
+            Call(window, "UpdateLineGesture", new Point(410, 260));
+            Call(window, "FinishLineGesture");
+            BoardElement line = document.Pages[0].Elements.Single();
+            Assert(line.Type == BoardElementType.Line && line.Left == 110 && line.Top == 90 &&
+                line.Width == 300 && line.Height == 170 && line.LineStartX == 0 && line.LineStartY == 0 &&
+                line.LineEndX == 1 && line.LineEndY == 1,
+                "Dragging a straight line did not persist the pointer endpoints.");
+            history.Undo();
+            Assert(document.Pages[0].Elements.Count == 0, "Undo did not remove a drawn straight line.");
+            history.Redo();
+            Assert(document.Pages[0].Elements.Single().LineEndY == 1,
+                "Redo did not restore the drawn line direction.");
+
+            Call(window, "AddArrow_Click", null, new RoutedEventArgs());
+            Call(window, "StartLineGesture", new Point(430, 350), false);
+            Call(window, "UpdateLineGesture", new Point(190, 150));
+            Call(window, "FinishLineGesture");
+            BoardElement arrow = document.Pages[0].Elements.Last();
+            Assert(arrow.Type == BoardElementType.Arrow && arrow.LineStartX == 1 && arrow.LineStartY == 1 &&
+                arrow.LineEndX == 0 && arrow.LineEndY == 0,
+                "Dragging an arrow did not preserve its reverse/up-left direction.");
+            Type geometryBuilder = typeof(MainWindow).Assembly.GetType("Whiteboard.App.BoardLineGeometryBuilder");
+            Point tip = (Point)geometryBuilder.GetMethod("GetEnd").Invoke(null,
+                new object[] { arrow, arrow.Width, arrow.Height });
+            Assert(Math.Abs(tip.X) < 0.001 && Math.Abs(tip.Y) < 0.001,
+                "The arrowhead endpoint does not match the dragged destination.");
+
+            Call(window, "SelectOnly", arrow.Id);
+            Call(window, "UpdateSelectionPanel");
+            ComboBox dashCombo = Get<ComboBox>(window, "ElementLineDashCombo");
+            dashCombo.SelectedItem = dashCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "Dotted");
+            Assert(arrow.LineDashStyle == BoardLineDashStyle.Dotted,
+                "The line properties panel did not apply the dotted style.");
+            history.Undo();
+            Assert(arrow.LineDashStyle == BoardLineDashStyle.Solid,
+                "Undo did not restore the previous line style.");
+            history.Redo();
+
+            ComboBox startHeadCombo = Get<ComboBox>(window, "ElementLineStartHeadCombo");
+            startHeadCombo.SelectedItem = startHeadCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "Open");
+            ComboBox endHeadCombo = Get<ComboBox>(window, "ElementLineEndHeadCombo");
+            endHeadCombo.SelectedItem = endHeadCombo.Items.OfType<ComboBoxItem>()
+                .Single(item => (string)item.Tag == "None");
+            Assert(arrow.LineStartHead == BoardLineHeadStyle.Open &&
+                arrow.LineEndHead == BoardLineHeadStyle.None,
+                "The line properties panel did not apply endpoint arrowhead styles.");
+
+            MethodInfo createLineDrawing = typeof(MainWindow).GetMethod("CreateLineDrawing",
+                BindingFlags.Static | BindingFlags.NonPublic);
+            var drawing = (Canvas)createLineDrawing.Invoke(null, new object[] { arrow, 1.0 });
+            System.Windows.Shapes.Line shaft = drawing.Children.OfType<System.Windows.Shapes.Line>().Single();
+            List<System.Windows.Shapes.Path> heads = drawing.Children.OfType<System.Windows.Shapes.Path>().ToList();
+            Assert(shaft.StrokeDashArray != null && shaft.StrokeDashArray.Count == 2 && heads.Count == 1 &&
+                Math.Abs(heads[0].Data.GetArea()) < 0.001,
+                "The line renderer did not draw a dotted shaft with an open start arrowhead.");
+
+            Type thumbnailRenderer = typeof(MainWindow).Assembly.GetType("Whiteboard.App.CoursewareThumbnailRenderer");
+            MethodInfo renderThumbnail = thumbnailRenderer.GetMethod("Render", new[]
+            {
+                typeof(BoardDocument), typeof(BoardPage), typeof(int), typeof(int)
+            });
+            var thumbnail = (ImageSource)renderThumbnail.Invoke(null,
+                new object[] { document, document.Pages[0], 256, 144 });
+            Assert(thumbnail != null && thumbnail.Width > 0 && thumbnail.Height > 0,
+                "The courseware thumbnail renderer failed on line styles.");
         }
 
         private static void CompactLayoutAndTeachingToolbarRemainUsable()

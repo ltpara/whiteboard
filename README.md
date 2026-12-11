@@ -39,6 +39,11 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Pan the canvas with touch and pinch with two fingers to zoom; touch gestures on objects continue to select and move them.
 - Preview the document in a read-only full-screen view; navigate with the toolbar or arrow keys and exit with Esc.
 - Configure a page-specific pair-matching activity, preserve it with the document, and run it during teaching with shuffled answers, match feedback, and replay.
+- Configure page-specific multiple-question, multiple-choice activities with two to four options, saved answers, immediate feedback, shuffled choices, score tracking, and replay.
+- Insert editable mind maps with a center topic, four grouped branches, and arrow connectors.
+- Insert grouped math subject tools for a labeled coordinate grid and an integer number line.
+- Draw straight lines and directional arrows by dragging from their start to end points. Direction persists through save, copy, thumbnail rendering, and schema migration.
+- Import `.pptx` slide decks into editable whiteboard pages, including supported text, common shapes, tables, and embedded PNG/JPEG/BMP/GIF images.
 - Build a portable Windows x64 release ZIP or a per-user Windows installer with uninstall support and Start menu shortcuts.
 - Edit text directly on the canvas when inserting a text box, double-clicking it, pressing F2, or choosing the properties-panel edit button. Enter adds a line. Esc or Ctrl+Enter finishes the edit. The properties panel stays synchronized and completed edits support undo/redo.
 - Format selected characters with installed fonts, decimal font sizes, custom colors, bold, italic, underline, strikethrough, superscript, and subscript. Use the format painter or clear character formatting. Text boxes grow as content wraps.
@@ -49,7 +54,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Additional classroom activity templates, mind maps, subject tools, and several advanced editing tools are planned for later iterations.
+Additional classroom activity types and more advanced editing tools are planned for later iterations. The current build includes page-specific matching and choice activities, a basic mind-map template, and editable math coordinate-grid and number-line tools.
 
 ## Requirements
 
@@ -75,6 +80,8 @@ The desktop application output is `Whiteboard.App\bin\Debug\net48\Whiteboard.App
 
 ## Document package
 
-Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 6. Versions 1 through 5 are upgraded when opened. Schema 5 font, bold, and italic settings are preserved. Files saved in schema 6 require this build or a newer compatible reader. Saves enforce the same JSON limits as reads (1 MiB for the manifest, 8 MiB per page) before replacing an existing file. Application verification runs without opening windows and checks draft confirmation, page-size undo/redo, rich text editing, clipboard boundaries, vertical caret movement, mask erasure, formatting preservation, and selection-free PNG rendering using isolated temporary data.
+Each `.wboard` file is a ZIP archive containing a manifest, one JSON file per page, and embedded image assets. Canvas coordinates use a 960 × 540 logical page. The current schema is version 10. Versions 1 through 9 are upgraded when opened, including legacy ink-pressure, line direction, and line-style defaults. Files saved in schema 10 require this build or a newer compatible reader. Saves enforce the same JSON limits as reads (1 MiB for the manifest, 8 MiB per page) before replacing an existing file. Application verification runs without opening windows and checks draft confirmation, page-size undo/redo, rich text editing, clipboard boundaries, vertical caret movement, mask erasure, formatting preservation, solid/dashed/dotted lines, endpoint arrowheads, line-style history, subject diagrams, choice activities, and selection-free PNG rendering using isolated temporary data.
+
+PowerPoint import converts supported slide content into editable `.wboard` objects. The import currently handles text formatting, rectangles, ellipses, solid, dashed, and dotted straight connectors with common arrowheads, tables, solid backgrounds, and embedded PNG/JPEG/BMP/GIF images. Unsupported PowerPoint content is counted and reported after import. Animation, SmartArt, audio/video, OLE objects, and complex theme effects are not represented by the current whiteboard model.
 
 Append `-- --text-gallery` to the application verification command to generate a sample `.wboard`, a canvas PNG, and a home-preview PNG in `.build/`. Text feature coverage and remaining device checks are recorded in `docs/开发进度.md`.

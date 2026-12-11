@@ -1,0 +1,722 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+using Whiteboard.Core.Models;
+
+namespace Whiteboard.Core.Infrastructure
+{
+    public sealed class PowerPointImportResult
+    {
+        public BoardDocument Document { get; internal set; }
+        public int SkippedItemCount { get; internal set; }
+    }
+
+    /// <summary>
+    /// Imports the editable subset of PresentationML that maps to whiteboard objects.
+    /// The package is read in place and no package entries are extracted to disk.
+    /// </summary>
+    public sealed class PowerPointImporter
+    {
+        private const long EmuPerInch = 914400;
+        private const long MaximumPackageLength = 250L * 1024 * 1024;
+        private const int MaximumXmlPartLength = 16 * 1024 * 1024;
+        private const long MaximumImageLength = 20L * 1024 * 1024;
+        private const string PresentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+        private const string DrawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        private const string RelationshipNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        private const string PackageRelationshipNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
+        private const string ContentTypeNamespace = "http://schemas.openxmlformats.org/package/2006/content-types";
+
+        private static readonly XNamespace P = PresentationNamespace;
+        private static readonly XNamespace A = DrawingNamespace;
+        private static readonly XNamespace R = RelationshipNamespace;
+        private static readonly XNamespace Rel = PackageRelationshipNamespace;
+        private static readonly XNamespace Ct = ContentTypeNamespace;
+
+        private readonly Dictionary<string, ZipArchiveEntry> _entries;
+        private readonly Dictionary<string, string> _defaultContentTypes;
+        private readonly Dictionary<string, string> _overrideContentTypes;
+        private readonly Dictionary<string, string> _themeColors;
+        private readonly Dictionary<string, string> _assetIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _relationshipTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly List<BoardAsset> _assets = new List<BoardAsset>();
+        private BoardDocument _document;
+        private double _scale;
+        private int _skippedItemCount;
+
+        private PowerPointImporter(ZipArchive archive)
+        {
+            _entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+            long totalLength = 0;
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string partName = entry.FullName.Replace('\\', '/').TrimStart('/');
+                if (partName.Length == 0 || partName.EndsWith("/", StringComparison.Ordinal)) continue;
+                if (_entries.ContainsKey(partName))
+                    throw new InvalidDataException("PowerPoint 文件包含重复的包路径。");
+                totalLength += entry.Length;
+                if (totalLength > MaximumPackageLength)
+                    throw new InvalidDataException("PowerPoint 文件的解压内容超过安全读取上限。");
+                _entries.Add(partName, entry);
+            }
+
+            ParseContentTypes(out _defaultContentTypes, out _overrideContentTypes);
+            _themeColors = LoadThemeColors();
+        }
+
+        public static PowerPointImportResult Import(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("PowerPoint 文件路径不能为空。", "path");
+
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read, false))
+            {
+                var importer = new PowerPointImporter(archive);
+                return importer.ImportPresentation(Path.GetFileNameWithoutExtension(path));
+            }
+        }
+
+        private PowerPointImportResult ImportPresentation(string title)
+        {
+            XDocument presentation = ReadXml("ppt/presentation.xml");
+            XElement slideSize = presentation.Root?.Element(P + "sldSz");
+            long slideWidth = ParsePositiveLong((string)slideSize?.Attribute("cx"));
+            long slideHeight = ParsePositiveLong((string)slideSize?.Attribute("cy"));
+            if (slideWidth <= 0 || slideHeight <= 0)
+                throw new InvalidDataException("PowerPoint 页面尺寸无效。");
+
+            double maxDimension = Math.Max(slideWidth, slideHeight);
+            _scale = 960.0 / maxDimension;
+            _document = BoardDocument.CreateNew(string.IsNullOrWhiteSpace(title) ? "导入的 PowerPoint" : title);
+            _document.CanvasWidth = slideWidth * _scale;
+            _document.CanvasHeight = slideHeight * _scale;
+
+            string presentationRelsPath = RelationshipPartPath("ppt/presentation.xml");
+            Dictionary<string, string> presentationRelationships = ReadRelationships(presentationRelsPath,
+                "ppt/presentation.xml");
+            List<string> slideParts = presentation.Root?.Element(P + "sldIdLst")?.Elements(P + "sldId")
+                .Select(slideId => (string)slideId.Attribute(R + "id"))
+                .Where(id => !string.IsNullOrWhiteSpace(id) && presentationRelationships.ContainsKey(id))
+                .Select(id => presentationRelationships[id]).ToList() ?? new List<string>();
+
+            if (slideParts.Count == 0 || slideParts.Count > DocumentCapacity.MaximumPages)
+                throw new InvalidDataException("PowerPoint 必须包含 1 到 500 张幻灯片。");
+
+            for (int index = 0; index < slideParts.Count; index++)
+            {
+                string slidePart = slideParts[index];
+                XDocument slide = ReadXml(slidePart);
+                Dictionary<string, string> slideRelationships = ReadRelationships(
+                    RelationshipPartPath(slidePart), slidePart);
+                BoardPage page = BoardPage.Create("页面 " + (index + 1).ToString(CultureInfo.InvariantCulture));
+                page.BackgroundColor = ReadSlideBackground(slide.Root);
+                XElement shapeTree = slide.Root?.Element(P + "cSld")?.Element(P + "spTree");
+                foreach (XElement item in shapeTree?.Elements() ?? Enumerable.Empty<XElement>())
+                {
+                    if (item.Name == P + "sp" || item.Name == P + "cxnSp")
+                        ImportShape(item, page);
+                    else if (item.Name == P + "pic")
+                        ImportPicture(item, page, slideRelationships);
+                    else if (item.Name == P + "graphicFrame")
+                        ImportTable(item, page);
+                    else if (item.Name != P + "nvGrpSpPr" && item.Name != P + "grpSpPr")
+                        _skippedItemCount++;
+                }
+                _document.Pages.Add(page);
+            }
+
+            _document.Pages.RemoveAt(0);
+            _document.Assets.AddRange(_assets);
+            _document.Validate();
+            return new PowerPointImportResult
+            {
+                Document = _document,
+                SkippedItemCount = _skippedItemCount
+            };
+        }
+
+        private void ImportShape(XElement shape, BoardPage page)
+        {
+            XElement shapeProperties = shape.Element(P + "spPr");
+            XElement transform = shapeProperties?.Element(A + "xfrm");
+            if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
+            {
+                _skippedItemCount++;
+                return;
+            }
+
+            XElement geometry = shapeProperties?.Element(A + "prstGeom");
+            string preset = (string)geometry?.Attribute("prst");
+            bool connector = shape.Name == P + "cxnSp";
+            bool textBox = shape.Name == P + "sp" &&
+                (string)shape.Element(P + "nvSpPr")?.Element(P + "cNvSpPr")?.Attribute("txBox") == "1";
+            BoardElementType? type = connector || preset == "line" || preset == "lineInv" || preset == "straightConnector1"
+                ? (HasArrowHead(shapeProperties) ? BoardElementType.Arrow : BoardElementType.Line)
+                : preset == "ellipse" || preset == "arc" ? BoardElementType.Ellipse
+                : preset == "rect" || preset == "roundRect" || preset == "round1Rect" ? BoardElementType.Rectangle
+                : (BoardElementType?)null;
+
+            if (type.HasValue && !textBox)
+            {
+                BoardElement visual = BoardElement.CreateShape(type.Value, left, top);
+                visual.Width = width;
+                visual.Height = height;
+                visual.Rotation = ReadRotation(transform);
+                visual.FillColor = type == BoardElementType.Line || type == BoardElementType.Arrow
+                    ? ReadColor(shapeProperties?.Element(A + "ln")?.Element(A + "solidFill"), "#FF202733")
+                    : ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
+                visual.StrokeThickness = ReadLineWidth(shapeProperties?.Element(A + "ln"));
+                if (visual.Type == BoardElementType.Line || visual.Type == BoardElementType.Arrow)
+                {
+                    ApplyLineStyles(visual, shapeProperties);
+                    ApplyLineDirection(visual, shapeProperties, transform, preset == "lineInv");
+                }
+                page.Elements.Add(visual);
+            }
+            else if (!textBox && !type.HasValue && !HasAnyText(shape.Element(P + "txBody")))
+            {
+                _skippedItemCount++;
+            }
+
+            XElement textBody = shape.Element(P + "txBody");
+            if (!HasAnyText(textBody)) return;
+
+            BoardElement text = CreateTextElement(textBody, left, top, width, height);
+            if (!textBox && type.HasValue)
+                text.Rotation = ReadRotation(transform);
+            page.Elements.Add(text);
+        }
+
+        private void ImportPicture(XElement picture, BoardPage page, IDictionary<string, string> relationships)
+        {
+            XElement transform = picture.Element(P + "spPr")?.Element(A + "xfrm");
+            if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
+            {
+                _skippedItemCount++;
+                return;
+            }
+
+            string relationshipId = (string)picture.Descendants(A + "blip").FirstOrDefault()?.Attribute(R + "embed");
+            if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string imagePart))
+            {
+                _skippedItemCount++;
+                return;
+            }
+
+            if (!_assetIdsByPart.TryGetValue(imagePart, out string assetId))
+            {
+                if (!_entries.TryGetValue(imagePart, out ZipArchiveEntry imageEntry) || imageEntry.Length <= 0 ||
+                    imageEntry.Length > MaximumImageLength || _assets.Count >= DocumentCapacity.MaximumAssets ||
+                    _assets.Sum(asset => (long)asset.Data.Length) + imageEntry.Length > DocumentCapacity.MaximumAssetBytes)
+                {
+                    _skippedItemCount++;
+                    return;
+                }
+
+                string contentType = GetContentType(imagePart);
+                if (contentType != "image/png" && contentType != "image/jpeg" &&
+                    contentType != "image/bmp" && contentType != "image/gif")
+                {
+                    _skippedItemCount++;
+                    return;
+                }
+
+                byte[] bytes = ReadEntryBytes(imageEntry, MaximumImageLength);
+                assetId = Guid.NewGuid().ToString("N");
+                _assets.Add(new BoardAsset
+                {
+                    Id = assetId,
+                    FileName = Path.GetFileName(imagePart),
+                    ContentType = contentType,
+                    Data = bytes
+                });
+                _assetIdsByPart.Add(imagePart, assetId);
+            }
+
+            BoardElement element = BoardElement.CreateImage(assetId, left, top, width, height);
+            element.Rotation = ReadRotation(transform);
+            page.Elements.Add(element);
+        }
+
+        private void ImportTable(XElement graphicFrame, BoardPage page)
+        {
+            XElement table = graphicFrame.Descendants(A + "tbl").FirstOrDefault();
+            XElement transform = graphicFrame.Element(P + "xfrm");
+            if (table == null || !TryGetBounds(transform, out double left, out double top, out double width, out double height))
+            {
+                _skippedItemCount++;
+                return;
+            }
+
+            List<string[]> rows = table.Elements(A + "tr").Select(row => row.Elements(A + "tc")
+                .Select(cell => string.Concat(cell.Descendants(A + "t").Select(text => text.Value))
+                    .Replace("|", "｜").Replace("\r", " ").Replace("\n", " "))
+                .ToArray()).ToList();
+            if (rows.Count == 0 || rows.Count > 50 || rows.Any(row => row.Length == 0 || row.Length > 50))
+            {
+                _skippedItemCount++;
+                return;
+            }
+
+            var element = new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.Table,
+                Left = left,
+                Top = top,
+                Width = width,
+                Height = height,
+                Content = string.Join("\n", rows.Select(row => string.Join("|", row))),
+                FillColor = "#FFFFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 14
+            };
+            page.Elements.Add(element);
+        }
+
+        private BoardElement CreateTextElement(XElement textBody, double left, double top, double width, double height)
+        {
+            var richText = new BoardRichText();
+            XElement bodyProperties = textBody.Element(A + "bodyPr");
+            foreach (XElement paragraphElement in textBody.Elements(A + "p"))
+            {
+                XElement paragraphProperties = paragraphElement.Element(A + "pPr");
+                XElement defaultRunProperties = paragraphProperties?.Element(A + "defRPr");
+                var paragraph = new BoardTextParagraph
+                {
+                    Alignment = ReadParagraphAlignment((string)paragraphProperties?.Attribute("algn")),
+                    LineSpacing = ReadLineSpacing(paragraphProperties),
+                    LeftIndent = ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("marL"))),
+                    FirstLineIndent = ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("indent")))
+                };
+
+                XElement bullet = paragraphProperties?.Elements().FirstOrDefault(element =>
+                    element.Name == A + "buChar" || element.Name == A + "buAutoNum");
+                paragraph.Marker = ReadParagraphMarker(bullet);
+
+                foreach (XNode node in paragraphElement.Nodes())
+                {
+                    XElement run = node as XElement;
+                    if (run == null) continue;
+                    if (run.Name == A + "r" || run.Name == A + "fld")
+                    {
+                        string value = string.Concat(run.Descendants(A + "t").Select(text => text.Value));
+                        if (value.Length > 0)
+                            paragraph.Runs.Add(ReadTextRun(value, run.Element(A + "rPr") ?? defaultRunProperties));
+                    }
+                    else if (run.Name == A + "br")
+                    {
+                        paragraph.Runs.Add(ReadTextRun("\n", run.Element(A + "rPr") ?? defaultRunProperties));
+                    }
+                }
+
+                if (paragraph.Runs.Count == 0)
+                    paragraph.Runs.Add(ReadTextRun(string.Empty, defaultRunProperties));
+                richText.Paragraphs.Add(paragraph);
+            }
+
+            if (richText.Paragraphs.Count == 0)
+                richText.Paragraphs.Add(new BoardTextParagraph
+                {
+                    Runs = new List<BoardTextRun> { ReadTextRun(string.Empty, null) }
+                });
+
+            string plainText = richText.PlainText;
+            BoardTextRun firstRun = richText.Paragraphs.SelectMany(paragraph => paragraph.Runs).First();
+            var element = BoardElement.CreateText(left, top);
+            element.Width = width;
+            element.Height = height;
+            element.Content = plainText;
+            element.RichText = richText;
+            element.FontFamily = firstRun.FontFamily;
+            element.FontSize = firstRun.FontSize;
+            element.TextColor = firstRun.Color;
+            element.IsBold = firstRun.Bold;
+            element.IsItalic = firstRun.Italic;
+            string anchor = (string)bodyProperties?.Attribute("anchor");
+            element.TextVerticalAlignment = anchor == "ctr" ? BoardTextVerticalAlignment.Center
+                : anchor == "b" ? BoardTextVerticalAlignment.Bottom : BoardTextVerticalAlignment.Top;
+            return element;
+        }
+
+        private BoardTextRun ReadTextRun(string value, XElement properties)
+        {
+            string typeface = (string)properties?.Element(A + "latin")?.Attribute("typeface") ??
+                (string)properties?.Element(A + "ea")?.Attribute("typeface");
+            if (!BoardElement.IsValidFontFamily(typeface)) typeface = BoardElement.DefaultFontFamily;
+            double fontSize = ParseDouble((string)properties?.Attribute("sz"), 1800) / 100.0;
+            fontSize = Math.Max(1, Math.Min(1000, fontSize));
+            return new BoardTextRun
+            {
+                Text = value,
+                FontFamily = typeface,
+                FontSize = fontSize,
+                Color = ReadColor(properties?.Element(A + "solidFill"), "#FF202733"),
+                Bold = ReadBoolean((string)properties?.Attribute("b")),
+                Italic = ReadBoolean((string)properties?.Attribute("i")),
+                Underline = ReadBoolean((string)properties?.Attribute("u")),
+                Strikethrough = ReadBoolean((string)properties?.Attribute("strike")),
+                Script = ReadScript(properties)
+            };
+        }
+
+        private string ReadSlideBackground(XElement slideRoot)
+        {
+            XElement backgroundProperties = slideRoot?.Element(P + "cSld")?.Element(P + "bg")?.Element(P + "bgPr");
+            return ReadColor(backgroundProperties?.Element(A + "solidFill"), "#FFFFFFFF");
+        }
+
+        private string ReadColor(XElement fill, string fallback)
+        {
+            if (fill == null) return fallback;
+            XElement color = fill.Elements().FirstOrDefault(element =>
+                element.Name == A + "srgbClr" || element.Name == A + "sysClr" || element.Name == A + "schemeClr");
+            if (color == null) return fallback;
+
+            string rgb = color.Name == A + "srgbClr" ? (string)color.Attribute("val")
+                : color.Name == A + "sysClr" ? (string)color.Attribute("lastClr")
+                : _themeColors.TryGetValue((string)color.Attribute("val") ?? string.Empty, out string themeColor)
+                    ? themeColor : null;
+            if (string.IsNullOrWhiteSpace(rgb) || rgb.Length != 6 || !rgb.All(Uri.IsHexDigit)) return fallback;
+
+            int alpha = 255;
+            XElement alphaElement = color.Element(A + "alpha");
+            if (alphaElement != null && int.TryParse((string)alphaElement.Attribute("val"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out int alphaValue))
+                alpha = Math.Max(0, Math.Min(255, (int)Math.Round(alphaValue * 255.0 / 100000.0)));
+            return "#" + alpha.ToString("X2", CultureInfo.InvariantCulture) + rgb.ToUpperInvariant();
+        }
+
+        private Dictionary<string, string> ReadRelationships(string relationshipsPart, string sourcePart)
+        {
+            var relationships = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!_entries.ContainsKey(relationshipsPart)) return relationships;
+            XDocument document = ReadXml(relationshipsPart);
+            foreach (XElement relationship in document.Root?.Elements(Rel + "Relationship") ?? Enumerable.Empty<XElement>())
+            {
+                string id = (string)relationship.Attribute("Id");
+                string target = (string)relationship.Attribute("Target");
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target) ||
+                    string.Equals((string)relationship.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                relationships[id] = ResolvePartTarget(sourcePart, target);
+            }
+            return relationships;
+        }
+
+        private static string ResolvePartTarget(string sourcePart, string target)
+        {
+            string decodedTarget = Uri.UnescapeDataString(target.Replace('\\', '/'));
+            var segments = new List<string>();
+            if (!decodedTarget.StartsWith("/", StringComparison.Ordinal))
+            {
+                int separator = sourcePart.LastIndexOf('/');
+                if (separator >= 0)
+                    segments.AddRange(sourcePart.Substring(0, separator).Split('/').Where(segment => segment.Length > 0));
+            }
+
+            foreach (string segment in decodedTarget.TrimStart('/').Split('/'))
+            {
+                if (segment.Length == 0 || segment == ".") continue;
+                if (segment == "..")
+                {
+                    if (segments.Count == 0) throw new InvalidDataException("PowerPoint 关系路径越出包目录。");
+                    segments.RemoveAt(segments.Count - 1);
+                }
+                else
+                {
+                    segments.Add(segment);
+                }
+            }
+            return string.Join("/", segments);
+        }
+
+        private void ParseContentTypes(out Dictionary<string, string> defaults,
+            out Dictionary<string, string> overrides)
+        {
+            defaults = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            overrides = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!_entries.ContainsKey("[Content_Types].xml")) return;
+            XDocument contentTypes = ReadXml("[Content_Types].xml");
+            foreach (XElement entry in contentTypes.Root?.Elements(Ct + "Default") ?? Enumerable.Empty<XElement>())
+            {
+                string extension = (string)entry.Attribute("Extension");
+                string contentType = (string)entry.Attribute("ContentType");
+                if (!string.IsNullOrWhiteSpace(extension) && !string.IsNullOrWhiteSpace(contentType))
+                    defaults[extension] = contentType;
+            }
+            foreach (XElement entry in contentTypes.Root?.Elements(Ct + "Override") ?? Enumerable.Empty<XElement>())
+            {
+                string partName = ((string)entry.Attribute("PartName") ?? string.Empty).TrimStart('/');
+                string contentType = (string)entry.Attribute("ContentType");
+                if (partName.Length > 0 && !string.IsNullOrWhiteSpace(contentType))
+                    overrides[partName] = contentType;
+            }
+        }
+
+        private Dictionary<string, string> LoadThemeColors()
+        {
+            ZipArchiveEntry themeEntry = _entries.Values.FirstOrDefault(entry =>
+                entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
+                entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (themeEntry == null) return new Dictionary<string, string>(StringComparer.Ordinal);
+
+            XDocument theme = ReadXml(themeEntry.FullName);
+            var colors = new Dictionary<string, string>(StringComparer.Ordinal);
+            XElement scheme = theme.Descendants(A + "clrScheme").FirstOrDefault();
+            foreach (XElement entry in scheme?.Elements() ?? Enumerable.Empty<XElement>())
+            {
+                string value = (string)entry.Elements().FirstOrDefault()?.Attribute("val") ??
+                    (string)entry.Elements().FirstOrDefault()?.Attribute("lastClr");
+                if (!string.IsNullOrWhiteSpace(value) && value.Length == 6 && value.All(Uri.IsHexDigit))
+                    colors[entry.Name.LocalName] = value.ToUpperInvariant();
+            }
+            return colors;
+        }
+
+        private string GetContentType(string partName)
+        {
+            if (_overrideContentTypes.TryGetValue(partName, out string contentType)) return contentType;
+            int dot = partName.LastIndexOf('.');
+            if (dot >= 0 && _defaultContentTypes.TryGetValue(partName.Substring(dot + 1), out contentType))
+                return contentType;
+            return string.Empty;
+        }
+
+        private XDocument ReadXml(string partName)
+        {
+            if (!_entries.TryGetValue(partName, out ZipArchiveEntry entry))
+                throw new InvalidDataException("PowerPoint 文件缺少必要部件：" + partName);
+            if (entry.Length < 0 || entry.Length > MaximumXmlPartLength)
+                throw new InvalidDataException("PowerPoint XML 部件超过安全读取上限。");
+            using (Stream stream = entry.Open())
+            using (XmlReader reader = XmlReader.Create(stream, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaximumXmlPartLength
+            }))
+                return XDocument.Load(reader, LoadOptions.None);
+        }
+
+        private static byte[] ReadEntryBytes(ZipArchiveEntry entry, long maximumLength)
+        {
+            using (Stream input = entry.Open())
+            using (var output = new MemoryStream((int)Math.Min(entry.Length, maximumLength)))
+            {
+                byte[] buffer = new byte[81920];
+                long total = 0;
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += read;
+                    if (total > maximumLength)
+                        throw new InvalidDataException("PowerPoint 图片解压后超过大小限制。");
+                    output.Write(buffer, 0, read);
+                }
+                return output.ToArray();
+            }
+        }
+
+        private bool TryGetBounds(XElement transform, out double left, out double top,
+            out double width, out double height)
+        {
+            XElement offset = transform?.Element(A + "off");
+            XElement extent = transform?.Element(A + "ext");
+            long x = ParseLong((string)offset?.Attribute("x"));
+            long y = ParseLong((string)offset?.Attribute("y"));
+            long cx = ParseLong((string)extent?.Attribute("cx"));
+            long cy = ParseLong((string)extent?.Attribute("cy"));
+            left = x * _scale;
+            top = y * _scale;
+            width = Math.Max(1, cx * _scale);
+            height = Math.Max(1, cy * _scale);
+            return extent != null && cx >= 0 && cy >= 0 && (cx > 0 || cy > 0) && IsFinite(left) && IsFinite(top) &&
+                IsFinite(width) && IsFinite(height);
+        }
+
+        private double ScalePptValue(long emu) => emu * _scale;
+
+        private static string RelationshipPartPath(string partName)
+        {
+            int separator = partName.LastIndexOf('/');
+            string directory = separator < 0 ? string.Empty : partName.Substring(0, separator + 1);
+            string fileName = separator < 0 ? partName : partName.Substring(separator + 1);
+            return directory + "_rels/" + fileName + ".rels";
+        }
+
+        private static bool HasAnyText(XElement textBody) => textBody?.Descendants(A + "t").Any(text => text.Value.Length > 0) == true;
+
+        private static bool HasArrowHead(XElement shapeProperties) =>
+            HasArrowEnd(shapeProperties?.Element(A + "ln")?.Element(A + "headEnd")) ||
+            HasArrowEnd(shapeProperties?.Element(A + "ln")?.Element(A + "tailEnd"));
+
+        private static bool HasArrowEnd(XElement end)
+        {
+            string type = (string)end?.Attribute("type");
+            return !string.IsNullOrWhiteSpace(type) && !string.Equals(type, "none", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void ApplyLineStyles(BoardElement element, XElement shapeProperties)
+        {
+            XElement line = shapeProperties?.Element(A + "ln");
+            string dash = (string)line?.Element(A + "prstDash")?.Attribute("val");
+            if (!string.IsNullOrWhiteSpace(dash))
+            {
+                string normalized = dash.ToLowerInvariant();
+                element.LineDashStyle = normalized == "dot" || normalized == "sysdot"
+                    ? BoardLineDashStyle.Dotted
+                    : normalized == "solid" ? BoardLineDashStyle.Solid : BoardLineDashStyle.Dashed;
+            }
+
+            element.LineStartHead = ReadLineHead(line?.Element(A + "headEnd"));
+            element.LineEndHead = ReadLineHead(line?.Element(A + "tailEnd"));
+        }
+
+        private static BoardLineHeadStyle ReadLineHead(XElement end)
+        {
+            string type = (string)end?.Attribute("type");
+            if (string.IsNullOrWhiteSpace(type) || string.Equals(type, "none", StringComparison.OrdinalIgnoreCase))
+                return BoardLineHeadStyle.None;
+            if (string.Equals(type, "arrow", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(type, "open", StringComparison.OrdinalIgnoreCase))
+                return BoardLineHeadStyle.Open;
+            return BoardLineHeadStyle.Triangle;
+        }
+
+        private static void ApplyLineDirection(BoardElement element, XElement shapeProperties,
+            XElement transform, bool reverse)
+        {
+            XElement extent = transform?.Element(A + "ext");
+            bool horizontal = ParseLong((string)extent?.Attribute("cy")) == 0;
+            bool vertical = ParseLong((string)extent?.Attribute("cx")) == 0;
+            if (horizontal)
+            {
+                element.LineStartY = 0.5;
+                element.LineEndY = 0.5;
+            }
+            if (vertical)
+            {
+                element.LineStartX = 0.5;
+                element.LineEndX = 0.5;
+            }
+
+            XElement line = shapeProperties?.Element(A + "ln");
+            bool hasHead = HasArrowEnd(line?.Element(A + "headEnd"));
+            bool hasTail = HasArrowEnd(line?.Element(A + "tailEnd"));
+            if (reverse || (hasHead && !hasTail))
+            {
+                SwapLineEndpoints(element);
+                BoardLineHeadStyle startHead = element.LineStartHead;
+                element.LineStartHead = element.LineEndHead;
+                element.LineEndHead = startHead;
+            }
+
+            if (ReadBoolean((string)transform?.Attribute("flipH")))
+            {
+                element.LineStartX = 1 - element.LineStartX;
+                element.LineEndX = 1 - element.LineEndX;
+            }
+            if (ReadBoolean((string)transform?.Attribute("flipV")))
+            {
+                element.LineStartY = 1 - element.LineStartY;
+                element.LineEndY = 1 - element.LineEndY;
+            }
+        }
+
+        private static void SwapLineEndpoints(BoardElement element)
+        {
+            double startX = element.LineStartX;
+            double startY = element.LineStartY;
+            element.LineStartX = element.LineEndX;
+            element.LineStartY = element.LineEndY;
+            element.LineEndX = startX;
+            element.LineEndY = startY;
+        }
+
+        private static double ReadRotation(XElement transform)
+        {
+            return ParseDouble((string)transform?.Attribute("rot"), 0) / 60000.0;
+        }
+
+        private double ReadLineWidth(XElement line)
+        {
+            long width = ParseLong((string)line?.Attribute("w"));
+            return width <= 0 ? 1 : Math.Max(0.5, Math.Min(100, width * _scale));
+        }
+
+        private static BoardTextAlignment ReadParagraphAlignment(string value)
+        {
+            switch (value)
+            {
+                case "ctr": return BoardTextAlignment.Center;
+                case "r": return BoardTextAlignment.Right;
+                case "just":
+                case "dist": return BoardTextAlignment.Justify;
+                default: return BoardTextAlignment.Left;
+            }
+        }
+
+        private static double ReadLineSpacing(XElement paragraphProperties)
+        {
+            XElement percent = paragraphProperties?.Element(A + "lnSpc")?.Element(A + "spcPct");
+            double value = ParseDouble((string)percent?.Attribute("val"), 100000) / 100000.0;
+            return Math.Max(0.5, Math.Min(4, value));
+        }
+
+        private static BoardTextMarker ReadParagraphMarker(XElement bullet)
+        {
+            if (bullet == null) return BoardTextMarker.None;
+            if (bullet.Name == A + "buChar")
+            {
+                string character = (string)bullet.Attribute("char");
+                return character == "■" ? BoardTextMarker.Square
+                    : character == "▲" ? BoardTextMarker.Triangle
+                    : character == "★" ? BoardTextMarker.Star : BoardTextMarker.Disc;
+            }
+
+            switch ((string)bullet.Attribute("type"))
+            {
+                case "alphaLcPeriod": return BoardTextMarker.LowerLatin;
+                case "alphaUcPeriod": return BoardTextMarker.UpperLatin;
+                case "arabicParenR": return BoardTextMarker.Parenthesis;
+                case "arabicPeriod": return BoardTextMarker.Decimal;
+                default: return BoardTextMarker.Decimal;
+            }
+        }
+
+        private static BoardTextScript ReadScript(XElement properties)
+        {
+            int baseline = (int)ParseLong((string)properties?.Attribute("baseline"));
+            return baseline > 0 ? BoardTextScript.Superscript
+                : baseline < 0 ? BoardTextScript.Subscript : BoardTextScript.Normal;
+        }
+
+        private static bool ReadBoolean(string value) => value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+
+        private static long ParsePositiveLong(string value)
+        {
+            long parsed = ParseLong(value);
+            return parsed > 0 ? parsed : 0;
+        }
+
+        private static long ParseLong(string value)
+        {
+            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) ? parsed : 0;
+        }
+
+        private static double ParseDouble(string value, double fallback)
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) &&
+                IsFinite(parsed) ? parsed : fallback;
+        }
+
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+    }
+}
