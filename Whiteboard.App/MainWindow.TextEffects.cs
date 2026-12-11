@@ -216,21 +216,21 @@ namespace Whiteboard.App
                 if (preset == "GreenFill" || preset == "OrangeFill")
                 {
                     bool green = preset == "GreenFill";
-                    fx.FillColor = green ? "#FFC6DEB5" : "#FFF8D5BA";
+                    fx.FillColor = green ? "#FFA9D18E" : "#FFF8CBAD";
                     fx.Texture = green ? BoardTextTexture.CrossHatch : BoardTextTexture.Diagonal;
-                    fx.TextureColor = green ? "#80548235" : "#FFF2A56F";
+                    fx.TextureColor = green ? "#FF548235" : "#FFF4B183";
                     fx.OutlineColor = green ? "#FF548235" : "#FFED7D31";
                     fx.OutlineWidth = green ? 0.5 : 1.6;
                     fx.ShadowColor = fx.OutlineColor;
                     fx.ShadowDistance = 6;
                     fx.ShadowBlur = 1;
-                    fx.ShadowOpacity = 0.45;
+                    fx.ShadowOpacity = 0.8;
                 }
                 if (preset == "BlueFill")
                 {
-                    fx.FillColor = "#FFF5F8FD";
+                    fx.FillColor = "#FFFFFFFF";
                     fx.Texture = BoardTextTexture.Speckle;
-                    fx.TextureColor = "#FF4472C4";
+                    fx.TextureColor = "#FF8FAADC";
                     fx.OutlineColor = "#FF4472C4";
                     fx.OutlineWidth = 2;
                 }

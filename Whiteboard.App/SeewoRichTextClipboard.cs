@@ -13,6 +13,9 @@ namespace Whiteboard.App
     internal static class SeewoRichTextClipboard
     {
         internal const string Format = "CVTEWindowsTextEditor";
+        private const string BlueFillTextureSource = "id://3e13651305d90e70f936a3dbba8c2a53";
+        private const string GreenFillTextureSource = "id://2b50742e13189ed94637f355541dcb13";
+        private const string OrangeFillTextureSource = "id://e0744e3cfce9de8eba17a24761361f7e";
 
         public static BoardRichText Parse(string value)
         {
@@ -120,6 +123,25 @@ namespace Whiteboard.App
             }
             XElement fill = node?.Element("TextFill")?.Element("FillBrush");
             fx.FillColor = Color(fill);
+            string textureSource = (string)fill?.Element("ImageBrush")?.Element("Source");
+            if (textureSource == BlueFillTextureSource)
+            {
+                fx.Texture = BoardTextTexture.Speckle;
+                fx.FillColor = "#FFFFFFFF";
+                fx.TextureColor = "#FF8FAADC";
+            }
+            else if (textureSource == GreenFillTextureSource)
+            {
+                fx.Texture = BoardTextTexture.CrossHatch;
+                fx.FillColor = "#FFA9D18E";
+                fx.TextureColor = "#FF548235";
+            }
+            else if (textureSource == OrangeFillTextureSource)
+            {
+                fx.Texture = BoardTextTexture.Diagonal;
+                fx.FillColor = "#FFF8CBAD";
+                fx.TextureColor = "#FFF4B183";
+            }
             XElement gradient = fill?.Element("LinearGradientBrush");
             if (gradient != null)
             {
@@ -211,7 +233,17 @@ namespace Whiteboard.App
             if (fx.ReflectionOpacity > 0)
                 node.Add(new XElement("TextReflection", new XElement("Opacity", fx.ReflectionOpacity),
                     new XElement("Depth", fx.ReflectionLength), new XElement("Distance", fx.ReflectionDistance)));
-            if (fx.GradientColor != null)
+            string textureSource = TextureSource(fx.Texture);
+            if (textureSource != null)
+            {
+                node.Add(new XElement("TextFill", new XElement("FillBrush", new XElement("ImageBrush",
+                    new XElement("Source", textureSource), new XElement("Stretch", "Fill"), new XElement("TileMode", "Tile"),
+                    new XElement("Opacity", 1), new XElement("ViewboxUnits", "RelativeToBoundingBox"),
+                    new XElement("ViewportUnits", "Absolute"), new XElement("Viewbox", "0,0,1,1"),
+                    new XElement("Viewport", "0,0,86,50"),
+                    new XElement("RelativeMatrixTransform", "1,0,0,1,0,0")))));
+            }
+            else if (fx.GradientColor != null)
             {
                 string stops = (fx.FillColor ?? originalColor) + ",0 " + (fx.GradientMiddleColor == null ? string.Empty : fx.GradientMiddleColor + ",0.5 ") +
                     fx.GradientColor + ",1";
@@ -221,6 +253,17 @@ namespace Whiteboard.App
             }
             else if (fx.FillColor != null) node.Add(new XElement("TextFill", Brush("FillBrush", fx.FillColor)));
             return node;
+        }
+
+        private static string TextureSource(BoardTextTexture texture)
+        {
+            switch (texture)
+            {
+                case BoardTextTexture.Speckle: return BlueFillTextureSource;
+                case BoardTextTexture.CrossHatch: return GreenFillTextureSource;
+                case BoardTextTexture.Diagonal: return OrangeFillTextureSource;
+                default: return null;
+            }
         }
 
         private static BoardTextMarker ReadMarker(XElement line)

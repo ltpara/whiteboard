@@ -18,4 +18,9 @@
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\TextTextures\seewo-blue-fill.png" />
+    <Resource Include="Assets\TextTextures\seewo-green-fill.png" />
+    <Resource Include="Assets\TextTextures\seewo-orange-fill.png" />
+  </ItemGroup>
 </Project>

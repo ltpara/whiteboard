@@ -445,11 +445,41 @@ namespace Whiteboard.App.Tests
                     bluePerspective.OutlineWidth == 2 && bluePerspective.PerspectiveColor == "#FF236BAD" &&
                     bluePerspective.PerspectiveAngle == 30 && bluePerspective.PerspectiveDepth == 0.3,
                     "The blue perspective preset diverged from the settings saved by Seewo.");
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "BlueFill");
+                BoardTextEffects blueFill = element.RichText.Paragraphs[0].Runs[0].Effects;
+                Assert(blueFill.Texture == BoardTextTexture.Speckle && blueFill.FillColor == "#FFFFFFFF" &&
+                    blueFill.TextureColor == "#FF8FAADC" && blueFill.OutlineColor == "#FF4472C4" && blueFill.OutlineWidth == 2,
+                    "The blue textured fill preset diverged from Seewo's saved texture and frame settings.");
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "OrangeFill");
+                BoardTextEffects orangeFill = element.RichText.Paragraphs[0].Runs[0].Effects;
+                Assert(orangeFill.Texture == BoardTextTexture.Diagonal && orangeFill.FillColor == "#FFF8CBAD" &&
+                    orangeFill.TextureColor == "#FFF4B183" && orangeFill.ShadowOpacity == 0.8 && orangeFill.OutlineWidth == 1.6,
+                    "The orange textured fill preset diverged from Seewo's saved texture and effect settings.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "GreenFill");
                 BoardTextEffects greenFill = element.RichText.Paragraphs[0].Runs[0].Effects;
-                Assert(greenFill.Texture == BoardTextTexture.CrossHatch && greenFill.TextureColor.StartsWith("#80", StringComparison.Ordinal) &&
-                    greenFill.ShadowOpacity == 0.45,
-                    "The green textured fill preset used excessive texture and shadow contrast.");
+                Assert(greenFill.Texture == BoardTextTexture.CrossHatch && greenFill.FillColor == "#FFA9D18E" &&
+                    greenFill.TextureColor == "#FF548235" && greenFill.ShadowOpacity == 0.8 && greenFill.OutlineWidth == 0.5,
+                    "The green textured fill preset diverged from Seewo's saved texture and effect settings.");
+                var renderBrush = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextAdapter")
+                    .GetMethod("RenderingBrush");
+                foreach (BoardTextTexture texture in new[]
+                {
+                    BoardTextTexture.Speckle, BoardTextTexture.CrossHatch, BoardTextTexture.Diagonal
+                })
+                {
+                    BoardTextEffects textureEffect = new BoardTextEffects
+                    {
+                        Texture = texture,
+                        FillColor = "#FFFFFFFF",
+                        TextureColor = "#FF000000"
+                    };
+                    BoardTextRun textureRun = BoardTextRun.FromElement(BoardElement.CreateText(0, 0), "纹理");
+                    var imageBrush = renderBrush.Invoke(null, new object[] { textureRun, textureEffect, null }) as ImageBrush;
+                    var textureImage = imageBrush?.ImageSource as BitmapSource;
+                    Assert(textureImage != null && textureImage.PixelWidth == 86 && textureImage.PixelHeight == 50 &&
+                        imageBrush.TileMode == TileMode.Tile && imageBrush.Viewport == new Rect(0, 0, 86, 50),
+                        "A Seewo fill texture did not render with its native 86×50 tile.");
+                }
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "None");
                 Assert(plain.SequenceEqual(ExportPixels(window)), "Clearing a preset did not restore the original text appearance.");
                 var direction = (ComboBox)window.FindName("TextDirectionCombo");
@@ -687,6 +717,32 @@ namespace Whiteboard.App.Tests
                 "Seewo clipboard lost paragraph boundaries, character formatting or independent effects.");
             var roundTrip = (BoardRichText)parse.Invoke(null, new object[] { serialize.Invoke(null, new object[] { rich }) });
             Assert(BoardRichText.AreEqual(rich, roundTrip), "Seewo XML export did not preserve the parsed text model.");
+            var texturedRich = new BoardRichText
+            {
+                Paragraphs = new[]
+                {
+                    new { Text = "蓝色", Texture = BoardTextTexture.Speckle, Fill = "#FFFFFFFF", Mark = "#FF8FAADC" },
+                    new { Text = "绿色", Texture = BoardTextTexture.CrossHatch, Fill = "#FFA9D18E", Mark = "#FF548235" },
+                    new { Text = "橙色", Texture = BoardTextTexture.Diagonal, Fill = "#FFF8CBAD", Mark = "#FFF4B183" }
+                }.Select(item =>
+                {
+                    BoardTextRun textureRun = BoardTextRun.FromElement(BoardElement.CreateText(0, 0), item.Text);
+                    textureRun.Effects = new BoardTextEffects
+                    {
+                        Texture = item.Texture,
+                        FillColor = item.Fill,
+                        TextureColor = item.Mark
+                    };
+                    return new BoardTextParagraph { Runs = new List<BoardTextRun> { textureRun } };
+                }).ToList()
+            };
+            string texturedXml = (string)serialize.Invoke(null, new object[] { texturedRich });
+            BoardRichText texturedRoundTrip = (BoardRichText)parse.Invoke(null, new object[] { texturedXml });
+            Assert(texturedXml.Contains("<Source>id://3e13651305d90e70f936a3dbba8c2a53</Source>") &&
+                texturedXml.Contains("<Source>id://2b50742e13189ed94637f355541dcb13</Source>") &&
+                texturedXml.Contains("<Source>id://e0744e3cfce9de8eba17a24761361f7e</Source>") &&
+                texturedXml.Contains("<Viewport>0,0,86,50</Viewport>") && BoardRichText.AreEqual(texturedRich, texturedRoundTrip),
+                "Native Seewo fill textures did not retain their resource IDs, scale or round-trip properties.");
             var markerText = new BoardRichText
             {
                 Paragraphs = new[] { BoardTextMarker.Disc, BoardTextMarker.Disc, BoardTextMarker.Square,
@@ -826,6 +882,24 @@ namespace Whiteboard.App.Tests
                 roundTrip.Paragraphs[1].Runs[0].FontFamily == "Calibri",
                 "The RTF clipboard payload lost common Office/WPS paragraph or character formatting. " +
                 string.Join(" | ", roundTrip.Paragraphs.Select(paragraph => paragraph.Alignment + ":" + string.Join(",",
+                    paragraph.Runs.Select(run => run.Text + "/" + run.FontFamily + "/" + run.FontSize + "/" + run.Color + "/" +
+                        run.Bold + "/" + run.Italic + "/" + run.Underline)))));
+
+            const string officeStyleRtf =
+                @"{\rtf1\ansi\ansicpg1252\deff0\uc1{\fonttbl{\f0\froman\fcharset0 Arial;}{\f1\fswiss\fcharset0 Calibri;}}" +
+                @"{\colortbl ;\red204\green0\blue0;\red0\green102\blue153;}\pard\qc\f0\fs48\cf1\b\ul Office \u20013?\u25991?\par" +
+                @"\pard\ql\b0\ul0\i\f1\fs36\cf2 WPS italic\par}";
+            var officeDocument = new FlowDocument();
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(officeStyleRtf)))
+                new TextRange(officeDocument.ContentStart, officeDocument.ContentEnd).Load(stream, DataFormats.Rtf);
+            BoardRichText officeText = (BoardRichText)readRichText.Invoke(null, new object[] { officeDocument });
+            Assert(officeText.Paragraphs.Count == 2 && officeText.Paragraphs[0].Alignment == BoardTextAlignment.Center &&
+                officeText.Paragraphs[0].Runs.Any(run => run.Text.Contains("Office 中文") && run.FontFamily == "Arial" &&
+                    run.FontSize == 32 && run.Color == "#FFCC0000" && run.Bold && run.Underline) &&
+                officeText.Paragraphs[1].Runs.Any(run => run.Text.Contains("WPS italic") && run.FontFamily == "Calibri" &&
+                    run.FontSize == 24 && run.Color == "#FF006699" && run.Italic && !run.Bold && !run.Underline),
+                "A plain Office-style RTF document lost Unicode or common Word formatting during import. " +
+                string.Join(" | ", officeText.Paragraphs.Select(paragraph => paragraph.Alignment + ":" + string.Join(",",
                     paragraph.Runs.Select(run => run.Text + "/" + run.FontFamily + "/" + run.FontSize + "/" + run.Color + "/" +
                         run.Bold + "/" + run.Italic + "/" + run.Underline)))));
 

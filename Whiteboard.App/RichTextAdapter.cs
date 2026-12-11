@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
@@ -21,6 +22,9 @@ namespace Whiteboard.App
             "Effects", typeof(BoardTextEffects), typeof(RichTextAdapter), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
         private static readonly DependencyProperty OriginalColorProperty = DependencyProperty.RegisterAttached(
             "OriginalColor", typeof(string), typeof(RichTextAdapter), new PropertyMetadata(null));
+        private static readonly object TextureImageCacheLock = new object();
+        private static readonly Dictionary<BoardTextTexture, BitmapImage> TextureImageCache =
+            new Dictionary<BoardTextTexture, BitmapImage>();
 
         public static FlowDocument CreateDocument(BoardElement element, BoardTextEffects effectLayer = null)
         {
@@ -270,37 +274,48 @@ namespace Whiteboard.App
             if (brush is GradientBrush gradient && effects.GradientMiddleColor != null)
                 gradient.GradientStops.Add(new GradientStop(((SolidColorBrush)Brush(effects.GradientMiddleColor)).Color, 0.5));
             if (effects != null && effects.Texture != BoardTextTexture.None)
-                brush = TextureBrush(color, effects);
+                brush = TextureBrush(effects.Texture);
             if (layer == null && effects != null && !effects.HasDecoration) brush.Opacity = effects.Opacity;
             // Preserve the source color through editor formatting and brush clones.
             brush.SetValue(OriginalColorProperty, run.Color);
             return brush;
         }
 
-        private static Brush TextureBrush(string background, BoardTextEffects effects)
+        private static Brush TextureBrush(BoardTextTexture texture)
         {
-            double height = effects.Texture == BoardTextTexture.CrossHatch ? 5 : 8;
-            var tile = new DrawingGroup();
-            using (DrawingContext drawing = tile.Open())
+            string fileName;
+            switch (texture)
             {
-                drawing.DrawRectangle(Brush(background), null, new Rect(0, 0, 8, height));
-                var pen = new Pen(Brush(effects.TextureColor), effects.Texture == BoardTextTexture.CrossHatch ? 0.7 : 1.4);
-                if (effects.Texture == BoardTextTexture.Speckle)
-                {
-                    drawing.DrawEllipse(pen.Brush, null, new Point(1, 2), 0.6, 0.6);
-                    drawing.DrawEllipse(pen.Brush, null, new Point(5, 1), 0.8, 0.5);
-                    drawing.DrawEllipse(pen.Brush, null, new Point(3, 6), 0.5, 0.8);
-                    drawing.DrawEllipse(pen.Brush, null, new Point(7, 5), 0.7, 0.6);
-                }
-                else drawing.DrawLine(pen, new Point(0, height), new Point(8, 0));
-                if (effects.Texture == BoardTextTexture.CrossHatch)
-                    drawing.DrawLine(pen, new Point(0, 0), new Point(8, height));
+                case BoardTextTexture.CrossHatch: fileName = "seewo-green-fill.png"; break;
+                case BoardTextTexture.Diagonal: fileName = "seewo-orange-fill.png"; break;
+                case BoardTextTexture.Speckle: fileName = "seewo-blue-fill.png"; break;
+                default: throw new ArgumentOutOfRangeException(nameof(texture));
             }
-            return new DrawingBrush(tile)
+
+            BitmapImage image;
+            lock (TextureImageCacheLock)
             {
-                TileMode = TileMode.Tile, Stretch = Stretch.Fill,
-                ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 8, height),
-                ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, 8, height)
+                if (!TextureImageCache.TryGetValue(texture, out image))
+                {
+                    image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.UriSource = new Uri("pack://application:,,,/Whiteboard.App;component/Assets/TextTextures/" + fileName,
+                        UriKind.Absolute);
+                    image.EndInit();
+                    image.Freeze();
+                    TextureImageCache.Add(texture, image);
+                }
+            }
+
+            return new ImageBrush(image)
+            {
+                TileMode = TileMode.Tile,
+                Stretch = Stretch.Fill,
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(0, 0, 86, 50),
+                ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+                Viewbox = new Rect(0, 0, 1, 1)
             };
         }
 
@@ -312,6 +327,13 @@ namespace Whiteboard.App
             if (brush is DrawingBrush texture && texture.Drawing is DrawingGroup tile &&
                 tile.Children.FirstOrDefault() is GeometryDrawing background)
                 return ReadColor(background.Brush);
+            if (brush is ImageBrush image && image.ImageSource is BitmapImage bitmapImage)
+            {
+                string uri = bitmapImage.UriSource?.OriginalString ?? string.Empty;
+                if (uri.EndsWith("seewo-blue-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFFFFFFF";
+                if (uri.EndsWith("seewo-green-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFA9D18E";
+                if (uri.EndsWith("seewo-orange-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFF8CBAD";
+            }
             return "#FF202733";
         }
 
