@@ -23,8 +23,8 @@ namespace Whiteboard.App
         private static readonly DependencyProperty OriginalColorProperty = DependencyProperty.RegisterAttached(
             "OriginalColor", typeof(string), typeof(RichTextAdapter), new PropertyMetadata(null));
         private static readonly object TextureImageCacheLock = new object();
-        private static readonly Dictionary<BoardTextTexture, BitmapImage> TextureImageCache =
-            new Dictionary<BoardTextTexture, BitmapImage>();
+        private static readonly Dictionary<BoardTextTexture, BitmapSource> TextureImageCache =
+            new Dictionary<BoardTextTexture, BitmapSource>();
 
         public static FlowDocument CreateDocument(BoardElement element, BoardTextEffects effectLayer = null)
         {
@@ -283,26 +283,12 @@ namespace Whiteboard.App
 
         private static Brush TextureBrush(BoardTextTexture texture)
         {
-            string fileName;
-            switch (texture)
-            {
-                case BoardTextTexture.CrossHatch: fileName = "seewo-green-fill.png"; break;
-                case BoardTextTexture.Diagonal: fileName = "seewo-orange-fill.png"; break;
-                case BoardTextTexture.Speckle: fileName = "seewo-blue-fill.png"; break;
-                default: throw new ArgumentOutOfRangeException(nameof(texture));
-            }
-
-            BitmapImage image;
+            BitmapSource image;
             lock (TextureImageCacheLock)
             {
                 if (!TextureImageCache.TryGetValue(texture, out image))
                 {
-                    image = new BitmapImage();
-                    image.BeginInit();
-                    image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.UriSource = new Uri("pack://application:,,,/Whiteboard.App;component/Assets/TextTextures/" + fileName,
-                        UriKind.Absolute);
-                    image.EndInit();
+                    image = CreateTextureTile(texture);
                     image.Freeze();
                     TextureImageCache.Add(texture, image);
                 }
@@ -313,10 +299,41 @@ namespace Whiteboard.App
                 TileMode = TileMode.Tile,
                 Stretch = Stretch.Fill,
                 ViewportUnits = BrushMappingMode.Absolute,
-                Viewport = new Rect(0, 0, 86, 50),
+                Viewport = new Rect(0, 0, image.PixelWidth, image.PixelHeight),
                 ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
                 Viewbox = new Rect(0, 0, 1, 1)
             };
+        }
+
+        // Generate the three tiles locally at the dimensions used by the clipboard format.
+        private static BitmapSource CreateTextureTile(BoardTextTexture texture)
+        {
+            const int width = 86, height = 50;
+            var pixels = new int[width * height];
+            var random = new Random(724);
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                // Whole cycles in each direction keep both diagonals continuous at the tile edges.
+                double u = 11.0 * x / width, v = 6.0 * y / height;
+                int color;
+                switch (texture)
+                {
+                    case BoardTextTexture.Speckle:
+                        color = random.Next(5) == 0 ? 0x8FAADC : 0xFFFFFF;
+                        break;
+                    case BoardTextTexture.CrossHatch:
+                        color = Math.Abs(u + v - Math.Round(u + v)) < 0.08 ||
+                            Math.Abs(u - v - Math.Round(u - v)) < 0.08 ? 0x548235 : 0xA9D18E;
+                        break;
+                    case BoardTextTexture.Diagonal:
+                        color = Math.Abs(u + v - Math.Round(u + v)) < 0.18 ? 0xF4B183 : 0xF8CBAD;
+                        break;
+                    default: throw new ArgumentOutOfRangeException(nameof(texture));
+                }
+                pixels[y * width + x] = color | unchecked((int)0xFF000000);
+            }
+            return BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
         }
 
         private static string ReadColor(Brush brush)
@@ -327,13 +344,6 @@ namespace Whiteboard.App
             if (brush is DrawingBrush texture && texture.Drawing is DrawingGroup tile &&
                 tile.Children.FirstOrDefault() is GeometryDrawing background)
                 return ReadColor(background.Brush);
-            if (brush is ImageBrush image && image.ImageSource is BitmapImage bitmapImage)
-            {
-                string uri = bitmapImage.UriSource?.OriginalString ?? string.Empty;
-                if (uri.EndsWith("seewo-blue-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFFFFFFF";
-                if (uri.EndsWith("seewo-green-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFA9D18E";
-                if (uri.EndsWith("seewo-orange-fill.png", StringComparison.OrdinalIgnoreCase)) return "#FFF8CBAD";
-            }
             return "#FF202733";
         }
 

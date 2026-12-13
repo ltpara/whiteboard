@@ -26,6 +26,10 @@
                 <TextBlock Text="选择题活动" FontSize="21" FontWeight="SemiBold" />
                 <TextBlock Text="添加问题与选项，标记正确答案。授课时逐题作答并即时反馈。"
                            FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,0" />
+                <DockPanel Margin="0,10,0,0">
+                    <CheckBox DockPanel.Dock="Right" x:Name="ShowTime" Content="显示用时" VerticalAlignment="Center" Margin="14,0,0,0" />
+                    <ComboBox DockPanel.Dock="Right" x:Name="Theme" Width="112" Style="{StaticResource FieldComboBox}" ToolTip="活动主题" />
+                </DockPanel>
             </StackPanel>
         </Border>
         <Border Grid.Row="1" Margin="24,18,24,16" Background="White"

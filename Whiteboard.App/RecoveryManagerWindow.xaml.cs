@@ -74,9 +74,11 @@ namespace Whiteboard.App
             {
                 try
                 {
-                    BoardDocument document = store.Open();
-                    item.Title = document.Title;
-                    item.PageCountText = document.Pages.Count.ToString();
+                    using (BoardDocument document = store.Open())
+                    {
+                        item.Title = document.Title;
+                        item.PageCountText = document.Pages.Count.ToString();
+                    }
                     item.Status = "可恢复";
                     item.CanRestore = true;
                     item.CanDelete = true;

@@ -60,7 +60,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource DividerBrush}"
+        <Border x:Name="HeaderPanel" Grid.Row="0" Background="White" BorderBrush="{StaticResource DividerBrush}"
                 BorderThickness="0,0,0,1" Padding="26,18">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -68,14 +68,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="配对挑战" FontSize="23" FontWeight="SemiBold" />
-                    <TextBlock x:Name="StatusText" Text="点击左侧题目，再选择右侧对应内容。"
-                               FontSize="13" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,5,0,0" />
+                    <TextBlock Text="配对挑战" FontSize="23" FontWeight="SemiBold" Foreground="White" />
+                    <TextBlock x:Name="StatusText" Text="点击配对或拖动题目到对应内容。"
+                               FontSize="13" Foreground="White" Margin="0,5,0,0" />
                 </StackPanel>
-                <Border Grid.Column="1" Background="#E7F8F2" CornerRadius="12" Padding="12,7"
-                        VerticalAlignment="Center">
-                    <TextBlock Text="课堂活动" FontSize="11.5" FontWeight="SemiBold" Foreground="#178C60" />
-                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock x:Name="ClockText" Text="用时 00:00" Foreground="White" FontSize="16" TextAlignment="Right" />
+                    <TextBlock x:Name="ScoreText" Text="得分 0 / 0" Foreground="White" FontSize="13" TextAlignment="Right" Margin="0,4,0,0" />
+                </StackPanel>
             </Grid>
         </Border>
 

@@ -10,6 +10,7 @@ namespace Whiteboard.App
     public partial class MatchActivityWindow : Window
     {
         private readonly MatchActivitySession _session;
+        private readonly ClassroomActivityUiTimer _timer;
         private readonly Dictionary<string, Button> _promptButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private readonly Dictionary<string, Button> _answerButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
         private string _selectedPromptId;
@@ -20,7 +21,10 @@ namespace Whiteboard.App
             InitializeComponent();
             WindowSizing.FitOnFirstShow(this);
             _session = new MatchActivitySession(activity);
+            _timer = new ClassroomActivityUiTimer(UpdateStatus);
+            Closed += (sender, args) => _timer.Dispose();
             BuildRound();
+            _timer.Start();
         }
 
         private void BuildRound()
@@ -37,6 +41,8 @@ namespace Whiteboard.App
                 Button button = CreateCard(pair.Prompt);
                 string pairId = pair.Id;
                 button.Click += (sender, args) => SelectPrompt(pairId);
+                ClassroomActivityDragDrop.EnableSource(button, this, new MatchCardDrag(pairId, true));
+                ClassroomActivityDragDrop.EnableTarget(button, payload => HandleCardDrop(pairId, true, payload));
                 _promptButtons.Add(pairId, button);
                 PromptCardsPanel.Children.Add(button);
             }
@@ -46,13 +52,14 @@ namespace Whiteboard.App
                 Button button = CreateCard(pair.Answer);
                 string pairId = pair.Id;
                 button.Click += (sender, args) => SelectAnswer(pairId);
+                ClassroomActivityDragDrop.EnableSource(button, this, new MatchCardDrag(pairId, false));
+                ClassroomActivityDragDrop.EnableTarget(button, payload => HandleCardDrop(pairId, false, payload));
                 _answerButtons.Add(pairId, button);
                 AnswerCardsPanel.Children.Add(button);
             }
 
-            StatusText.Text = "已完成 " + _session.CompletedPairCount + " / " + _session.Pairs.Count +
-                " 组。选择一项题目，再选右侧对应内容。";
             RefreshCards();
+            UpdateStatus();
         }
 
         private Button CreateCard(string text)
@@ -95,25 +102,39 @@ namespace Whiteboard.App
         {
             RefreshCards();
             if (_selectedPromptId == null || _selectedAnswerId == null) return;
+            AttemptMatch(_selectedPromptId, _selectedAnswerId);
+        }
 
-            MatchAttemptResult result = _session.TryMatch(_selectedPromptId, _selectedAnswerId);
-            if (result == MatchAttemptResult.Correct || result == MatchAttemptResult.Completed)
-            {
-                if (result == MatchAttemptResult.Completed)
-                    StatusText.Text = "全部配对完成！可以重新开始再玩一次。";
-                else
-                    StatusText.Text = "匹配正确。已完成 " + _session.CompletedPairCount + " / " +
-                        _session.Pairs.Count + " 组。";
-            }
-            else
-            {
-                StatusText.Text = "这两项不对应，再试一次。已完成 " + _session.CompletedPairCount + " / " +
-                    _session.Pairs.Count + " 组。";
-            }
+        private void HandleCardDrop(string targetPairId, bool targetIsPrompt, object payload)
+        {
+            if (!(payload is MatchCardDrag dragged)) return;
+            if (targetIsPrompt && !dragged.IsPrompt)
+                AttemptMatch(targetPairId, dragged.PairId);
+            else if (!targetIsPrompt && dragged.IsPrompt)
+                AttemptMatch(dragged.PairId, targetPairId);
+        }
 
+        private void AttemptMatch(string promptId, string answerId)
+        {
+            MatchAttemptResult result = _session.TryMatch(promptId, answerId);
+            if (result == MatchAttemptResult.AlreadyMatched) return;
             _selectedPromptId = null;
             _selectedAnswerId = null;
             RefreshCards();
+            UpdateStatus();
+        }
+
+        private void UpdateStatus()
+        {
+            ClassroomActivityPresentation.ApplyTheme(HeaderPanel, _session.Activity.Theme);
+            bool hasFeedback = !string.IsNullOrEmpty(_session.Feedback);
+            string status = hasFeedback ? _session.Feedback :
+                "已完成 " + _session.CompletedPairCount + " / " + _session.Total + " 组。可点击配对或拖动题目到对应内容。";
+            ClassroomActivityPresentation.SetFeedback(StatusText, status, hasFeedback ? _session.Correct : null, true);
+            ScoreText.Text = "得分 " + _session.Score + " / " + _session.Total;
+            ClockText.Visibility = _session.Activity.ShowTime ? Visibility.Visible : Visibility.Collapsed;
+            ClockText.Text = "用时 " + _session.Elapsed.ToString(@"mm\:ss");
+            if (_session.Complete) _timer.Stop(); else _timer.Start();
         }
 
         private void RefreshCards()
@@ -151,16 +172,20 @@ namespace Whiteboard.App
             BuildRound();
         }
 
-        private void Close_Click(object sender, RoutedEventArgs e)
-        {
-            Close();
-        }
+        private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
         private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key != System.Windows.Input.Key.Escape) return;
             Close();
             e.Handled = true;
+        }
+
+        internal sealed class MatchCardDrag
+        {
+            public string PairId { get; }
+            public bool IsPrompt { get; }
+            public MatchCardDrag(string pairId, bool isPrompt) { PairId = pairId; IsPrompt = isPrompt; }
         }
     }
 }

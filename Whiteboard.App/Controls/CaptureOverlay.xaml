@@ -1,0 +1,25 @@
+<UserControl x:Class="Whiteboard.App.Controls.CaptureOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed" ClipToBounds="True">
+    <Grid Background="#FF243349">
+        <Image x:Name="Frame" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Canvas x:Name="Surface" HorizontalAlignment="Center" VerticalAlignment="Center"
+                Width="{Binding ActualWidth, ElementName=Frame}" Height="{Binding ActualHeight, ElementName=Frame}" Background="Transparent" Stylus.IsPressAndHoldEnabled="False" Cursor="Cross"
+                MouseLeftButtonDown="PointerDown" MouseMove="PointerMove" MouseLeftButtonUp="PointerUp"
+                SizeChanged="Surface_SizeChanged">
+            <Path x:Name="Mask" Fill="#8C172033" IsHitTestVisible="False" />
+            <Path x:Name="Outline" Stroke="#FF19BEB0" StrokeThickness="2" IsHitTestVisible="False" />
+        </Canvas>
+        <Border x:Name="Options" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10" Background="White"
+                CornerRadius="12" Padding="12,8" Effect="{StaticResource FloatShadow}">
+            <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="RectangleMode" Content="矩形" VerticalAlignment="Center" IsChecked="True" Click="ChangeMode" />
+                <RadioButton x:Name="FreeMode" Content="自由圈选" VerticalAlignment="Center" Margin="12,0" Click="ChangeMode" />
+                <Button x:Name="Relocate" Style="{StaticResource PanelButton}" Content="移到底部" Click="Relocate_Click" />
+                <Button x:Name="Cancel" Style="{StaticResource PanelButton}" Content="取消" Margin="6,0" Click="Cancel_Click" />
+                <Button x:Name="Insert" Style="{StaticResource PrimaryButton}" Content="插入当前页" Click="Insert_Click" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

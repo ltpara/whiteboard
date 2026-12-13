@@ -35,6 +35,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="44" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Border Width="36" Height="36" Background="#E7F8F2" CornerRadius="9"
                         HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -46,6 +47,10 @@
                     <TextBlock Text="设置课堂互动内容，授课时可以直接运行。"
                                FontSize="11.5" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,0" />
                 </StackPanel>
+                <DockPanel Grid.Column="2" VerticalAlignment="Center" Margin="18,0,0,0">
+                    <CheckBox x:Name="ShowTime" Content="显示用时" VerticalAlignment="Center" Margin="14,0,0,0" />
+                    <ComboBox x:Name="Theme" Width="112" Style="{StaticResource FieldComboBox}" ToolTip="活动主题" />
+                </DockPanel>
             </Grid>
         </Border>
 

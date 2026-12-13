@@ -1,0 +1,159 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Whiteboard.Core.Models;
+
+namespace Whiteboard.App
+{
+    // All coordinates are relative to the prepared object. No frame writes to a BoardElement.
+    internal struct PlaybackPose
+    {
+        public bool Hidden;
+        public double X, Y, Scale, Rotation, Opacity, Reveal;
+        public static PlaybackPose Initial => new PlaybackPose { Scale = 1, Opacity = 1, Reveal = 1 };
+
+        public void Apply(BoardAnimation step, double progress, double flyDistance)
+        {
+            double p = progress;
+            if (step.IsEntrance) Hidden = false;
+            if (step.IsExit && (p >= 1 || step.Effect == AnimationEffect.Disappear)) Hidden = true;
+            switch (step.Effect)
+            {
+                case AnimationEffect.FadeIn: Opacity *= p; break;
+                case AnimationEffect.FadeOut: if (p < 1) Opacity *= 1 - p; break;
+                case AnimationEffect.FlyIn: X -= (1 - p) * flyDistance; break;
+                case AnimationEffect.FlyOut: if (p < 1) X += p * flyDistance; break;
+                case AnimationEffect.WipeIn: Reveal *= p; break;
+                case AnimationEffect.WipeOut: if (p < 1) Reveal *= 1 - p; break;
+                case AnimationEffect.Move:
+                    X += step.OffsetX * p;
+                    Y += step.OffsetY * p;
+                    break;
+                case AnimationEffect.Scale:
+                    // Repeated zooms must not overflow the visual transform or make it singular.
+                    Scale = Math.Max(0.001, Math.Min(1000, Scale * (1 + (step.Scale - 1) * p)));
+                    break;
+                case AnimationEffect.Rotate: Rotation += step.Degrees * p; break;
+                case AnimationEffect.Flash: if (p < 1) Opacity *= 0.6 + 0.4 * Math.Cos(4 * Math.PI * p); break;
+                case AnimationEffect.Shake: if (p < 1) X += 12 * Math.Sin(8 * Math.PI * p) * (1 - p); break;
+                case AnimationEffect.Path:
+                    double position = p * (step.Path.Count - 1);
+                    int segment = Math.Min(step.Path.Count - 2, (int)position);
+                    MotionPoint a = step.Path[segment], b = step.Path[segment + 1];
+                    X += a.X + (b.X - a.X) * (position - segment);
+                    Y += a.Y + (b.Y - a.Y) * (position - segment);
+                    break;
+            }
+        }
+    }
+
+    internal sealed class PagePlayback
+    {
+        private sealed class Cue
+        {
+            public BoardAnimation Step;
+            public int Start;
+            public int End => Start + Step.DurationMs;
+        }
+
+        private sealed class Group
+        {
+            public readonly List<Cue> Cues = new List<Cue>();
+            public int Duration;
+        }
+
+        private readonly List<Group> _groups = new List<Group>();
+        private readonly Dictionary<string, PlaybackPose> _poses = new Dictionary<string, PlaybackPose>();
+        private readonly Dictionary<string, PlaybackPose> _before = new Dictionary<string, PlaybackPose>();
+        private readonly Dictionary<string, int> _visibilityOverrides = new Dictionary<string, int>();
+        private readonly double _flyDistance;
+        private int _next;
+        private Group _playing;
+        public bool HasNext => _next < _groups.Count;
+        public bool IsRunning => _playing != null;
+        public int Elapsed { get; private set; }
+        public IEnumerable<string> Targets => _poses.Keys;
+        public IEnumerable<string> PlayingTargets => _before.Keys;
+        public PlaybackPose Pose(string id) => _poses.TryGetValue(id, out var pose) ? pose : PlaybackPose.Initial;
+
+        public PagePlayback(BoardPage page, double canvasWidth, BoardAnimation single = null, bool preview = false)
+        {
+            _flyDistance = canvasWidth * 1.5;
+            var ids = new HashSet<string>(page.Elements.Select(element => element.Id));
+            var seen = new HashSet<string>();
+            if (single == null)
+                foreach (BoardElement element in page.Elements.Where(e => e.InitiallyHidden))
+                    SetHidden(element.Id, true);
+
+            Group group = null;
+            Cue previous = null;
+            IEnumerable<BoardAnimation> sequence = single == null ? page.Animations : new[] { single };
+            foreach (var step in sequence)
+            {
+                if (step.Trigger == AnimationTrigger.OnClick) group = null;
+                if (!ids.Contains(step.TargetId)) continue;
+                if (seen.Add(step.TargetId) && step.IsEntrance) SetHidden(step.TargetId, true);
+                if (group == null)
+                {
+                    group = new Group();
+                    _groups.Add(group);
+                    previous = null;
+                }
+                int anchor = previous == null ? 0 : step.Trigger == AnimationTrigger.AfterPrevious ? previous.End : previous.Start;
+                previous = new Cue { Step = step, Start = anchor + step.DelayMs };
+                group.Cues.Add(previous);
+                group.Duration = Math.Max(group.Duration, previous.End);
+            }
+            foreach (var item in _groups)
+            {
+                var sorted = item.Cues.OrderBy(cue => cue.Start).ToList();
+                item.Cues.Clear();
+                item.Cues.AddRange(sorted);
+            }
+            if (HasNext && (preview || single != null || _groups[0].Cues[0].Step.Trigger != AnimationTrigger.OnClick)) Advance();
+        }
+
+        public void SetHidden(string id, bool hidden)
+        {
+            var pose = Pose(id);
+            pose.Hidden = hidden;
+            _poses[id] = pose;
+            if (!_before.TryGetValue(id, out var start)) return;
+            start.Hidden = hidden;
+            _before[id] = start;
+            _visibilityOverrides[id] = Elapsed;
+        }
+
+        public void Advance()
+        {
+            if (IsRunning) { Seek(_playing.Duration); return; }
+            if (!HasNext) return;
+            _playing = _groups[_next++];
+            foreach (var cue in _playing.Cues) _before[cue.Step.TargetId] = Pose(cue.Step.TargetId);
+            Seek(0);
+        }
+
+        // Recompute the group from its starting poses, independent of the number of rendered frames.
+        public void Seek(int milliseconds)
+        {
+            if (!IsRunning) return;
+            Elapsed = Math.Min(_playing.Duration, Math.Max(0, milliseconds));
+            foreach (var pair in _before) _poses[pair.Key] = pair.Value;
+            foreach (var cue in _playing.Cues)
+            {
+                if (cue.Start > Elapsed) break;
+                BoardAnimation step = cue.Step;
+                if ((step.IsEntrance || step.IsExit) && _visibilityOverrides.TryGetValue(step.TargetId, out int changed) &&
+                    cue.Start <= changed) continue;
+                double progress = Elapsed >= cue.End ? 1 : (Elapsed - cue.Start) / (double)step.DurationMs;
+                var pose = _poses[step.TargetId];
+                pose.Apply(step, progress, _flyDistance);
+                _poses[step.TargetId] = pose;
+            }
+            if (Elapsed < _playing.Duration) return;
+            _playing = null;
+            _before.Clear();
+            _visibilityOverrides.Clear();
+        }
+    }
+}

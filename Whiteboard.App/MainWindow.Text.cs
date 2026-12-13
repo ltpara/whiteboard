@@ -613,8 +613,8 @@ namespace Whiteboard.App
             if (html != null) e.DataObject.SetData(DataFormats.Html, html);
             string rtf = RtfRichTextClipboard.Serialize(selected);
             if (rtf != null) e.DataObject.SetData(DataFormats.Rtf, rtf);
-            string seewo = SeewoRichTextClipboard.Serialize(selected);
-            if (seewo != null) e.DataObject.SetData(SeewoRichTextClipboard.Format, seewo);
+            string xmlText = XmlRichTextClipboard.Serialize(selected);
+            if (xmlText != null) e.DataObject.SetData(XmlRichTextClipboard.Format, xmlText);
         }
 
         private void InsertRichText(BoardRichText inserted)
@@ -660,8 +660,8 @@ namespace Whiteboard.App
             IDataObject source = e.SourceDataObject;
             BoardRichText copied = RichTextClipboard.Deserialize(source.GetData(RichTextClipboard.Format) as string);
             if (copied != null) { InsertRichText(copied); return; }
-            BoardRichText seewo = SeewoRichTextClipboard.Parse(source.GetData(SeewoRichTextClipboard.Format) as string);
-            if (seewo != null) { InsertRichText(seewo); return; }
+            BoardRichText xmlText = XmlRichTextClipboard.Parse(source.GetData(XmlRichTextClipboard.Format) as string);
+            if (xmlText != null) { InsertRichText(xmlText); return; }
 
             using (MemoryStream input = RtfRichTextClipboard.CreateInputStream(source.GetData(DataFormats.Rtf)))
             {

@@ -19,6 +19,7 @@ namespace Whiteboard.App
             InitializeComponent();
             WindowSizing.FitOnFirstShow(this);
             _hasExistingActivity = activity != null;
+            ClassroomActivitySettings.Load(Theme, ShowTime, activity?.Theme ?? 0, activity?.ShowTime ?? true);
             if (activity != null && activity.Pairs != null)
             {
                 foreach (BoardMatchPair pair in activity.Pairs)
@@ -158,7 +159,12 @@ namespace Whiteboard.App
                 return;
             }
 
-            ResultActivity = new BoardMatchActivity { Pairs = pairs };
+            ResultActivity = new BoardMatchActivity
+            {
+                Pairs = pairs,
+                Theme = ClassroomActivitySettings.ReadTheme(Theme),
+                ShowTime = ClassroomActivitySettings.ReadShowTime(ShowTime)
+            };
             DialogResult = true;
         }
 

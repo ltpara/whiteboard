@@ -6,10 +6,13 @@ using System.Runtime.Serialization;
 namespace Whiteboard.Core.Models
 {
     [DataContract]
-    public sealed class BoardDocument
+    public sealed class BoardDocument : IDisposable
     {
-        public const int CurrentSchemaVersion = 12;
+        public const int CurrentSchemaVersion = 21;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
+
+        // Validate upgrades the in-memory model. Keep the file version out of the serialized data.
+        public int SourceSchemaVersion { get; internal set; } = CurrentSchemaVersion;
 
         [DataMember(Order = 0)]
         public int SchemaVersion { get; set; }
@@ -31,6 +34,10 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 6)]
         public List<BoardAsset> Assets { get; set; }
+
+        public MediaLibrary Media { get; set; } = new MediaLibrary();
+
+        public void Dispose() => Media.Dispose();
 
         public static BoardDocument CreateNew(string title = "未命名课件")
         {
@@ -61,6 +68,8 @@ namespace Whiteboard.Core.Models
                     MigrateLegacyLineStyles();
                 if (sourceSchemaVersion < 11)
                     MigrateLegacyElementOpacity();
+                if (sourceSchemaVersion < 20)
+                    MigrateLegacyFunctionGraphParameters();
                 SchemaVersion = CurrentSchemaVersion;
             }
             if (SchemaVersion != CurrentSchemaVersion)
@@ -111,6 +120,17 @@ namespace Whiteboard.Core.Models
                     page.Strokes = new List<BoardStroke>();
                 if (page.Strokes.Count > DocumentCapacity.MaximumStrokesPerPage)
                     throw new InvalidOperationException("页面笔迹数量超出限制。");
+                if (!Enum.IsDefined(typeof(BoardTransition), page.Transition))
+                    throw new InvalidOperationException("页面过渡效果无效。");
+                if (page.Animations == null) page.Animations = new List<BoardAnimation>();
+                if (page.Animations.Count > DocumentCapacity.MaximumAnimationsPerPage)
+                    throw new InvalidOperationException("页面动画数量超出限制。");
+                foreach (var animation in page.Animations)
+                {
+                    if (animation == null) throw new InvalidOperationException("页面包含空动画。");
+                    animation.Validate();
+                }
+                BoardExercise.ValidatePage(page.Exercises);
                 if (page.MatchActivity != null)
                     ValidateMatchActivity(page.MatchActivity);
                 if (page.ChoiceActivity != null)
@@ -160,16 +180,73 @@ namespace Whiteboard.Core.Models
                         if (element.Content != element.RichText.PlainText)
                             throw new InvalidOperationException("文字内容与字符格式不一致。");
                     }
+                    if ((element.Type == BoardElementType.FunctionGraph) != (element.FunctionGraph != null))
+                        throw new InvalidOperationException("函数图像与配置数据不匹配。");
+                    if (element.Type == BoardElementType.FunctionGraph && (element.Width < 180 || element.Height < 120))
+                        throw new InvalidOperationException("函数图像尺寸不能小于 180 × 120。");
+                    element.FunctionGraph?.Validate();
+                    if ((element.Type == BoardElementType.DynamicGeometry) != (element.DynamicGeometry != null))
+                        throw new InvalidOperationException("动态几何对象与配置数据不匹配。");
+                    if (element.Type == BoardElementType.DynamicGeometry &&
+                        (element.Width != 420 || element.Height != BoardDynamicGeometry.DefaultElementHeight))
+                        throw new InvalidOperationException("动态几何对象尺寸无效。");
+                    element.DynamicGeometry?.Validate();
+                    if (element.Type == BoardElementType.Formula)
+                    {
+                        if (string.IsNullOrWhiteSpace(element.Content))
+                            throw new InvalidOperationException("公式内容不能为空。");
+                        if (!IsValidColor(element.TextColor) || element.FontSize < 1 || element.FontSize > 1000)
+                            throw new InvalidOperationException("公式颜色或字号无效。");
+                        if (element.RichText != null || element.TextEffects != null || element.MindMap != null || element.Table != null)
+                            throw new InvalidOperationException("公式对象包含不适用的文字或结构数据。");
+                        try { BoardFormula.Parse(element.Content); }
+                        catch (FormatException exception) { throw new InvalidOperationException("公式内容无效：" + exception.Message, exception); }
+                    }
                     if (!Enum.IsDefined(typeof(BoardTextVerticalAlignment), element.TextVerticalAlignment))
                         throw new InvalidOperationException("文字垂直对齐方式无效。");
                     if (!Enum.IsDefined(typeof(BoardTextDirection), element.TextDirection))
                         throw new InvalidOperationException("文字方向无效。");
+                    if ((element.Type == BoardElementType.Vector) != (element.Vector != null))
+                        throw new InvalidOperationException("图形与顶点数据不匹配。");
+                    if (element.Vector != null && !IsValidColor(element.FillColor)) throw new InvalidOperationException("图形颜色无效。");
+                    element.Vector?.Validate();
+                    if ((element.Type == BoardElementType.MindMap) != (element.MindMap != null))
+                        throw new InvalidOperationException("导图与节点数据不匹配。");
+                    element.MindMap?.Validate();
+                    if (element.MindMap != null && element.ImageAssetIds.Any(id => !assetIds.Contains(id)))
+                        throw new InvalidOperationException("导图节点引用的图片不存在。");
+                    if (element.Appearance != null)
+                    {
+                        if (!element.IsClosedShape) throw new InvalidOperationException("外观设置只适用于封闭形状。");
+                        element.Appearance.Validate();
+                    }
+                    if (!Enum.IsDefined(typeof(RotationAnchor), element.Pivot)) throw new InvalidOperationException("对象的旋转中心无效。");
+                    if (element.ObjectMask && !element.SupportsObjectMask) throw new InvalidOperationException("此对象不支持图片或形状蒙层。");
+                    if (element.Picture != null)
+                    {
+                        if (element.Type != BoardElementType.Image) throw new InvalidOperationException("图片设置仅适用于图片对象。");
+                        element.Picture.Validate();
+                    }
                     element.TextEffects?.Validate();
+                    element.Interaction?.Validate();
+                    if (element.IsMedia)
+                    {
+                        if (string.IsNullOrWhiteSpace(element.AssetId)) throw new InvalidOperationException("缺少媒体资源标识。");
+                        if (element.MediaSettings == null) element.MediaSettings = new MediaSettings();
+                        element.MediaSettings.Validate();
+                        if (element.Type == BoardElementType.Video && element.MediaSettings.CoverAssetId != null &&
+                            !assetIds.Contains(element.MediaSettings.CoverAssetId))
+                            throw new InvalidOperationException("视频封面引用的课件资源不存在。");
+                    }
                     if (element.Type == BoardElementType.Image &&
                         (string.IsNullOrWhiteSpace(element.AssetId) || !assetIds.Contains(element.AssetId)))
                         throw new InvalidOperationException("图片对象引用的课件资源不存在。");
-                    if (element.Type == BoardElementType.Table)
-                        ValidateTableContent(element.Content);
+                    if (element.Table != null)
+                    {
+                        if (element.Type != BoardElementType.Table) throw new InvalidOperationException("单元格数据仅适用于表格。");
+                        element.Table.Validate();
+                    }
+                    else if (element.Type == BoardElementType.Table) ValidateTableContent(element.Content);
                 }
 
                 int totalStrokePoints = 0;
@@ -247,10 +324,21 @@ namespace Whiteboard.Core.Models
         {
             foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
                 if (element != null) element.Opacity = 1;
+        }        private void MigrateLegacyFunctionGraphParameters()
+        {
+            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+            {
+                if (element?.Type != BoardElementType.FunctionGraph || element.FunctionGraph == null) continue;
+                element.FunctionGraph.CoefficientA = 1;
+                element.FunctionGraph.CoefficientB = 0;
+                element.FunctionGraph.CoefficientC = 0;
+            }
         }
 
         private static void ValidateMatchActivity(BoardMatchActivity activity)
         {
+            if (activity.Theme < 0 || activity.Theme > 3)
+                throw new InvalidOperationException("配对活动主题设置无效。");
             if (activity.Pairs == null || activity.Pairs.Count < 2 || activity.Pairs.Count > 12)
                 throw new InvalidOperationException("配对活动必须包含 2 到 12 组题目。");
 
@@ -271,6 +359,8 @@ namespace Whiteboard.Core.Models
 
         private static void ValidateChoiceActivity(BoardChoiceActivity activity)
         {
+            if (activity.Theme < 0 || activity.Theme > 3)
+                throw new InvalidOperationException("选择题活动主题设置无效。");
             if (activity.Questions == null || activity.Questions.Count < 1 || activity.Questions.Count > 50)
                 throw new InvalidOperationException("选择题活动必须包含 1 到 50 道题目。");
 
@@ -301,7 +391,7 @@ namespace Whiteboard.Core.Models
             }
         }
 
-        private static bool IsValidColor(string value)
+        internal static bool IsValidColor(string value)
         {
             if (string.IsNullOrEmpty(value) || (value.Length != 7 && value.Length != 9) || value[0] != '#')
                 return false;
@@ -365,6 +455,15 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 7, EmitDefaultValue = false)]
         public BoardChoiceActivity ChoiceActivity { get; set; }
 
+        [DataMember(Order = 8, EmitDefaultValue = false)]
+        public BoardTransition Transition { get; set; }
+
+        [DataMember(Order = 9)]
+        public List<BoardAnimation> Animations { get; set; } = new List<BoardAnimation>();
+
+        [DataMember(Order = 10, EmitDefaultValue = false)]
+        public List<BoardExercise> Exercises { get; set; }
+
         public static BoardPage Create(string title)
         {
             return new BoardPage
@@ -399,11 +498,26 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 0)]
         public List<BoardMatchPair> Pairs { get; set; }
 
+        [DataMember(Order = 1)]
+        public int Theme { get; set; }
+
+        [DataMember(Order = 2)]
+        public bool ShowTime { get; set; } = true;
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            Theme = 0;
+            ShowTime = true;
+        }
+
         public BoardMatchActivity Clone()
         {
             return new BoardMatchActivity
             {
-                Pairs = Pairs == null ? null : Pairs.Select(pair => pair == null ? null : pair.Clone()).ToList()
+                Pairs = Pairs == null ? null : Pairs.Select(pair => pair == null ? null : pair.Clone()).ToList(),
+                Theme = Theme,
+                ShowTime = ShowTime
             };
         }
     }
@@ -432,12 +546,27 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 0)]
         public List<BoardChoiceQuestion> Questions { get; set; }
 
+        [DataMember(Order = 1)]
+        public int Theme { get; set; }
+
+        [DataMember(Order = 2)]
+        public bool ShowTime { get; set; } = true;
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            Theme = 0;
+            ShowTime = true;
+        }
+
         public BoardChoiceActivity Clone()
         {
             return new BoardChoiceActivity
             {
                 Questions = Questions == null ? null : Questions.Select(question =>
-                    question == null ? null : question.Clone()).ToList()
+                    question == null ? null : question.Clone()).ToList(),
+                Theme = Theme,
+                ShowTime = ShowTime
             };
         }
     }
@@ -610,6 +739,68 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 29, EmitDefaultValue = false)]
         public double Opacity { get; set; } = 1;
 
+        [DataMember(Order = 30, EmitDefaultValue = false)]
+        public BoardInteraction Interaction { get; set; }
+
+        [DataMember(Order = 31, EmitDefaultValue = false)]
+        public bool InitiallyHidden { get; set; }
+
+        [DataMember(Order = 32, EmitDefaultValue = false)]
+        public MediaSettings MediaSettings { get; set; }
+
+        [DataMember(Order = 33, EmitDefaultValue = false)]
+        public PictureSettings Picture { get; set; }
+
+        [DataMember(Order = 34, EmitDefaultValue = false)]
+        public bool ObjectMask { get; set; }
+
+        [DataMember(Order = 35, EmitDefaultValue = false)]
+        public VectorShape Vector { get; set; }
+
+        [DataMember(Order = 36, EmitDefaultValue = false)]
+        public ShapeAppearance Appearance { get; set; }
+
+        [DataMember(Order = 37, EmitDefaultValue = false)]
+        public RotationAnchor Pivot { get; set; }
+
+        [DataMember(Order = 38, EmitDefaultValue = false)]
+        public BoardTable Table { get; set; }
+
+        [DataMember(Order = 39, EmitDefaultValue = false)]
+        public BoardMindMap MindMap { get; set; }
+
+        [DataMember(Order = 40, EmitDefaultValue = false)]
+        public BoardFunctionGraph FunctionGraph { get; set; }
+
+        [DataMember(Order = 41, EmitDefaultValue = false)]
+        public BoardDynamicGeometry DynamicGeometry { get; set; }
+
+        public IEnumerable<string> ImageAssetIds
+        {
+            get
+            {
+                if (ImageAssetId != null) yield return ImageAssetId;
+                if (MindMap?.Nodes != null)
+                    foreach (var node in MindMap.Nodes)
+                        if (node?.PictureId != null) yield return node.PictureId;
+            }
+        }
+
+        public double PivotX => Pivot == RotationAnchor.Center ? .5 : AnchorIndex % 3 * .5;
+        public double PivotY => Pivot == RotationAnchor.Center ? .5 : AnchorIndex / 3 * .5;
+        private int AnchorIndex => (int)Pivot > 4 ? (int)Pivot : (int)Pivot - 1;
+
+        public bool IsClosedShape => IsShape && Vector?.IsOpen != true;
+        public bool IsShape => Type == BoardElementType.Rectangle || Type == BoardElementType.Ellipse || Type == BoardElementType.Vector;
+        public bool SupportsObjectMask => Type == BoardElementType.Image || IsShape || Type == BoardElementType.Line || Type == BoardElementType.Arrow;
+        public bool IsMasked => ObjectMask || (Type == BoardElementType.Text && TextEffects?.Masked == true);
+
+        public bool IsExternalResource => Type == BoardElementType.Attachment || Type == BoardElementType.WebLink;
+        public bool HasEmbeddedFile => IsMedia || Type == BoardElementType.Attachment;
+        public bool IsMedia => Type == BoardElementType.Audio || Type == BoardElementType.Video;
+        public string ImageAssetId => Type == BoardElementType.Image ? AssetId :
+            Type == BoardElementType.Video ? MediaSettings?.CoverAssetId : null;
+
         public static bool IsValidFontFamily(string name)
         {
             return !string.IsNullOrWhiteSpace(name) && name.Length <= 128 &&
@@ -632,6 +823,75 @@ namespace Whiteboard.Core.Models
                 FontSize = 28,
                 Opacity = 1
             };
+        }
+
+        public static BoardElement CreateFormula(string markup, double left, double top, double fontSize = 28)
+        {
+            BoardFormula.Parse(markup);
+            if (double.IsNaN(fontSize) || double.IsInfinity(fontSize) || fontSize < 1 || fontSize > 1000)
+                throw new ArgumentOutOfRangeException("fontSize");
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.Formula,
+                Left = left,
+                Top = top,
+                Width = 240,
+                Height = 72,
+                Content = markup,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = fontSize,
+                Opacity = 1
+            };
+        }
+
+        public static BoardElement CreateFunctionGraph(double left, double top)
+        {
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.FunctionGraph,
+                Left = left,
+                Top = top,
+                Width = 480,
+                Height = 320,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 16,
+                Opacity = 1,
+                FunctionGraph = new BoardFunctionGraph()
+            };
+        }
+
+        public static BoardElement CreateDynamicGeometry(double left, double top)
+        {
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.DynamicGeometry,
+                Left = left,
+                Top = top,
+                Width = BoardDynamicGeometry.DrawingWidth,
+                Height = BoardDynamicGeometry.DefaultElementHeight,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 16,
+                Opacity = 1,
+                DynamicGeometry = new BoardDynamicGeometry()
+            };
+        }
+
+        public static BoardElement CreateVector(VectorShape shape, double left, double top)
+        {
+            shape.Validate();
+            var element = CreateShape(BoardElementType.Rectangle, left, top);
+            element.Type = BoardElementType.Vector;
+            element.Vector = shape.Clone();
+            if (shape.IsOpen) element.FillColor = "#FF284A79";
+            if (shape.Kind == VectorKind.RegularPolygon || shape.Kind == VectorKind.Star || shape.Kind == VectorKind.RightAngle)
+                element.Height = element.Width;
+            return element;
         }
 
         public static BoardElement CreateShape(BoardElementType type, double left, double top)
@@ -712,6 +972,8 @@ namespace Whiteboard.Core.Models
         public byte[] Data { get; set; }
     }
 
+    public enum RotationAnchor { Center, TopLeft, Top, TopRight, Left, Right, BottomLeft, Bottom, BottomRight }
+
     [DataContract]
     public enum BoardElementType
     {
@@ -728,7 +990,25 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         Line,
         [EnumMember]
-        Arrow
+        Arrow,
+        [EnumMember]
+        Audio,
+        [EnumMember]
+        Video,
+        [EnumMember]
+        Attachment,
+        [EnumMember]
+        WebLink,
+        [EnumMember]
+        Vector,
+        [EnumMember]
+        MindMap,
+        [EnumMember]
+        Formula,
+        [EnumMember]
+        FunctionGraph,
+        [EnumMember]
+        DynamicGeometry
     }
 
     [DataContract]

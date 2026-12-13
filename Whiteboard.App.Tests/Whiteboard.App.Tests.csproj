@@ -8,6 +8,7 @@
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.IO.Compression" />
     <ProjectReference Include="..\Whiteboard.App\Whiteboard.App.csproj" />
   </ItemGroup>
 </Project>

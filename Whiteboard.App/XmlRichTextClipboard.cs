@@ -10,7 +10,7 @@ using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
-    internal static class SeewoRichTextClipboard
+    internal static class XmlRichTextClipboard
     {
         internal const string Format = "CVTEWindowsTextEditor";
         private const string BlueFillTextureSource = "id://3e13651305d90e70f936a3dbba8c2a53";

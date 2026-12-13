@@ -355,6 +355,7 @@ namespace Whiteboard.App
             }
             catch
             {
+                document?.Dispose();
                 recoveryStore?.Dispose();
                 throw;
             }

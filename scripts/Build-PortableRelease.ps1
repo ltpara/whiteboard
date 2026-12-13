@@ -105,7 +105,7 @@ try {
     Copy-Item -LiteralPath $quickStartPath -Destination (Join-Path $stagingFullPath "快速开始.md")
     $documentationDirectory = Join-Path $stagingFullPath "docs"
     New-Item -ItemType Directory -Path $documentationDirectory | Out-Null
-    foreach ($documentName in @("快速开始.md", "版本记录.md", "验收记录.md")) {
+    foreach ($documentName in @("快速开始.md", "版本记录.md")) {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot "docs\$documentName") -Destination $documentationDirectory
     }
     Compress-Archive -Path (Join-Path $stagingFullPath "*") -DestinationPath $archivePath -CompressionLevel Optimal

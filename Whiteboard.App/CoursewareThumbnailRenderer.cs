@@ -98,9 +98,31 @@ namespace Whiteboard.App
             bool rotated = Math.Abs(element.Rotation) > 0.01;
             if (rotated)
                 drawing.PushTransform(new RotateTransform(element.Rotation,
-                    element.Left + element.Width / 2, element.Top + element.Height / 2));
+                    element.Left + element.Width * element.PivotX, element.Top + element.Height * element.PivotY));
 
-            if (element.Type == BoardElementType.Text)
+            if (element.ObjectMask)
+                drawing.DrawRectangle(null, new Pen(Brushes.LightGray, 1) { DashStyle = DashStyles.Dash }, bounds);
+            else if (element.Type == BoardElementType.FunctionGraph)
+            {
+                drawing.PushOpacity(element.Opacity);
+                FunctionGraphView.DrawGraph(drawing, element, bounds);
+                drawing.Pop();
+            }
+            else if (element.Type == BoardElementType.DynamicGeometry)
+            {
+                drawing.PushOpacity(element.Opacity);
+                var geometryBounds = new Rect(bounds.X, bounds.Y + BoardDynamicGeometry.HeaderHeight,
+                    bounds.Width, Math.Max(0, bounds.Height - BoardDynamicGeometry.HeaderHeight));
+                DynamicGeometryView.Draw(drawing, element.DynamicGeometry, geometryBounds, false);
+                drawing.Pop();
+            }
+            else if (element.Type == BoardElementType.Formula)
+            {
+                drawing.PushOpacity(element.Opacity);
+                FormulaView.DrawFormula(drawing, element, bounds);
+                drawing.Pop();
+            }
+            else if (element.Type == BoardElementType.Text)
             {
                 var text = RichTextAdapter.CreateView(element);
                 RichTextAdapter.AlignView(text, element);
@@ -122,62 +144,62 @@ namespace Whiteboard.App
             }
             else if (element.Type == BoardElementType.Image)
             {
-                drawing.DrawImage(GetImage(element.AssetId, assets, bitmapCache), bounds);
+                var picture = PictureView.KeyColor(GetImage(element.AssetId, assets, bitmapCache), element.Picture);
+                drawing.PushOpacity(element.Opacity);
+                PictureView.Draw(drawing, picture, element.Picture, bounds);
+                drawing.Pop();
+            }
+            else if (element.MindMap != null)
+            {
+                drawing.PushOpacity(element.Opacity);
+                new MindMapView(element, id => GetImage(id, assets, bitmapCache)).Draw(drawing, bounds);
+                drawing.Pop();
             }
             else if (element.Type == BoardElementType.Table)
             {
-                DrawTable(drawing, element, bounds);
+                TableSurface.Draw(drawing, element, element.Table ?? BoardTable.FromLegacy(element.Content), bounds, 1);
             }
             else if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
             {
                 DrawLine(drawing, element, bounds);
             }
-            else if (element.Type == BoardElementType.Ellipse)
+            else if (element.Type == BoardElementType.Video)
             {
-                drawing.DrawEllipse(ToBrush(element.FillColor, Brushes.LightBlue),
-                    new Pen(Brushes.SlateGray, 1.5), new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2),
-                    bounds.Width / 2, bounds.Height / 2);
-            }
-            else if (element.Type == BoardElementType.Rectangle)
-            {
-                drawing.DrawRectangle(ToBrush(element.FillColor, Brushes.LightBlue),
-                    new Pen(Brushes.SlateGray, 1.5), bounds);
-            }
-
-            if (rotated) drawing.Pop();
-        }
-
-        private static void DrawTable(DrawingContext drawing, BoardElement element, Rect bounds)
-        {
-            string normalized = (element.Content ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n');
-            string[][] rows = normalized.Split('\n').Select(row => row.Split('|')).ToArray();
-            int rowCount = Math.Max(1, rows.Length);
-            int columnCount = Math.Max(1, rows.Max(row => row.Length));
-            double cellWidth = bounds.Width / columnCount;
-            double cellHeight = bounds.Height / rowCount;
-            var gridPen = new Pen(new SolidColorBrush(Color.FromRgb(140, 151, 165)), 1);
-            Brush textBrush = ToBrush(element.TextColor, Brushes.Black);
-
-            for (int row = 0; row < rowCount; row++)
-            {
-                for (int column = 0; column < columnCount; column++)
+                drawing.DrawRectangle(Brushes.Black, null, bounds);
+                if (element.ImageAssetId != null)
                 {
-                    Rect cell = new Rect(bounds.X + column * cellWidth, bounds.Y + row * cellHeight,
-                        cellWidth, cellHeight);
-                    drawing.DrawRectangle(Brushes.White, gridPen, cell);
-                    string value = row < rows.Length && column < rows[row].Length ? rows[row][column] : string.Empty;
-                    var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                        new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal,
-                            row == 0 ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal),
-                        Math.Max(1, element.FontSize), textBrush, 1);
-                    text.MaxTextWidth = Math.Max(1, cell.Width - 4);
-                    text.MaxTextHeight = Math.Max(1, cell.Height - 2);
-                    text.Trimming = TextTrimming.CharacterEllipsis;
-                    drawing.PushClip(new RectangleGeometry(cell));
-                    drawing.DrawText(text, new Point(cell.X + 2, cell.Y + 1));
-                    drawing.Pop();
+                    var image = GetImage(element.ImageAssetId, assets, bitmapCache);
+                    double scale = Math.Min(bounds.Width / image.Width, bounds.Height / image.Height);
+                    var size = new Size(image.Width * scale, image.Height * scale);
+                    drawing.DrawImage(image, new Rect(new Point(bounds.X + (bounds.Width - size.Width) / 2,
+                        bounds.Y + (bounds.Height - size.Height) / 2), size));
                 }
+                var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+                double radius = Math.Min(28, Math.Min(bounds.Width, bounds.Height) / 5);
+                drawing.DrawEllipse(Brushes.SteelBlue, null, center, radius, radius);
+                var triangle = new StreamGeometry();
+                using (var path = triangle.Open())
+                {
+                    path.BeginFigure(new Point(center.X - radius * .28, center.Y - radius * .5), true, true);
+                    path.LineTo(new Point(center.X + radius * .54, center.Y), true, false);
+                    path.LineTo(new Point(center.X - radius * .28, center.Y + radius * .5), true, false);
+                }
+                drawing.DrawGeometry(Brushes.White, null, triangle);
             }
+            else if (element.Type == BoardElementType.Audio || element.IsExternalResource)
+            {
+                drawing.DrawRoundedRectangle(Brushes.AliceBlue, new Pen(Brushes.SteelBlue, 1), bounds, 8, 8);
+                var icon = new FormattedText(element.Type == BoardElementType.Attachment ? "附件" : element.Type == BoardElementType.WebLink ? "网页" : "▶  音频", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface("Microsoft YaHei"), 16, Brushes.SteelBlue, 1.0);
+                drawing.DrawText(icon, new Point(bounds.Left + 8, bounds.Top + (bounds.Height - icon.Height) / 2));
+            }
+            else if (element.IsShape)
+            {
+                drawing.PushOpacity(element.Opacity);
+                VectorView.Draw(drawing, element, bounds);
+                drawing.Pop();
+            }
+            if (rotated) drawing.Pop();
         }
 
         private static void DrawLine(DrawingContext drawing, BoardElement element, Rect bounds)

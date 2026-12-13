@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using Whiteboard.Core.Models;
 
 namespace Whiteboard.Core.Infrastructure
 {
@@ -19,12 +18,10 @@ namespace Whiteboard.Core.Infrastructure
             if (File.Exists(destinationPath))
                 throw new IOException("已有同名课件，请换一个名称后重试。");
 
-            BoardDocument document = _documentStore.Open(sourcePath);
-            document.Title = name;
             string stagedPath = Path.Combine(directory, ".whiteboard-rename-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                _documentStore.Save(stagedPath, document);
+                _documentStore.CopyWithTitle(sourcePath, stagedPath, name);
                 File.Move(sourcePath, destinationPath);
                 try
                 {
@@ -49,7 +46,6 @@ namespace Whiteboard.Core.Infrastructure
             finally
             {
                 if (File.Exists(stagedPath)) File.Delete(stagedPath);
-                if (File.Exists(stagedPath + ".tmp")) File.Delete(stagedPath + ".tmp");
             }
         }
 
@@ -58,7 +54,6 @@ namespace Whiteboard.Core.Infrastructure
             string sourcePath = GetExistingCoursewarePath(documentPath);
             string directory = Path.GetDirectoryName(sourcePath);
             string sourceName = Path.GetFileNameWithoutExtension(sourcePath);
-            BoardDocument document = _documentStore.Open(sourcePath);
             string temporaryPath = Path.Combine(directory, ".whiteboard-copy-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -70,8 +65,7 @@ namespace Whiteboard.Core.Infrastructure
 
                     try
                     {
-                        document.Title = sourceName + suffix;
-                        _documentStore.Save(temporaryPath, document);
+                        _documentStore.CopyWithTitle(sourcePath, temporaryPath, sourceName + suffix);
                         File.Move(temporaryPath, destinationPath);
                         return destinationPath;
                     }
@@ -79,7 +73,6 @@ namespace Whiteboard.Core.Infrastructure
                     {
                         if (!File.Exists(destinationPath)) throw;
                         if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-                        if (File.Exists(temporaryPath + ".tmp")) File.Delete(temporaryPath + ".tmp");
                     }
                 }
 

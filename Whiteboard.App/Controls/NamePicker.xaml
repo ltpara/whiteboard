@@ -1,0 +1,22 @@
+<UserControl x:Class="Whiteboard.App.Controls.NamePicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="340" Visibility="Collapsed">
+    <Border Background="White" Effect="{StaticResource FloatShadow}" CornerRadius="14" Padding="16">
+        <StackPanel>
+            <DockPanel>
+                <Button x:Name="HidePicker" DockPanel.Dock="Right" Content="收起" Style="{StaticResource PanelButton}" Click="Hide_Click" />
+                <TextBlock Text="随机点名" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+            </DockPanel>
+            <Viewbox StretchDirection="DownOnly" Height="80" Margin="4,8">
+                <TextBlock x:Name="SelectedName" Text="请导入名单" FontSize="48" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+            </Viewbox>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" HorizontalAlignment="Center" />
+            <Button x:Name="Draw" Content="抽取一人" Style="{StaticResource PrimaryButton}" Height="44" Click="Draw_Click" Margin="0,12,0,8" />
+            <UniformGrid Columns="2">
+                <Button x:Name="LoadNames" Content="导入名单" Style="{StaticResource PanelButton}" Click="Load_Click" Margin="0,0,4,0" />
+                <Button x:Name="NewRound" Content="重新开始一轮" Style="{StaticResource PanelButton}" Click="Reset_Click" Margin="4,0,0,0" />
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</UserControl>

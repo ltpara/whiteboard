@@ -1,0 +1,24 @@
+<Window x:Class="Whiteboard.App.DesktopInkWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="桌面批注" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ResizeMode="NoResize" WindowStartupLocation="Manual" PreviewKeyDown="OnKey">
+    <Grid>
+        <InkCanvas x:Name="Ink" Background="#01000000" Stylus.IsPressAndHoldEnabled="False" />
+        <Border x:Name="Bar" Background="White" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="12,20"
+                CornerRadius="12" Padding="12,8" Effect="{StaticResource FloatShadow}">
+            <Viewbox StretchDirection="DownOnly">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="Interact" Content="操作桌面" Style="{StaticResource PanelButton}" Click="Interact_Click" />
+                    <Button x:Name="Red" Content="红笔" Style="{StaticResource PanelButton}" Foreground="#C23030" Click="Pen_Click" Margin="5,0" />
+                    <Button x:Name="Blue" Content="蓝笔" Style="{StaticResource PanelButton}" Foreground="#175DBB" Click="Pen_Click" />
+                    <Button x:Name="Eraser" Content="橡皮" Style="{StaticResource PanelButton}" Click="Eraser_Click" Margin="5,0" />
+                    <Button x:Name="Clear" Content="清空" Style="{StaticResource PanelButton}" Click="Clear_Click" />
+                    <Button x:Name="MoveBar" Content="移到上方" Style="{StaticResource PanelButton}" Click="MoveBar_Click" Margin="5,0" />
+                    <Button x:Name="Capture" Content="截图回插" Style="{StaticResource PanelButton}" Click="Capture_Click" ToolTip="截取当前屏幕，再圈选要插入课件的区域" />
+                    <Button x:Name="Back" Content="返回授课" Style="{StaticResource PrimaryButton}" Click="Back_Click" Margin="8,0,0,0" />
+                </StackPanel>
+            </Viewbox>
+        </Border>
+    </Grid>
+</Window>

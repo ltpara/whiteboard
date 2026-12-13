@@ -8,13 +8,28 @@ namespace Whiteboard.Core.Commands
         private const int MaximumHistorySize = 300;
         private readonly List<UndoableCommand> _commands = new List<UndoableCommand>();
         private int _cursor;
+        private int _undoFloor;
+        private bool _hidePriorRedo;
 
         public event EventHandler Changed;
         public Func<string> ValidateApplied { get; set; }
         public event Action<string> Rejected;
 
-        public bool CanUndo { get { return _cursor > 0; } }
-        public bool CanRedo { get { return _cursor < _commands.Count; } }
+        public bool CanUndo { get { return _cursor > _undoFloor; } }
+        public bool CanRedo { get { return !_hidePriorRedo && _cursor < _commands.Count; } }
+
+        // Changing the accessible range is not an edit. Keep any pending redo until a new edit branches.
+        public void BeginScope()
+        {
+            _undoFloor = _cursor;
+            _hidePriorRedo = true;
+        }
+
+        public void EndScope()
+        {
+            _undoFloor = 0;
+            _hidePriorRedo = false;
+        }
 
         public bool Execute(UndoableCommand command)
         {
@@ -62,6 +77,7 @@ namespace Whiteboard.Core.Commands
 
         public void Clear()
         {
+            EndScope();
             _commands.Clear();
             _cursor = 0;
             OnChanged();
@@ -72,11 +88,13 @@ namespace Whiteboard.Core.Commands
             if (_cursor < _commands.Count)
                 _commands.RemoveRange(_cursor, _commands.Count - _cursor);
 
+            _hidePriorRedo = false;
             _commands.Add(command);
             _cursor++;
             if (_commands.Count > MaximumHistorySize)
             {
                 _commands.RemoveAt(0);
+                if (_undoFloor > 0) _undoFloor--;
                 _cursor--;
             }
 

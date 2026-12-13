@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using Microsoft.Win32;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -21,7 +23,7 @@ using Whiteboard.Core.Models;
 
 namespace Whiteboard.App.Tests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private static readonly List<MainWindow> Windows = new List<MainWindow>();
@@ -38,12 +40,108 @@ namespace Whiteboard.App.Tests
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try
             {
+                if (args.Contains("--exercises-only"))
+                {
+                    ClassroomExerciseEditorAndWindows();
+                    ExerciseEditorSupportsDraftRowsAndCancellation();
+                    SharedActivityDragDropDispatchesOnlyClassroomCards();
+                    MatchActivitySelectionDoesNotRevealAnswers();
+                    ChoiceActivityRunsFeedbackAcrossQuestions();
+                    Console.WriteLine("Classroom exercise checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--maps-only"))
+                {
+                    TreeEditingAndPresentation();
+                    MindMapsAndSubjectToolsAreGroupedAndUndoable();
+                    Console.WriteLine("Mind map checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--tables-only"))
+                {
+                    TableEditingAndSpreadsheetPaste();
+                    Console.WriteLine("Table editing checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--shapes-only"))
+                {
+                    RotationAndSnapGuides();
+                    ShapeTextAndAppearance();
+                    VectorGalleryAndCustomPaths();
+                    Console.WriteLine("Vector drawing checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--pictures-only"))
+                {
+                    PictureEditingPreservesOriginal();
+                    ObjectMasksSurviveUndoAndReset();
+                    ClassroomClonesKeepSourceIndependent();
+                    Console.WriteLine("Picture and classroom object checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--formulas-only"))
+                {
+                    FormulaEditorSupportsStructuredInputAndValidation();
+                    FormulaObjectsEditCopyRenderAndUndo();
+                    Console.WriteLine("Formula editor checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--rulers-only"))
+                {
+                    RulersMoveRotateAndSnapDrawing();
+                    Console.WriteLine("Ruler checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--instruments-only"))
+                {
+                    ProtractorAndCompassToolsWork();
+                    Console.WriteLine("Protractor and compass checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--function-graphs-only"))
+                {
+                    FunctionGraphEditorPreviewsAndValidates();
+                    FunctionGraphObjectsEditCopyRenderAndUndo();
+                    Console.WriteLine("Function graph checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--dynamic-geometry-only"))
+                {
+                    DynamicGeometryIsInteractiveUndoableAndPersistent();
+                    Console.WriteLine("Dynamic geometry checks passed.");
+                    return 0;
+                }
+                SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
                 AspectChangesPreserveInkAcrossPagesAndUndo();
                 PngRenderingExcludesSelectionAndRestoresIt();
                 AutosavePreservesOriginalAndCanceledNavigationKeepsRecovery();
                 PageAndObjectCommandsRoundTripThroughHistory();
+                TeachingUndoStopsAtSessionBoundary();
+                TeachingDiscardRestoresPreparationAndRedo();
+                TeachingChangesCanBeSelectedAndUndone();
+                TeachingCopiesProtectOriginalAndRecovery();
+                TeachingExitDialogSupportsSelectiveApply();
+                TemporaryPagesPicturesAndClearInk();
+                ScratchBoardPreservesClassroom();
+                TimerAndNamesStayInClass();
+                PartialEraseKeepsBothSides();
+                FocusToolsRespectPageLayout();
+                CaptureAndDesktopInkPreserveLesson();
+                if (args.Contains("--desktop-ink")) DesktopOverlayHitTesting();
+                AnimationInspectorEditsAndOrdersSteps();
+                InteractionCopiesAndRepairsReferences();
+                PlaybackGroupsRespectTimingAndTransforms();
+                AnimationPreviewsRestoreEditor();
+                ReadOnlyLinksAndTransitionsPreserveState();
+                TwoClassesCanUseOneLesson();
+                AudioAuthoringAndCache();
+                VideoEditingAndStorage();
+                AnimatedGifFramesAndLifecycle();
+                AttachmentsAndWebLinks();
+                if (args.Contains("--video")) VideoPlaybackAndInk(args[Array.IndexOf(args, "--video") + 1]);
+                if (args.Contains("--audio") || args.Contains("--audio-controls")) RealAudioPlayback(args.Contains("--audio"));
                 InkGesturesAndErasingSupportUndo();
                 StrokeSelectionEditingSupportsHistoryAndStorage();
                 SelectedObjectOpacityRotationAndCommonStylesSupportHistory();
@@ -51,11 +149,30 @@ namespace Whiteboard.App.Tests
                 CoursewareTemplatesCreateValidEditableDocuments();
                 RecoveryManagerHandoffSkipsDuplicatePrompts();
                 BackgroundRecoveryDoesNotLoseConcurrentEdits();
+                PageCardMenusFollowReorderingAndUndo();
+                PageRailScrollsToTheActiveCard();
                 ThumbnailCacheTracksEditsUndoAndPageSize();
+                ObjectMasksSurviveUndoAndReset();
+                ClassroomClonesKeepSourceIndependent();
+                TableEditingAndSpreadsheetPaste();
                 ImageInsertionUndoPreservesAssets();
+                PictureEditingPreservesOriginal();
+                FormulaEditorSupportsStructuredInputAndValidation();
+                FormulaObjectsEditCopyRenderAndUndo();
+                FunctionGraphEditorPreviewsAndValidates();
+                FunctionGraphObjectsEditCopyRenderAndUndo();
+                RulersMoveRotateAndSnapDrawing();
+                ProtractorAndCompassToolsWork();
+                ExerciseEditorSupportsDraftRowsAndCancellation();
+                SharedActivityDragDropDispatchesOnlyClassroomCards();
                 MatchActivitySelectionDoesNotRevealAnswers();
                 ChoiceActivityRunsFeedbackAcrossQuestions();
+                ClassroomExerciseEditorAndWindows();
+                TreeEditingAndPresentation();
                 MindMapsAndSubjectToolsAreGroupedAndUndoable();
+                RotationAndSnapGuides();
+                ShapeTextAndAppearance();
+                VectorGalleryAndCustomPaths();
                 StraightLinesAndArrowsFollowDraggedEndpoints();
                 CompactLayoutAndTeachingToolbarRemainUsable();
                 CanvasTextEditingSupportsHistorySaveAndRecovery();
@@ -66,7 +183,7 @@ namespace Whiteboard.App.Tests
                 RichTextClipboardAndCaretStylesPreserveFormatting();
                 HtmlClipboardImportsCommonFormatting();
                 RtfClipboardExportsCommonFormatting();
-                SeewoClipboardPreservesCharacterFormatting();
+                XmlClipboardPreservesCharacterFormatting();
                 RichTextImeCompositionEventsTrackLifecycle();
                 TouchAndPenInputRemainSeparated();
                 TextOverflowEffectsAndTeachingMasksRemainConsistent();
@@ -163,7 +280,7 @@ namespace Whiteboard.App.Tests
             Call(window, "SelectOnly", element.Id);
             Call(window, "UpdateSelectionPanel");
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Text format verification")
             {
                 Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000)
@@ -338,7 +455,7 @@ namespace Whiteboard.App.Tests
             document.Pages[0].Elements.Add(list);
             MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-gallery")), () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Text gallery")
             { Width = 1200, Height = 900, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -391,7 +508,7 @@ namespace Whiteboard.App.Tests
             }
             Call(window, "RenderAll");
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Preset comparison")
             { Width = 1280, Height = 1200, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -418,7 +535,7 @@ namespace Whiteboard.App.Tests
             Call(window, "SelectOnly", element.Id);
             Call(window, "UpdateSelectionPanel");
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Rich text visual verification")
             { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -453,22 +570,22 @@ namespace Whiteboard.App.Tests
                     bluePerspective.HaloOpacity == 1 && bluePerspective.OutlineColor == "#80236BAD" &&
                     bluePerspective.OutlineWidth == 2 && bluePerspective.PerspectiveColor == "#FF236BAD" &&
                     bluePerspective.PerspectiveAngle == 30 && bluePerspective.PerspectiveDepth == 0.3,
-                    "The blue perspective preset diverged from the settings saved by Seewo.");
+                    "The blue perspective preset diverged from the expected settings.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "BlueFill");
                 BoardTextEffects blueFill = element.RichText.Paragraphs[0].Runs[0].Effects;
                 Assert(blueFill.Texture == BoardTextTexture.Speckle && blueFill.FillColor == "#FFFFFFFF" &&
                     blueFill.TextureColor == "#FF8FAADC" && blueFill.OutlineColor == "#FF4472C4" && blueFill.OutlineWidth == 2,
-                    "The blue textured fill preset diverged from Seewo's saved texture and frame settings.");
+                    "The blue textured fill preset diverged from the expected texture and frame settings.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "OrangeFill");
                 BoardTextEffects orangeFill = element.RichText.Paragraphs[0].Runs[0].Effects;
                 Assert(orangeFill.Texture == BoardTextTexture.Diagonal && orangeFill.FillColor == "#FFF8CBAD" &&
                     orangeFill.TextureColor == "#FFF4B183" && orangeFill.ShadowOpacity == 0.8 && orangeFill.OutlineWidth == 1.6,
-                    "The orange textured fill preset diverged from Seewo's saved texture and effect settings.");
+                    "The orange textured fill preset diverged from the expected texture and effect settings.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == "GreenFill");
                 BoardTextEffects greenFill = element.RichText.Paragraphs[0].Runs[0].Effects;
                 Assert(greenFill.Texture == BoardTextTexture.CrossHatch && greenFill.FillColor == "#FFA9D18E" &&
                     greenFill.TextureColor == "#FF548235" && greenFill.ShadowOpacity == 0.8 && greenFill.OutlineWidth == 0.5,
-                    "The green textured fill preset diverged from Seewo's saved texture and effect settings.");
+                    "The green textured fill preset diverged from the expected texture and effect settings.");
                 var renderBrush = typeof(MainWindow).Assembly.GetType("Whiteboard.App.RichTextAdapter")
                     .GetMethod("RenderingBrush");
                 foreach (BoardTextTexture texture in new[]
@@ -487,7 +604,7 @@ namespace Whiteboard.App.Tests
                     var textureImage = imageBrush?.ImageSource as BitmapSource;
                     Assert(textureImage != null && textureImage.PixelWidth == 86 && textureImage.PixelHeight == 50 &&
                         imageBrush.TileMode == TileMode.Tile && imageBrush.Viewport == new Rect(0, 0, 86, 50),
-                        "A Seewo fill texture did not render with its native 86×50 tile.");
+                        "A generated fill texture did not render with its expected 86×50 tile.");
                 }
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "None");
                 Assert(plain.SequenceEqual(ExportPixels(window)), "Clearing a preset did not restore the original text appearance.");
@@ -552,7 +669,7 @@ namespace Whiteboard.App.Tests
             MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "text-vertical-align")),
                 () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             var textTops = new Dictionary<BoardTextVerticalAlignment, double>();
             using (var source = new HwndSource(new HwndSourceParameters("Text vertical alignment verification")
             { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
@@ -755,9 +872,9 @@ namespace Whiteboard.App.Tests
             Call(window, "EndCanvasTextEdit");
         }
 
-        private static void SeewoClipboardPreservesCharacterFormatting()
+        private static void XmlClipboardPreservesCharacterFormatting()
         {
-            Type adapter = typeof(MainWindow).Assembly.GetType("Whiteboard.App.SeewoRichTextClipboard");
+            Type adapter = typeof(MainWindow).Assembly.GetType("Whiteboard.App.XmlRichTextClipboard");
             MethodInfo parse = adapter.GetMethod("Parse");
             MethodInfo serialize = adapter.GetMethod("Serialize");
             const string sample = "<RichText><TextLines><TextLine><LineSpacing>1.5</LineSpacing><TextAlignment>Center</TextAlignment>" +
@@ -774,9 +891,9 @@ namespace Whiteboard.App.Tests
             Assert(rich.PlainText == "中文 & English\n" && rich.Paragraphs.Count == 2 && rich.Paragraphs[0].LineSpacing == 1.5 &&
                 first.Bold && first.Italic && first.Underline && first.Strikethrough && first.Script == BoardTextScript.Superscript &&
                 first.FontSize == 40 && first.Color == "#FFFF0000" && first.Effects.FillColor == "#FFFFFFFF" && first.Effects.HaloRadius == 8,
-                "Seewo clipboard lost paragraph boundaries, character formatting or independent effects.");
+                "External clipboard lost paragraph boundaries, character formatting or independent effects.");
             var roundTrip = (BoardRichText)parse.Invoke(null, new object[] { serialize.Invoke(null, new object[] { rich }) });
-            Assert(BoardRichText.AreEqual(rich, roundTrip), "Seewo XML export did not preserve the parsed text model.");
+            Assert(BoardRichText.AreEqual(rich, roundTrip), "Clipboard XML export did not preserve the parsed text model.");
             var texturedRich = new BoardRichText
             {
                 Paragraphs = new[]
@@ -802,7 +919,7 @@ namespace Whiteboard.App.Tests
                 texturedXml.Contains("<Source>id://2b50742e13189ed94637f355541dcb13</Source>") &&
                 texturedXml.Contains("<Source>id://e0744e3cfce9de8eba17a24761361f7e</Source>") &&
                 texturedXml.Contains("<Viewport>0,0,86,50</Viewport>") && BoardRichText.AreEqual(texturedRich, texturedRoundTrip),
-                "Native Seewo fill textures did not retain their resource IDs, scale or round-trip properties.");
+                "External fill textures did not retain their resource IDs, scale or round-trip properties.");
             var markerText = new BoardRichText
             {
                 Paragraphs = new[] { BoardTextMarker.Disc, BoardTextMarker.Disc, BoardTextMarker.Square,
@@ -816,28 +933,28 @@ namespace Whiteboard.App.Tests
             };
             string markerXml = (string)serialize.Invoke(null, new object[] { markerText });
             var parsedMarkers = (BoardRichText)parse.Invoke(null, new object[] { markerXml });
-            Assert(parsedMarkers != null, "Seewo list marker XML could not be parsed after export.");
+            Assert(parsedMarkers != null, "External list marker XML could not be parsed after export.");
             Assert(markerText.Paragraphs.Select(p => p.Marker).SequenceEqual(parsedMarkers.Paragraphs.Select(p => p.Marker)),
-                "Seewo list marker types changed during an XML round trip: " +
+                "External list marker types changed during an XML round trip: " +
                 string.Join(",", markerText.Paragraphs.Select(p => p.Marker)) + " -> " +
                 string.Join(",", parsedMarkers.Paragraphs.Select(p => p.Marker)));
             Assert(markerXml.Contains("<AutoNumberType>ArabicPeriod</AutoNumberType>") &&
                 markerXml.Contains("<TextMarker>Circle</TextMarker>") && markerXml.Contains("<TextMarker>Box</TextMarker>") &&
-                !markerXml.Contains("•\t列表"), "Seewo list markers were flattened into text instead of native paragraph markers.");
+                !markerXml.Contains("•\t列表"), "External list markers were flattened into text instead of native paragraph markers.");
             Assert(markerXml.Contains("<TextMarker>Rect</TextMarker>") && markerXml.Contains("<TextMarker>Tick</TextMarker>") &&
                 markerXml.Contains("<TextMarker>Square</TextMarker>") && markerXml.Contains("<Char>▶</Char>") &&
                 !markerXml.Contains("<Source>Wingdings 3</Source>") && markerXml.Contains("<Char>n</Char>") &&
                 markerXml.Contains("<Char>ü</Char>") && markerXml.Contains("<Char>«</Char>"),
-                "Seewo list serialization did not preserve the mapped paragraph markers.");
-            Assert(BoardRichText.AreEqual(markerText, parsedMarkers), "Seewo list text or paragraph formatting changed during an XML round trip.");
-            const string seewoBullet = "<RichText><TextLines><TextLine><LineSpacing>1</LineSpacing><TextRuns><TextRun>" +
+                "External list serialization did not preserve the mapped paragraph markers.");
+            Assert(BoardRichText.AreEqual(markerText, parsedMarkers), "External list text or paragraph formatting changed during an XML round trip.");
+            const string xmlBullet = "<RichText><TextLines><TextLine><LineSpacing>1</LineSpacing><TextRuns><TextRun>" +
                 "<Text>项目 A&#xD;&#xA;</Text><FontSize>40</FontSize><FontFamily><Source>Microsoft YaHei</Source></FontFamily>" +
                 "<Foreground><ColorBrush>#FF000000</ColorBrush></Foreground></TextRun></TextRuns><MarginLeft>48</MarginLeft><Indent>48</Indent>" +
                 "<TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>l</Char><FontSize>40</FontSize></TextMarkerStyle>" +
                 "<TextMarker>Circle</TextMarker><IndentType>Hanging</IndentType></TextLine></TextLines></RichText>";
-            var parsedBullet = (BoardRichText)parse.Invoke(null, new object[] { seewoBullet });
+            var parsedBullet = (BoardRichText)parse.Invoke(null, new object[] { xmlBullet });
             Assert(parsedBullet.Paragraphs[0].Marker == BoardTextMarker.Disc && parsedBullet.PlainText == "项目 A\n",
-                "Seewo's Wingdings circle bullet was confused with the whiteboard's circled-number marker.");
+                "The external Wingdings circle bullet was confused with the whiteboard's circled-number marker.");
             string[] nativeMarkerSamples =
             {
                 "<RichText><TextLines><TextLine><TextMarkerStyle><FontFamily><Source>Wingdings</Source></FontFamily><Char>n</Char></TextMarkerStyle><TextMarker>Rect</TextMarker></TextLine></TextLines></RichText>",
@@ -857,16 +974,16 @@ namespace Whiteboard.App.Tests
             {
                 var nativeMarker = (BoardRichText)parse.Invoke(null, new object[] { nativeMarkerSamples[index] });
                 Assert(nativeMarker?.Paragraphs[0].Marker == nativeMarkerTypes[index],
-                    "A Seewo-native list marker mapped to the wrong whiteboard marker at sample " + index + ".");
+                    "An external list marker mapped to the wrong whiteboard marker at sample " + index + ".");
             }
             foreach (string invalid in new[] { "<RichText>", "<!DOCTYPE RichText [<!ENTITY x 'bad'>]><RichText>&x;</RichText>",
                 sample.Replace("<FontSize>40</FontSize>", "<FontSize>NaN</FontSize>") })
-                Assert(parse.Invoke(null, new object[] { invalid }) == null, "Malformed Seewo data bypassed the text fallback.");
+                Assert(parse.Invoke(null, new object[] { invalid }) == null, "Malformed external data bypassed the text fallback.");
 
             var document = BoardDocument.CreateNew();
             var element = BoardElement.CreateText(20, 20);
             document.Pages[0].Elements.Add(element);
-            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "seewo-clipboard")), () => MessageBoxResult.Cancel);
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "xml-clipboard")), () => MessageBoxResult.Cancel);
             Call(window, "BeginCanvasTextEdit", element);
             var editor = Get<RichTextBox>(window, "_canvasTextEditor");
             editor.SelectAll();
@@ -875,11 +992,11 @@ namespace Whiteboard.App.Tests
             data.SetData(DataFormats.UnicodeText, "plain fallback");
             Call(window, "CanvasRichText_Pasting", editor, new DataObjectPastingEventArgs(data, false, DataFormats.UnicodeText));
             Assert(element.Content == rich.PlainText && BoardRichText.AreEqual(rich, element.RichText),
-                "Pasting Seewo XML lost text, paragraph or character formatting.");
+                "Pasting Clipboard XML lost text, paragraph or character formatting.");
             editor.SelectAll();
             var copied = new DataObject();
             Call(window, "CanvasRichText_Copying", editor, new DataObjectCopyingEventArgs(copied, false));
-            Assert(copied.GetDataPresent("CVTEWindowsTextEditor"), "Copy did not publish the Seewo text format.");
+            Assert(copied.GetDataPresent("CVTEWindowsTextEditor"), "Copy did not publish the external text format.");
             Call(window, "EndCanvasTextEdit");
         }
 
@@ -1130,7 +1247,7 @@ namespace Whiteboard.App.Tests
             element.RichText = BoardRichText.FromPlainText(element);
             Call(window, "RenderAll");
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Text effects consistency")
             { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -1205,7 +1322,7 @@ namespace Whiteboard.App.Tests
             MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "multiline-layout")),
                 () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Multiline text layout verification")
             { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -1316,7 +1433,7 @@ namespace Whiteboard.App.Tests
             element.Height = 140;
             Call(window, "RenderAll");
             var canvas = (Canvas)window.FindName("BoardCanvas");
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Vertical text caret verification")
             { Width = 960, Height = 540, WindowStyle = unchecked((int)0x80000000) }))
             {
@@ -1368,6 +1485,68 @@ namespace Whiteboard.App.Tests
             Get<DispatcherTimer>(window, "_autoSaveTimer").Stop();
             Windows.Add(window);
             return window;
+        }
+
+        private static void SavingLegacyDocumentsProtectsOriginalAndRecovery()
+        {
+            string source = Path.Combine(_directory, "legacy.wboard");
+            string copy = Path.Combine(_directory, "upgraded.wboard");
+            using (var file = File.Create(source))
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+            {
+                using (var writer = new StreamWriter(archive.CreateEntry("manifest.json").Open()))
+                    writer.Write("{\"SchemaVersion\":4,\"DocumentId\":\"old\",\"Title\":\"旧版\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                using (var writer = new StreamWriter(archive.CreateEntry("pages/page-0001.json").Open()))
+                    writer.Write("{\"Id\":\"p\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[]}");
+            }
+            var store = new BoardDocumentStore();
+            byte[] original = File.ReadAllBytes(source);
+            var document = store.Open(source);
+            var recovery = new RecoveryStore(Path.Combine(_directory, "legacy-recovery"));
+            MainWindow window = CreateWindow(document, recovery, () => MessageBoxResult.Yes);
+            Set(window, "_documentPath", source);
+            Call(window, "AddRectangle_Click", null, new RoutedEventArgs());
+            recovery.Save(document);
+            string chosen = null, suggested = null, error = null;
+            bool warned = false;
+            Set(window, "_chooseSavePath", new Func<SaveFileDialog, bool, bool>((dialog, legacy) =>
+            {
+                warned = legacy;
+                suggested = dialog.FileName;
+                if (chosen == null) return false;
+                dialog.FileName = chosen;
+                return true;
+            }));
+            Set(window, "_showSaveError", new Action<string>(message => error = message));
+            Assert(!(bool)Call(window, "ConfirmCanLeaveCurrentDocument") && warned && suggested == "legacy - 新版.wboard" &&
+                error == null && recovery.Exists && Get<bool>(window, "_isDirty"), "Canceling a legacy save discarded work or missed the warning.");
+            chosen = source;
+            Assert(!(bool)Call(window, "SaveCurrentDocument") && error != null && original.SequenceEqual(File.ReadAllBytes(source)),
+                "Selecting the legacy source overwrote it.");
+            chosen = Path.Combine(source, "invalid.wboard");
+            error = null;
+            Assert(!(bool)Call(window, "SaveCurrentDocument") && error != null && Get<string>(window, "_documentPath") == source &&
+                recovery.Exists && Get<bool>(window, "_isDirty"), "A failed Save As changed the target or cleared the draft.");
+            string moved = Path.Combine(_directory, "moved-legacy.wboard");
+            File.Move(source, moved);
+            chosen = null;
+            warned = false;
+            Assert(!(bool)Call(window, "SaveCurrentDocument") && warned && !File.Exists(source),
+                "A moved legacy file lost its source version or was recreated without confirmation.");
+            File.Move(moved, source);
+            chosen = copy;
+            using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert((bool)Call(window, "SaveCurrentDocument") && !recovery.Exists && !Get<bool>(window, "_isDirty") &&
+                    store.ReadSummary(copy).SchemaVersion == BoardDocument.CurrentSchemaVersion && store.Open(copy).Pages[0].Elements.Count == 1 &&
+                    Get<string>(window, "_documentPath") == copy, "Could not save an upgrade copy with the original in use.");
+            chosen = source;
+            Assert(!(bool)Call(window, "SaveDocument", true) && !warned && original.SequenceEqual(File.ReadAllBytes(source)) &&
+                Get<string>(window, "_documentPath") == copy, "Explicit Save As overwrote another legacy file.");
+            chosen = Path.Combine(_directory, "another-copy.wboard");
+            using (File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.None))
+                Call(window, "SaveAsFromMenu_Click", null, new RoutedEventArgs());
+            Assert(Get<string>(window, "_documentPath") == chosen && File.Exists(chosen) && File.Exists(copy),
+                "Save As did not create a separate file.");
         }
 
         private static void AutosavedDraftRequiresConfirmationBeforeNewDocument()
@@ -1456,7 +1635,7 @@ namespace Whiteboard.App.Tests
                 () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
             // Render without showing a window; a hidden Window suppresses its children's layout.
-            ((Border)window.FindName("BoardPageFrame")).Child = null;
+            DetachCanvasForRendering(window);
             using (var source = new HwndSource(new HwndSourceParameters("Whiteboard export verification")
             {
                 Width = (int)document.CanvasWidth,
@@ -1916,6 +2095,85 @@ namespace Whiteboard.App.Tests
                 "Explicit save omitted changes made during background recovery.");
         }
 
+        private static void PageCardMenusFollowReorderingAndUndo()
+        {
+            var document = BoardDocument.CreateNew();
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "page-cards")),
+                () => MessageBoxResult.Cancel);
+            var buttons = Get<Dictionary<string, Button>>(window, "_pageButtons");
+            Button first = buttons[document.Pages[0].Id];
+            MenuItem Item(Button button, string title) => button.ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == title);
+            Assert(!Item(first, "上移一页").IsEnabled && !Item(first, "下移一页").IsEnabled && !Item(first, "删除页面").IsEnabled,
+                "The only page can be moved or deleted.");
+            Call(window, "AddPage_Click", null, new RoutedEventArgs());
+            string secondId = document.Pages[1].Id;
+            var more = ((Grid)first.Parent).Children.OfType<Button>().Single(b => b.Content as string == "⋯");
+            Assert(ReferenceEquals(first.ContextMenu, more.ContextMenu) && Item(first, "下移一页").IsEnabled &&
+                ((TextBlock)window.FindName("PageCountBadge")).Text == "2", "Card menu or page count was not refreshed.");
+            Item(more, "下移一页").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert(document.Pages[0].Id == secondId && Get<string>(window, "_activePageId") == secondId &&
+                ReferenceEquals(first, buttons[document.Pages[1].Id]) && !Item(first, "下移一页").IsEnabled &&
+                System.Windows.Automation.AutomationProperties.GetName(first).StartsWith("第 2 页"),
+                "Reordering changed the selected page, rebuilt an unchanged preview or left stale page controls.");
+            Item(first, "上移一页").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert(document.Pages[1].Id == secondId, "Moving a card up failed.");
+            var history = Get<CommandHistory>(window, "_history");
+            history.Undo();
+            Assert(document.Pages[0].Id == secondId && Item(first, "上移一页").IsEnabled, "Undo left stale menu boundaries.");
+            history.Redo();
+            Assert(document.Pages[1].Id == secondId && !Item(first, "上移一页").IsEnabled, "Redo left stale menu boundaries.");
+            history.Undo();
+            history.Undo();
+            history.Undo();
+            Assert(document.Pages.Count == 1 && Get<string>(window, "_activePageId") == document.Pages[0].Id &&
+                ((Border)first.Content).BorderThickness.Left == 2, "Undoing a new page lost the active card highlight.");
+        }
+
+        private static void PageRailScrollsToTheActiveCard()
+        {
+            var document = BoardDocument.CreateNew();
+            for (int i = 2; i <= 10; i++) document.Pages.Add(BoardPage.Create("页面 " + i));
+            MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "page-scroll")),
+                () => MessageBoxResult.Cancel);
+            var panel = (Border)window.FindName("PagePanelContent");
+            var scroll = (ScrollViewer)window.FindName("PageListScrollViewer");
+            var buttons = Get<Dictionary<string, Button>>(window, "_pageButtons");
+            ((Grid)panel.Parent).Children.Remove(panel);
+            using (var source = new HwndSource(new HwndSourceParameters("Page rail verification")
+            {
+                Width = 220, Height = 490, WindowStyle = unchecked((int)0x80000000)
+            }))
+            {
+                source.RootVisual = panel;
+                void Layout()
+                {
+                    panel.Measure(new Size(220, 490));
+                    panel.Arrange(new Rect(0, 0, 220, 490));
+                    panel.UpdateLayout();
+                    Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+                }
+                Layout();
+                Assert(scroll.ScrollableHeight > 0, "The page rail fixture did not overflow.");
+                Call(window, "SelectPage", document.Pages.Last().Id);
+                Layout();
+                var last = buttons[document.Pages.Last().Id];
+                Assert(scroll.VerticalOffset > 0 && last.TranslatePoint(new Point(0, last.ActualHeight), scroll).Y <= scroll.ActualHeight + 1,
+                    "Selecting the last page left its card outside the viewport.");
+                var more = ((Grid)last.Parent).Children.OfType<Button>().Single(b => b.Content as string == "⋯");
+                var hit = panel.InputHitTest(more.TranslatePoint(new Point(16, 15), panel)) as DependencyObject;
+                while (hit != null && !(hit is Button)) hit = VisualTreeHelper.GetParent(hit);
+                Assert(ReferenceEquals(hit, more), "The selection button intercepted the menu hit area.");
+                Call(window, "SelectPage", document.Pages[0].Id);
+                Layout();
+                Assert(scroll.VerticalOffset < 1, "Selecting the first card did not scroll back to the top.");
+                Call(window, "AddPage_Click", null, new RoutedEventArgs());
+                Layout();
+                var added = buttons[document.Pages.Last().Id];
+                Assert(added.TranslatePoint(new Point(0, added.ActualHeight), scroll).Y <= scroll.ActualHeight + 1,
+                    "Adding a page did not scroll to the new card.");
+            }
+        }
+
         private static void ThumbnailCacheTracksEditsUndoAndPageSize()
         {
             var document = BoardDocument.CreateNew();
@@ -2045,10 +2303,32 @@ namespace Whiteboard.App.Tests
             task.GetAwaiter().GetResult();
         }
 
+        private static void SharedActivityDragDropDispatchesOnlyClassroomCards()
+        {
+            object received = null;
+            var payload = new object();
+            var valid = new DataObject(ClassroomActivityDragDrop.DataFormat, payload);
+            var unrelated = new DataObject("Unrelated.Payload", payload);
+            Assert(ClassroomActivityDragDrop.DispatchDrop(valid, value => received = value) &&
+                ReferenceEquals(received, payload), "Shared drag/drop did not dispatch its classroom card payload.");
+            Assert(!ClassroomActivityDragDrop.DispatchDrop(unrelated, value => received = value) &&
+                ReferenceEquals(received, payload), "Shared drag/drop accepted or replaced an unrelated payload.");
+            var target = new Button();
+            ClassroomActivityDragDrop.EnableTarget(target, value => received = value);
+            var ctor = typeof(DragEventArgs).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+            var drop = (DragEventArgs)ctor.Invoke(new object[]
+                { valid, DragDropKeyStates.None, DragDropEffects.Move, target, new Point(0, 0) });
+            drop.RoutedEvent = UIElement.DropEvent;
+            target.RaiseEvent(drop);
+            Assert(ReferenceEquals(received, payload), "A WPF drop event did not reach the shared placement handler.");
+        }
+
         private static void MatchActivitySelectionDoesNotRevealAnswers()
         {
             var activity = new BoardMatchActivity
             {
+                Theme = 2,
+                ShowTime = false,
                 Pairs = new List<BoardMatchPair>
                 {
                     new BoardMatchPair { Id = "one", Prompt = "1 + 1", Answer = "2" },
@@ -2060,33 +2340,56 @@ namespace Whiteboard.App.Tests
             string path = Path.Combine(_directory, "activity.wboard");
             var store = new BoardDocumentStore();
             store.Save(path, document);
-            var window = new MatchActivityWindow(store.Open(path).Pages[0].MatchActivity);
+            BoardMatchActivity savedMatch = store.Open(path).Pages[0].MatchActivity;
+            var editor = new MatchActivityEditorWindow(savedMatch);
+            Assert(editor.Theme.SelectedIndex == 2 && editor.ShowTime.IsChecked == false,
+                "The match editor did not restore shared theme and timer settings.");
+            editor.Theme.SelectedIndex = 1;
+            editor.ShowTime.IsChecked = true;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => Call(editor, "Save_Click", null, new RoutedEventArgs())));
+            Assert(editor.ShowDialog() == true && editor.ResultActivity.Theme == 1 && editor.ResultActivity.ShowTime,
+                "The match editor did not save shared theme and timer settings.");
+            document.Pages[0].MatchActivity = editor.ResultActivity;
+            store.Save(path, document);
+            savedMatch = store.Open(path).Pages[0].MatchActivity;
+            Assert(savedMatch.Theme == 1 && savedMatch.ShowTime,
+                "The match theme and timer settings did not survive save/reopen.");
+            var window = new MatchActivityWindow(savedMatch);
             try
             {
                 var prompts = Get<Dictionary<string, Button>>(window, "_promptButtons");
                 var answers = Get<Dictionary<string, Button>>(window, "_answerButtons");
                 var session = Get<MatchActivitySession>(window, "_session");
+                Assert(((Border)window.FindName("HeaderPanel")).Background is SolidColorBrush &&
+                    ((TextBlock)window.FindName("ClockText")).Visibility == Visibility.Visible &&
+                    prompts.Values.All(button => button.AllowDrop) && answers.Values.All(button => button.AllowDrop),
+                    "Match activity did not apply the shared theme, timer, and drop targets.");
                 prompts["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert(answers.Values.All(button => ((SolidColorBrush)button.Background).Color == Colors.White),
                     "Selecting a prompt revealed its corresponding answer.");
                 answers["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert(session.CompletedPairCount == 0 && prompts.Values.All(button => button.IsEnabled),
                     "A wrong answer changed the completion count or disabled a prompt.");
-                answers["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert(prompts.Values.All(button => ((SolidColorBrush)button.Background).Color == Colors.White),
-                    "Selecting an answer revealed its corresponding prompt.");
-                prompts["one"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert(session.CompletedPairCount == 1 && !prompts["one"].IsEnabled && !answers["one"].IsEnabled,
-                    "A correct pair did not become completed and disabled.");
-                prompts["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                answers["two"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert(session.CompletedPairCount == 2, "The activity did not complete.");
+                    "A wrong answer revealed its corresponding prompt.");
+                var promptDrag = new MatchActivityWindow.MatchCardDrag("one", true);
+                Call(window, "HandleCardDrop", "one", false, promptDrag);
+                Assert(session.CompletedPairCount == 1 && session.Score == 1 &&
+                    !prompts["one"].IsEnabled && !answers["one"].IsEnabled,
+                    "Dragging a prompt onto its matching answer did not score and disable the pair.");
+                var answerDrag = new MatchActivityWindow.MatchCardDrag("two", false);
+                Call(window, "HandleCardDrop", "two", true, answerDrag);
+                Assert(session.CompletedPairCount == 2 && session.Score == 2, "Dragging an answer onto its prompt did not complete the activity.");
                 Call(window, "Restart_Click", null, new RoutedEventArgs());
                 Assert(session.CompletedPairCount == 0 &&
                     Get<Dictionary<string, Button>>(window, "_promptButtons").Values.All(button => button.IsEnabled),
                     "Restart did not restore all cards.");
-                Assert(store.Open(path).Pages[0].MatchActivity.Pairs.Count == 2,
-                    "Playing the activity changed its saved configuration.");
+                BoardMatchActivity afterPlay = store.Open(path).Pages[0].MatchActivity;
+                Assert(afterPlay.Pairs.Count == 2 && afterPlay.Theme == 1 && afterPlay.ShowTime &&
+                    afterPlay.Pairs[0].Id == "one" && afterPlay.Pairs[1].Id == "two",
+                    "Playing or restarting the activity changed its saved configuration.");
             }
             finally { window.Close(); }
         }
@@ -2095,6 +2398,8 @@ namespace Whiteboard.App.Tests
         {
             BoardChoiceActivity activity = new BoardChoiceActivity
             {
+                Theme = 3,
+                ShowTime = true,
                 Questions = new List<BoardChoiceQuestion>
                 {
                     new BoardChoiceQuestion
@@ -2121,14 +2426,34 @@ namespace Whiteboard.App.Tests
                     }
                 }
             };
+            var choiceDocument = BoardDocument.CreateNew("选择题活动设置回归");
+            choiceDocument.Pages[0].ChoiceActivity = activity;
+            string choicePath = Path.Combine(_directory, "choice-activity.wboard");
+            var choiceStore = new BoardDocumentStore();
+            choiceStore.Save(choicePath, choiceDocument);
+            var choiceEditor = new ChoiceActivityEditorWindow(choiceStore.Open(choicePath).Pages[0].ChoiceActivity);
+            Assert(choiceEditor.Theme.SelectedIndex == 3 && choiceEditor.ShowTime.IsChecked == true,
+                "The choice editor did not restore shared theme and timer settings.");
+            choiceEditor.Theme.SelectedIndex = 2;
+            choiceEditor.ShowTime.IsChecked = false;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => Call(choiceEditor, "Save_Click", null, new RoutedEventArgs())));
+            Assert(choiceEditor.ShowDialog() == true && choiceEditor.ResultActivity.Theme == 2 && !choiceEditor.ResultActivity.ShowTime,
+                "The choice editor did not save shared theme and timer settings.");
+            choiceDocument.Pages[0].ChoiceActivity = choiceEditor.ResultActivity;
+            choiceStore.Save(choicePath, choiceDocument);
+            activity = choiceStore.Open(choicePath).Pages[0].ChoiceActivity;
             var window = new ChoiceActivityWindow(activity);
             StackPanel options = (StackPanel)window.FindName("OptionsPanel");
             TextBlock feedback = (TextBlock)window.FindName("FeedbackText");
             TextBlock progress = (TextBlock)window.FindName("ProgressText");
             Button next = (Button)window.FindName("NextButton");
             var editor = new ChoiceActivityEditorWindow(activity);
-            Assert(((StackPanel)editor.FindName("QuestionsPanel")).Children.Count == 2,
-                "The choice activity editor did not restore each saved question.");
+            Assert(((StackPanel)editor.FindName("QuestionsPanel")).Children.Count == 2 &&
+                ((TextBlock)window.FindName("ClockText")).Visibility == Visibility.Collapsed &&
+                window.FindName("HeaderPanel") is Border,
+                "The choice activity did not restore questions and apply shared theme/timer settings.");
             editor.Close();
 
             try
@@ -2137,15 +2462,21 @@ namespace Whiteboard.App.Tests
                 Assert(feedback.Text.Contains("正确") && next.IsEnabled && options.Children.Cast<Button>().All(button => !button.IsEnabled),
                     "An incorrect choice did not reveal the answer and advance state.");
                 Call(window, "Next_Click", null, new RoutedEventArgs());
-                Assert(progress.Text == "第 2 / 2 题" && ((TextBlock)window.FindName("QuestionText")).Text == "第二题",
-                    "The choice activity did not advance to the next question.");
+                Assert(progress.Text == "第 2 / 2 题" && ((TextBlock)window.FindName("QuestionText")).Text == "第二题" &&
+                    ((TextBlock)window.FindName("ScoreText")).Text == "答对 0 / 2 题",
+                    "The choice activity did not advance with shared score state.");
                 Call(window, "ChooseOption", "second-correct");
                 Call(window, "Next_Click", null, new RoutedEventArgs());
                 Assert(progress.Text == "活动已完成" && ((TextBlock)window.FindName("QuestionText")).Text == "本次答对 1 / 2 题",
                     "The choice activity did not report its final score.");
                 Call(window, "Restart_Click", null, new RoutedEventArgs());
-                Assert(progress.Text == "第 1 / 2 题" && next.IsEnabled == false && feedback.Text.Length == 0,
-                    "Restarting the choice activity did not reset question state and score feedback.");
+                Assert(progress.Text == "第 1 / 2 题" && next.IsEnabled == false && feedback.Text.Length == 0 &&
+                    ((TextBlock)window.FindName("ScoreText")).Text == "答对 0 / 2 题",
+                    "Restarting the choice activity did not reset question state, score, and feedback.");
+                BoardChoiceActivity afterPlay = choiceStore.Open(choicePath).Pages[0].ChoiceActivity;
+                Assert(afterPlay.Theme == 2 && !afterPlay.ShowTime && afterPlay.Questions.Count == 2 &&
+                    afterPlay.Questions[0].CorrectOptionId == "first-correct",
+                    "Playing or restarting the choice activity changed its saved configuration.");
             }
             finally
             {
@@ -2341,6 +2672,11 @@ namespace Whiteboard.App.Tests
                 new object[] { window, new Rect(0, 0, 1092, 580) });
             Assert(window.Width <= 1092 && window.Height <= 580 && window.MinHeight <= 580,
                 "Window sizing exceeds a small desktop work area.");
+        }
+
+        private static void DetachCanvasForRendering(MainWindow window)
+        {
+            ((Panel)window.BoardCanvas.Parent).Children.Remove(window.BoardCanvas);
         }
 
         private static object Call(object window, string name, params object[] args)

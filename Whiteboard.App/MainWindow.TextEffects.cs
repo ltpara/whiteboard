@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Whiteboard.Core.Models;
+using Whiteboard.Core.Commands;
 
 namespace Whiteboard.App
 {
@@ -15,24 +16,43 @@ namespace Whiteboard.App
         private Dictionary<string, Geometry> _gestureMaskBefore;
         private int _textMaskSession;
 
+        private readonly Dictionary<string, ObjectMaskView> _objectMasks = new Dictionary<string, ObjectMaskView>();
+
+        private void ObjectMask_Click(object sender, RoutedEventArgs e)
+        {
+            var element = SingleTarget;
+            if (_isTeachingMode || element?.SupportsObjectMask != true || element.IsLocked) return;
+            bool before = element.ObjectMask, after = ObjectMaskCheckBox.IsChecked == true;
+            if (before != after) _history.Execute(new UndoableCommand("设置对象蒙层",
+                () => element.ObjectMask = after, () => element.ObjectMask = before));
+        }
+
         private void EraseTextMasks(Point start, Point end, double radius)
         {
             if (!_isTeachingMode || _isPreviewMode) return;
             foreach (BoardElement element in _gesturePage.Elements)
             {
-                if (element.Type != BoardElementType.Text || element.TextEffects?.Masked != true) continue;
-                var inverse = new RotateTransform(-element.Rotation, element.Left + element.Width / 2, element.Top + element.Height / 2);
-                Point first = inverse.Transform(start) - new Vector(element.Left, element.Top);
-                Point last = inverse.Transform(end) - new Vector(element.Left, element.Top);
+                if (!element.IsMasked || element.Opacity <= 0) continue;
+                var pose = _playback?.Pose(element.Id) ?? PlaybackPose.Initial;
+                if (pose.Hidden || pose.Opacity <= 0 || pose.Scale <= 0 || pose.Reveal <= 0) continue;
+                var center = new Point(element.Width * element.PivotX, element.Height * element.PivotY);
+                var inverse = new RotateTransform(-element.Rotation - pose.Rotation);
+                var offset = new Point(element.Left + center.X + pose.X, element.Top + center.Y + pose.Y);
+                Point first = center + inverse.Value.Transform(start - offset) / pose.Scale;
+                Point last = center + inverse.Value.Transform(end - offset) / pose.Scale;
+                double localRadius = radius / pose.Scale;
                 var stroke = new GeometryGroup { FillRule = FillRule.Nonzero };
-                stroke.Children.Add(new EllipseGeometry(first, radius, radius));
-                stroke.Children.Add(new EllipseGeometry(last, radius, radius));
+                stroke.Children.Add(new EllipseGeometry(first, localRadius, localRadius));
+                stroke.Children.Add(new EllipseGeometry(last, localRadius, localRadius));
                 if (first != last)
-                    stroke.Children.Add(new LineGeometry(first, last).GetWidenedPathGeometry(new Pen(Brushes.Black, radius * 2)));
-                if (!stroke.Bounds.IntersectsWith(new Rect(0, 0, element.Width, element.Height))) continue;
+                    stroke.Children.Add(new LineGeometry(first, last).GetWidenedPathGeometry(new Pen(Brushes.Black, localRadius * 2)));
+                var visible = new Rect(0, 0, element.Width * pose.Reveal, element.Height);
+                if (!stroke.Bounds.IntersectsWith(visible)) continue;
+                Geometry swept = Geometry.Combine(stroke, new RectangleGeometry(visible), GeometryCombineMode.Intersect, null);
+                if (swept.IsEmpty()) continue;
                 _textMaskReveals.TryGetValue(element.Id, out Geometry previous);
                 if (!_gestureMaskBefore.ContainsKey(element.Id)) _gestureMaskBefore[element.Id] = previous;
-                Geometry revealed = previous == null ? stroke : Geometry.Combine(previous, stroke, GeometryCombineMode.Union, null);
+                Geometry revealed = previous == null ? swept : Geometry.Combine(previous, swept, GeometryCombineMode.Union, null);
                 revealed.Freeze();
                 _textMaskReveals[element.Id] = revealed;
                 RefreshTextMask(element.Id);
@@ -52,9 +72,10 @@ namespace Whiteboard.App
 
         private void RefreshTextMask(string id)
         {
-            if (!_textVisuals.TryGetValue(id, out RichTextBox text)) return;
             _textMaskReveals.TryGetValue(id, out Geometry revealed);
-            TextPresentation.FindView(text)?.SetMaskReveal(_isTeachingMode ? revealed : null);
+            if (!_isTeachingMode) revealed = null;
+            if (_objectMasks.TryGetValue(id, out var mask)) mask.Reveal(revealed);
+            if (_textVisuals.TryGetValue(id, out RichTextBox text)) TextPresentation.FindView(text)?.SetMaskReveal(revealed);
         }
 
         private void TextDirection_Changed(object sender, SelectionChangedEventArgs e)

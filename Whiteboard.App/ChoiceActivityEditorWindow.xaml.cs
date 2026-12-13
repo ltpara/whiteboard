@@ -20,6 +20,7 @@ namespace Whiteboard.App
             InitializeComponent();
             WindowSizing.FitOnFirstShow(this);
             _hasExistingActivity = activity != null;
+            ClassroomActivitySettings.Load(Theme, ShowTime, activity?.Theme ?? 0, activity?.ShowTime ?? true);
             foreach (BoardChoiceQuestion question in activity?.Questions ?? new List<BoardChoiceQuestion>())
                 AddQuestion(question);
             if (_inputs.Count == 0) AddQuestion(null);
@@ -208,7 +209,12 @@ namespace Whiteboard.App
                 ShowValidationError("请至少填写一道选择题。", "内容不足");
                 return;
             }
-            ResultActivity = new BoardChoiceActivity { Questions = questions };
+            ResultActivity = new BoardChoiceActivity
+            {
+                Questions = questions,
+                Theme = ClassroomActivitySettings.ReadTheme(Theme),
+                ShowTime = ClassroomActivitySettings.ReadShowTime(ShowTime)
+            };
             DialogResult = true;
         }
 

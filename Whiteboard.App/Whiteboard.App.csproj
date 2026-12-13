@@ -14,13 +14,10 @@
     <Prefer32Bit Condition="'$(Configuration)' == 'Release'">false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Whiteboard.App.Tests" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.Windows.Forms" />
-  </ItemGroup>
-  <ItemGroup>
-    <Resource Include="Assets\TextTextures\seewo-blue-fill.png" />
-    <Resource Include="Assets\TextTextures\seewo-green-fill.png" />
-    <Resource Include="Assets\TextTextures\seewo-orange-fill.png" />
+    <Reference Include="System.Drawing" />
   </ItemGroup>
 </Project>

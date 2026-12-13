@@ -1,0 +1,59 @@
+<Window x:Class="Whiteboard.App.FunctionGraphEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="函数图像" Width="790" Height="650" MinWidth="700" MinHeight="560"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="函数图像" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="函数以可编辑对象保存；调整坐标范围和刻度，预览后插入画布。" Margin="0,5,0,0"
+                       Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <WrapPanel Grid.Row="1" Margin="0,0,0,12">
+            <Button Content="抛物线" Tag="a*x^2+b*x+c" Click="Example_Click" Margin="0,0,7,0" Padding="12,5" />
+            <Button Content="正弦函数" Tag="sin(x)" Click="Example_Click" Margin="0,0,7,0" Padding="12,5" />
+            <Button Content="平方根" Tag="sqrt(x)" Click="Example_Click" Padding="12,5" />
+        </WrapPanel>
+        <StackPanel Grid.Row="2" Margin="0,0,0,12">
+            <TextBlock Text="f(x) =" Foreground="#FF687386" Margin="0,0,0,4" />
+            <TextBox x:Name="FunctionExpressionTextBox" MinHeight="40" Padding="10,7" FontFamily="Consolas"
+                     FontSize="16" VerticalContentAlignment="Center" TextChanged="GraphSettings_TextChanged"
+                     AutomationProperties.Name="函数表达式" />
+        </StackPanel>
+        <Border Grid.Row="3" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1" CornerRadius="8" Padding="10">
+            <UniformGrid Columns="6">
+                <StackPanel Margin="4"><TextBlock Text="x 最小值"/><TextBox x:Name="XMinimumTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+                <StackPanel Margin="4"><TextBlock Text="x 最大值"/><TextBox x:Name="XMaximumTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+                <StackPanel Margin="4"><TextBlock Text="x 刻度"/><TextBox x:Name="XTickTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+                <StackPanel Margin="4"><TextBlock Text="y 最小值"/><TextBox x:Name="YMinimumTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+                <StackPanel Margin="4"><TextBlock Text="y 最大值"/><TextBox x:Name="YMaximumTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+                <StackPanel Margin="4"><TextBlock Text="y 刻度"/><TextBox x:Name="YTickTextBox" TextChanged="GraphSettings_TextChanged" Padding="7,5"/></StackPanel>
+            </UniformGrid>
+        </Border>
+        <Border Grid.Row="4" Margin="0,12,0,0" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1" CornerRadius="8">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <Grid x:Name="FunctionPreviewHost" MinHeight="300" Margin="14">
+                    <TextBlock x:Name="GraphPreviewPlaceholder" Text="函数预览" Foreground="#FF98A1AE"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </ScrollViewer>
+        </Border>
+        <DockPanel Grid.Row="5" Margin="0,12,0,0">
+            <TextBlock x:Name="GraphErrorText" Foreground="#FFC0392B" VerticalAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="500" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" IsCancel="True" MinWidth="86" Padding="14,7" Margin="0,0,8,0" />
+                <Button x:Name="SaveGraphButton" Content="插入函数图像" IsDefault="True" IsEnabled="False"
+                        MinWidth="120" Padding="16,7" Click="SaveGraph_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -14,7 +14,7 @@ using Whiteboard.Core.Models;
 
 namespace Whiteboard.Core.Tests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int Main(string[] args)
         {
@@ -44,6 +44,16 @@ namespace Whiteboard.Core.Tests
             try
             {
                 DocumentPackageRoundTripsAllPagesAndElements();
+                AnimationSettingsRoundTripAndValidate();
+                FormulaStructuresValidateAndRoundTrip();
+                FunctionGraphExpressionsValidateAndRoundTrip();
+                DynamicGeometryConstraintsMeasureAndRoundTrip();
+                ClassroomExercisesRoundTripAndValidate();
+                ClassroomExercisesRoundTripAndValidate();
+                PictureSettingsValidation();
+                EmbeddedMediaSurvivesSaveAndRecovery();
+                MediaLimitsAndLazyIntegrityChecks();
+                PowerPointInheritsPlaceholderGeometryAndReportsFallbacks();
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
                 LineEndpointsRoundTripAndLegacySchemaMigrates();
@@ -53,6 +63,7 @@ namespace Whiteboard.Core.Tests
                 SchemaFourTextOpensWithDefaultFormatting();
                 SchemaFiveTextRetainsWholeObjectStyles();
                 RichTextPackagesPreserveFormattingAndRejectInvalidRuns();
+                LegacyFileOperationsPreserveSchemaAndPayload();
                 CoursewareFileOperationsRenameAndDuplicateSafely();
                 SavingReplacesAnExistingPackage();
                 OversizedJsonIsRejectedBeforeReplacingDocuments();
@@ -72,6 +83,7 @@ namespace Whiteboard.Core.Tests
                 RasterPdfWriterRejectsInvalidPagesAndPreservesExistingOutput();
                 MatchActivitySessionTracksMatchesAndReplay();
                 ChoiceActivitiesRoundTripAndValidateAnswers();
+                HistoryScopesProtectEarlierChanges();
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
@@ -205,6 +217,62 @@ namespace Whiteboard.Core.Tests
             {
                 DeleteIfExists(path);
             }
+        }
+
+        private static void PowerPointInheritsPlaceholderGeometryAndReportsFallbacks()
+        {
+            string path = NewTemporaryPath();
+            const string relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const string ns = " xmlns:p='http://schemas.openxmlformats.org/presentationml/2006/main' " +
+                "xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:r='" + relationships + "'";
+            string Rel(string type, string target, string id = "r1") =>
+                $"<Relationship Id='{id}' Type='{relationships}/{type}' Target='{target}'/>";
+            string Rels(string items) => "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" + items + "</Relationships>";
+            string Tree(string kind, string shapes) => $"<p:{kind}{ns}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:{kind}>";
+            string Shape(string placeholder, string transform, string text, string style = "") =>
+                $"<p:sp><p:nvSpPr><p:cNvSpPr txBox='1'/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>" +
+                $"<p:spPr>{transform}</p:spPr><p:txBody><a:p><a:r><a:rPr {style}/><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>";
+            const string bounds = "<a:xfrm rot='1800000'><a:off x='300' y='600'/><a:ext cx='4800' cy='2400'/></a:xfrm>";
+            try
+            {
+                using (var file = File.Create(path))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml", $"<p:presentation{ns}><p:sldSz cx='9600' cy='5400'/>" +
+                        "<p:sldIdLst><p:sldId r:id='r1'/><p:sldId r:id='r2'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels", Rels(Rel("slide", "slides/a.xml") + Rel("slide", "slides/b.xml", "r2")));
+                    WriteEntry(archive, "ppt/slides/_rels/a.xml.rels", Rels(Rel("slideLayout", "../layouts/lesson.xml")));
+                    WriteEntry(archive, "ppt/layouts/_rels/lesson.xml.rels", Rels(Rel("slideMaster", "../templates/base.xml")));
+                    WriteEntry(archive, "ppt/templates/base.xml", Tree("sldMaster",
+                        Shape("<p:ph type='title'/>", bounds, "master prompt") + Shape("<p:ph type='body' idx='4'/>", bounds, "body prompt")));
+                    WriteEntry(archive, "ppt/layouts/lesson.xml", Tree("sldLayout",
+                        Shape("<p:ph type='ctrTitle'/>", "", "title prompt") +
+                        Shape("<p:ph idx='1'/>", "<a:xfrm><a:off x='800' y='1100'/></a:xfrm>", "layout prompt")));
+                    WriteEntry(archive, "ppt/slides/a.xml", Tree("sld",
+                        Shape("<p:ph type='title'/>", "", "标题", "u='dbl' strike='sngStrike'") +
+                        Shape("<p:ph idx='1'/>", "<a:xfrm rot='0'><a:ext cx='6600' cy='900'/></a:xfrm>", "正文", "u='none' strike='noStrike'") +
+                        Shape("", bounds, "独立文本框", "u='sng'")));
+                    WriteEntry(archive, "ppt/slides/b.xml", Tree("sld",
+                        Shape("<p:ph idx='2'/>", "", "保留文字") + Shape("<p:ph idx='3'/>", "", "第二段") + "<p:grpSp/>"));
+                }
+                var result = PowerPointImporter.Import(path);
+                var elements = result.Document.Pages[0].Elements;
+                var title = elements[0];
+                var body = elements[1];
+                Assert(elements.Count == 3 && title.Content == "标题" && title.Left == 30 && title.Top == 60 &&
+                    title.Rotation == 30 && title.RichText.Paragraphs[0].Runs[0].Underline &&
+                    title.RichText.Paragraphs[0].Runs[0].Strikethrough, "Master geometry or decoration was lost.");
+                Assert(body.Content == "正文" && body.Left == 80 && body.Top == 110 && body.Width == 660 &&
+                    body.Rotation == 0 && !body.RichText.Paragraphs[0].Runs[0].Underline &&
+                    !body.RichText.Paragraphs[0].Runs[0].Strikethrough, "Layout or slide override was ignored.");
+                Assert(elements[2].Rotation == 30 && elements[2].RichText.Paragraphs[0].Runs[0].Underline,
+                    "A standalone text box lost its rotation or underline.");
+                var fallback = result.Document.Pages[1].Elements;
+                Assert(fallback.Count == 2 && fallback[0].Content == "保留文字" && fallback[1].Top > fallback[0].Top &&
+                    result.SkippedItemCount == 1 && result.SkippedItemPages.SequenceEqual(new[] { 2 }) &&
+                    result.ApproximateLayoutPages.SequenceEqual(new[] { 2 }), "Missing layout text or page diagnostics were lost.");
+            }
+            finally { DeleteIfExists(path); }
         }
 
         private static void PowerPointImportPreservesPagesAndSupportedObjects()
@@ -366,7 +434,7 @@ namespace Whiteboard.Core.Tests
                 var store = new BoardDocumentStore();
                 BoardDocument document = store.Open(path);
                 BoardElement text = document.Pages[0].Elements.Single();
-                Assert(document.SchemaVersion == BoardDocument.CurrentSchemaVersion && text.FontFamily == null &&
+                Assert(document.SourceSchemaVersion == 4 && document.SchemaVersion == BoardDocument.CurrentSchemaVersion && text.FontFamily == null &&
                     !text.IsBold && !text.IsItalic && text.Content == "旧课件文字",
                     "A schema 4 text object must preserve its content and default formatting.");
                 text.FontFamily = "Microsoft YaHei UI";
@@ -560,7 +628,9 @@ namespace Whiteboard.Core.Tests
                 Assert(loaded.SchemaVersion == BoardDocument.CurrentSchemaVersion,
                     "A schema version 2 package was not upgraded to the current schema.");
                 Assert(loaded.Pages[0].MatchActivity != null && loaded.Pages[0].MatchActivity.Pairs.Count == 2 &&
-                       loaded.Pages[0].MatchActivity.Pairs[0].Answer == "恒星",
+                       loaded.Pages[0].MatchActivity.Pairs[0].Answer == "恒星" &&
+                       loaded.Pages[0].MatchActivity.Theme == 0 && loaded.Pages[0].MatchActivity.ShowTime,
+
                     "Migrating a schema version 2 package lost its matching activity.");
                 Assert(string.IsNullOrEmpty(loaded.Pages[0].BackgroundAssetId),
                     "A schema version 2 page unexpectedly acquired a background asset reference.");
@@ -617,6 +687,44 @@ namespace Whiteboard.Core.Tests
             {
                 DeleteIfExists(path);
             }
+        }
+
+        private static void LegacyFileOperationsPreserveSchemaAndPayload()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string path = Path.Combine(directory, "原件.wboard");
+                const string page = "{\"Id\":\"p1\",\"Title\":\"页面 1\",\"BackgroundColor\":\"#FFFFFFFF\",\"Elements\":[]}";
+                using (var file = File.Create(path))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json", "{\"SchemaVersion\":4,\"DocumentId\":\"legacy\",\"Title\":\"原件\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                    WriteEntry(archive, "pages/page-0001.json", page);
+                    WriteEntry(archive, "extras/note.txt", "keep me");
+                }
+                var manager = new CoursewareFileManager();
+                var store = new BoardDocumentStore();
+                byte[] original = File.ReadAllBytes(path);
+                AssertThrows<IOException>(() => store.SaveFromEditor(path, BoardDocument.CreateNew()),
+                    "The final editor write guard allowed a legacy destination.");
+                Assert(original.SequenceEqual(File.ReadAllBytes(path)), "A blocked save modified the legacy file.");
+                string copy = manager.Duplicate(path);
+                string renamed = manager.Rename(path, "新名字");
+                foreach (string filePath in new[] { copy, renamed })
+                {
+                    Assert(store.ReadSummary(filePath).SchemaVersion == 4 &&
+                        store.Open(filePath).Title == Path.GetFileNameWithoutExtension(filePath),
+                        "Managing a legacy file changed its schema or missed its title.");
+                    using (var file = File.OpenRead(filePath))
+                    using (var archive = new ZipArchive(file, ZipArchiveMode.Read))
+                    using (var reader = new StreamReader(archive.GetEntry("pages/page-0001.json").Open()))
+                        Assert(reader.ReadToEnd() == page && archive.GetEntry("extras/note.txt") != null,
+                            "Renaming or copying rewrote legacy page data or dropped an extra entry.");
+                }
+            }
+            finally { Directory.Delete(directory, true); }
         }
 
         private static void CoursewareFileOperationsRenameAndDuplicateSafely()
@@ -1239,6 +1347,40 @@ namespace Whiteboard.Core.Tests
             }
         }
 
+        private static void HistoryScopesProtectEarlierChanges()
+        {
+            int value = 0, notifications = 0;
+            var history = new CommandHistory();
+            history.Changed += (sender, args) => notifications++;
+            var increment = new UndoableCommand("increment", () => value++, () => value--);
+            for (int i = 0; i < 300; i++) history.Execute(increment);
+            history.Undo();
+            int initial = notifications;
+            history.BeginScope();
+            history.Undo();
+            history.Redo();
+            Assert(value == 299 && !history.CanRedo && !history.CanUndo, "Prior edits leaked into an empty scope.");
+            history.EndScope();
+            Assert(notifications == initial && history.CanRedo && history.CanUndo, "An empty scope changed history.");
+            history.BeginScope();
+            history.ValidateApplied = () => "reject";
+            Assert(!history.Execute(increment) && !history.CanRedo, "Rejected edits exposed the old redo branch.");
+            history.ValidateApplied = null;
+            history.Execute(increment);
+            history.Execute(increment);
+            history.Undo();
+            history.Undo();
+            history.Undo();
+            Assert(value == 299 && !history.CanUndo && history.CanRedo, "History trimming moved the undo boundary.");
+            history.Redo();
+            history.Execute(increment);
+            Assert(!history.CanRedo && value == 301, "A new scoped edit kept a stale redo branch.");
+            for (int i = 0; i < 301; i++) history.Execute(increment);
+            while (history.CanUndo) history.Undo();
+            Assert(value == 302, "A trimmed scope did not retain the most recent 300 edits.");
+            history.EndScope();
+        }
+
         private static void CommandHistorySupportsUndoRedoAndBranching()
         {
             var history = new CommandHistory();
@@ -1421,10 +1563,12 @@ namespace Whiteboard.Core.Tests
                     .SequenceEqual(activity.Pairs.Select(pair => pair.Id).OrderBy(id => id)),
                 "Shuffling the answer cards changed or lost a matching pair.");
             Assert(session.TryMatch("pair-1", "pair-2") == MatchAttemptResult.Incorrect &&
-                   session.CompletedPairCount == 0,
-                "An incorrect selection should not complete a pair.");
+                   session.CompletedPairCount == 0 && session.Score == 0 && session.Correct == false &&
+                   session.Feedback.Contains("不对应"),
+                "An incorrect selection should report feedback without scoring a pair.");
             Assert(session.TryMatch("pair-1", "pair-1") == MatchAttemptResult.Correct &&
-                   session.IsMatched("pair-1") && session.CompletedPairCount == 1,
+                   session.IsMatched("pair-1") && session.CompletedPairCount == 1 && session.Score == 1 &&
+                   session.Correct == true,
                 "A correct selection did not mark its pair as completed.");
             Assert(session.TryMatch("pair-1", "pair-1") == MatchAttemptResult.AlreadyMatched &&
                    session.CompletedPairCount == 1,
@@ -1434,8 +1578,8 @@ namespace Whiteboard.Core.Tests
                 "The final correct selection did not complete the activity.");
 
             session.Restart();
-            Assert(session.CompletedPairCount == 0 && !session.IsMatched("pair-1") &&
-                   session.ShuffledAnswers.Select(pair => pair.Id).Distinct().Count() == activity.Pairs.Count,
+            Assert(session.CompletedPairCount == 0 && !session.IsMatched("pair-1") && session.Score == 0 &&
+                   session.Feedback.Length == 0 && session.ShuffledAnswers.Select(pair => pair.Id).Distinct().Count() == activity.Pairs.Count,
                 "Restarting the activity did not reset match state and answer cards.");
         }
 
@@ -1447,6 +1591,8 @@ namespace Whiteboard.Core.Tests
                 var document = BoardDocument.CreateNew("选择题课件");
                 document.Pages[0].ChoiceActivity = new BoardChoiceActivity
                 {
+                    Theme = 2,
+                    ShowTime = false,
                     Questions = new List<BoardChoiceQuestion>
                     {
                         new BoardChoiceQuestion
@@ -1481,8 +1627,20 @@ namespace Whiteboard.Core.Tests
                 Assert(reopened != null && reopened.Questions.Count == 2 &&
                     reopened.Questions[0].Options.Count == 3 &&
                     reopened.Questions[0].CorrectOptionId == "option-a" &&
-                    reopened.Questions[1].Options[1].Text == "4",
-                    "Choice activity did not survive saving and reopening a courseware package.");
+                    reopened.Questions[1].Options[1].Text == "4" && reopened.Theme == 2 && !reopened.ShowTime,
+                    "Choice activity settings did not survive saving and reopening a courseware package.");
+
+                var session = new ChoiceActivitySession(reopened, new Random(2));
+                Assert(session.Choose("option-b") && session.Answered && session.Score == 0 &&
+                    session.Correct == false && session.Feedback.Contains("H₂O"),
+                    "Choice session did not share scoring and feedback behavior.");
+                Assert(session.Next() && session.Index == 1 && !session.Answered && session.Feedback.Length == 0,
+                    "Choice session did not advance and clear feedback.");
+                Assert(session.Choose("option-e") && session.Next() && session.Complete && session.Score == 1,
+                    "Choice session did not finish with the accumulated score.");
+                session.Restart();
+                Assert(!session.Complete && session.Index == 0 && session.Score == 0 && !session.Answered,
+                    "Choice session replay did not reset the run state.");
 
                 reopened.Questions[0].CorrectOptionId = "missing-option";
                 BoardDocument invalid = BoardDocument.CreateNew("不正确答案");
@@ -1501,6 +1659,90 @@ namespace Whiteboard.Core.Tests
             {
                 DeleteIfExists(path);
             }
+        }
+
+        private static void PictureSettingsValidation()
+        {
+            var doc = BoardDocument.CreateNew();
+            doc.SchemaVersion = 14;
+            var shape = BoardElement.CreateShape(BoardElementType.Rectangle, 10, 20);
+            doc.Pages[0].Elements.Add(shape);
+            doc.Validate();
+            Assert(doc.SchemaVersion == BoardDocument.CurrentSchemaVersion && shape.Picture == null, "Pre-picture documents must remain unedited.");
+            shape.Picture = new PictureSettings();
+            AssertThrows<InvalidOperationException>(doc.Validate, "Picture settings attached to a rectangle.");
+            foreach (var invalid in new[] { new PictureSettings { X = .3 }, new PictureSettings { Height = 0 },
+                new PictureSettings { Width = double.NaN }, new PictureSettings { BorderWidth = 25 },
+                new PictureSettings { CornerRadius = double.PositiveInfinity }, new PictureSettings { TransparentColor = "#GGG000" },
+                new PictureSettings { BorderColor = null }, new PictureSettings { Tolerance = 101 } })
+                AssertThrows<InvalidOperationException>(invalid.Validate, "Invalid picture settings accepted.");
+        }
+
+        private static void AnimationSettingsRoundTripAndValidate()
+        {
+            string path = NewTemporaryPath();
+            try
+            {
+                var store = new BoardDocumentStore();
+                using (var file = File.Create(path))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create))
+                {
+                    WriteEntry(archive, "manifest.json",
+                        "{\"SchemaVersion\":12,\"DocumentId\":\"v12\",\"Title\":\"无动画\",\"CanvasWidth\":960,\"CanvasHeight\":540,\"PageCount\":1}");
+                    WriteEntry(archive, "pages/page-0001.json", "{\"Id\":\"page1\",\"Title\":\"页面\",\"Elements\":[]}");
+                }
+                BoardDocument document = store.Open(path);
+                BoardPage page = document.Pages.Single();
+                Assert(document.SourceSchemaVersion == 12 && document.SchemaVersion == BoardDocument.CurrentSchemaVersion &&
+                    page.Transition == BoardTransition.None && page.Animations.Count == 0,
+                    "A schema 12 page should have no animations or transition.");
+                AssertThrows<IOException>(() => store.SaveFromEditor(path, document), "The old file must be protected.");
+                page.Transition = BoardTransition.Wipe;
+                var answer = BoardElement.CreateText(60, 100);
+                var button = BoardElement.CreateShape(BoardElementType.Ellipse, 110, 200);
+                button.Interaction = new BoardInteraction { Action = InteractionAction.Toggle, TargetId = answer.Id };
+                answer.InitiallyHidden = true;
+                page.Elements.AddRange(new[] { answer, button });
+                long initialSize = DocumentCapacity.EstimatePageBytes(page);
+                var movement = new BoardAnimation
+                {
+                    TargetId = button.Id, Effect = AnimationEffect.Path, Trigger = AnimationTrigger.AfterPrevious,
+                    DurationMs = 250, DelayMs = 400, OffsetX = 20, OffsetY = -10, Scale = 2, Degrees = 180,
+                    Path = new List<MotionPoint> { new MotionPoint(), new MotionPoint { X = 45, Y = -90 } }
+                };
+                page.Animations.Add(new BoardAnimation { TargetId = answer.Id, Effect = AnimationEffect.FadeIn });
+                page.Animations.Add(movement);
+                Assert(DocumentCapacity.EstimatePageBytes(page) > initialSize, "Animation payload did not count towards capacity.");
+                store.Save(path, document);
+                var opened = store.Open(path).Pages[0];
+                var animation = opened.Animations[1];
+                Assert(opened.Transition == BoardTransition.Wipe && opened.Animations[0].IsEntrance &&
+                    opened.Elements[0].InitiallyHidden && opened.Elements[1].Interaction.TargetId == answer.Id &&
+                    opened.Elements[1].Interaction.Action == InteractionAction.Toggle &&
+                    animation.TargetId == button.Id && animation.Effect == AnimationEffect.Path &&
+                    animation.Trigger == AnimationTrigger.AfterPrevious && animation.DelayMs == 400 && animation.DurationMs == 250 &&
+                    animation.Path[1].Y == -90 && animation.OffsetX == 20 && animation.Degrees == 180 && animation.Scale == 2,
+                    "Lost stored transition, trigger, motion or interaction settings.");
+                var duplicate = animation.Clone(new Dictionary<string, string> { [button.Id] = "copy" });
+                duplicate.Path[1].Y = 30;
+                Assert(duplicate.TargetId == "copy" && animation.Path[1].Y == -90, "Motion paths share mutable points.");
+                movement.DelayMs = -1;
+                AssertThrows<InvalidOperationException>(document.Validate, "Negative delays must be rejected.");
+                movement.DelayMs = 0;
+                movement.Path[0].Y = double.NaN;
+                AssertThrows<InvalidOperationException>(document.Validate, "Invalid path coordinates must be rejected.");
+                movement.Path[0].Y = 0;
+                page.Transition = (BoardTransition)99;
+                AssertThrows<InvalidOperationException>(document.Validate, "Invalid transitions must be rejected.");
+                page.Transition = BoardTransition.None;
+                button.Interaction.TargetId = null;
+                AssertThrows<InvalidOperationException>(document.Validate, "A toggle needs a target.");
+                button.Interaction = null;
+                page.Animations = Enumerable.Repeat(movement, DocumentCapacity.MaximumAnimationsPerPage + 1).ToList();
+                Assert(DocumentCapacity.GetError(document) != null, "Animation count limit not enforced during editing.");
+                AssertThrows<InvalidOperationException>(document.Validate, "Animation count limit not enforced on load.");
+            }
+            finally { DeleteIfExists(path); }
         }
 
         private static int CountOccurrences(string value, string token)

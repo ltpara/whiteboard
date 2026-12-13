@@ -1,0 +1,25 @@
+<UserControl x:Class="Whiteboard.App.Controls.FocusOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed" SizeChanged="Overlay_SizeChanged" ClipToBounds="True">
+    <Grid>
+        <Canvas x:Name="Surface" Background="Transparent" Cursor="SizeAll" Stylus.IsPressAndHoldEnabled="False"
+                MouseLeftButtonDown="Surface_Down" MouseMove="Surface_Move" MouseLeftButtonUp="Surface_Up">
+            <Path x:Name="Shade" Fill="#CA111928" IsHitTestVisible="False" />
+            <Ellipse x:Name="Lens" Stroke="White" StrokeThickness="3" IsHitTestVisible="False" />
+            <Rectangle x:Name="Curtain" Fill="#FF243349" IsHitTestVisible="False" />
+            <Rectangle x:Name="Hem" Fill="#FF5EC6B8" RadiusX="4" RadiusY="4" IsHitTestVisible="False" />
+        </Canvas>
+        <Border x:Name="Toolbar" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="12" Background="White"
+                CornerRadius="12" Padding="13,8" Effect="{StaticResource FloatShadow}">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="Title" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <Slider x:Name="Adjustment" Width="145" VerticalAlignment="Center" IsMoveToPointEnabled="True" ValueChanged="Adjustment_Changed" />
+                <TextBlock x:Name="ValueLabel" VerticalAlignment="Center" MinWidth="55" Margin="8,0,0,0" />
+                <Button x:Name="Direction" Content="切为左右拖动" Style="{StaticResource PanelButton}" Click="Direction_Click" />
+                <Button x:Name="Pin" Content="移到上方" Style="{StaticResource PanelButton}" Click="Pin_Click" Margin="6,0" />
+                <Button x:Name="Close" Content="关闭" Style="{StaticResource PrimaryButton}" Click="Close_Click" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

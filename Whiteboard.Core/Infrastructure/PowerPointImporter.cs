@@ -15,6 +15,8 @@ namespace Whiteboard.Core.Infrastructure
     {
         public BoardDocument Document { get; internal set; }
         public int SkippedItemCount { get; internal set; }
+        public IReadOnlyList<int> SkippedItemPages { get; internal set; }
+        public IReadOnlyList<int> ApproximateLayoutPages { get; internal set; }
     }
 
     /// <summary>
@@ -44,7 +46,8 @@ namespace Whiteboard.Core.Infrastructure
         private readonly Dictionary<string, string> _overrideContentTypes;
         private readonly Dictionary<string, string> _themeColors;
         private readonly Dictionary<string, string> _assetIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, string> _relationshipTargets = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, PlaceholderMap> _layouts = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
+        private readonly Dictionary<string, PlaceholderMap> _masters = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
         private readonly List<BoardAsset> _assets = new List<BoardAsset>();
         private BoardDocument _document;
         private double _scale;
@@ -97,9 +100,7 @@ namespace Whiteboard.Core.Infrastructure
             _document.CanvasWidth = slideWidth * _scale;
             _document.CanvasHeight = slideHeight * _scale;
 
-            string presentationRelsPath = RelationshipPartPath("ppt/presentation.xml");
-            Dictionary<string, string> presentationRelationships = ReadRelationships(presentationRelsPath,
-                "ppt/presentation.xml");
+            var presentationRelationships = ReadRelationships("ppt/presentation.xml", null, out _);
             List<string> slideParts = presentation.Root?.Element(P + "sldIdLst")?.Elements(P + "sldId")
                 .Select(slideId => (string)slideId.Attribute(R + "id"))
                 .Where(id => !string.IsNullOrWhiteSpace(id) && presentationRelationships.ContainsKey(id))
@@ -108,25 +109,41 @@ namespace Whiteboard.Core.Infrastructure
             if (slideParts.Count == 0 || slideParts.Count > DocumentCapacity.MaximumPages)
                 throw new InvalidDataException("PowerPoint 必须包含 1 到 500 张幻灯片。");
 
+            var skippedPages = new List<int>();
+            var approximatePages = new List<int>();
             for (int index = 0; index < slideParts.Count; index++)
             {
                 string slidePart = slideParts[index];
                 XDocument slide = ReadXml(slidePart);
-                Dictionary<string, string> slideRelationships = ReadRelationships(
-                    RelationshipPartPath(slidePart), slidePart);
+                var slideRelationships = ReadRelationships(slidePart, "slideLayout", out string layoutPart);
+                PlaceholderMap layout = ReadPlaceholders(layoutPart, true);
+                var unplacedText = new List<BoardElement>();
+                int skippedBefore = _skippedItemCount;
                 BoardPage page = BoardPage.Create("页面 " + (index + 1).ToString(CultureInfo.InvariantCulture));
                 page.BackgroundColor = ReadSlideBackground(slide.Root);
                 XElement shapeTree = slide.Root?.Element(P + "cSld")?.Element(P + "spTree");
                 foreach (XElement item in shapeTree?.Elements() ?? Enumerable.Empty<XElement>())
                 {
                     if (item.Name == P + "sp" || item.Name == P + "cxnSp")
-                        ImportShape(item, page);
+                        ImportShape(item, page, layout, unplacedText);
                     else if (item.Name == P + "pic")
                         ImportPicture(item, page, slideRelationships);
                     else if (item.Name == P + "graphicFrame")
                         ImportTable(item, page);
                     else if (item.Name != P + "nvGrpSpPr" && item.Name != P + "grpSpPr")
                         _skippedItemCount++;
+                }
+                if (_skippedItemCount != skippedBefore) skippedPages.Add(index + 1);
+                if (unplacedText.Count > 0)
+                {
+                    approximatePages.Add(index + 1);
+                    double start = page.Elements.Count == unplacedText.Count ? 0.05 : 0.25;
+                    double row = _document.CanvasHeight * (0.95 - start) / unplacedText.Count;
+                    for (int i = 0; i < unplacedText.Count; i++)
+                    {
+                        unplacedText[i].Top = _document.CanvasHeight * start + i * row;
+                        unplacedText[i].Height = Math.Max(1, row * 0.95);
+                    }
                 }
                 _document.Pages.Add(page);
             }
@@ -137,17 +154,86 @@ namespace Whiteboard.Core.Infrastructure
             return new PowerPointImportResult
             {
                 Document = _document,
-                SkippedItemCount = _skippedItemCount
+                SkippedItemCount = _skippedItemCount,
+                SkippedItemPages = skippedPages.AsReadOnly(),
+                ApproximateLayoutPages = approximatePages.AsReadOnly()
             };
         }
 
-        private void ImportShape(XElement shape, BoardPage page)
+        private sealed class PlaceholderMap : Dictionary<string, XElement> { }
+
+        private static XElement Placeholder(XElement shape) =>
+            shape.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
+
+        private static string MasterKey(XElement placeholder)
+        {
+            string type = (string)placeholder.Attribute("type") ?? "obj";
+            switch (type)
+            {
+                case "ctrTitle": return "title";
+                case "obj": case "subTitle": case "chart": case "tbl": case "pic":
+                case "dgm": case "media": case "clipArt": return "body";
+                default: return type;
+            }
+        }
+
+        // A slide references its layout by placeholder index, a layout references its master by role.
+        // Cache only geometry, never the prompts or sample text from either template.
+        private PlaceholderMap ReadPlaceholders(string part, bool isLayout)
+        {
+            if (part == null || !_entries.ContainsKey(part)) return null;
+            var cache = isLayout ? _layouts : _masters;
+            if (cache.TryGetValue(part, out var map)) return map;
+            map = new PlaceholderMap();
+            PlaceholderMap master = null;
+            if (isLayout)
+            {
+                ReadRelationships(part, "slideMaster", out string masterPart);
+                master = ReadPlaceholders(masterPart, false);
+            }
+            var tree = ReadXml(part).Root?.Element(P + "cSld")?.Element(P + "spTree");
+            foreach (var shape in tree?.Elements(P + "sp") ?? Enumerable.Empty<XElement>())
+            {
+                XElement ph = Placeholder(shape);
+                if (ph == null) continue;
+                string key = isLayout ? (string)ph.Attribute("idx") ?? "0" : MasterKey(ph);
+                var transform = InheritTransform(shape.Element(P + "spPr")?.Element(A + "xfrm"), master, MasterKey(ph));
+                if (transform != null && !map.ContainsKey(key)) map.Add(key, new XElement(transform));
+            }
+            cache.Add(part, map);
+            return map;
+        }
+
+        private static XElement InheritTransform(XElement local, PlaceholderMap parents, string key)
+        {
+            if (parents == null || !parents.TryGetValue(key, out XElement parent)) return local;
+            if (local == null) return parent;
+            var combined = new XElement(local);
+            if (local.Attribute("rot") == null) combined.Add(parent.Attribute("rot"));
+            if (local.Element(A + "off") == null) combined.Add(parent.Element(A + "off"));
+            if (local.Element(A + "ext") == null) combined.Add(parent.Element(A + "ext"));
+            return combined;
+        }
+
+        private void ImportShape(XElement shape, BoardPage page, PlaceholderMap layout, List<BoardElement> unplacedText)
         {
             XElement shapeProperties = shape.Element(P + "spPr");
             XElement transform = shapeProperties?.Element(A + "xfrm");
+            XElement ph = Placeholder(shape);
+            XElement textBody = shape.Element(P + "txBody");
+            if (ph != null)
+            {
+                if (!HasAnyText(textBody)) return;
+                transform = InheritTransform(transform, layout, (string)ph.Attribute("idx") ?? "0");
+            }
             if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
             {
-                _skippedItemCount++;
+                if (ph == null) { _skippedItemCount++; return; }
+                BoardElement fallback = CreateTextElement(textBody, _document.CanvasWidth * 0.05, 0,
+                    _document.CanvasWidth * 0.9, _document.CanvasHeight);
+                fallback.Rotation = ReadRotation(transform);
+                page.Elements.Add(fallback);
+                unplacedText.Add(fallback);
                 return;
             }
 
@@ -184,12 +270,10 @@ namespace Whiteboard.Core.Infrastructure
                 _skippedItemCount++;
             }
 
-            XElement textBody = shape.Element(P + "txBody");
             if (!HasAnyText(textBody)) return;
 
             BoardElement text = CreateTextElement(textBody, left, top, width, height);
-            if (!textBox && type.HasValue)
-                text.Rotation = ReadRotation(transform);
+            text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
         }
 
@@ -360,8 +444,8 @@ namespace Whiteboard.Core.Infrastructure
                 Color = ReadColor(properties?.Element(A + "solidFill"), "#FF202733"),
                 Bold = ReadBoolean((string)properties?.Attribute("b")),
                 Italic = ReadBoolean((string)properties?.Attribute("i")),
-                Underline = ReadBoolean((string)properties?.Attribute("u")),
-                Strikethrough = ReadBoolean((string)properties?.Attribute("strike")),
+                Underline = HasTextDecoration((string)properties?.Attribute("u")),
+                Strikethrough = HasTextDecoration((string)properties?.Attribute("strike")),
                 Script = ReadScript(properties)
             };
         }
@@ -393,8 +477,13 @@ namespace Whiteboard.Core.Infrastructure
             return "#" + alpha.ToString("X2", CultureInfo.InvariantCulture) + rgb.ToUpperInvariant();
         }
 
-        private Dictionary<string, string> ReadRelationships(string relationshipsPart, string sourcePart)
+        private static bool HasTextDecoration(string value) => !string.IsNullOrWhiteSpace(value) &&
+            value != "none" && value != "noStrike" && value != "0" && !string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+
+        private Dictionary<string, string> ReadRelationships(string sourcePart, string parentType, out string parentPart)
         {
+            parentPart = null;
+            string relationshipsPart = RelationshipPartPath(sourcePart);
             var relationships = new Dictionary<string, string>(StringComparer.Ordinal);
             if (!_entries.ContainsKey(relationshipsPart)) return relationships;
             XDocument document = ReadXml(relationshipsPart);
@@ -406,6 +495,8 @@ namespace Whiteboard.Core.Infrastructure
                     string.Equals((string)relationship.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase))
                     continue;
                 relationships[id] = ResolvePartTarget(sourcePart, target);
+                if (parentType != null && (string)relationship.Attribute("Type") == RelationshipNamespace + "/" + parentType)
+                    parentPart = relationships[id];
             }
             return relationships;
         }

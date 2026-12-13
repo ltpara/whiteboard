@@ -169,22 +169,37 @@
                         <Button Style="{StaticResource ToolButton}" Content="文字"
                                 local:Icon.Path="M5 7 V5 H19 V7 M12 5 V19 M9 19 H15"
                                 Click="AddText_Click" ToolTip="插入文本框" />
+                        <Button x:Name="AddFormulaButton" Style="{StaticResource ToolButton}" Content="公式"
+                                local:Icon.Path="M5 5 H19 M9 5 V19 M15 11 H20 M18 8 V14"
+                                Click="AddFormula_Click" ToolTip="插入可编辑的数学公式" />
                         <Button x:Name="ShapeMenuButton" Style="{StaticResource ToolButton}" Content="形状"
                                 local:Icon.Path="M4.5 5.5 H12 V13 H4.5 Z M13 12 A5.5 5.5 0 1 0 13 23 A5.5 5.5 0 1 0 13 12"
-                                Click="ShowShapeMenu_Click" ToolTip="插入矩形、椭圆、直线或箭头" />
+                                Click="ShowShapeMenu_Click" ToolTip="选择形状、线条、流程图或数学图形" />
                         <Button Style="{StaticResource ToolButton}" Content="图片"
                                 local:Icon.Path="M4.5 5.5 H19.5 V18.5 H4.5 Z M4.5 15.5 L9 11 L13 15 L16 12 L19.5 15.5 M10.6 8.4 A1.3 1.3 0 1 1 8 8.4 A1.3 1.3 0 1 1 10.6 8.4"
                                 Click="AddImage_Click" ToolTip="插入图片（PNG / JPEG / BMP / GIF）" />
+                        <Button x:Name="AddAudioButton" Style="{StaticResource ToolButton}" Content="音频"
+                                local:Icon.Path="M4 9 H8 L13 5 V19 L8 15 H4 Z M16 9 Q19 12 16 15 M19 6 Q25 12 19 18"
+                                Click="ChooseMedia_Click" ToolTip="插入 MP3 或 WAV 听力素材" />
+                        <Button x:Name="AddVideoButton" Style="{StaticResource ToolButton}" Content="视频"
+                                local:Icon.Path="M3 5 H16 V19 H3 Z M16 10 L21 7 V17 L16 14 M8 9 L12 12 L8 15 Z"
+                                Click="ChooseMedia_Click" ToolTip="插入 MP4 视频" />
+                        <Button x:Name="AddAttachmentButton" Style="{StaticResource ToolButton}" Content="附件"
+                                local:Icon.Path="M19 11 L11 19 A5 5 0 0 1 4 12 L13 3 A4 4 0 0 1 19 9 L10 18 A2 2 0 0 1 7 15 L15 7"
+                                Click="ChooseAttachment_Click" ToolTip="嵌入 PDF、TXT、DOCX、XLSX 或 PPTX 文件" />
+                        <Button x:Name="AddWebLinkButton" Style="{StaticResource ToolButton}" Content="网页"
+                                local:Icon.Path="M10 6 H5 V19 H18 V14 M12 4 H20 V12 M10 14 L20 4"
+                                Click="EditWebLink_Click" ToolTip="插入网页链接" />
                         <Button Style="{StaticResource ToolButton}" Content="表格"
                                 local:Icon.Path="M4.5 5.5 H19.5 V18.5 H4.5 Z M4.5 10.2 H19.5 M4.5 14.8 H19.5 M10 5.5 V18.5 M14.5 5.5 V18.5"
                                 Click="AddTable_Click" ToolTip="插入表格" />
                         <Button x:Name="ClassroomActivityButton" Style="{StaticResource ToolButton}" Content="课堂活动"
                                 local:Icon.Path="M9.5 8.5 H7 A3.5 3.5 0 0 0 7 15.5 H9.5 M14.5 8.5 H17 A3.5 3.5 0 0 1 17 15.5 H14.5 M8 12 H16"
                                 Click="ShowClassroomActivityMenu_Click"
-                                ToolTip="为当前页面设置配对或选择题活动" />
-                        <Button Style="{StaticResource ToolButton}" Content="思维导图"
+                                ToolTip="设置配对、选择题和八种课堂练习" />
+                        <Button x:Name="MindMenuButton" Style="{StaticResource ToolButton}" Content="思维导图"
                                 local:Icon.Path="M12 12 A3 3 0 1 0 12 18 A3 3 0 1 0 12 12 M5 5 H8 M16 5 H19 M5 19 H8 M16 19 H19 M8 6.5 L10.2 10.2 M16 6.5 L13.8 10.2 M8 17.5 L10.2 14 M16 17.5 L13.8 14"
-                                Click="AddMindMap_Click" ToolTip="插入可编辑的中心主题与分支节点" />
+                                Click="MindMenu_Click" ToolTip="插入树形导图或原有组合模板" />
                         <Button x:Name="SubjectToolsButton" Style="{StaticResource ToolButton}" Content="学科工具"
                                 local:Icon.Path="M4 20 H20 M6 17 V11 M10 17 V7 M14 17 V4 M18 17 V9 M5 8 H8 M16 6 H19"
                                 Click="ShowSubjectTools_Click" ToolTip="插入基础数学坐标系或数轴" />
@@ -202,15 +217,16 @@
                 <Popup x:Name="ShapeMenuPopup" PlacementTarget="{Binding ElementName=ShapeMenuButton}"
                        Placement="Bottom" VerticalOffset="7" StaysOpen="False"
                        AllowsTransparency="True" PopupAnimation="Fade">
-                    <Border Width="214" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
+                    <Border Width="524" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
                             CornerRadius="12" Padding="9" Margin="0,0,10,10">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.18" />
                         </Border.Effect>
+                        <ScrollViewer MaxHeight="460" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <TextBlock Text="插入形状" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
-                            <UniformGrid Columns="2">
+                            <UniformGrid Columns="4">
                                 <Button Style="{StaticResource ToolbarButton}" Height="46" Margin="2"
                                         Content="矩形" Click="AddRectangleFromMenu_Click"
                                         local:Icon.Path="M4.5 5.5 H19.5 V18.5 H4.5 Z" />
@@ -226,7 +242,13 @@
                                         ToolTip="在画布上按住并拖动，箭头指向抬笔位置"
                                         local:Icon.Path="M5 19 L19 5 M12.5 5 H19 V11.5" />
                             </UniformGrid>
+                            <StackPanel Orientation="Horizontal" Margin="6,6,0,0">
+                                <TextBlock Text="正多边形边数" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" />
+                                <ComboBox x:Name="PolygonSides" Style="{StaticResource FieldComboBox}" Width="80" />
+                            </StackPanel>
+                            <StackPanel x:Name="VectorGroups" />
                         </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Popup>
 
@@ -247,6 +269,34 @@
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="数轴" Click="AddNumberLine_Click"
                                     ToolTip="插入带整数刻度的可编辑数轴" />
+                            <Button x:Name="AddFunctionGraphButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="函数图像" Click="AddFunctionGraph_Click"
+                                    ToolTip="绘制并保存可编辑函数图像，设置坐标范围和刻度" />
+                            <Button x:Name="AddDynamicGeometryButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="动态几何" Click="AddDynamicGeometry_Click"
+                                    ToolTip="插入可拖动控制点的三角形，设置直角或等腰约束并测量长度、角度" />
+                            <Button x:Name="AddStraightRulerButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="直尺" Click="AddStraightRuler_Click"
+                                    ToolTip="添加可移动直尺；选择画笔或直线工具沿边绘制" />
+                            <Button x:Name="AddTriangleRulerButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="三角尺" Click="AddTriangleRuler_Click"
+                                    ToolTip="添加 45° 三角尺；可移动、旋转并沿边绘制" />
+                            <Button x:Name="AddProtractorButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="量角器" Click="AddProtractor_Click"
+                                    ToolTip="添加可移动、旋转的 180° 量角器" />
+                            <Button x:Name="AddCompassButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="圆规" Click="AddCompass_Click"
+                                    ToolTip="设置半径并绘制圆或圆弧" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
+                <Popup x:Name="MindMenu" PlacementTarget="{Binding ElementName=MindMenuButton}" Placement="Bottom"
+                       VerticalOffset="7" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                    <Border Width="226" Background="White" CornerRadius="12" Padding="9" Margin="8" Effect="{StaticResource FloatShadow}">
+                        <StackPanel>
+                            <Button x:Name="AddTree" Style="{StaticResource ToolbarButton}" Height="42" Content="树形思维导图" Click="AddTree_Click" />
+                            <Button x:Name="AddGroupMap" Style="{StaticResource ToolbarButton}" Height="42" Content="组合图形模板" Click="AddMindMap_Click" />
                         </StackPanel>
                     </Border>
                 </Popup>
@@ -254,7 +304,7 @@
                 <Popup x:Name="ClassroomActivityPopup" PlacementTarget="{Binding ElementName=ClassroomActivityButton}"
                        Placement="Bottom" VerticalOffset="7" StaysOpen="False"
                        AllowsTransparency="True" PopupAnimation="Fade">
-                    <Border Width="226" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
+                    <Border Width="305" Background="White" BorderBrush="#E3E8F0" BorderThickness="1"
                             CornerRadius="12" Padding="9" Margin="0,0,10,10">
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.18" />
@@ -268,6 +318,7 @@
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="选择题" Click="ConfigureChoiceActivity_Click"
                                     ToolTip="设置题目、选项和正确答案" />
+                            <UniformGrid x:Name="ExerciseButtons" Columns="2" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Border>
                 </Popup>
@@ -295,8 +346,11 @@
                                     ToolTip="导入 PPTX 幻灯片并转换为可编辑页面"
                                     local:Icon.Path="M4.5 4.5 H14 L19 9.5 V19.5 H4.5 Z M14 4.5 V9.5 H19 M8 13 H15 M8 16 H13" />
                             <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
-                                    Content="保存课件" Click="SaveDocumentFromMenu_Click"
+                                    Content="保存课件" Click="SaveDocumentFromMenu_Click" ToolTip="保存课件 (Ctrl+S)"
                                     local:Icon.Path="M5 4.5 H16 L19 7.5 V19.5 H5 Z M8 4.5 V10 H15.5 V4.5 M8.5 14.5 H15.5 V19.5 H8.5 Z" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
+                                    Content="另存为…" Click="SaveAsFromMenu_Click" ToolTip="另存为 (Ctrl+Shift+S)"
+                                    local:Icon.Path="M18 10 V7 L15 4 H4 V19 H9 M7 4 V10 H14 V4 M12 20 L13 16 L19 10 L22 13 L16 19 Z" />
                             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="5,5" />
                             <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
                                     Content="导出当前页为 PNG" Click="ExportPngFromMenu_Click"
@@ -320,7 +374,7 @@
         <!-- ================= Workspace ================= -->
         <Grid x:Name="WorkspaceGrid" Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="PagePanelColumn" Width="184" />
+                <ColumnDefinition x:Name="PagePanelColumn" Width="220" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition x:Name="PropertiesPanelColumn" Width="276" />
             </Grid.ColumnDefinitions>
@@ -347,8 +401,8 @@
                         </Border>
                     </DockPanel>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                  Margin="0,0,-4,0">
+                    <ScrollViewer x:Name="PageListScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" Margin="0,0,-4,0">
                         <StackPanel x:Name="PageListPanel" Margin="0,0,4,0" />
                     </ScrollViewer>
 
@@ -386,8 +440,12 @@
                                       SizeChanged="BoardViewport_SizeChanged" Background="Transparent">
                             <Border x:Name="BoardPageFrame" Width="960" Height="540" Background="White"
                                     BorderBrush="#DCE2EB" BorderThickness="1" ClipToBounds="True"
-                                    Effect="{StaticResource PageShadow}">
-                                <Canvas x:Name="BoardCanvas" Width="960" Height="540" Background="White"
+                                    Effect="{StaticResource PageShadow}"
+                                    PreviewMouseLeftButtonDown="PlaybackPointerDown" PreviewMouseLeftButtonUp="PlaybackPointerUp"
+                                    PreviewMouseMove="PlaybackPointerMove" LostMouseCapture="PlaybackCaptureLost">
+                                <Grid ClipToBounds="True">
+                                <Image x:Name="OutgoingPage" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
+                                <Canvas x:Name="BoardCanvas" Focusable="True" KeyboardNavigation.IsTabStop="False" Width="960" Height="540" Background="White"
                                         ClipToBounds="True" PreviewMouseLeftButtonDown="BoardCanvas_PreviewMouseLeftButtonDown"
                                         PreviewMouseMove="BoardCanvas_PreviewMouseMove"
                                         PreviewMouseLeftButtonUp="BoardCanvas_PreviewMouseLeftButtonUp"
@@ -398,9 +456,45 @@
                                         LostStylusCapture="BoardCanvas_LostStylusCapture"
                                         MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown"
                                         ContextMenuOpening="BoardCanvas_ContextMenuOpening" />
+                                </Grid>
                             </Border>
                         </ScrollViewer>
                     </Grid>
+                </Border>
+
+                <Border x:Name="MediaBar" Visibility="Collapsed" Grid.Row="0" Panel.ZIndex="1010" VerticalAlignment="Top"
+                        HorizontalAlignment="Stretch" MaxWidth="680" Margin="10" Background="White" Padding="12,8" CornerRadius="12"
+                        Effect="{StaticResource FloatShadow}">
+                    <StackPanel>
+                        <DockPanel LastChildFill="True">
+                            <Button x:Name="CloseMedia" DockPanel.Dock="Right" Content="关闭" Style="{StaticResource PanelButton}"
+                                    Click="CloseMedia_Click" Padding="8,3" />
+                            <TextBlock x:Name="MediaStatus" Foreground="{StaticResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" Margin="0,0,8,0" />
+                        </DockPanel>
+                        <Grid x:Name="MediaControls" Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ToggleMedia" Content="暂停" Style="{StaticResource PanelButton}" Padding="8,5" Click="ToggleMedia_Click" />
+                            <Button x:Name="StopMedia" Grid.Column="1" Content="停止" Style="{StaticResource PanelButton}" Padding="8,5" Click="StopMedia_Click" />
+                            <Slider x:Name="MediaPosition" Grid.Column="2" VerticalAlignment="Center" Margin="8,0" Maximum="1"
+                                    IsMoveToPointEnabled="True" ValueChanged="MediaPosition_Changed" ToolTip="播放进度" />
+                            <TextBlock Grid.Column="3" Text="音量" VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" />
+                            <Slider x:Name="MediaVolume" Grid.Column="4" Minimum="0" Maximum="1" Value="0.7" Width="68" Margin="4,0,0,0"
+                                    VerticalAlignment="Center" IsMoveToPointEnabled="True" ValueChanged="MediaVolume_Changed" ToolTip="播放音量" />
+                        </Grid>
+                        <WrapPanel x:Name="VideoControls" Visibility="Collapsed" Margin="0,4,0,0">
+                            <Button x:Name="VideoFullscreen" Content="全屏" Style="{StaticResource PanelButton}" Click="VideoFullscreen_Click" />
+                            <ComboBox x:Name="PlaybackSpeed" Width="80" Margin="4,0" ItemStringFormat="{}{0}×" ToolTip="播放倍速"
+                                      SelectionChanged="PlaybackSpeed_Changed" />
+                            <Button x:Name="AnnotateVideo" Content="暂停批注" Style="{StaticResource PanelButton}" Click="AnnotateVideo_Click" />
+                            <Button x:Name="UndoVideoInk" Content="撤销一笔" Style="{StaticResource PanelButton}" Click="UndoVideoInk_Click" />
+                            <Button x:Name="ClearVideoInk" Content="清除批注" Style="{StaticResource PanelButton}" Click="ClearVideoInk_Click" />
+                            <CheckBox x:Name="RetainVideoInk" Content="继续时保留" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        </WrapPanel>
+                    </StackPanel>
                 </Border>
 
                 <!-- Floating zoom pill -->
@@ -426,9 +520,17 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Teaching bar: the layout and interaction model mirror EasiNote's
-                     bottom presentation toolbar: menu and page navigation at the edges,
-                     core annotation tools in the center, and a green active tool block. -->
+                <local:FocusOverlay x:Name="FocusTool" Grid.Row="0" Panel.ZIndex="1005" />
+                <Canvas x:Name="ClassroomOverlay" Grid.Row="0" Panel.ZIndex="1050" ClipToBounds="True" SizeChanged="ClassroomOverlay_SizeChanged">
+                    <local:ScratchBoard x:Name="Scratch" Folded="Scratch_Folded" />
+                    <Button x:Name="RestoreScratch" Canvas.Left="12" Canvas.Top="12" Content="展开板中板" Visibility="Collapsed"
+                            Style="{StaticResource PrimaryButton}" Click="OpenScratch_Click" />
+                </Canvas>
+
+                <local:ClassTimer x:Name="LessonClock" Grid.Row="0" Panel.ZIndex="1070" HorizontalAlignment="Right"
+                                  VerticalAlignment="Top" Margin="12" />
+                <local:NamePicker x:Name="Roster" Grid.Row="0" Panel.ZIndex="1060" HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" Margin="12" />
                 <Border x:Name="TeachingToolbar" Grid.Row="1" Panel.ZIndex="1000"
                         HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Margin="0"
                         Padding="9,5" Height="70" Background="#FAFFFFFF"
@@ -445,9 +547,9 @@
                             <Button x:Name="TeachingMenuButton" Style="{StaticResource TeachingToolButton}"
                                     Content="菜单" Click="ToggleTeachingMenu_Click" ToolTip="授课菜单"
                                     local:Icon.Path="M4 6 H20 M4 12 H20 M4 18 H20" />
-                            <Button x:Name="TeachingMinimizeButton" Style="{StaticResource TeachingToolButton}"
-                                    Content="最小化" Click="MinimizeTeaching_Click" ToolTip="最小化授课窗口"
-                                    local:Icon.Path="M5 12 H19" />
+                            <Button x:Name="TeachingToolsButton" Style="{StaticResource TeachingToolButton}"
+                                    Content="更多工具" Click="TeachingTools_Click" ToolTip="课堂插入与讲解工具"
+                                    local:Icon.Path="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M17.5 14 V21 M14 17.5 H21" />
                             <Button Style="{StaticResource TeachingToolButton}" Content="收起"
                                     Click="ToggleTeachingToolbar_Click" ToolTip="收起授课工具栏"
                                     local:Icon.Path="M6 8 L12 14 L18 8" />
@@ -473,9 +575,12 @@
                                     Content="橡皮" Click="TeachingEraser_Click"
                                     local:Icon.Path="M4 16.5 L13 7.5 L19.5 14 L13.5 20.5 H8 L4 16.5 Z M8.5 12 L15 18.5" />
                             <Button x:Name="TeachingMatchActivityButton" Style="{StaticResource TeachingToolButton}"
-                                    Content="活动" Visibility="Collapsed" Click="RunMatchActivity_Click"
+                                    Content="配对" Visibility="Collapsed" Click="RunMatchActivity_Click"
                                     ToolTip="运行当前页面的配对课堂活动"
                                     local:Icon.Path="M9.5 8.5 H7 A3.5 3.5 0 0 0 7 15.5 H9.5 M14.5 8.5 H17 A3.5 3.5 0 0 1 17 15.5 H14.5 M8 12 H16" />
+                            <Button x:Name="TeachingExercises" Style="{StaticResource TeachingToolButton}" Content="练习"
+                                    Visibility="Collapsed" Click="ShowExercises_Click" ToolTip="选择本页课堂练习"
+                                    local:Icon.Path="M4 4 H20 V20 H4 Z M7 12 L11 16 L17 8" />
                             <Button x:Name="TeachingChoiceActivityButton" Style="{StaticResource TeachingToolButton}"
                                     Content="选择题" Visibility="Collapsed" Click="RunChoiceActivity_Click"
                                     ToolTip="运行当前页面的选择题活动"
@@ -516,9 +621,57 @@
                                     <Button Style="{StaticResource ToolbarButton}" Height="40" Content="页面导航"
                                             Click="TeachingPageNavigation_Click"
                                             local:Icon.Path="M4.5 5.5 H19.5 V18.5 H4.5 Z M8 5.5 V18.5 M12 5.5 V18.5 M16 5.5 V18.5" />
-                                    <Button Style="{StaticResource ToolbarButton}" Height="40" Content="返回课件编辑"
+                                    <Button Style="{StaticResource ToolbarButton}" Height="40" Content="另存课堂记录"
+                                            Click="SaveTeachingCopy_Click" ToolTip="另存课堂记录并继续授课 (Ctrl+S)"
+                                            local:Icon.Path="M5 5 H16 L19 8 V19 H5 Z M9 5 V10 H15 V5 M9 19 V14 H15 V19" />
+                                    <Button x:Name="TeachingMinimizeButton" Style="{StaticResource ToolbarButton}" Height="40"
+                                            Content="最小化" Click="MinimizeTeaching_Click" local:Icon.Path="M5 12 H19" />
+                                    <Button Style="{StaticResource ToolbarButton}" Height="40" Content="结束授课"
                                             Click="EndTeaching_Click"
                                             local:Icon.Path="M10 5 H5 V19 H10 M14 8 L20 12 L14 16 M9 12 H20" />
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+
+                        <Popup x:Name="TeachingToolsPopup" PlacementTarget="{Binding ElementName=TeachingToolsButton}"
+                               Placement="Top" VerticalOffset="-7" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                            <Border Width="418" Background="White" BorderBrush="#E3E8F0" BorderThickness="1" CornerRadius="12"
+                                    Padding="14" Margin="8" Effect="{StaticResource FloatShadow}">
+                                <StackPanel>
+                                    <TextBlock Text="更多工具" Style="{StaticResource SectionTitle}" Margin="2,0,0,8" />
+                                    <UniformGrid Columns="3">
+                                        <Button x:Name="TeachingInsertImage" Content="插入图片" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingInsertImage_Click" />
+                                        <Button x:Name="TeachingBlankPage" Content="临时空白页" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingBlankPage_Click" />
+                                        <Button x:Name="TeachingScratch" Content="板中板" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="OpenScratch_Click" />
+                                        <Button x:Name="TeachingTimer" Content="计时器" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingTimer_Click" />
+                                        <Button x:Name="TeachingNames" Content="随机点名" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingNames_Click" />
+                                        <Button x:Name="TeachingPartialEraser" Content="局部橡皮" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingPartialEraser_Click" ToolTip="只擦掉划过的部分，保留两侧笔迹" />
+                                        <Button x:Name="TeachingSpotlight" Content="聚光灯" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="FocusTool_Click" />
+                                        <Button x:Name="TeachingCurtain" Content="遮幕" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="FocusTool_Click" />
+                                        <Button x:Name="TeachingMagnifier" Content="放大镜" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="FocusTool_Click" />
+                                        <Button x:Name="TeachingCapture" Content="页面截图" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingCapture_Click" />
+                                        <Button x:Name="TeachingDesktop" Content="桌面批注" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingDesktop_Click" />
+                                        <Button x:Name="TeachingClearInk" Content="清除本页批注" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingClearInk_Click" ToolTip="保留备课笔迹，可以撤销" />
+                                    </UniformGrid>
+                                    <UniformGrid x:Name="TeachingMapTools" Columns="3" Visibility="Collapsed">
+                                        <Button x:Name="MapReset" Content="仅中心主题" Style="{StaticResource PanelButton}" Height="44" Margin="2" Click="RevealMap_Click" />
+                                        <Button x:Name="MapNext" Content="导图下一项" Style="{StaticResource PanelButton}" Height="44" Margin="2" Click="RevealMap_Click" />
+                                        <Button x:Name="MapLevel" Content="导图下一层" Style="{StaticResource PanelButton}" Height="44" Margin="2" Click="RevealMap_Click" />
+                                    </UniformGrid>
+                                    <TextBlock Text="临时页和插图可随课堂记录另存。" Margin="2,10,2,0" FontSize="12"
+                                               Foreground="{StaticResource SecondaryTextBrush}" />
                                 </StackPanel>
                             </Border>
                         </Popup>
@@ -642,15 +795,107 @@
             <!-- Properties -->
             <Border x:Name="PropertiesPanelContent" Grid.Column="2" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource DividerBrush}" BorderThickness="1,0,0,0" Padding="14,10,14,14">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="28" Height="28"
+                                local:Icon.Path="M9.5 6 L15.5 12 L9.5 18"
+                                Click="TogglePropertiesPanel_Click" ToolTip="收起属性栏" />
+                        <UniformGrid Columns="3">
+                            <Button x:Name="PropertiesTab" Content="属性" Style="{StaticResource SegmentButton}" Click="InspectorTab_Click"
+                                    Background="{StaticResource AccentSoftBrush}" Foreground="{StaticResource AccentBrush}" />
+                            <Button x:Name="AnimationsTab" Content="动画" Style="{StaticResource SegmentButton}" Click="InspectorTab_Click" />
+                            <Button x:Name="InteractionsTab" Content="关联" Style="{StaticResource SegmentButton}" Click="InspectorTab_Click" />
+                        </UniformGrid>
+                    </DockPanel>
+                    <Button x:Name="RepairInteractionButton" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,8"
+                            Style="{StaticResource ActionButton}" Background="#FFFFF4E3" Foreground="#FF9A5307" Click="RepairInteraction_Click" />
+                    <ScrollViewer x:Name="AnimationInspector" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,4,0">
+                            <TextBlock x:Name="AnimationSelectionLabel" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}" Margin="0,2,0,10" />
+                            <Border x:Name="PageTransitionCard" Style="{StaticResource PanelCard}">
+                                <StackPanel>
+                                    <TextBlock Text="页面切换" Style="{StaticResource SectionTitle}" />
+                                    <ComboBox x:Name="PageTransitionCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="PageTransition_Changed" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource PanelCard}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,4">
+                                        <Button DockPanel.Dock="Right" x:Name="PreviewAnimationPage" Content="预览整页" Style="{StaticResource PanelButton}"
+                                                Click="PreviewAnimation_Click" Padding="6,4" ToolTip="按顺序自动播放本页已保存的动画" />
+                                        <TextBlock Text="本页动画顺序" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="AnimationEmptyHint" Text="选择画布中的一个对象，添加第一个动画。" TextWrapping="Wrap"
+                                               Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,8" />
+                                    <ListBox x:Name="AnimationSteps" MaxHeight="160" BorderThickness="0" AllowDrop="True" Background="White"
+                                             SelectionChanged="AnimationStep_Changed" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             PreviewMouseLeftButtonDown="AnimationSteps_MouseDown" PreviewMouseMove="AnimationSteps_MouseMove"
+                                             DragOver="AnimationSteps_DragOver" Drop="AnimationSteps_Drop" />
+                                    <UniformGrid Columns="3" Margin="0,6,0,0">
+                                        <Button x:Name="MoveAnimationUp" Content="上移" Style="{StaticResource PanelButton}" Click="MoveAnimation_Click" />
+                                        <Button x:Name="MoveAnimationDown" Content="下移" Style="{StaticResource PanelButton}" Click="MoveAnimation_Click" />
+                                        <Button x:Name="RemoveAnimation" Content="删除" Style="{StaticResource PanelButton}" Click="RemoveAnimation_Click" />
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource PanelCard}">
+                                <StackPanel>
+                                    <TextBlock x:Name="AnimationEditorTitle" Style="{StaticResource SectionTitle}" Text="新增动画" />
+                                    <TextBlock Text="目标对象" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox x:Name="AnimationTarget" Style="{StaticResource FieldComboBox}" />
+                                    <TextBlock Text="效果" Style="{StaticResource FieldLabel}" Margin="0,8,0,4" />
+                                    <ComboBox x:Name="AnimationEffectCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="AnimationEffect_Changed" />
+                                    <StackPanel x:Name="AnimationParameters" Visibility="Collapsed">
+                                        <TextBlock x:Name="AnimationParameterLabel" Style="{StaticResource FieldLabel}" Margin="0,8,0,4" />
+                                        <TextBox x:Name="AnimationParameterText" Style="{StaticResource FieldTextBox}" />
+                                    </StackPanel>
+                                    <TextBlock Text="触发方式" Style="{StaticResource FieldLabel}" Margin="0,8,0,4" />
+                                    <ComboBox x:Name="AnimationTriggerCombo" Style="{StaticResource FieldComboBox}" />
+                                    <UniformGrid Columns="2" Margin="0,8,0,0">
+                                        <StackPanel Margin="0,0,4,0">
+                                            <TextBlock Text="时长（秒）" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="AnimationDuration" Style="{StaticResource FieldTextBox}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="4,0,0,0">
+                                            <TextBlock Text="延迟（秒）" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="AnimationDelay" Style="{StaticResource FieldTextBox}" />
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <Button x:Name="PreviewAnimationStep" Content="预览此效果" Style="{StaticResource PanelButton}" Click="PreviewAnimation_Click"
+                                            Margin="0,8,0,4" ToolTip="使用当前输入的参数试播，无需先保存" />
+                                    <TextBlock x:Name="AnimationError" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" />
+                                    <UniformGrid Columns="2" Margin="0,10,0,0">
+                                        <Button x:Name="AddAnimation" Content="新增动画" Style="{StaticResource SecondaryButton}" Click="SaveAnimation_Click" Margin="0,0,4,0" />
+                                        <Button x:Name="ApplyAnimation" Content="更新选中" Style="{StaticResource PrimaryButton}" Click="SaveAnimation_Click" Padding="6,8" Margin="4,0,0,0" />
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="InteractionInspector" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,4,0">
+                            <TextBlock x:Name="InteractionSelectionLabel" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" Margin="0,2,0,10" />
+                            <Border x:Name="InteractionCard" Style="{StaticResource PanelCard}">
+                                <StackPanel>
+                                    <TextBlock Text="进入授课时" Style="{StaticResource SectionTitle}" />
+                                    <CheckBox x:Name="InitiallyHiddenCheck" Content="隐藏此对象" Margin="0,0,0,15" />
+                                    <TextBlock Text="点击此对象时" Style="{StaticResource SectionTitle}" />
+                                    <ComboBox x:Name="InteractionActionCombo" Style="{StaticResource FieldComboBox}" SelectionChanged="InteractionAction_Changed" />
+                                    <StackPanel x:Name="InteractionTargetRow" Margin="0,10,0,0">
+                                        <TextBlock x:Name="InteractionTargetLabel" Text="目标对象" Style="{StaticResource FieldLabel}" />
+                                        <ComboBox x:Name="InteractionTarget" Style="{StaticResource FieldComboBox}" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="CloneHint" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,8,0,0"
+                                               Text="授课时用选择工具点击原件，即可生成可移动的副本。副本可删除，也可随课堂记录另存。" />
+                                    <TextBlock x:Name="InteractionError" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" Margin="0,6,0,0" />
+                                    <Button x:Name="ApplyInteraction" Content="应用设置" Style="{StaticResource PrimaryButton}" Click="ApplyInteraction_Click" Margin="0,6,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Text="例如，先将答案设为隐藏，再选中提示图标，为它添加显示答案的操作。" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" LineHeight="20" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="PropertyInspector" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="0,0,2,0">
-                        <DockPanel Margin="2,0,0,10">
-                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="28" Height="28"
-                                    local:Icon.Path="M9.5 6 L15.5 12 L9.5 18"
-                                    Click="TogglePropertiesPanel_Click" ToolTip="收起属性栏" />
-                            <TextBlock Style="{StaticResource PanelHeader}" Text="属性" VerticalAlignment="Center" />
-                        </DockPanel>
-
                         <Border Background="{StaticResource AccentSoftBrush}" CornerRadius="8" Padding="10,7" Margin="0,0,0,10">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse Width="6" Height="6" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center"
@@ -705,6 +950,137 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="MindCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="MindLabel" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="双击改名。Enter 新增同级，Tab 新增子级。拖到节点中心改变层级，拖到边缘调整顺序。" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,8" />
+                                <UniformGrid x:Name="MindCommands" Columns="2">
+                                    <Button x:Name="RenameNode" Style="{StaticResource PanelButton}" Content="修改主题" Click="MindCommand_Click" />
+                                    <Button x:Name="RemoveNode" Style="{StaticResource PanelButton}" Content="删除分支" Click="MindCommand_Click" />
+                                    <Button x:Name="AddSibling" Style="{StaticResource PanelButton}" Content="新增同级" Click="MindCommand_Click" />
+                                    <Button x:Name="AddChildNode" Style="{StaticResource PanelButton}" Content="新增子级" Click="MindCommand_Click" />
+                                    <Button x:Name="ToggleBranch" Style="{StaticResource PanelButton}" Content="折叠分支" Click="MindCommand_Click" />
+                                    <Button x:Name="ExpandTree" Style="{StaticResource PanelButton}" Content="全部展开" Click="MindCommand_Click" />
+                                    <Button x:Name="SetNodeImage" Style="{StaticResource PanelButton}" Content="节点配图" Click="MindCommand_Click" />
+                                    <Button x:Name="ClearNodeImage" Style="{StaticResource PanelButton}" Content="移除配图" Click="MindCommand_Click" />
+                                </UniformGrid>
+                                <TextBlock Text="布局" Margin="0,8,0,4" />
+                                <ComboBox x:Name="TreeLayout" Style="{StaticResource FieldComboBox}" SelectionChanged="MindStyle_Changed">
+                                    <ComboBoxItem Content="向右展开"/><ComboBoxItem Content="向下展开"/><ComboBoxItem Content="向左展开"/>
+                                </ComboBox>
+                                <TextBlock Text="主题" Margin="0,8,0,4" />
+                                <ComboBox x:Name="TreeTheme" Style="{StaticResource FieldComboBox}" SelectionChanged="MindStyle_Changed">
+                                    <ComboBoxItem Content="湖蓝"/><ComboBoxItem Content="松绿"/><ComboBoxItem Content="藤紫"/><ComboBoxItem Content="暖橙"/>
+                                </ComboBox>
+                                <Button x:Name="ExportTree" Content="导出完整导图 PNG" Click="ExportTree_Click" Margin="0,8,0,0" Style="{StaticResource PanelButton}" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="TableCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="SelectedCellLabel" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="双击编辑单元格，拖动内部分隔线调整行高或列宽。" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,8" />
+                                <UniformGrid Columns="2">
+                                    <Button x:Name="EditCell" Content="编辑内容" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="PasteCells" Content="粘贴数据" Click="PasteCells_Click" Style="{StaticResource PanelButton}" />
+                                </UniformGrid>
+                                <UniformGrid Columns="3" Margin="0,8,0,0">
+                                    <Button Content="上插行" Tag="row-before" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="InsertRow" Content="下插行" Tag="row-after" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="RemoveRow" Content="删除行" Tag="row-remove" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button Content="左插列" Tag="column-before" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="InsertColumn" Content="右插列" Tag="column-after" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="RemoveColumn" Content="删除列" Tag="column-remove" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                </UniformGrid>
+                                <TextBlock Text="从当前格向下、向右合并" Style="{StaticResource FieldLabel}" Margin="0,10,0,4" />
+                                <UniformGrid Columns="2" Margin="0,0,0,5">
+                                    <StackPanel Margin="0,0,3,0"><TextBlock Text="行数" FontSize="12" /><ComboBox x:Name="MergeRows" Style="{StaticResource FieldComboBox}" /></StackPanel>
+                                    <StackPanel Margin="3,0,0,0"><TextBlock Text="列数" FontSize="12" /><ComboBox x:Name="MergeColumns" Style="{StaticResource FieldComboBox}" /></StackPanel>
+                                    <Button x:Name="MergeCell" Content="合并" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                    <Button x:Name="SplitCell" Content="拆分" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                </UniformGrid>
+                                <UniformGrid Columns="2" Margin="0,6,0,6">
+                                    <Button x:Name="ChangeCellFill" Click="CellColor_Click" Style="{StaticResource PanelButton}">
+                                        <StackPanel Orientation="Horizontal"><Border x:Name="CellFill" Width="16" Height="14" BorderBrush="Gray" BorderThickness="1" Margin="0,0,6,0" /><TextBlock Text="底色" /></StackPanel>
+                                    </Button>
+                                    <Button x:Name="ChangeCellBorder" Click="CellColor_Click" Style="{StaticResource PanelButton}">
+                                        <StackPanel Orientation="Horizontal"><Border x:Name="CellBorder" Width="16" Height="14" BorderBrush="Gray" BorderThickness="1" Margin="0,0,6,0" /><TextBlock Text="边框" /></StackPanel>
+                                    </Button>
+                                </UniformGrid>
+                                <ComboBox x:Name="CellAlignment" Style="{StaticResource FieldComboBox}" SelectionChanged="TableStyle_Changed">
+                                    <ComboBoxItem Content="靠左对齐" /><ComboBoxItem Content="居中对齐" /><ComboBoxItem Content="靠右对齐" />
+                                </ComboBox>
+                                <Button x:Name="ClearCellStyle" Content="还原单元格样式" Margin="0,5,0,8" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
+                                <TextBlock Text="整表主题" Style="{StaticResource FieldLabel}" />
+                                <ComboBox x:Name="TableTheme" Style="{StaticResource FieldComboBox}" SelectionChanged="TableStyle_Changed">
+                                    <ComboBoxItem Content="简洁灰" /><ComboBoxItem Content="晴空蓝" /><ComboBoxItem Content="薄荷绿" /><ComboBoxItem Content="暖橙" />
+                                </ComboBox>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="PictureCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="PictureName" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                                <StackPanel x:Name="PictureActions">
+                                    <Button x:Name="EditPicture" Content="裁剪、外观与去背景色" Style="{StaticResource PanelButton}" Margin="0,8,0,4" Click="PictureAction_Click" />
+                                    <UniformGrid Columns="2">
+                                        <Button x:Name="FlipHorizontal" Content="水平翻转" Style="{StaticResource PanelButton}" Click="PictureAction_Click" />
+                                        <Button x:Name="FlipVertical" Content="垂直翻转" Style="{StaticResource PanelButton}" Click="PictureAction_Click" />
+                                    </UniformGrid>
+                                    <CheckBox x:Name="PictureAspect" Content="锁定宽高比" Margin="0,10" Click="PictureAction_Click" />
+                                    <Button x:Name="ReplacePicture" Content="替换图片" Style="{StaticResource PanelButton}" Click="ReplacePicture_Click" />
+                                </StackPanel>
+                                <UniformGrid Columns="2" Margin="0,4,0,0">
+                                    <Button x:Name="SaveEditedPicture" Content="另存 PNG" Style="{StaticResource PanelButton}" Click="SavePicture_Click" ToolTip="保留编辑效果，动图导出为静态图片" />
+                                    <Button x:Name="SaveOriginalPicture" Content="另存原图" Style="{StaticResource PanelButton}" Click="SavePicture_Click" />
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="ExternalResourceCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="ExternalResourceName" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <UniformGrid Columns="2">
+                                    <Button x:Name="OpenResource" Content="打开" Style="{StaticResource PanelButton}" Click="OpenResource_Click" />
+                                    <Button x:Name="EditResource" Style="{StaticResource PanelButton}" Click="EditResource_Click" />
+                                </UniformGrid>
+                                <Button x:Name="SaveAttachment" Content="另存附件" Style="{StaticResource PanelButton}" Click="SaveAttachment_Click" />
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="AudioCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="AudioFileName" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                                <UniformGrid Columns="2" Margin="0,6,0,8">
+                                    <Button x:Name="ListenAudio" Content="试听" Style="{StaticResource PanelButton}" Click="ListenAudio_Click" />
+                                    <Button x:Name="ReplaceAudio" Content="替换音频" Style="{StaticResource PanelButton}" Click="ChooseMedia_Click" />
+                                </UniformGrid>
+                                <UniformGrid Columns="2">
+                                    <StackPanel Margin="0,0,4,0">
+                                        <TextBlock Text="起点（秒）" Style="{StaticResource FieldLabel}" />
+                                        <TextBox x:Name="AudioStart" Style="{StaticResource FieldTextBox}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="4,0,0,0">
+                                        <TextBlock Text="终点（秒）" Style="{StaticResource FieldLabel}" />
+                                        <TextBox x:Name="AudioEnd" Style="{StaticResource FieldTextBox}" ToolTip="留空则播放到结尾" />
+                                    </StackPanel>
+                                </UniformGrid>
+                                <TextBlock Text="终点留空可播放到结尾" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,4,0,8" />
+                                <StackPanel x:Name="VideoSettings" Visibility="Collapsed">
+                                    <UniformGrid Columns="2" Margin="0,0,0,6">
+                                        <Button x:Name="SetVideoCover" Content="选择封面" Style="{StaticResource PanelButton}" Click="VideoCover_Click" />
+                                        <Button x:Name="ClearVideoCover" Content="清除封面" Style="{StaticResource PanelButton}" Click="VideoCover_Click" />
+                                    </UniformGrid>
+                                    <DockPanel Margin="0,4">
+                                        <TextBlock Text="默认倍速" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <ComboBox x:Name="VideoSpeed" ItemStringFormat="{}{0}×" />
+                                    </DockPanel>
+                                    <CheckBox x:Name="KeepVideoInk" Content="继续播放时保留视频批注" Margin="0,4" />
+                                </StackPanel>
+                                <CheckBox x:Name="AudioLoop" Content="循环播放片段" Margin="0,4" />
+                                <CheckBox x:Name="AudioAuto" Content="进入本页时自动播放" Margin="0,4" />
+                                <CheckBox x:Name="AudioAcrossPages" Content="翻页后继续播放" Margin="0,4" />
+                                <TextBlock x:Name="AudioSettingsError" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" />
+                                <Button x:Name="ApplyAudioSettings" Content="应用播放设置" Style="{StaticResource PrimaryButton}" Click="ApplyAudioSettings_Click" Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
                         <Border x:Name="ElementContentCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <StackPanel x:Name="SelectedTextSectionPanel">
@@ -722,6 +1098,8 @@
 
                                 <StackPanel x:Name="ElementAppearancePanel" Visibility="Collapsed" Margin="0,12,0,0">
                                     <TextBlock Text="外观" Style="{StaticResource SectionTitle}" />
+                                    <CheckBox x:Name="ObjectMaskCheckBox" Visibility="Collapsed" Content="蒙层（授课时用橡皮擦开）"
+                                              Click="ObjectMask_Click" Margin="0,6,0,10" />
                                     <StackPanel x:Name="ElementFontFamilyRow" Margin="0,0,0,8" Visibility="Collapsed">
                                         <TextBlock Text="字体" Style="{StaticResource FieldLabel}" />
                                         <ComboBox x:Name="ElementFontFamilyCombo" Style="{StaticResource FieldComboBox}"
@@ -769,6 +1147,26 @@
                                             <ComboBoxItem Content="浅红" Tag="#FFFFC9C9" />
                                             <ComboBoxItem Content="透明" Tag="#00FFFFFF" />
                                         </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel x:Name="ShapeAppearanceRow" Margin="0,0,0,8" Visibility="Collapsed">
+                                        <TextBlock Text="边框颜色和宽度" Style="{StaticResource FieldLabel}" />
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                            <Button x:Name="ShapeOutline" Style="{StaticResource PanelButton}" Click="ShapeColor_Click" ToolTip="选择边框颜色">
+                                                <Border x:Name="ShapeOutlineSample" Width="54" Height="12" CornerRadius="3" BorderBrush="#B7C0CA" BorderThickness="1" />
+                                            </Button>
+                                            <ComboBox x:Name="ShapeStroke" Grid.Column="1" Style="{StaticResource FieldComboBox}" Margin="5,0,0,0" SelectionChanged="ShapeStyle_Changed" />
+                                        </Grid>
+                                        <TextBlock Text="渐变方向和结束色" Style="{StaticResource FieldLabel}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="ShapeGradient" Style="{StaticResource FieldComboBox}" SelectionChanged="ShapeStyle_Changed">
+                                                <ComboBoxItem Content="纯色" /><ComboBoxItem Content="上下渐变" /><ComboBoxItem Content="左右渐变" />
+                                            </ComboBox>
+                                            <Button x:Name="ShapeGradientColor" Grid.Column="1" Margin="5,0,0,0" Style="{StaticResource PanelButton}" Click="ShapeColor_Click" ToolTip="选择渐变结束色">
+                                                <Border x:Name="ShapeEndSample" Width="40" Height="12" CornerRadius="3" BorderBrush="#B7C0CA" BorderThickness="1" />
+                                            </Button>
+                                        </Grid>
                                     </StackPanel>
                                     <StackPanel x:Name="ElementLineWidthRow" Margin="0,0,0,8" Visibility="Collapsed">
                                         <TextBlock Text="线条粗细" Style="{StaticResource FieldLabel}" />
@@ -988,6 +1386,9 @@
                                 <TextBox x:Name="ElementRotationTextBox" Style="{StaticResource FieldTextBox}"
                                          LostKeyboardFocus="ElementRotation_LostKeyboardFocus"
                                          PreviewKeyDown="ElementRotation_PreviewKeyDown" />
+                                <TextBlock Text="旋转中心" Style="{StaticResource FieldLabel}" Margin="0,9,0,5" />
+                                <ComboBox x:Name="RotationPivot" Style="{StaticResource FieldComboBox}" SelectionChanged="RotationPivot_Changed" />
+                                <CheckBox x:Name="SnapObjects" IsChecked="True" Margin="0,10,0,0" Content="对齐吸附与参考线" ToolTip="按住 Alt 拖动可暂时关闭吸附" />
                             </StackPanel>
                         </Border>
 
@@ -1060,7 +1461,7 @@
                                             IsEnabled="False" Click="CopySelected_Click" ToolTip="复制所选对象（Ctrl+C）"
                                             local:Icon.Path="M9 9 H19.5 V20.5 H9 Z M15 9 V4.5 H4.5 V16 H9" />
                                     <Button x:Name="PasteElementButton" Style="{StaticResource PanelIconButton}" Margin="3,0,0,0"
-                                            IsEnabled="False" Click="PasteElement_Click" ToolTip="粘贴对象（Ctrl+V）"
+                                            IsEnabled="False" Click="PasteElement_Click" ToolTip="粘贴对象或图片（Ctrl+V）"
                                             local:Icon.Path="M8 5.5 H5 V20.5 H19 V5.5 H16 M8 4 H16 V8.5 H8 Z" />
                                     </UniformGrid>
 
@@ -1079,7 +1480,8 @@
                                        Foreground="{StaticResource SecondaryTextBrush}" />
                         </Border>
                     </StackPanel>
-                </ScrollViewer>
+                    </ScrollViewer>
+                </DockPanel>
             </Border>
 
             <Border x:Name="CollapsedPropertiesPanel" Grid.Column="2" Background="{StaticResource PanelBrush}"
@@ -1119,6 +1521,34 @@
                 </StackPanel>
             </Grid>
         </Border>
+
+        <local:CaptureOverlay x:Name="CaptureTool" Grid.RowSpan="4" Panel.ZIndex="2300" />
+        <Border x:Name="ResourceNotice" Visibility="Collapsed" Grid.RowSpan="4" Panel.ZIndex="2100"
+                Background="White" MaxWidth="590" CornerRadius="12" Margin="20" Padding="14" VerticalAlignment="Top"
+                HorizontalAlignment="Center" Effect="{StaticResource FloatShadow}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="关闭" Style="{StaticResource PanelButton}" Click="CloseResourceNotice_Click" />
+                <TextBlock x:Name="ResourceNoticeText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
+            </DockPanel>
+        </Border>
+        <Grid x:Name="VideoOverlay" Grid.RowSpan="4" Panel.ZIndex="2200" Visibility="Collapsed" Background="Black">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Border x:Name="FullscreenVideoHost" ClipToBounds="True" />
+            <Grid x:Name="FullscreenMediaBarHost" Grid.Row="1" />
+        </Grid>
+
+        <Grid x:Name="AnimationPreviewOverlay" Grid.RowSpan="4" Panel.ZIndex="2000" Visibility="Collapsed" Background="Transparent">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,10,0,0" Padding="12,6" CornerRadius="10"
+                    Background="White" Effect="{StaticResource FloatShadow}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="AnimationPreviewLabel" VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,0,12,0" />
+                    <Button x:Name="StopAnimationPreview" Content="停止预览 (Esc)" Style="{StaticResource PrimaryButton}" Click="StopAnimationPreview_Click" />
+                </StackPanel>
+            </Border>
+        </Grid>
 
         <!-- ================= Page navigation popup ================= -->
         <Popup x:Name="TeachingPageNavigationPopup" PlacementTarget="{Binding ElementName=TeachingPageText}"

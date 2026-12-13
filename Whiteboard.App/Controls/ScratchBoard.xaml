@@ -1,0 +1,46 @@
+<UserControl x:Class="Whiteboard.App.Controls.ScratchBoard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="620" Height="410" Focusable="False">
+    <Border Background="White" BorderBrush="#B4C9E5" BorderThickness="1" CornerRadius="14"
+            Padding="9" Effect="{StaticResource FloatShadow}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,7">
+                <Button x:Name="Fold" DockPanel.Dock="Right" Style="{StaticResource PanelButton}" Content="收起" Click="Fold_Click" />
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="⠿  板中板" Foreground="{StaticResource PrimaryTextBrush}" FontWeight="SemiBold" FontSize="15" Margin="7,0,15,0" />
+                        <TextBlock Text="仅本次授课可用" Foreground="{StaticResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Thumb x:Name="Grip" Cursor="SizeAll" DragDelta="Grip_DragDelta" ToolTip="拖动板中板">
+                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent" /></ControlTemplate></Thumb.Template>
+                    </Thumb>
+                </Grid>
+            </DockPanel>
+            <Border Grid.Row="1" Background="#F5F8FE" CornerRadius="6" ClipToBounds="True">
+                <Viewbox Stretch="Uniform">
+                    <InkCanvas x:Name="Pad" Width="960" Height="500" Background="White" ClipToBounds="True"
+                               Stylus.IsPressAndHoldEnabled="False" />
+                </Viewbox>
+            </Border>
+            <Viewbox Grid.Row="2" StretchDirection="DownOnly" Margin="0,8,0,0">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="Pen" Content="蓝笔" Foreground="#1857B5" Style="{StaticResource PanelButton}" Click="Pen_Click" />
+                    <Button x:Name="Red" Content="红笔" Foreground="#CE3935" Style="{StaticResource PanelButton}" Click="Pen_Click" Margin="4,0" />
+                    <Button x:Name="Eraser" Content="橡皮" Style="{StaticResource PanelButton}" Click="Eraser_Click" />
+                    <Button x:Name="Undo" Content="撤销" Style="{StaticResource PanelButton}" Click="Undo_Click" Margin="4,0" />
+                    <Button x:Name="Clear" Content="清空" Style="{StaticResource PanelButton}" Click="Clear_Click" Margin="0,0,24,0" />
+                    <Button x:Name="Previous" Content="上一页" Style="{StaticResource PanelButton}" Click="Previous_Click" />
+                    <TextBlock x:Name="PageNumber" MinWidth="54" TextAlignment="Center" VerticalAlignment="Center" />
+                    <Button x:Name="Next" Content="下一页" Style="{StaticResource PanelButton}" Click="Next_Click" />
+                    <Button x:Name="Add" Content="＋ 新页" Style="{StaticResource PrimaryButton}" Click="Add_Click" Margin="5,0,0,0" />
+                </StackPanel>
+            </Viewbox>
+        </Grid>
+    </Border>
+</UserControl>

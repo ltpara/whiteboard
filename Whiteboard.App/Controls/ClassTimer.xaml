@@ -1,0 +1,28 @@
+<UserControl x:Class="Whiteboard.App.Controls.ClassTimer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="298" Visibility="Collapsed">
+    <Border x:Name="Face" CornerRadius="14" Padding="14" Background="White" Effect="{StaticResource FloatShadow}">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,6">
+                <Button x:Name="Close" Content="关闭" DockPanel.Dock="Right" Style="{StaticResource PanelButton}" Click="Close_Click" />
+                <StackPanel x:Name="Modes" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="CountUp" Content="正计时" IsChecked="True" Margin="0,0,12,0" Click="Mode_Click" />
+                    <RadioButton x:Name="CountDown" Content="倒计时" Click="Mode_Click" />
+                </StackPanel>
+            </DockPanel>
+            <StackPanel x:Name="DurationFields" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5">
+                <TextBox x:Name="Minutes" Width="60" Text="5" MaxLength="3" Padding="5" TextAlignment="Center" TextChanged="Duration_Changed" />
+                <TextBlock Text="分" Margin="6,0,14,0" VerticalAlignment="Center" />
+                <TextBox x:Name="Seconds" Width="50" Text="00" MaxLength="2" Padding="5" TextAlignment="Center" TextChanged="Duration_Changed" />
+                <TextBlock Text="秒" Margin="6,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock x:Name="TimeDisplay" FontFamily="Consolas" FontSize="51" FontWeight="Bold" HorizontalAlignment="Center" />
+            <TextBlock x:Name="Hint" TextAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" FontWeight="SemiBold" />
+            <UniformGrid Columns="2" Margin="0,8,0,0">
+                <Button x:Name="StartPause" Style="{StaticResource PrimaryButton}" Margin="0,0,4,0" Click="StartPause_Click" />
+                <Button x:Name="ResetTime" Content="重置" Style="{StaticResource PanelButton}" Margin="4,0,0,0" Click="Reset_Click" />
+            </UniformGrid>
+        </StackPanel>
+    </Border>
+</UserControl>

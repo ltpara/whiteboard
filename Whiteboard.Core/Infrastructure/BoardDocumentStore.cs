@@ -36,6 +36,18 @@ namespace Whiteboard.Core.Infrastructure
 
         public void Save(string path, BoardDocument document)
         {
+            WritePackage(path, document, false);
+        }
+
+        public void SaveFromEditor(string path, BoardDocument document)
+        {
+            WritePackage(path, document, true);
+            // A recovery snapshot or an exported copy does not change the active file's version.
+            document.SourceSchemaVersion = document.SchemaVersion;
+        }
+
+        private void WritePackage(string path, BoardDocument document, bool protectLegacy)
+        {
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("必须指定课件保存位置。", "path");
             if (document == null)
@@ -63,6 +75,10 @@ namespace Whiteboard.Core.Infrastructure
                         CanvasWidth = document.CanvasWidth,
                         CanvasHeight = document.CanvasHeight,
                         PageCount = document.Pages.Count,
+                        Media = document.Media.Items.Select(item => new MediaManifestItem
+                        {
+                            Id = item.Id, FileName = item.FileName, ContentType = item.ContentType, Length = item.Length
+                        }).ToList(),
                         Assets = document.Assets.Select((asset, index) => new AssetManifestItem
                         {
                             Id = asset.Id,
@@ -78,6 +94,11 @@ namespace Whiteboard.Core.Infrastructure
 
                     for (int i = 0; i < document.Assets.Count; i++)
                         WriteBytes(archive, GetAssetEntryName(i), document.Assets[i].Data);
+                    foreach (var media in document.Media.Items)
+                    {
+                        var entry = archive.CreateEntry(MediaEntryName(media.Id), CompressionLevel.NoCompression);
+                        using (var output = entry.Open()) media.CopyTo(output);
+                    }
                 }
 
                 // Check the actual serialized sizes before replacing a readable document.
@@ -90,7 +111,11 @@ namespace Whiteboard.Core.Infrastructure
                 }
 
                 if (File.Exists(fullPath))
+                {
+                    if (protectLegacy && ReadSummary(fullPath).SchemaVersion < BoardDocument.CurrentSchemaVersion)
+                        throw new IOException("为保留旧版课件，不能覆盖此文件。请另选文件名。");
                     File.Replace(temporaryPath, fullPath, null);
+                }
                 else
                     File.Move(temporaryPath, fullPath);
             }
@@ -107,11 +132,15 @@ namespace Whiteboard.Core.Infrastructure
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("必须指定课件文件。", "path");
 
-            using (var file = new FileStream(Path.GetFullPath(path), FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var archive = new ZipArchive(file, ZipArchiveMode.Read, false))
+            // Hold the original file object, not a path that can be renamed or replaced by a save.
+            var file = new FileStream(Path.GetFullPath(path), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            ZipArchive archive = null;
+            bool retained = false;
+            try
             {
+                archive = new ZipArchive(file, ZipArchiveMode.Read, false);
                 var manifest = ReadJson<DocumentManifest>(archive, "manifest.json", MaximumManifestBytes);
-                if (manifest.SchemaVersion < 1 || manifest.SchemaVersion > BoardDocument.CurrentSchemaVersion)
+                if (manifest == null || manifest.SchemaVersion < 1 || manifest.SchemaVersion > BoardDocument.CurrentSchemaVersion)
                     throw new InvalidDataException("此课件版本暂不支持。");
                 if (manifest.PageCount < 1 || manifest.PageCount > MaximumPageCount)
                     throw new InvalidDataException("课件页面数量无效。");
@@ -122,6 +151,7 @@ namespace Whiteboard.Core.Infrastructure
 
                 var document = new BoardDocument
                 {
+                    SourceSchemaVersion = manifest.SchemaVersion,
                     SchemaVersion = manifest.SchemaVersion,
                     Id = manifest.DocumentId,
                     Title = manifest.Title,
@@ -157,8 +187,63 @@ namespace Whiteboard.Core.Infrastructure
                 }
 
                 document.Validate();
+                if (manifest.Media != null && manifest.Media.Count > 0)
+                {
+                    if (manifest.SchemaVersion < 14 || manifest.Media.Count > DocumentCapacity.MaximumMediaFiles)
+                        throw new InvalidDataException("媒体资源清单无效。");
+                    foreach (var item in manifest.Media)
+                    {
+                        if (item == null) throw new InvalidDataException("媒体资源清单不完整。");
+                        document.Media.Add(new BoardMedia(item.Id, item.FileName, item.ContentType, item.Length,
+                            output => CopyEmbeddedMedia(archive, item, output)));
+                    }
+                    document.Media.Own(archive);
+                    retained = true;
+                }
                 return document;
             }
+            finally
+            {
+                if (!retained)
+                {
+                    if (archive != null) archive.Dispose();
+                    else file.Dispose();
+                }
+            }
+        }
+
+        private static string MediaEntryName(string id) => "media/" + id + ".bin";
+
+        private static void CopyEmbeddedMedia(ZipArchive archive, MediaManifestItem item, Stream output)
+        {
+            // Background draft writing and classroom playback may read the same package.
+            lock (archive)
+            {
+                var entry = archive.GetEntry(MediaEntryName(item.Id));
+                if (entry == null || entry.Length != item.Length)
+                    throw new InvalidDataException("课件中的媒体缺失或大小不符。请重新插入素材。");
+                using (var input = entry.Open()) BoardMedia.Transfer(input, output, item.Length, item.Id);
+            }
+        }
+
+        internal void CopyWithTitle(string sourcePath, string stagedPath, string title)
+        {
+            // Only the manifest changes. A content save would migrate the pages and schema.
+            using (var source = File.OpenRead(sourcePath))
+            using (var file = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                source.CopyTo(file);
+                file.Position = 0;
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Update))
+                {
+                    var manifest = ReadJson<DocumentManifest>(archive, "manifest.json", MaximumManifestBytes);
+                    if (manifest == null) throw new InvalidDataException("课件清单无效。");
+                    manifest.Title = title;
+                    archive.GetEntry("manifest.json").Delete();
+                    WriteJson(archive, "manifest.json", manifest);
+                }
+            }
+            Open(stagedPath).Dispose(); // Validate the completed package before moving the original.
         }
 
         public BoardDocumentSummary ReadSummary(string path)
@@ -225,9 +310,7 @@ namespace Whiteboard.Core.Infrastructure
                     requiredAssetIds.Add(firstPage.BackgroundAssetId);
                 foreach (BoardElement element in firstPage.Elements ?? new List<BoardElement>())
                 {
-                    if (element != null && element.Type == BoardElementType.Image &&
-                        !string.IsNullOrWhiteSpace(element.AssetId))
-                        requiredAssetIds.Add(element.AssetId);
+                    if (element != null) requiredAssetIds.UnionWith(element.ImageAssetIds);
                 }
 
                 var assets = new List<BoardAsset>();
@@ -357,6 +440,16 @@ namespace Whiteboard.Core.Infrastructure
             [DataMember(Order = 4)] public double CanvasHeight { get; set; }
             [DataMember(Order = 5)] public int PageCount { get; set; }
             [DataMember(Order = 6)] public List<AssetManifestItem> Assets { get; set; }
+            [DataMember(Order = 7, EmitDefaultValue = false)] public List<MediaManifestItem> Media { get; set; }
+        }
+
+        [DataContract]
+        private sealed class MediaManifestItem
+        {
+            [DataMember(Order = 0)] public string Id { get; set; }
+            [DataMember(Order = 1)] public string FileName { get; set; }
+            [DataMember(Order = 2)] public string ContentType { get; set; }
+            [DataMember(Order = 3)] public long Length { get; set; }
         }
 
         [DataContract]

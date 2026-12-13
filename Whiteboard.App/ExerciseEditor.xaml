@@ -1,0 +1,47 @@
+<Window x:Class="Whiteboard.App.ExerciseEditor"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="880" Height="700" MinWidth="660" MinHeight="470" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource WindowBrush}" FontFamily="{StaticResource UiFont}" Foreground="{StaticResource PrimaryTextBrush}">
+    <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Border Background="White" Padding="22,16">
+            <StackPanel>
+                <TextBlock x:Name="Heading" FontWeight="SemiBold" FontSize="22"/>
+                <TextBlock x:Name="Hint" TextWrapping="Wrap" Foreground="{StaticResource SecondaryTextBrush}" Margin="0,5,0,12"/>
+                <DockPanel>
+                    <TextBlock Text="练习标题" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <CheckBox DockPanel.Dock="Right" x:Name="ShowTime" Content="显示用时" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                    <ComboBox DockPanel.Dock="Right" x:Name="Theme" Width="116" Margin="12,0,0,0" Style="{StaticResource FieldComboBox}" ToolTip="活动主题">
+                        <ComboBoxItem Content="深海蓝"/><ComboBoxItem Content="竹叶绿"/><ComboBoxItem Content="丁香紫"/><ComboBoxItem Content="陶土橙"/>
+                    </ComboBox>
+                    <TextBox x:Name="ExerciseTitle" Style="{StaticResource FieldTextBox}" MaxLength="80" />
+                </DockPanel>
+                <DockPanel x:Name="ExtraPanel" Margin="0,10,0,0">
+                    <TextBlock x:Name="ExtraLabel" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBox x:Name="Extra" Style="{StaticResource FieldTextBox}" />
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="1" Background="White" CornerRadius="10" Padding="10" Margin="18,12">
+            <DockPanel>
+                <Grid DockPanel.Dock="Top" x:Name="Headers" Margin="0,0,17,6"/>
+                <ScrollViewer x:Name="ListScroll" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="Rows"/>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+        <StackPanel Grid.Row="2" Background="White">
+            <TextBlock x:Name="ErrorText" TextWrapping="Wrap" Foreground="{StaticResource DangerBrush}" Margin="22,8,22,0"/>
+            <DockPanel Margin="20,10,20,16">
+                <Button x:Name="AddRow" Style="{StaticResource PanelButton}" Content="＋ 添加一行" Click="Add_Click" Height="38"/>
+                <Button x:Name="RemoveExercise" Style="{StaticResource ToolbarButton}" Content="移除练习" Click="Remove_Click" Foreground="{StaticResource DangerBrush}" Margin="8,0,0,0"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="试做" Style="{StaticResource PanelButton}" Click="Try_Click" Width="75" Height="38" />
+                    <Button Content="取消" IsCancel="True" Style="{StaticResource SecondaryButton}" Margin="10,0" Width="75" Height="38" />
+                    <Button Content="保存练习" Style="{StaticResource TeachButton}" Click="Save_Click" Width="105" Height="38" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+    </Grid>
+</Window>
