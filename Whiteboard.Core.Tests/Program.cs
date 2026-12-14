@@ -59,6 +59,7 @@ namespace Whiteboard.Core.Tests
                 EmbeddedMediaSurvivesSaveAndRecovery();
                 MediaLimitsAndLazyIntegrityChecks();
                 PowerPointInheritsPlaceholderGeometryAndReportsFallbacks();
+                PowerPointUsesThemeLinkedToEachMaster();
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 PowerPointOffice2024FixtureImportsAndRoundTrips();
                 StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
@@ -281,9 +282,87 @@ namespace Whiteboard.Core.Tests
             finally { DeleteIfExists(path); }
         }
 
+        private static void PowerPointUsesThemeLinkedToEachMaster()
+        {
+            string path = NewTemporaryPath();
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            string relationships = "<Relationships xmlns='" + packageRelationships + "'>";
+            string Relationship(string type, string target, string id = "rId1") =>
+                "<Relationship Id='" + id + "' Type='" + officeRelationships + "/" + type + "' Target='" + target + "'/>";
+            string Slide() =>
+                "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree>" +
+                "<p:nvGrpSpPr/><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id='1' name='Theme shape'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='100' y='100'/><a:ext cx='1000' cy='1000'/></a:xfrm>" +
+                "<a:solidFill><a:schemeClr val='accent1'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp></p:spTree></p:cSld></p:sld>";
+            string Theme(string color) =>
+                "<a:theme xmlns:a='" + drawingNamespace + "'><a:themeElements><a:clrScheme name='test'>" +
+                "<a:dk1><a:sysClr val='windowText' lastClr='000000'/></a:dk1>" +
+                "<a:lt1><a:sysClr val='window' lastClr='FFFFFF'/></a:lt1>" +
+                "<a:accent1><a:srgbClr val='" + color + "'/></a:accent1>" +
+                "</a:clrScheme></a:themeElements></a:theme>";
+            string EmptyPart(string root) =>
+                "<p:" + root + " xmlns:p='" + presentationNamespace + "'><p:cSld><p:spTree>" +
+                "<p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:" + root + ">";
+
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + officeRelationships + "'>" +
+                        "<p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/>" +
+                        "<p:sldId id='2' r:id='rId2'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels", relationships +
+                        Relationship("slide", "slides/one.xml") + Relationship("slide", "slides/two.xml", "rId2") + "</Relationships>");
+                    WriteEntry(archive, "ppt/slides/one.xml", Slide());
+                    WriteEntry(archive, "ppt/slides/two.xml", Slide());
+                    WriteEntry(archive, "ppt/slides/_rels/one.xml.rels", relationships +
+                        Relationship("slideLayout", "../layouts/one.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/slides/_rels/two.xml.rels", relationships +
+                        Relationship("slideLayout", "../layouts/two.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/layouts/one.xml", EmptyPart("sldLayout"));
+                    WriteEntry(archive, "ppt/layouts/two.xml", EmptyPart("sldLayout"));
+                    WriteEntry(archive, "ppt/layouts/_rels/one.xml.rels", relationships +
+                        Relationship("slideMaster", "../masters/one.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/layouts/_rels/two.xml.rels", relationships +
+                        Relationship("slideMaster", "../masters/two.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/masters/one.xml", EmptyPart("sldMaster"));
+                    WriteEntry(archive, "ppt/masters/two.xml", EmptyPart("sldMaster"));
+                    WriteEntry(archive, "ppt/masters/_rels/one.xml.rels", relationships +
+                        Relationship("theme", "../theme/one.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/masters/_rels/two.xml.rels", relationships +
+                        Relationship("theme", "../theme/two.xml") + "</Relationships>");
+                    WriteEntry(archive, "ppt/theme/one.xml", Theme("FF0000"));
+                    WriteEntry(archive, "ppt/theme/two.xml", Theme("0000FF"));
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement firstShape = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Rectangle);
+                    BoardElement secondShape = result.Document.Pages[1].Elements.Single(element => element.Type == BoardElementType.Rectangle);
+                    Assert(firstShape.FillColor == "#FFFF0000" && secondShape.FillColor == "#FF0000FF",
+                        "Theme colors were not selected from each slide's linked master.");
+                }
+                finally
+                {
+                    result.Document.Dispose();
+                }
+            }
+            finally
+            {
+                DeleteIfExists(path);
+            }
+        }
+
         private static void PowerPointImportPreservesPagesAndSupportedObjects()
         {
             string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".pptx");
+            PowerPointImportResult result = null;
             try
             {
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
@@ -303,7 +382,7 @@ namespace Whiteboard.Core.Tests
                         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nS8AAAAASUVORK5CYII="));
                 }
 
-                PowerPointImportResult result = PowerPointImporter.Import(path);
+                result = PowerPointImporter.Import(path);
                 BoardDocument document = result.Document;
                 Assert(document.Pages.Count == 2 && document.CanvasWidth == 960 && document.CanvasHeight == 540,
                     "PowerPoint import did not preserve slide order and widescreen dimensions.");
@@ -345,16 +424,24 @@ namespace Whiteboard.Core.Tests
 
                 string outputPath = Path.ChangeExtension(path, ".wboard");
                 new BoardDocumentStore().Save(outputPath, document);
-                BoardDocument reopened = new BoardDocumentStore().Open(outputPath);
-                Assert(reopened.Pages.Count == 2 && reopened.Assets.Count == 1 &&
-                    reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
-                        reopened.Assets[0].Id,
-                    "Imported PowerPoint content did not survive saving as a whiteboard document.");
-                DeleteIfExists(outputPath);
+                using (BoardDocument reopened = new BoardDocumentStore().Open(outputPath))
+                {
+                    BoardElement reopenedTableElement = reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Table);
+                    BoardTable reopenedTable = reopenedTableElement.Table;
+                    Assert(reopened.Pages.Count == 2 && reopened.Assets.Count == 1 &&
+                        reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
+                            reopened.Assets[0].Id && reopenedTable != null && reopenedTable.Rows == 2 &&
+                        reopenedTable.At(0, 0).Fill == "#FFFFFF00" && reopenedTable.At(0, 0).Border == "#FF008000" &&
+                        reopenedTable.At(0, 0).Alignment == 1 && reopenedTable.Widths[1] == reopenedTable.Widths[0] * 2,
+                        "Imported PowerPoint table formatting or image data did not survive save and reopen.");
+                }
             }
             finally
             {
+                result?.Document?.Dispose();
                 DeleteIfExists(path);
+                DeleteIfExists(Path.ChangeExtension(path, ".wboard"));
+                DeleteIfExists(Path.ChangeExtension(path, ".wboard.tmp"));
             }
         }
 

@@ -44,7 +44,10 @@ namespace Whiteboard.Core.Infrastructure
         private readonly Dictionary<string, ZipArchiveEntry> _entries;
         private readonly Dictionary<string, string> _defaultContentTypes;
         private readonly Dictionary<string, string> _overrideContentTypes;
-        private readonly Dictionary<string, string> _themeColors;
+        private Dictionary<string, string> _themeColors;
+        private readonly Dictionary<string, Dictionary<string, string>> _themeColorsByPart =
+            new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        private Dictionary<string, string> _defaultThemeColors;
         private readonly Dictionary<string, string> _assetIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _layouts = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _masters = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
@@ -70,7 +73,8 @@ namespace Whiteboard.Core.Infrastructure
             }
 
             ParseContentTypes(out _defaultContentTypes, out _overrideContentTypes);
-            _themeColors = LoadThemeColors();
+            _defaultThemeColors = LoadThemeColors(null);
+            _themeColors = _defaultThemeColors;
         }
 
         public static PowerPointImportResult Import(string path)
@@ -116,6 +120,7 @@ namespace Whiteboard.Core.Infrastructure
                 string slidePart = slideParts[index];
                 XDocument slide = ReadXml(slidePart);
                 var slideRelationships = ReadRelationships(slidePart, "slideLayout", out string layoutPart);
+                _themeColors = LoadThemeColorsForSlide(layoutPart);
                 PlaceholderMap layout = ReadPlaceholders(layoutPart, true);
                 var unplacedText = new List<BoardElement>();
                 int skippedBefore = _skippedItemCount;
@@ -603,12 +608,28 @@ namespace Whiteboard.Core.Infrastructure
             }
         }
 
-        private Dictionary<string, string> LoadThemeColors()
+        private Dictionary<string, string> LoadThemeColorsForSlide(string layoutPart)
         {
-            ZipArchiveEntry themeEntry = _entries.Values.FirstOrDefault(entry =>
-                entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
-                entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (layoutPart == null) return _defaultThemeColors;
+
+            ReadRelationships(layoutPart, "slideMaster", out string masterPart);
+            if (masterPart == null) return _defaultThemeColors;
+            ReadRelationships(masterPart, "theme", out string themePart);
+            return themePart == null ? _defaultThemeColors : LoadThemeColors(themePart);
+        }
+
+        private Dictionary<string, string> LoadThemeColors(string themePart)
+        {
+            ZipArchiveEntry themeEntry = null;
+            if (themePart != null)
+                _entries.TryGetValue(themePart, out themeEntry);
+            if (themeEntry == null)
+                themeEntry = _entries.Values.FirstOrDefault(entry =>
+                    entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
+                    entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
             if (themeEntry == null) return new Dictionary<string, string>(StringComparer.Ordinal);
+            if (_themeColorsByPart.TryGetValue(themeEntry.FullName, out Dictionary<string, string> cached))
+                return cached;
 
             XDocument theme = ReadXml(themeEntry.FullName);
             var colors = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -620,6 +641,7 @@ namespace Whiteboard.Core.Infrastructure
                 if (!string.IsNullOrWhiteSpace(value) && value.Length == 6 && value.All(Uri.IsHexDigit))
                     colors[entry.Name.LocalName] = value.ToUpperInvariant();
             }
+            _themeColorsByPart.Add(themeEntry.FullName, colors);
             return colors;
         }
 
