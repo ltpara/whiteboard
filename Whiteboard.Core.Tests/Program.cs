@@ -52,6 +52,7 @@ namespace Whiteboard.Core.Tests
                 BoardChartsConvertValidateAndRoundTrip();
                 PoemPracticeValidatesAndRoundTrips();
                 EnglishPracticeValidatesAndRoundTrips();
+                ChemicalEquationsParseAndFormatSubscripts();
                 ClassroomExercisesRoundTripAndValidate();
                 ClassroomExercisesRoundTripAndValidate();
                 PictureSettingsValidation();

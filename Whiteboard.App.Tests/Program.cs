@@ -147,6 +147,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("English dictionary and dictation checks passed.");
                     return 0;
                 }
+                if (args.Contains("--science-only"))
+                {
+                    ScienceToolsExposePeriodicTableAndEditableEquations();
+                    Console.WriteLine("Science tool checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -231,6 +237,7 @@ namespace Whiteboard.App.Tests
                 HanziStrokeOrderLoadsOfflineAndSteps();
                 PoemLayoutMaskAndDictationWorkTogether();
                 EnglishDictionaryCardsAndDictationRoundTrip();
+                ScienceToolsExposePeriodicTableAndEditableEquations();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

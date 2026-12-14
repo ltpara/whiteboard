@@ -1,0 +1,50 @@
+using System;
+using System.Windows;
+using Whiteboard.Core.Models;
+
+namespace Whiteboard.App
+{
+    public partial class MainWindow
+    {
+        private PeriodicTableWindow _periodicTableWindow;
+
+        private void AddChemicalEquation_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isTeachingMode || _isPreviewMode) return;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            var editor = new ChemicalEquationEditorWindow();
+            if (IsVisible) editor.Owner = this;
+            if (editor.ShowDialog() != true || editor.Result == null) return;
+
+            double width = Math.Max(120, _document.CanvasWidth - 80);
+            var element = ChemicalEquationBuilder.Create(editor.Result,
+                Math.Max(0, (_document.CanvasWidth - width) / 2),
+                Math.Max(0, (_document.CanvasHeight - 82) / 3), width);
+            AddElement(element, "插入化学方程式");
+        }
+
+        private void ShowPeriodicTable_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_periodicTableWindow?.IsVisible == true)
+            {
+                _periodicTableWindow.Activate();
+                return;
+            }
+
+            var window = new PeriodicTableWindow();
+            _periodicTableWindow = window;
+            if (IsVisible) window.Owner = this;
+            window.Closed += (closedSender, closedArgs) =>
+            {
+                if (ReferenceEquals(_periodicTableWindow, window))
+                    _periodicTableWindow = null;
+            };
+            window.Show();
+        }
+    }
+}

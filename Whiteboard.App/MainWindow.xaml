@@ -283,6 +283,14 @@
                             <Button x:Name="AddEnglishPracticeButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="英语词典与听写" Click="AddEnglishPractice_Click"
                                     ToolTip="离线查词、制作词卡并设置授课听写" />
+                            <TextBlock Text="化学工具" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button x:Name="AddChemicalEquationButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="化学方程式" Click="AddChemicalEquation_Click"
+                                    ToolTip="输入并插入带可编辑上下标的化学方程式" />
+                            <Button x:Name="ShowPeriodicTableButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="元素周期表" Click="ShowPeriodicTable_Click"
+                                    ToolTip="查看 118 个元素的原子序数、质量和电子排布" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
