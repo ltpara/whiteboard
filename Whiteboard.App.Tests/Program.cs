@@ -153,6 +153,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Science tool checks passed.");
                     return 0;
                 }
+                if (args.Contains("--physics-only"))
+                {
+                    PhysicsDiagramTemplatesAreEditableAndRenderable();
+                    Console.WriteLine("Physics diagram checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -238,6 +244,7 @@ namespace Whiteboard.App.Tests
                 PoemLayoutMaskAndDictationWorkTogether();
                 EnglishDictionaryCardsAndDictationRoundTrip();
                 ScienceToolsExposePeriodicTableAndEditableEquations();
+                PhysicsDiagramTemplatesAreEditableAndRenderable();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

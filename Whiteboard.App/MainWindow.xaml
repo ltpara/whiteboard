@@ -291,6 +291,11 @@
                             <Button x:Name="ShowPeriodicTableButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="元素周期表" Click="ShowPeriodicTable_Click"
                                     ToolTip="查看 118 个元素的原子序数、质量和电子排布" />
+                            <TextBlock Text="物理与实验" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button x:Name="ShowScienceDiagramsButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="物理与实验图示" Click="ShowScienceDiagrams_Click"
+                                    ToolTip="插入电路、光学、受力和实验器材示意图" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"

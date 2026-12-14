@@ -46,5 +46,23 @@ namespace Whiteboard.App
             };
             window.Show();
         }
+
+        private void ShowScienceDiagrams_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isTeachingMode || _isPreviewMode) return;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            var window = new ScienceDiagramWindow();
+            if (IsVisible) window.Owner = this;
+            if (window.ShowDialog() != true || window.SelectedDiagramId == null) return;
+
+            var elements = ScienceDiagramBuilder.Create(window.SelectedDiagramId,
+                _document.CanvasWidth, _document.CanvasHeight, window.GroupElements);
+            string title = ScienceDiagramCatalog.Find(window.SelectedDiagramId).Name;
+            AddSubjectToolElements(elements, "插入" + title);
+        }
     }
 }
