@@ -1206,6 +1206,8 @@ namespace Whiteboard.App
                 return;
             }
             TeachingExercises.Visibility = ActivePage.Exercises?.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            TeachingDictationButton.Visibility = ActivePage.PoemPractice?.DictationWords?.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
             TeachingMatchActivityButton.Visibility = ActivePage.MatchActivity == null
                 ? Visibility.Collapsed : Visibility.Visible;
             TeachingChoiceActivityButton.Visibility = ActivePage.ChoiceActivity == null
@@ -6716,6 +6718,7 @@ namespace Whiteboard.App
             clone.MatchActivity = source.MatchActivity == null ? null : source.MatchActivity.Clone();
             clone.ChoiceActivity = source.ChoiceActivity == null ? null : source.ChoiceActivity.Clone();
             clone.Exercises = source.Exercises?.Select(exercise => exercise.Clone()).ToList();
+            clone.PoemPractice = source.PoemPractice?.Clone();
             clone.Transition = source.Transition;
             var idMap = preserveIds ? null : source.Elements.ToDictionary(e => e.Id, e => Guid.NewGuid().ToString("N"));
             foreach (var item in source.Elements)

@@ -135,6 +135,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Hanzi stroke-order checks passed.");
                     return 0;
                 }
+                if (args.Contains("--poem-only"))
+                {
+                    PoemLayoutMaskAndDictationWorkTogether();
+                    Console.WriteLine("Poem and dictation checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -217,6 +223,7 @@ namespace Whiteboard.App.Tests
                 ChartsCreateEditCopyRenderAndPersist();
                 WritingPracticeCreatesGroupsRendersAndPersists();
                 HanziStrokeOrderLoadsOfflineAndSteps();
+                PoemLayoutMaskAndDictationWorkTogether();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

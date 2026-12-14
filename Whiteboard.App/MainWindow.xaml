@@ -274,6 +274,9 @@
                             <Button x:Name="AddHanziStrokeOrderButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="汉字笔顺" Click="ShowHanziStrokeOrder_Click"
                                     ToolTip="离线查看汉字拼音、部首、笔画和笔顺演示" />
+                            <Button x:Name="AddPoemPracticeButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="古诗词与听写" Click="AddPoemPractice_Click"
+                                    ToolTip="排版古诗词、设置背诵遮挡并安排本页听写" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
@@ -598,6 +601,9 @@
                             <Button x:Name="TeachingExercises" Style="{StaticResource TeachingToolButton}" Content="练习"
                                     Visibility="Collapsed" Click="ShowExercises_Click" ToolTip="选择本页课堂练习"
                                     local:Icon.Path="M4 4 H20 V20 H4 Z M7 12 L11 16 L17 8" />
+                            <Button x:Name="TeachingDictationButton" Style="{StaticResource TeachingToolButton}" Content="听写"
+                                    Visibility="Collapsed" Click="RunPoemDictation_Click" ToolTip="运行本页词语听写"
+                                    local:Icon.Path="M7 4 V11 A5 5 0 0 0 17 11 V4 M4 11 A8 8 0 0 0 20 11 M12 19 V22 M8 22 H16" />
                             <Button x:Name="TeachingChoiceActivityButton" Style="{StaticResource TeachingToolButton}"
                                     Content="选择题" Visibility="Collapsed" Click="RunChoiceActivity_Click"
                                     ToolTip="运行当前页面的选择题活动"

@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument : IDisposable
     {
-        public const int CurrentSchemaVersion = 23;
+        public const int CurrentSchemaVersion = 24;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         // Validate upgrades the in-memory model. Keep the file version out of the serialized data.
@@ -131,6 +131,7 @@ namespace Whiteboard.Core.Models
                     animation.Validate();
                 }
                 BoardExercise.ValidatePage(page.Exercises);
+                page.PoemPractice?.Validate();
                 if (page.MatchActivity != null)
                     ValidateMatchActivity(page.MatchActivity);
                 if (page.ChoiceActivity != null)
@@ -474,6 +475,9 @@ namespace Whiteboard.Core.Models
 
         [DataMember(Order = 10, EmitDefaultValue = false)]
         public List<BoardExercise> Exercises { get; set; }
+
+        [DataMember(Order = 11, EmitDefaultValue = false)]
+        public BoardPoemPractice PoemPractice { get; set; }
 
         public static BoardPage Create(string title)
         {

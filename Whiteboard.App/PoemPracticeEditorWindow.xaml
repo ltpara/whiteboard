@@ -1,0 +1,64 @@
+<Window x:Class="Whiteboard.App.PoemPracticeEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="古诗词与听写" Width="760" Height="700" MinWidth="680" MinHeight="600"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="古诗词排版" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="诗句按行生成可编辑文本，整首可一起移动和复制。" Margin="0,5,0,0"
+                       Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="诗词标题" Foreground="#FF687386" Margin="0,0,0,4" />
+                <TextBox x:Name="TitleTextBox" Padding="9,7" MaxLength="32" Text="静夜思" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                <TextBlock Text="作者" Foreground="#FF687386" Margin="0,0,0,4" />
+                <TextBox x:Name="AuthorTextBox" Padding="9,7" MaxLength="20" Text="李白" />
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="诗句 · 每行一句，最多 8 行" Foreground="#FF687386" Margin="0,0,0,4" />
+                <TextBox x:Name="LinesTextBox" AcceptsReturn="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" FontSize="16" Padding="9"
+                         Text="床前明月光。&#x0a;疑是地上霜。&#x0a;举头望明月。&#x0a;低头思故乡。" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                <TextBlock Text="听写词语 · 用 / 或换行分隔" Foreground="#FF687386" Margin="0,0,0,4" />
+                <TextBox x:Name="DictationWordsTextBox" AcceptsReturn="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" Padding="9" />
+                <TextBlock Text="授课时由教师朗读词语，学生输入后查看判定与答案。" Foreground="#FF687386"
+                           FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+        <CheckBox x:Name="MaskVersesCheckBox" Grid.Row="3" Content="背诵时遮住诗句，授课时用橡皮逐行显现"
+                  Margin="0,13,0,0" IsChecked="True" />
+        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+            <TextBlock x:Name="ErrorText" Foreground="#FFC0392B" VerticalAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="430" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" IsCancel="True" MinWidth="86" Padding="14,7" Margin="0,0,8,0" />
+                <Button x:Name="CreatePoemButton" Content="生成并添加听写" IsDefault="True"
+                        MinWidth="160" Padding="16,7" Click="CreatePoem_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

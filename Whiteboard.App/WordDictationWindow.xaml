@@ -1,0 +1,47 @@
+<Window x:Class="Whiteboard.App.WordDictationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="词语听写" Width="620" Height="470" MinWidth="540" MinHeight="420"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="26">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+            <TextBlock x:Name="ProgressText" DockPanel.Dock="Right" Foreground="#FF687386"
+                       VerticalAlignment="Center" />
+            <TextBlock x:Name="HeadingText" Text="词语听写" FontSize="20" FontWeight="SemiBold"
+                       Foreground="#FF202733" />
+        </DockPanel>
+        <Border Grid.Row="1" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1"
+                CornerRadius="9" Padding="18" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock x:Name="PromptText" Text="请听写第 1 个词语" FontSize="23"
+                           HorizontalAlignment="Center" Foreground="#FF35445A" />
+                <Button x:Name="ReadWordButton" Content="播放词语" MinWidth="110" Padding="12,7"
+                        Margin="0,12,0,0" HorizontalAlignment="Center" Click="ReadWord_Click" />
+                <TextBlock x:Name="VoiceStatusText" Foreground="#FF687386" FontSize="12"
+                           TextAlignment="Center" Margin="0,6,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+        <StackPanel Grid.Row="2" VerticalAlignment="Top">
+            <TextBlock Text="听清后输入词语" Foreground="#FF687386" Margin="0,0,0,5" />
+            <TextBox x:Name="AnswerTextBox" FontSize="22" Padding="11,9" MaxLength="40"
+                     AutomationProperties.Name="听写答案" KeyDown="Answer_KeyDown" />
+            <TextBlock x:Name="FeedbackText" FontSize="15" Margin="0,12,0,0"
+                       TextWrapping="Wrap" MinHeight="38" />
+        </StackPanel>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="ScoreText" Foreground="#FF687386" VerticalAlignment="Center" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CheckAnswerButton" Content="检查" MinWidth="84" Padding="13,7"
+                        Margin="0,0,8,0" Click="CheckAnswer_Click" />
+                <Button x:Name="NextWordButton" Content="下一词" MinWidth="100" Padding="14,7"
+                        Click="NextWord_Click" IsEnabled="False" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

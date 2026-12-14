@@ -42,6 +42,8 @@ namespace Whiteboard.Core.Models
         {
             try { BoardExercise.ValidatePage(page.Exercises); }
             catch (InvalidOperationException error) { return error.Message; }
+            try { page.PoemPractice?.Validate(); }
+            catch (InvalidOperationException error) { return error.Message; }
             if (page.Elements.Count > MaximumElementsPerPage) return "对象已达到上限，请在新页面继续编辑。";
             if (page.Animations.Count > MaximumAnimationsPerPage) return "每页最多支持 2000 个动画。";
             int strokes = page.Strokes.Count + (pendingStroke == null ? 0 : 1);
@@ -122,6 +124,9 @@ namespace Whiteboard.Core.Models
                     bytes += 256 + TextBytes(exercise.Title) + (exercise.Teams?.Sum(t => 16L + TextBytes(t)) ?? 0) +
                         (exercise.Distractors?.Sum(t => 16L + TextBytes(t)) ?? 0) + exercise.Items.Sum(i =>
                             128L + TextBytes(i.Prompt) + TextBytes(i.Answer) + TextBytes(i.Group));
+            if (page.PoemPractice != null)
+                bytes += 256L + TextBytes(page.PoemPractice.GroupId) + TextBytes(page.PoemPractice.Title) + TextBytes(page.PoemPractice.Author) +
+                    page.PoemPractice.Lines.Sum(TextBytes) + page.PoemPractice.DictationWords.Sum(TextBytes);
             if (page.MatchActivity != null)
                 bytes += page.MatchActivity.Pairs.Sum(pair => 128 + TextBytes(pair.Id) +
                     TextBytes(pair.Prompt) + TextBytes(pair.Answer));
