@@ -366,8 +366,10 @@ namespace Whiteboard.Core.Infrastructure
                 Cells = new List<BoardCell>(sourceRows.Count * columnCount)
             };
             var rows = new List<string[]>(sourceRows.Count);
-            foreach (XElement sourceRow in sourceRows)
+            bool invalidSpan = false;
+            for (int rowIndex = 0; rowIndex < sourceRows.Count; rowIndex++)
             {
+                XElement sourceRow = sourceRows[rowIndex];
                 List<XElement> sourceCells = sourceRow.Elements(A + "tc").ToList();
                 var row = new string[columnCount];
                 for (int column = 0; column < columnCount; column++)
@@ -386,18 +388,34 @@ namespace Whiteboard.Core.Infrastructure
                     string paragraphAlignment = (string)sourceCell?.Descendants(A + "p")
                         .Select(paragraph => paragraph.Element(A + "pPr"))
                         .FirstOrDefault(paragraph => paragraph != null)?.Attribute("algn");
+                    int rowSpan = ReadTableSpan((string)properties?.Attribute("rowSpan"));
+                    int columnSpan = ReadTableSpan((string)properties?.Attribute("gridSpan"));
+                    if (rowSpan == 0 || columnSpan == 0 || rowSpan > sourceRows.Count - rowIndex ||
+                        columnSpan > columnCount - column)
+                        invalidSpan = true;
                     importedTable.Cells.Add(new BoardCell
                     {
                         Text = cellText,
                         Fill = ReadColor(properties?.Element(A + "solidFill"), null),
                         Border = ReadColor(borderFill, null),
-                        Alignment = paragraphAlignment == "ctr" ? 1 : paragraphAlignment == "r" ? 2 : 0
+                        Alignment = paragraphAlignment == "ctr" ? 1 : paragraphAlignment == "r" ? 2 : 0,
+                        Rows = rowSpan == 0 ? 1 : rowSpan,
+                        Columns = columnSpan == 0 ? 1 : columnSpan
                     });
                 }
                 rows.Add(row);
             }
 
-            importedTable.Validate();
+            try
+            {
+                if (invalidSpan) throw new InvalidOperationException();
+                importedTable.Validate();
+            }
+            catch (InvalidOperationException)
+            {
+                _skippedItemCount++;
+                return;
+            }
             var element = new BoardElement
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -413,6 +431,12 @@ namespace Whiteboard.Core.Infrastructure
                 Table = importedTable
             };
             page.Elements.Add(element);
+        }
+
+        private static int ReadTableSpan(string value)
+        {
+            long span = ParsePositiveLong(value);
+            return span == 0 ? 1 : span <= 50 ? (int)span : 0;
         }
 
         private static List<double> ReadTableWeights(IEnumerable<string> dimensions, int count)

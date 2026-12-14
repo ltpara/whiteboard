@@ -413,8 +413,10 @@ namespace Whiteboard.Core.Tests
                 Assert(importedTable != null && importedTable.Rows == 2 && importedTable.Columns == 2 &&
                     importedTable.At(0, 0).Fill == "#FFFFFF00" && importedTable.At(0, 0).Border == "#FF008000" &&
                     importedTable.At(0, 0).Alignment == 1 && importedTable.Widths[1] == importedTable.Widths[0] * 2 &&
-                    importedTable.Heights[1] == importedTable.Heights[0] * 2,
-                    "PowerPoint table cell formatting or row and column proportions were lost.");
+                    importedTable.Heights[1] == importedTable.Heights[0] * 2 &&
+                    importedTable.At(0, 0).Rows == 2 && importedTable.At(0, 0).Columns == 2 &&
+                    importedTable.Owners().All(owner => owner == 0),
+                    "PowerPoint table cell formatting, proportions, or merged spans were lost.");
                 BoardElement importedLine = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Line);
                 Assert(importedLine.LineStartY == 0.5 && importedLine.LineEndY == 0.5 &&
                     importedLine.LineDashStyle == BoardLineDashStyle.Dotted,
@@ -442,7 +444,8 @@ namespace Whiteboard.Core.Tests
                         reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
                             reopened.Assets[0].Id && reopenedTable != null && reopenedTable.Rows == 2 &&
                         reopenedTable.At(0, 0).Fill == "#FFFFFF00" && reopenedTable.At(0, 0).Border == "#FF008000" &&
-                        reopenedTable.At(0, 0).Alignment == 1 && reopenedTable.Widths[1] == reopenedTable.Widths[0] * 2,
+                        reopenedTable.At(0, 0).Alignment == 1 && reopenedTable.At(0, 0).Rows == 2 &&
+                        reopenedTable.At(0, 0).Columns == 2 && reopenedTable.Widths[1] == reopenedTable.Widths[0] * 2,
                         "Imported PowerPoint table formatting or image data did not survive save and reopen.");
                 }
             }
@@ -539,6 +542,8 @@ namespace Whiteboard.Core.Tests
                     "<a:p><a:pPr algn=\"ctr\"/><a:r><a:t>A</a:t></a:r></a:p>");
                 content = content.Replace("<a:tcPr/></a:tc><a:tc>",
                     "<a:tcPr><a:solidFill><a:srgbClr val=\"FFFF00\"/></a:solidFill><a:lnL><a:solidFill><a:srgbClr val=\"008000\"/></a:solidFill></a:lnL></a:tcPr></a:tc><a:tc>");
+                content = content.Replace("<a:tcPr><a:solidFill><a:srgbClr val=\"FFFF00\"/>",
+                    "<a:tcPr gridSpan=\"2\" rowSpan=\"2\"><a:solidFill><a:srgbClr val=\"FFFF00\"/>");
                 content = content.Replace("<a:tcPr/></a:tc></a:tr></a:tbl>",
                     "<a:tcPr/></a:tc></a:tr><a:tr h=\"609600\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>C</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>D</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl>");
                 content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
