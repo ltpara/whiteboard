@@ -159,6 +159,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Physics diagram checks passed.");
                     return 0;
                 }
+                if (args.Contains("--geography-only"))
+                {
+                    GeographyMapsAndGlobesAreInteractiveAndEditable();
+                    Console.WriteLine("Geography tool checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -245,6 +251,7 @@ namespace Whiteboard.App.Tests
                 EnglishDictionaryCardsAndDictationRoundTrip();
                 ScienceToolsExposePeriodicTableAndEditableEquations();
                 PhysicsDiagramTemplatesAreEditableAndRenderable();
+                GeographyMapsAndGlobesAreInteractiveAndEditable();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

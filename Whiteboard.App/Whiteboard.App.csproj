@@ -19,6 +19,7 @@
     <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
     <EmbeddedResource Include="Data\EnglishDictionarySources.zip" />
     <EmbeddedResource Include="Data\PeriodicTableSources.zip" />
+    <EmbeddedResource Include="Data\GeographySources.zip" />
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Speech" />

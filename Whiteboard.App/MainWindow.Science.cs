@@ -64,5 +64,23 @@ namespace Whiteboard.App
             string title = ScienceDiagramCatalog.Find(window.SelectedDiagramId).Name;
             AddSubjectToolElements(elements, "插入" + title);
         }
+
+        private void ShowGeography_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isTeachingMode || _isPreviewMode) return;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            var window = new GeographyWindow();
+            if (IsVisible) window.Owner = this;
+            if (window.ShowDialog() != true) return;
+
+            var elements = GeographyProjection.CreateElements(GeographyMapStore.All,
+                window.SelectedView, window.CentralLongitude, _document.CanvasWidth, _document.CanvasHeight);
+            AddSubjectToolElements(elements, window.SelectedView == GeographyView.Globe
+                ? "插入地球仪" : "插入世界地图");
+        }
     }
 }
