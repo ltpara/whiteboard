@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
     <Reference Include="System.IO.Compression" />
+    <None Update="Fixtures\office2024-f01-sample-complete.pptx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -338,16 +338,57 @@ namespace Whiteboard.Core.Infrastructure
                 return;
             }
 
-            List<string[]> rows = table.Elements(A + "tr").Select(row => row.Elements(A + "tc")
-                .Select(cell => string.Concat(cell.Descendants(A + "t").Select(text => text.Value))
-                    .Replace("|", "｜").Replace("\r", " ").Replace("\n", " "))
-                .ToArray()).ToList();
-            if (rows.Count == 0 || rows.Count > 50 || rows.Any(row => row.Length == 0 || row.Length > 50))
+            List<XElement> sourceRows = table.Elements(A + "tr").ToList();
+            List<XElement> gridColumns = table.Element(A + "tblGrid")?.Elements(A + "gridCol").ToList() ?? new List<XElement>();
+            int columnCount = gridColumns.Count > 0
+                ? gridColumns.Count
+                : sourceRows.Select(row => row.Elements(A + "tc").Count()).DefaultIfEmpty(0).Max();
+            if (sourceRows.Count == 0 || sourceRows.Count > 50 || columnCount == 0 || columnCount > 50 ||
+                sourceRows.Any(row => row.Elements(A + "tc").Count() > columnCount))
             {
                 _skippedItemCount++;
                 return;
             }
 
+            var importedTable = new BoardTable
+            {
+                Widths = ReadTableWeights(gridColumns.Select(column => (string)column.Attribute("w")), columnCount),
+                Heights = ReadTableWeights(sourceRows.Select(row => (string)row.Attribute("h")), sourceRows.Count),
+                Cells = new List<BoardCell>(sourceRows.Count * columnCount)
+            };
+            var rows = new List<string[]>(sourceRows.Count);
+            foreach (XElement sourceRow in sourceRows)
+            {
+                List<XElement> sourceCells = sourceRow.Elements(A + "tc").ToList();
+                var row = new string[columnCount];
+                for (int column = 0; column < columnCount; column++)
+                {
+                    XElement sourceCell = column < sourceCells.Count ? sourceCells[column] : null;
+                    string cellText = sourceCell == null ? string.Empty : string.Concat(
+                        sourceCell.Descendants(A + "t").Select(text => text.Value));
+                    cellText = cellText.Replace("|", "｜").Replace("\r", " ").Replace("\n", " ");
+                    row[column] = cellText;
+
+                    XElement properties = sourceCell?.Element(A + "tcPr");
+                    XElement borderFill = properties?.Elements().Where(element =>
+                        element.Name == A + "lnL" || element.Name == A + "lnR" ||
+                        element.Name == A + "lnT" || element.Name == A + "lnB")
+                        .Select(line => line.Element(A + "solidFill")).FirstOrDefault(fill => fill != null);
+                    string paragraphAlignment = (string)sourceCell?.Descendants(A + "p")
+                        .Select(paragraph => paragraph.Element(A + "pPr"))
+                        .FirstOrDefault(paragraph => paragraph != null)?.Attribute("algn");
+                    importedTable.Cells.Add(new BoardCell
+                    {
+                        Text = cellText,
+                        Fill = ReadColor(properties?.Element(A + "solidFill"), null),
+                        Border = ReadColor(borderFill, null),
+                        Alignment = paragraphAlignment == "ctr" ? 1 : paragraphAlignment == "r" ? 2 : 0
+                    });
+                }
+                rows.Add(row);
+            }
+
+            importedTable.Validate();
             var element = new BoardElement
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -359,9 +400,20 @@ namespace Whiteboard.Core.Infrastructure
                 Content = string.Join("\n", rows.Select(row => string.Join("|", row))),
                 FillColor = "#FFFFFFFF",
                 TextColor = "#FF202733",
-                FontSize = 14
+                FontSize = 14,
+                Table = importedTable
             };
             page.Elements.Add(element);
+        }
+
+        private static List<double> ReadTableWeights(IEnumerable<string> dimensions, int count)
+        {
+            long[] values = dimensions.Select(ParsePositiveLong).ToArray();
+            if (values.Length != count || values.Any(value => value == 0))
+                return Enumerable.Repeat(1.0, count).ToList();
+
+            long maximum = values.Max();
+            return values.Select(value => Math.Max(0.000001, value * 1000.0 / maximum)).ToList();
         }
 
         private BoardElement CreateTextElement(XElement textBody, double left, double top, double width, double height)

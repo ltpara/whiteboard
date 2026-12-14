@@ -60,6 +60,7 @@ namespace Whiteboard.Core.Tests
                 MediaLimitsAndLazyIntegrityChecks();
                 PowerPointInheritsPlaceholderGeometryAndReportsFallbacks();
                 PowerPointImportPreservesPagesAndSupportedObjects();
+                PowerPointOffice2024FixtureImportsAndRoundTrips();
                 StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
                 LineEndpointsRoundTripAndLegacySchemaMigrates();
                 LegacyPackageOpensWithoutAssetMetadata();
@@ -318,6 +319,13 @@ namespace Whiteboard.Core.Tests
                     document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Arrow) &&
                     document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Table),
                     "PowerPoint import did not map line direction, arrowheads, and tables to editable objects.");
+                BoardElement importedTableElement = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Table);
+                BoardTable importedTable = importedTableElement.Table;
+                Assert(importedTable != null && importedTable.Rows == 2 && importedTable.Columns == 2 &&
+                    importedTable.At(0, 0).Fill == "#FFFFFF00" && importedTable.At(0, 0).Border == "#FF008000" &&
+                    importedTable.At(0, 0).Alignment == 1 && importedTable.Widths[1] == importedTable.Widths[0] * 2 &&
+                    importedTable.Heights[1] == importedTable.Heights[0] * 2,
+                    "PowerPoint table cell formatting or row and column proportions were lost.");
                 BoardElement importedLine = document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Line);
                 Assert(importedLine.LineStartY == 0.5 && importedLine.LineEndY == 0.5 &&
                     importedLine.LineDashStyle == BoardLineDashStyle.Dotted,
@@ -350,6 +358,72 @@ namespace Whiteboard.Core.Tests
             }
         }
 
+        private static void PowerPointOffice2024FixtureImportsAndRoundTrips()
+        {
+            string sourcePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures",
+                "office2024-f01-sample-complete.pptx");
+            string outputPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".wboard");
+            Assert(File.Exists(sourcePath), "The Office 2024 PowerPoint fixture was not copied to the test output.");
+
+            PowerPointImportResult result = PowerPointImporter.Import(sourcePath);
+            try
+            {
+                BoardDocument document = result.Document;
+                Assert(document.CanvasWidth == 960 && document.CanvasHeight == 540 && document.Pages.Count == 5,
+                    "The Office 2024 fixture did not preserve widescreen dimensions and page order.");
+                Assert(result.SkippedItemCount == 0 && result.SkippedItemPages.Count == 0 &&
+                    result.ApproximateLayoutPages.Count == 0,
+                    "The supported Office 2024 fixture reported skipped content or approximate layout.");
+                Assert(document.Pages[0].Elements.Count(element => element.Type == BoardElementType.Text) == 2,
+                    "Office title and body placeholders were not imported as editable text.");
+
+                BoardElement rotatedText = document.Pages[1].Elements.Single(element =>
+                    element.Type == BoardElementType.Text && element.Content == "Editable text box");
+                BoardTextRun rotatedRun = rotatedText.RichText.Paragraphs[0].Runs[0];
+                Assert(rotatedText.Rotation == 15 && rotatedRun.Bold && rotatedRun.Underline &&
+                    !rotatedRun.Italic && !rotatedRun.Strikethrough,
+                    "Office text rotation or character formatting was not preserved.");
+                Assert(document.Pages[1].Elements.Any(element => element.Type == BoardElementType.Rectangle) &&
+                    document.Pages[1].Elements.Any(element => element.Type == BoardElementType.Ellipse) &&
+                    document.Pages[1].Elements.Any(element => element.Type == BoardElementType.Line) &&
+                    document.Pages[1].Elements.Any(element => element.Type == BoardElementType.Arrow),
+                    "Office shapes, line, or arrow were not mapped to editable objects.");
+
+                BoardElement table = document.Pages[2].Elements.Single(element => element.Type == BoardElementType.Table);
+                Assert(table.Content == "Item|Count|Notes\nLesson|3|Editable\nMedia|1|Review",
+                    "Office table cell text or row order was not preserved.");
+                Assert(document.Pages[3].Elements.Any(element => element.Type == BoardElementType.Rectangle) &&
+                    document.Pages[3].Elements.Any(element => element.Type == BoardElementType.Text &&
+                        element.Content == "Text inside shape"),
+                    "Text inside an Office shape was not retained as separately editable content.");
+
+                BoardElement image = document.Pages[4].Elements.Single(element => element.Type == BoardElementType.Image);
+                Assert(document.Assets.Count == 1 && image.AssetId == document.Assets[0].Id &&
+                    document.Assets[0].ContentType == "image/png" && document.Assets[0].Data.Length == 6021,
+                    "The Office image relationship or embedded image payload was not preserved.");
+
+                var store = new BoardDocumentStore();
+                store.Save(outputPath, document);
+                using (BoardDocument reopened = store.Open(outputPath))
+                {
+                    BoardElement reopenedText = reopened.Pages[1].Elements.Single(element =>
+                        element.Type == BoardElementType.Text && element.Content == "Editable text box");
+                    BoardElement reopenedImage = reopened.Pages[4].Elements.Single(element => element.Type == BoardElementType.Image);
+                    Assert(reopened.Pages.Count == 5 && reopened.Assets.Count == 1 &&
+                        reopenedImage.AssetId == reopened.Assets[0].Id &&
+                        reopened.Assets[0].Data.SequenceEqual(document.Assets[0].Data) &&
+                        reopenedText.Rotation == 15 && reopenedText.RichText.Paragraphs[0].Runs[0].Underline,
+                        "Office-imported text or image data did not survive whiteboard save and reopen.");
+                }
+            }
+            finally
+            {
+                result.Document.Dispose();
+                DeleteIfExists(outputPath);
+                DeleteIfExists(outputPath + ".tmp");
+            }
+        }
+
         private static string PowerPointTestSlideXml(bool includeImage)
         {
             string image = includeImage
@@ -359,7 +433,19 @@ namespace Whiteboard.Core.Tests
                 ? "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"><a:defRPr sz=\"2400\"/></a:pPr><a:r><a:rPr b=\"1\" sz=\"2400\"><a:solidFill><a:srgbClr val=\"CC3300\"/></a:solidFill></a:rPr><a:t>First slide</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Rectangle 1\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:solidFill><a:srgbClr val=\"0080FF\"/></a:solidFill><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:sp><p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"3\" name=\"Straight Connector 2\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x=\"4572000\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"0\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"19050\"><a:solidFill><a:srgbClr val=\"222222\"/></a:solidFill><a:prstDash val=\"sysDot\"/></a:ln></p:spPr></p:cxnSp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"5\" name=\"Table 1\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"4572000\" y=\"3657600\"/><a:ext cx=\"1828800\" cy=\"914400\"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"914400\"/><a:gridCol w=\"914400\"/></a:tblGrid><a:tr h=\"457200\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>B</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>" + image
                 : "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"3657600\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"2000\"/><a:t>Second slide</a:t></a:r></a:p></p:txBody></p:sp>";
             string importedArrow = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"6\" name=\"Arrow 1\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipH=\"1\"><a:off x=\"6400800\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"333333\"/></a:solidFill><a:prstDash val=\"dashDot\"/><a:tailEnd type=\"diamond\"/></a:ln></p:spPr></p:cxnSp>";
-            if (includeImage) content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
+            if (includeImage)
+            {
+                content = content.Replace("<a:gridCol w=\"914400\"/><a:gridCol w=\"914400\"/>",
+                    "<a:gridCol w=\"609600\"/><a:gridCol w=\"1219200\"/>");
+                content = content.Replace("<a:tr h=\"457200\">", "<a:tr h=\"304800\">");
+                content = content.Replace("<a:p><a:r><a:t>A</a:t></a:r></a:p>",
+                    "<a:p><a:pPr algn=\"ctr\"/><a:r><a:t>A</a:t></a:r></a:p>");
+                content = content.Replace("<a:tcPr/></a:tc><a:tc>",
+                    "<a:tcPr><a:solidFill><a:srgbClr val=\"FFFF00\"/></a:solidFill><a:lnL><a:solidFill><a:srgbClr val=\"008000\"/></a:solidFill></a:lnL></a:tcPr></a:tc><a:tc>");
+                content = content.Replace("<a:tcPr/></a:tc></a:tr></a:tbl>",
+                    "<a:tcPr/></a:tc></a:tr><a:tr h=\"609600\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>C</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>D</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl>");
+                content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
+            }
             return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld></p:sld>";
         }
 
