@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument : IDisposable
     {
-        public const int CurrentSchemaVersion = 21;
+        public const int CurrentSchemaVersion = 22;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         // Validate upgrades the in-memory model. Keep the file version out of the serialized data.
@@ -191,6 +191,12 @@ namespace Whiteboard.Core.Models
                         (element.Width != 420 || element.Height != BoardDynamicGeometry.DefaultElementHeight))
                         throw new InvalidOperationException("动态几何对象尺寸无效。");
                     element.DynamicGeometry?.Validate();
+                    if ((element.Type == BoardElementType.SolidGeometry) != (element.SolidGeometry != null))
+                        throw new InvalidOperationException("立体几何对象与配置数据不匹配。");
+                    if (element.Type == BoardElementType.SolidGeometry &&
+                        (element.Width != BoardSolidGeometry.DrawingWidth || element.Height != BoardSolidGeometry.DefaultElementHeight))
+                        throw new InvalidOperationException("立体几何对象尺寸无效。");
+                    element.SolidGeometry?.Validate();
                     if (element.Type == BoardElementType.Formula)
                     {
                         if (string.IsNullOrWhiteSpace(element.Content))
@@ -775,6 +781,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 41, EmitDefaultValue = false)]
         public BoardDynamicGeometry DynamicGeometry { get; set; }
 
+        [DataMember(Order = 42, EmitDefaultValue = false)]
+        public BoardSolidGeometry SolidGeometry { get; set; }
+
         public IEnumerable<string> ImageAssetIds
         {
             get
@@ -879,6 +888,24 @@ namespace Whiteboard.Core.Models
                 FontSize = 16,
                 Opacity = 1,
                 DynamicGeometry = new BoardDynamicGeometry()
+            };
+        }
+
+        public static BoardElement CreateSolidGeometry(double left, double top)
+        {
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.SolidGeometry,
+                Left = left,
+                Top = top,
+                Width = BoardSolidGeometry.DrawingWidth,
+                Height = BoardSolidGeometry.DefaultElementHeight,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 16,
+                Opacity = 1,
+                SolidGeometry = new BoardSolidGeometry()
             };
         }
 
@@ -1008,7 +1035,9 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         FunctionGraph,
         [EnumMember]
-        DynamicGeometry
+        DynamicGeometry,
+        [EnumMember]
+        SolidGeometry
     }
 
     [DataContract]

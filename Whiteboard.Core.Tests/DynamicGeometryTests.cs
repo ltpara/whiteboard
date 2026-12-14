@@ -63,7 +63,7 @@ namespace Whiteboard.Core.Tests
                 using (BoardDocument reopened = store.Open(path))
                 {
                     BoardElement restored = reopened.Pages[0].Elements[0];
-                    Assert(reopened.SchemaVersion == 21 && restored.Type == BoardElementType.DynamicGeometry &&
+                    Assert(reopened.SchemaVersion == BoardDocument.CurrentSchemaVersion && restored.Type == BoardElementType.DynamicGeometry &&
                         restored.DynamicGeometry.Constraint == DynamicGeometryConstraint.IsoscelesAtA &&
                         Math.Abs(restored.DynamicGeometry.Measure().AB - restored.DynamicGeometry.Measure().CA) < 0.02,
                         "Dynamic geometry constraints and measurements did not survive save/reopen.");
@@ -79,7 +79,7 @@ namespace Whiteboard.Core.Tests
             graph.FunctionGraph.CoefficientC = 3;
             schema20.Pages[0].Elements.Add(graph);
             schema20.Validate();
-            Assert(schema20.SchemaVersion == 21 && graph.FunctionGraph.CoefficientA == 2.5 &&
+            Assert(schema20.SchemaVersion == BoardDocument.CurrentSchemaVersion && graph.FunctionGraph.CoefficientA == 2.5 &&
                 graph.FunctionGraph.CoefficientB == -1.25 && graph.FunctionGraph.CoefficientC == 3,
                 "Schema 20 migration reset already-saved function coefficients.");
 

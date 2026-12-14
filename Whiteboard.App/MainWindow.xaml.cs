@@ -5249,7 +5249,8 @@ namespace Whiteboard.App
         {
             return element != null && (element.IsShape || element.Type == BoardElementType.Image ||
                 element.Type == BoardElementType.Formula || element.Type == BoardElementType.FunctionGraph ||
-                element.Type == BoardElementType.DynamicGeometry || IsLineElement(element));
+                element.Type == BoardElementType.DynamicGeometry || element.Type == BoardElementType.SolidGeometry ||
+                IsLineElement(element));
         }
 
         private static bool IsLineElement(BoardElement element)
@@ -5584,6 +5585,14 @@ namespace Whiteboard.App
                 Number(element.LineEndX); Number(element.LineEndY);
                 Number((int)element.LineDashStyle); Number((int)element.LineStartHead);
                 Number((int)element.LineEndHead);
+                if (element.SolidGeometry != null)
+                {
+                    Number((int)element.SolidGeometry.Kind);
+                    Number(element.SolidGeometry.YawDegrees); Number(element.SolidGeometry.PitchDegrees);
+                    Number(element.SolidGeometry.SectionEnabled ? 1 : 0); Number(element.SolidGeometry.SectionPosition);
+                    Number(element.SolidGeometry.StackColumns); Number(element.SolidGeometry.StackRows);
+                    Number(element.SolidGeometry.StackLayers);
+                }
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);
                 Effects(element.TextEffects);
@@ -5717,6 +5726,15 @@ namespace Whiteboard.App
                 else if (element.Type == BoardElementType.Table)
                 {
                     thumbnail = new TableSurface(element, scale);
+                }
+                else if (element.Type == BoardElementType.SolidGeometry)
+                {
+                    thumbnail = new Viewbox
+                    {
+                        Width = element.Width * scale,
+                        Height = element.Height * scale,
+                        Child = new SolidGeometryThumbnailView(element.SolidGeometry)
+                    };
                 }
                 else if (element.Type == BoardElementType.DynamicGeometry)
                 {
@@ -5895,6 +5913,24 @@ namespace Whiteboard.App
                         BorderBrush = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
                         Child = graphControl,
+                        Opacity = element.Opacity
+                    };
+                }
+                else if (element.Type == BoardElementType.SolidGeometry)
+                {
+                    var geometryControl = new SolidGeometryControl(element.SolidGeometry,
+                        !element.IsLocked && !_isPreviewMode) { Tag = element.Id };
+                    geometryControl.RotationStarted += SolidGeometry_RotationStarted;
+                    geometryControl.PreviewChanged += SolidGeometry_PreviewChanged;
+                    geometryControl.Committed += SolidGeometry_Committed;
+                    visual = new Border
+                    {
+                        Width = element.Width,
+                        Height = element.Height,
+                        Background = Brushes.Transparent,
+                        BorderBrush = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Child = geometryControl,
                         Opacity = element.Opacity
                     };
                 }
@@ -6258,6 +6294,7 @@ namespace Whiteboard.App
                     ? "文字对象"
                     : element.Type == BoardElementType.FunctionGraph ? "函数图像"
                     : element.Type == BoardElementType.DynamicGeometry ? "动态几何"
+                    : element.Type == BoardElementType.SolidGeometry ? "立体几何"
                     : element.Type == BoardElementType.Formula ? "公式对象"
                     : element.MindMap != null ? "树形思维导图"
                     : element.Type == BoardElementType.Table ? "表格对象"
@@ -6359,8 +6396,10 @@ namespace Whiteboard.App
                 ElementYTextBox.Text = element.Top.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementWidthTextBox.Text = element.Width.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementHeightTextBox.Text = element.Height.ToString("0.##", CultureInfo.CurrentCulture);
-                ElementWidthTextBox.IsEnabled = !element.IsLocked && element.Type != BoardElementType.DynamicGeometry;
-                ElementHeightTextBox.IsEnabled = !element.IsLocked && element.Type != BoardElementType.DynamicGeometry;
+                bool fixedGeometrySize = element.Type == BoardElementType.DynamicGeometry ||
+                    element.Type == BoardElementType.SolidGeometry;
+                ElementWidthTextBox.IsEnabled = !element.IsLocked && !fixedGeometrySize;
+                ElementHeightTextBox.IsEnabled = !element.IsLocked && !fixedGeometrySize;
                 DeleteSelectedButton.IsEnabled = true;
                 DeleteSelectedButton.Content = "删除对象";
                 _textEditOriginal = isText || hasLabel ? (element.Content ?? string.Empty) : null;
@@ -6527,7 +6566,7 @@ namespace Whiteboard.App
                 };
                 adorner.Children.Add(_rotationHandleLine);
 
-                if (element.Type != BoardElementType.DynamicGeometry)
+                if (element.Type != BoardElementType.DynamicGeometry && element.Type != BoardElementType.SolidGeometry)
                 {
                     AddTransformHandle(adorner, TransformHandleKind.NorthWest, Cursors.SizeNWSE);
                     AddTransformHandle(adorner, TransformHandleKind.North, Cursors.SizeNS);
@@ -6690,6 +6729,7 @@ namespace Whiteboard.App
                 MindMap = source.MindMap?.Clone(),
                 FunctionGraph = source.FunctionGraph?.Clone(),
                 DynamicGeometry = source.DynamicGeometry?.Clone(),
+                SolidGeometry = source.SolidGeometry?.Clone(),
                 StrokeThickness = source.StrokeThickness,
                 LineStartX = source.LineStartX,
                 LineStartY = source.LineStartY,

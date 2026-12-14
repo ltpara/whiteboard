@@ -111,6 +111,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Dynamic geometry checks passed.");
                     return 0;
                 }
+                if (args.Contains("--solid-geometry-only"))
+                {
+                    SolidGeometryObjectsEditCopyRenderAndUndo();
+                    Console.WriteLine("Solid geometry checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -189,6 +195,7 @@ namespace Whiteboard.App.Tests
                 TextOverflowEffectsAndTeachingMasksRemainConsistent();
                 MultilineTextRemainsVisibleAfterEditing();
                 TextEditingBoundaryCasesRemainConsistent();
+                SolidGeometryObjectsEditCopyRenderAndUndo();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

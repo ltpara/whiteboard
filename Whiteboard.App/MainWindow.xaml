@@ -275,6 +275,9 @@
                             <Button x:Name="AddDynamicGeometryButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="动态几何" Click="AddDynamicGeometry_Click"
                                     ToolTip="插入可拖动控制点的三角形，设置直角或等腰约束并测量长度、角度" />
+                            <Button x:Name="AddSolidGeometryButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="立体几何" Click="AddSolidGeometry_Click"
+                                    ToolTip="插入可旋转立体、显示水平截面或堆叠单位立方体" />
                             <Button x:Name="AddStraightRulerButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="直尺" Click="AddStraightRuler_Click"
                                     ToolTip="添加可移动直尺；选择画笔或直线工具沿边绘制" />
