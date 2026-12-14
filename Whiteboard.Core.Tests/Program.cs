@@ -296,13 +296,19 @@ namespace Whiteboard.Core.Tests
                 "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree>" +
                 "<p:nvGrpSpPr/><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id='1' name='Theme shape'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
                 "<p:spPr><a:xfrm><a:off x='100' y='100'/><a:ext cx='1000' cy='1000'/></a:xfrm>" +
-                "<a:solidFill><a:schemeClr val='accent1'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp></p:spTree></p:cSld></p:sld>";
-            string Theme(string color) =>
+                "<a:solidFill><a:schemeClr val='accent1'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp>" +
+                "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Theme font'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='1200' y='100'/><a:ext cx='2000' cy='800'/></a:xfrm></p:spPr>" +
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz='2400'><a:latin typeface='+mj-lt'/></a:rPr>" +
+                "<a:t>Theme font</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+            string Theme(string color, string majorLatin) =>
                 "<a:theme xmlns:a='" + drawingNamespace + "'><a:themeElements><a:clrScheme name='test'>" +
                 "<a:dk1><a:sysClr val='windowText' lastClr='000000'/></a:dk1>" +
                 "<a:lt1><a:sysClr val='window' lastClr='FFFFFF'/></a:lt1>" +
                 "<a:accent1><a:srgbClr val='" + color + "'/></a:accent1>" +
-                "</a:clrScheme></a:themeElements></a:theme>";
+                "</a:clrScheme><a:fontScheme name='test'><a:majorFont><a:latin typeface='" + majorLatin + "'/>" +
+                "<a:ea typeface=''/></a:majorFont><a:minorFont><a:latin typeface='Arial'/>" +
+                "<a:ea typeface=''/></a:minorFont></a:fontScheme></a:themeElements></a:theme>";
             string EmptyPart(string root) =>
                 "<p:" + root + " xmlns:p='" + presentationNamespace + "'><p:cSld><p:spTree>" +
                 "<p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:" + root + ">";
@@ -336,8 +342,8 @@ namespace Whiteboard.Core.Tests
                         Relationship("theme", "../theme/one.xml") + "</Relationships>");
                     WriteEntry(archive, "ppt/masters/_rels/two.xml.rels", relationships +
                         Relationship("theme", "../theme/two.xml") + "</Relationships>");
-                    WriteEntry(archive, "ppt/theme/one.xml", Theme("FF0000"));
-                    WriteEntry(archive, "ppt/theme/two.xml", Theme("0000FF"));
+                    WriteEntry(archive, "ppt/theme/one.xml", Theme("FF0000", "Arial"));
+                    WriteEntry(archive, "ppt/theme/two.xml", Theme("0000FF", "Georgia"));
                 }
 
                 PowerPointImportResult result = PowerPointImporter.Import(path);
@@ -345,8 +351,12 @@ namespace Whiteboard.Core.Tests
                 {
                     BoardElement firstShape = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Rectangle);
                     BoardElement secondShape = result.Document.Pages[1].Elements.Single(element => element.Type == BoardElementType.Rectangle);
-                    Assert(firstShape.FillColor == "#FFFF0000" && secondShape.FillColor == "#FF0000FF",
-                        "Theme colors were not selected from each slide's linked master.");
+                    BoardElement firstText = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Text);
+                    BoardElement secondText = result.Document.Pages[1].Elements.Single(element => element.Type == BoardElementType.Text);
+                    Assert(firstShape.FillColor == "#FFFF0000" && secondShape.FillColor == "#FF0000FF" &&
+                        firstText.RichText.Paragraphs[0].Runs[0].FontFamily == "Arial" &&
+                        secondText.RichText.Paragraphs[0].Runs[0].FontFamily == "Georgia",
+                        "Theme colors or major fonts were not selected from each slide's linked master.");
                 }
                 finally
                 {

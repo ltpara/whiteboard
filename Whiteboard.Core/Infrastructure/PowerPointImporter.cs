@@ -47,7 +47,9 @@ namespace Whiteboard.Core.Infrastructure
         private Dictionary<string, string> _themeColors;
         private readonly Dictionary<string, Dictionary<string, string>> _themeColorsByPart =
             new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-        private Dictionary<string, string> _defaultThemeColors;
+        private readonly Dictionary<string, Dictionary<string, string>> _themeFontsByPart =
+            new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        private Dictionary<string, string> _themeFonts;
         private readonly Dictionary<string, string> _assetIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _layouts = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _masters = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
@@ -73,8 +75,8 @@ namespace Whiteboard.Core.Infrastructure
             }
 
             ParseContentTypes(out _defaultContentTypes, out _overrideContentTypes);
-            _defaultThemeColors = LoadThemeColors(null);
-            _themeColors = _defaultThemeColors;
+            _themeColors = LoadThemeColors(null);
+            _themeFonts = LoadThemeFonts(null);
         }
 
         public static PowerPointImportResult Import(string path)
@@ -120,7 +122,9 @@ namespace Whiteboard.Core.Infrastructure
                 string slidePart = slideParts[index];
                 XDocument slide = ReadXml(slidePart);
                 var slideRelationships = ReadRelationships(slidePart, "slideLayout", out string layoutPart);
-                _themeColors = LoadThemeColorsForSlide(layoutPart);
+                string themePart = ThemePartForLayout(layoutPart);
+                _themeColors = LoadThemeColors(themePart);
+                _themeFonts = LoadThemeFonts(themePart);
                 PlaceholderMap layout = ReadPlaceholders(layoutPart, true);
                 var unplacedText = new List<BoardElement>();
                 int skippedBefore = _skippedItemCount;
@@ -490,7 +494,7 @@ namespace Whiteboard.Core.Infrastructure
         {
             string typeface = (string)properties?.Element(A + "latin")?.Attribute("typeface") ??
                 (string)properties?.Element(A + "ea")?.Attribute("typeface");
-            if (!BoardElement.IsValidFontFamily(typeface)) typeface = BoardElement.DefaultFontFamily;
+            typeface = ResolveTypeface(typeface);
             double fontSize = ParseDouble((string)properties?.Attribute("sz"), 1800) / 100.0;
             fontSize = Math.Max(1, Math.Min(1000, fontSize));
             return new BoardTextRun
@@ -505,6 +509,17 @@ namespace Whiteboard.Core.Infrastructure
                 Strikethrough = HasTextDecoration((string)properties?.Attribute("strike")),
                 Script = ReadScript(properties)
             };
+        }
+
+        private string ResolveTypeface(string typeface)
+        {
+            if (_themeFonts.TryGetValue(typeface ?? string.Empty, out string themeTypeface) &&
+                BoardElement.IsValidFontFamily(themeTypeface))
+                return themeTypeface;
+            if (!BoardElement.IsValidFontFamily(typeface) || typeface.StartsWith("+mj-", StringComparison.Ordinal) ||
+                typeface.StartsWith("+mn-", StringComparison.Ordinal))
+                return BoardElement.DefaultFontFamily;
+            return typeface;
         }
 
         private string ReadSlideBackground(XElement slideRoot)
@@ -608,14 +623,14 @@ namespace Whiteboard.Core.Infrastructure
             }
         }
 
-        private Dictionary<string, string> LoadThemeColorsForSlide(string layoutPart)
+        private string ThemePartForLayout(string layoutPart)
         {
-            if (layoutPart == null) return _defaultThemeColors;
+            if (layoutPart == null) return null;
 
             ReadRelationships(layoutPart, "slideMaster", out string masterPart);
-            if (masterPart == null) return _defaultThemeColors;
+            if (masterPart == null) return null;
             ReadRelationships(masterPart, "theme", out string themePart);
-            return themePart == null ? _defaultThemeColors : LoadThemeColors(themePart);
+            return themePart;
         }
 
         private Dictionary<string, string> LoadThemeColors(string themePart)
@@ -643,6 +658,34 @@ namespace Whiteboard.Core.Infrastructure
             }
             _themeColorsByPart.Add(themeEntry.FullName, colors);
             return colors;
+        }
+
+        private Dictionary<string, string> LoadThemeFonts(string themePart)
+        {
+            ZipArchiveEntry themeEntry = null;
+            if (themePart != null)
+                _entries.TryGetValue(themePart, out themeEntry);
+            if (themeEntry == null)
+                themeEntry = _entries.Values.FirstOrDefault(entry =>
+                    entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
+                    entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (themeEntry == null) return new Dictionary<string, string>(StringComparer.Ordinal);
+            if (_themeFontsByPart.TryGetValue(themeEntry.FullName, out Dictionary<string, string> cached))
+                return cached;
+
+            XDocument theme = ReadXml(themeEntry.FullName);
+            XElement fontScheme = theme.Descendants(A + "fontScheme").FirstOrDefault();
+            XElement majorFont = fontScheme?.Element(A + "majorFont");
+            XElement minorFont = fontScheme?.Element(A + "minorFont");
+            var fonts = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["+mj-lt"] = (string)majorFont?.Element(A + "latin")?.Attribute("typeface"),
+                ["+mj-ea"] = (string)majorFont?.Element(A + "ea")?.Attribute("typeface"),
+                ["+mn-lt"] = (string)minorFont?.Element(A + "latin")?.Attribute("typeface"),
+                ["+mn-ea"] = (string)minorFont?.Element(A + "ea")?.Attribute("typeface")
+            };
+            _themeFontsByPart.Add(themeEntry.FullName, fonts);
+            return fonts;
         }
 
         private string GetContentType(string partName)
