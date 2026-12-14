@@ -25,6 +25,21 @@ namespace Whiteboard.App.Tests
                 tianZi.Where(element => element.Type == BoardElementType.Text).All(element => element.Content == "春"),
                 "The TianZi practice did not repeat the tracing character in each grid cell.");
 
+            List<BoardElement> english = WritingPracticeBuilder.Create(40, 50, "AaBbCc",
+                WritingGridType.EnglishFourLine, 3);
+            BoardElement[] englishLines = english.Where(element => element.Type == BoardElementType.Line).ToArray();
+            BoardElement[] englishSamples = english.Where(element => element.Type == BoardElementType.Text).ToArray();
+            Assert(englishLines.Length == 15 && englishSamples.Length == 12 &&
+                englishSamples.Select(element => element.Content).SequenceEqual(
+                    "AaBbCcAaBbCc".Select(character => character.ToString())) &&
+                englishSamples.All(element => element.FontFamily == "Arial" && element.FontSize == 36) &&
+                englishLines.Count(element => element.LineDashStyle == BoardLineDashStyle.Dashed && element.Height == 1) == 3,
+                "The English practice did not render four-line guides with repeated letter samples. lines=" +
+                englishLines.Length + ", samples=" + englishSamples.Length + ", dashed=" +
+                englishLines.Count(element => element.LineDashStyle == BoardLineDashStyle.Dashed && element.Height == 1) +
+                ", font=" + string.Join(",", englishSamples.Select(element => element.FontFamily + "/" + element.FontSize)) +
+                ", chars=" + string.Join("", englishSamples.Select(element => element.Content)));
+
             var document = BoardDocument.CreateNew("田字格与米字格描红");
             BoardPage page = document.Pages[0];
             MainWindow main = CreateWindow(document,
@@ -93,6 +108,28 @@ namespace Whiteboard.App.Tests
                     restored.Count(element => element.LineDashStyle == BoardLineDashStyle.Dotted) == 48,
                     "The practice grids and editable tracing text did not survive saving and reopening.");
             }
+
+            BoardDocument englishDocument = BoardDocument.CreateNew("英语四线三格");
+            MainWindow englishMain = CreateWindow(englishDocument,
+                new RecoveryStore(Path.Combine(_directory, "english-writing-practice")),
+                () => MessageBoxResult.Cancel);
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                WritingPracticeEditorWindow editor = Application.Current.Windows
+                    .OfType<WritingPracticeEditorWindow>().LastOrDefault();
+                Assert(editor != null, "The English writing editor did not open.");
+                editor.RowsCombo.SelectedIndex = 1;
+                editor.CharactersTextBox.Text = "AbCD";
+                editor.CreatePracticeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }));
+            Call(englishMain, "AddEnglishWritingPractice_Click",
+                englishMain.FindName("AddEnglishWritingPracticeButton"), new RoutedEventArgs());
+            BoardElement[] englishPage = englishDocument.Pages[0].Elements.ToArray();
+            Assert(englishPage.Count(element => element.Type == BoardElementType.Line) == 12 &&
+                englishPage.Count(element => element.Type == BoardElementType.Text) == 8 &&
+                englishPage.Where(element => element.Type == BoardElementType.Text)
+                    .Select(element => element.Content).SequenceEqual("AbCDAbCD".Select(character => character.ToString())),
+                "The subject tools entry did not create the English four-line practice with requested letters and rows.");
         }
     }
 }

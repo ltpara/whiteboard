@@ -9,7 +9,8 @@ namespace Whiteboard.App
     public enum WritingGridType
     {
         TianZi,
-        MiZi
+        MiZi,
+        EnglishFourLine
     }
 
     internal static class WritingPracticeBuilder
@@ -52,12 +53,15 @@ namespace Whiteboard.App
             double height = rows * CellSize;
             var elements = new List<BoardElement>();
 
-            for (int column = 0; column <= ColumnCount; column++)
-                elements.Add(CreateGuideLine(left + column * CellSize - 0.5, top, 1, height,
-                    groupId, false, false, true));
-            for (int row = 0; row <= rows; row++)
-                elements.Add(CreateGuideLine(left, top + row * CellSize - 0.5, width, 1,
-                    groupId, false, false, false));
+            if (gridType != WritingGridType.EnglishFourLine)
+            {
+                for (int column = 0; column <= ColumnCount; column++)
+                    elements.Add(CreateGuideLine(left + column * CellSize - 0.5, top, 1, height,
+                        groupId, false, false, true));
+                for (int row = 0; row <= rows; row++)
+                    elements.Add(CreateGuideLine(left, top + row * CellSize - 0.5, width, 1,
+                        groupId, false, false, false));
+            }
 
             for (int row = 0; row < rows; row++)
             {
@@ -65,17 +69,41 @@ namespace Whiteboard.App
                 {
                     double cellLeft = left + column * CellSize;
                     double cellTop = top + row * CellSize;
-                    elements.Add(CreateGuideLine(cellLeft + CellSize / 2 - 0.5, cellTop, 1, CellSize,
-                        groupId, true, false, true));
-                    elements.Add(CreateGuideLine(cellLeft, cellTop + CellSize / 2 - 0.5, CellSize, 1,
-                        groupId, true, false, false));
-
-                    if (gridType == WritingGridType.MiZi)
+                    if (gridType == WritingGridType.EnglishFourLine)
                     {
-                        elements.Add(CreateDiagonal(cellLeft, cellTop, CellSize, CellSize,
-                            groupId, 0, 0, 1, 1));
-                        elements.Add(CreateDiagonal(cellLeft, cellTop, CellSize, CellSize,
-                            groupId, 0, 1, 1, 0));
+                        if (column == 0)
+                        {
+                            if (row == 0)
+                                elements.Add(CreateGuideLine(left, top - 0.5, width, 1,
+                                    groupId, false, false, false));
+                            elements.Add(CreateGuideLine(left, cellTop + CellSize / 3 - 0.5,
+                                width, 1, groupId, false, false, false));
+                            elements.Add(CreateGuideLine(left, cellTop + 2 * CellSize / 3 - 0.5,
+                                width, 1, groupId, true, false, false));
+                            elements.Add(CreateGuideLine(left, cellTop + CellSize - 0.5,
+                                width, 1, groupId, false, false, false));
+                        }
+                        if (row == 0)
+                            elements.Add(CreateGuideLine(left + column * CellSize - 0.5, top, 1, height,
+                                groupId, false, false, true));
+                        if (column == ColumnCount - 1 && row == 0)
+                            elements.Add(CreateGuideLine(left + width - 0.5, top, 1, height,
+                                groupId, false, false, true));
+                    }
+                    else
+                    {
+                        elements.Add(CreateGuideLine(cellLeft + CellSize / 2 - 0.5, cellTop, 1, CellSize,
+                            groupId, true, false, true));
+                        elements.Add(CreateGuideLine(cellLeft, cellTop + CellSize / 2 - 0.5, CellSize, 1,
+                            groupId, true, false, false));
+
+                        if (gridType == WritingGridType.MiZi)
+                        {
+                            elements.Add(CreateDiagonal(cellLeft, cellTop, CellSize, CellSize,
+                                groupId, 0, 0, 1, 1));
+                            elements.Add(CreateDiagonal(cellLeft, cellTop, CellSize, CellSize,
+                                groupId, 0, 1, 1, 0));
+                        }
                     }
                 }
             }
@@ -93,8 +121,8 @@ namespace Whiteboard.App
                     sample.Content = character;
                     sample.FillColor = "#00FFFFFF";
                     sample.TextColor = "#80D16472";
-                    sample.FontFamily = "KaiTi";
-                    sample.FontSize = 54;
+                    sample.FontFamily = gridType == WritingGridType.EnglishFourLine ? "Arial" : "KaiTi";
+                    sample.FontSize = gridType == WritingGridType.EnglishFourLine ? 36 : 54;
                     sample.TextVerticalAlignment = BoardTextVerticalAlignment.Center;
                     sample.GroupId = groupId;
                     BoardRichText richText = BoardRichText.FromPlainText(sample);

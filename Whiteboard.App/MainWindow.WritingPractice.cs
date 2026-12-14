@@ -16,6 +16,11 @@ namespace Whiteboard.App
             CreateWritingPractice(WritingGridType.MiZi);
         }
 
+        private void AddEnglishWritingPractice_Click(object sender, RoutedEventArgs e)
+        {
+            CreateWritingPractice(WritingGridType.EnglishFourLine);
+        }
+
         private void CreateWritingPractice(WritingGridType gridType)
         {
             SubjectToolsPopup.IsOpen = false;
@@ -29,7 +34,8 @@ namespace Whiteboard.App
 
             List<BoardElement> elements = WritingPracticeBuilder.Create(120, 90,
                 editor.ResultText, editor.ResultGridType, editor.ResultRows);
-            string name = editor.ResultGridType == WritingGridType.TianZi ? "田字格描红" : "米字格描红";
+            string name = editor.ResultGridType == WritingGridType.TianZi ? "田字格描红" :
+                editor.ResultGridType == WritingGridType.MiZi ? "米字格描红" : "英语四线三格";
             AddSubjectToolElements(elements, "插入" + name);
         }
     }

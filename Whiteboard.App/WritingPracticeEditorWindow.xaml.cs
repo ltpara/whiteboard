@@ -15,7 +15,7 @@ namespace Whiteboard.App
             InitializeComponent();
             GridTypeCombo.SelectedIndex = (int)gridType;
             RowsCombo.SelectedIndex = 2;
-            CharactersTextBox.Text = "永";
+            CharactersTextBox.Text = gridType == WritingGridType.EnglishFourLine ? "AaBbCc" : "永";
             _loading = false;
             UpdateValidation();
         }

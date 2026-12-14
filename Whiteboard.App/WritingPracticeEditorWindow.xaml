@@ -26,6 +26,7 @@
                 <ComboBox x:Name="GridTypeCombo" Padding="8,6">
                     <ComboBoxItem Content="田字格" />
                     <ComboBoxItem Content="米字格" />
+                    <ComboBoxItem Content="四线三格" />
                 </ComboBox>
             </StackPanel>
             <StackPanel Grid.Column="1" Margin="8,0,0,0">
