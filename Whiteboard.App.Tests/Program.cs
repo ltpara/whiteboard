@@ -117,6 +117,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Solid geometry checks passed.");
                     return 0;
                 }
+                if (args.Contains("--charts-only"))
+                {
+                    ChartsCreateEditCopyRenderAndPersist();
+                    Console.WriteLine("Chart checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -196,6 +202,7 @@ namespace Whiteboard.App.Tests
                 MultilineTextRemainsVisibleAfterEditing();
                 TextEditingBoundaryCasesRemainConsistent();
                 SolidGeometryObjectsEditCopyRenderAndUndo();
+                ChartsCreateEditCopyRenderAndPersist();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

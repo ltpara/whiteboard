@@ -4460,6 +4460,13 @@ namespace Whiteboard.App
                 return;
             }
             if (!_isTeachingMode && _activeTool == BoardTool.Select &&
+                element.Type == BoardElementType.Chart && e.ClickCount == 2)
+            {
+                EditChart(element);
+                e.Handled = true;
+                return;
+            }
+            if (!_isTeachingMode && _activeTool == BoardTool.Select &&
                 element.Type == BoardElementType.FunctionGraph && e.ClickCount == 2)
             {
                 EditFunctionGraph(element);
@@ -4845,6 +4852,11 @@ namespace Whiteboard.App
             if (visual is ObjectMaskView masked) visual = masked.Content;
             if (element.Type == BoardElementType.Text && visual is Border textHost && textHost.Child is TextPresentationView presentation)
                 presentation.Refresh();
+            if (element.Type == BoardElementType.Chart && visual is BoardChartView chartView)
+            {
+                chartView.Width = Math.Max(1, element.Width);
+                chartView.Height = Math.Max(1, element.Height);
+            }
             if (element.Type == BoardElementType.FunctionGraph && visual is Border graphHost && graphHost.Child is FunctionGraphControl graph)
             {
                 graph.Width = Math.Max(1, element.Width);
@@ -5585,6 +5597,16 @@ namespace Whiteboard.App
                 Number(element.LineEndX); Number(element.LineEndY);
                 Number((int)element.LineDashStyle); Number((int)element.LineStartHead);
                 Number((int)element.LineEndHead);
+                if (element.Chart != null)
+                {
+                    Text(element.Chart.Title); Number((int)element.Chart.Type);
+                    foreach (string category in element.Chart.Categories) Text(category);
+                    foreach (var series in element.Chart.Series)
+                    {
+                        Text(series.Name);
+                        foreach (double value in series.Values) Number(value);
+                    }
+                }
                 if (element.SolidGeometry != null)
                 {
                     Number((int)element.SolidGeometry.Kind);
@@ -5745,6 +5767,14 @@ namespace Whiteboard.App
                         Child = new DynamicGeometryThumbnailView(element.DynamicGeometry)
                     };
                 }
+                else if (element.Type == BoardElementType.Chart)
+                {
+                    thumbnail = new Viewbox
+                    {
+                        Width = element.Width * scale, Height = element.Height * scale,
+                        Child = new BoardChartView(element.Chart) { Width = element.Width, Height = element.Height }
+                    };
+                }
                 else if (element.Type == BoardElementType.FunctionGraph)
                 {
                     thumbnail = new Viewbox
@@ -5898,6 +5928,10 @@ namespace Whiteboard.App
                 else if (element.Type == BoardElementType.Audio || element.IsExternalResource)
                 {
                     visual = ResourceVisual(element);
+                }
+                else if (element.Type == BoardElementType.Chart)
+                {
+                    visual = new BoardChartView(element.Chart) { Width = element.Width, Height = element.Height };
                 }
                 else if (element.Type == BoardElementType.FunctionGraph)
                 {
@@ -6108,6 +6142,7 @@ namespace Whiteboard.App
             UpdateShapePanel();
             UpdateTablePanel();
             UpdateMindPanel();
+            UpdateChartPanel();
             RotationPivot.SelectedIndex = SingleTarget == null ? -1 : (int)SingleTarget.Pivot;
             RotationPivot.IsEnabled = !_isTeachingMode && SingleTarget?.IsLocked == false;
             ObjectMaskCheckBox.Visibility = !_isTeachingMode && SingleTarget?.SupportsObjectMask == true ? Visibility.Visible : Visibility.Collapsed;
@@ -6293,6 +6328,7 @@ namespace Whiteboard.App
                 string elementType = element.Type == BoardElementType.Text
                     ? "文字对象"
                     : element.Type == BoardElementType.FunctionGraph ? "函数图像"
+                    : element.Type == BoardElementType.Chart ? "统计图表"
                     : element.Type == BoardElementType.DynamicGeometry ? "动态几何"
                     : element.Type == BoardElementType.SolidGeometry ? "立体几何"
                     : element.Type == BoardElementType.Formula ? "公式对象"
@@ -6726,6 +6762,7 @@ namespace Whiteboard.App
                 Vector = source.Vector?.Clone(),
                 Appearance = source.Appearance?.Clone(),
                 Table = source.Table?.Clone(),
+                Chart = source.Chart?.Clone(),
                 MindMap = source.MindMap?.Clone(),
                 FunctionGraph = source.FunctionGraph?.Clone(),
                 DynamicGeometry = source.DynamicGeometry?.Clone(),

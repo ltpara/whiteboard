@@ -49,6 +49,7 @@ namespace Whiteboard.Core.Tests
                 FunctionGraphExpressionsValidateAndRoundTrip();
                 DynamicGeometryConstraintsMeasureAndRoundTrip();
                 SolidGeometrySettingsValidateAndRoundTrip();
+                BoardChartsConvertValidateAndRoundTrip();
                 ClassroomExercisesRoundTripAndValidate();
                 ClassroomExercisesRoundTripAndValidate();
                 PictureSettingsValidation();

@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument : IDisposable
     {
-        public const int CurrentSchemaVersion = 22;
+        public const int CurrentSchemaVersion = 23;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         // Validate upgrades the in-memory model. Keep the file version out of the serialized data.
@@ -197,6 +197,11 @@ namespace Whiteboard.Core.Models
                         (element.Width != BoardSolidGeometry.DrawingWidth || element.Height != BoardSolidGeometry.DefaultElementHeight))
                         throw new InvalidOperationException("立体几何对象尺寸无效。");
                     element.SolidGeometry?.Validate();
+                    if ((element.Type == BoardElementType.Chart) != (element.Chart != null))
+                        throw new InvalidOperationException("统计图表与配置数据不匹配。");
+                    if (element.Type == BoardElementType.Chart && (element.Width < 320 || element.Height < 220))
+                        throw new InvalidOperationException("统计图表尺寸不能小于 320 × 220。");
+                    element.Chart?.Validate();
                     if (element.Type == BoardElementType.Formula)
                     {
                         if (string.IsNullOrWhiteSpace(element.Content))
@@ -784,6 +789,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 42, EmitDefaultValue = false)]
         public BoardSolidGeometry SolidGeometry { get; set; }
 
+        [DataMember(Order = 43, EmitDefaultValue = false)]
+        public BoardChart Chart { get; set; }
+
         public IEnumerable<string> ImageAssetIds
         {
             get
@@ -870,6 +878,24 @@ namespace Whiteboard.Core.Models
                 FontSize = 16,
                 Opacity = 1,
                 FunctionGraph = new BoardFunctionGraph()
+            };
+        }
+
+        public static BoardElement CreateChart(double left, double top)
+        {
+            return new BoardElement
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Type = BoardElementType.Chart,
+                Left = left,
+                Top = top,
+                Width = 420,
+                Height = 280,
+                FillColor = "#00FFFFFF",
+                TextColor = "#FF202733",
+                FontSize = 16,
+                Opacity = 1,
+                Chart = new BoardChart()
             };
         }
 
@@ -1037,7 +1063,9 @@ namespace Whiteboard.Core.Models
         [EnumMember]
         DynamicGeometry,
         [EnumMember]
-        SolidGeometry
+        SolidGeometry,
+        [EnumMember]
+        Chart
     }
 
     [DataContract]

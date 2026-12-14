@@ -52,6 +52,11 @@ namespace Whiteboard.Core.Models
                 return "笔迹已达到上限，请在新页面继续书写。";
             foreach (BoardElement element in page.Elements)
             {
+                if (element.Chart != null)
+                {
+                    try { element.Chart.Validate(); }
+                    catch (InvalidOperationException error) { return error.Message; }
+                }
                 if (element.MindMap != null)
                 {
                     try { element.MindMap.Validate(); }
@@ -88,6 +93,9 @@ namespace Whiteboard.Core.Models
                     bytes += 128 + element.MindMap.Nodes.Sum(n => 160L + TextBytes(n.Id) + TextBytes(n.ParentId) + TextBytes(n.Text) + TextBytes(n.PictureId));
                 if (element.FunctionGraph != null)
                     bytes += 256L + TextBytes(element.FunctionGraph.Expression);
+                if (element.Chart != null)
+                    bytes += 256L + TextBytes(element.Chart.Title) + element.Chart.Categories.Sum(TextBytes) +
+                        element.Chart.Series.Sum(series => 128L + TextBytes(series.Name) + series.Values.Count * 32L);
                 if (element.Table != null)
                     bytes += 256 + 32L * (element.Table.Rows + element.Table.Columns) +
                         element.Table.Cells.Sum(cell => 192L + TextBytes(cell.Text) + TextBytes(cell.Fill) + TextBytes(cell.Border));

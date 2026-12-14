@@ -979,6 +979,13 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="ChartCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="ChartSummary" Style="{StaticResource SectionTitle}" Text="统计图表" TextWrapping="Wrap" />
+                                <Button x:Name="EditChartButton" Content="编辑图表数据" Margin="0,8,0,0"
+                                        Click="EditChart_Click" Style="{StaticResource PanelButton}" />
+                            </StackPanel>
+                        </Border>
                         <Border x:Name="TableCard" Style="{StaticResource PanelCard}" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock x:Name="SelectedCellLabel" Style="{StaticResource SectionTitle}" />
@@ -987,6 +994,8 @@
                                     <Button x:Name="EditCell" Content="编辑内容" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
                                     <Button x:Name="PasteCells" Content="粘贴数据" Click="PasteCells_Click" Style="{StaticResource PanelButton}" />
                                 </UniformGrid>
+                                <Button x:Name="CreateChartFromTableButton" Content="根据表格生成图表" Margin="0,6,0,0"
+                                        Click="CreateChartFromTable_Click" Style="{StaticResource PanelButton}" />
                                 <UniformGrid Columns="3" Margin="0,8,0,0">
                                     <Button Content="上插行" Tag="row-before" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />
                                     <Button x:Name="InsertRow" Content="下插行" Tag="row-after" Click="TableCommand_Click" Style="{StaticResource PanelButton}" />

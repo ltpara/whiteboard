@@ -1,0 +1,68 @@
+<Window x:Class="Whiteboard.App.ChartEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="统计图表" Width="900" Height="700" MinWidth="760" MinHeight="600"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="统计图表" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="首行是系列名称，首列是分类名称，其余单元格填写数值。空白数值按 0 处理。"
+                       Margin="0,5,0,0" Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="1" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                <TextBlock Text="图表标题" Foreground="#FF687386" Margin="0,0,0,4" />
+                <TextBox x:Name="ChartTitleTextBox" Padding="9,6" TextChanged="ChartTitle_TextChanged" />
+            </StackPanel>
+            <StackPanel Grid.Column="1">
+                <TextBlock Text="图表类型" Foreground="#FF687386" Margin="0,0,0,4" />
+                <ComboBox x:Name="ChartTypeCombo" Padding="7,5" SelectionChanged="ChartType_Changed">
+                    <ComboBoxItem Content="柱形图" />
+                    <ComboBoxItem Content="折线图" />
+                    <ComboBoxItem Content="饼图" />
+                </ComboBox>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="表格数据" FontWeight="SemiBold" Margin="0,0,0,5" />
+                <TextBox x:Name="ChartDataTextBox" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         FontFamily="Consolas" FontSize="13" Padding="8"
+                         TextChanged="ChartData_TextChanged" AutomationProperties.Name="图表表格数据" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                <TextBlock Text="预览" FontWeight="SemiBold" Margin="0,0,0,5" />
+                <Border Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1" CornerRadius="8">
+                    <Grid x:Name="ChartPreviewHost" Margin="8" MinHeight="300">
+                        <TextBlock x:Name="ChartPreviewPlaceholder" Text="图表预览"
+                                   Foreground="#FF98A1AE" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Grid>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="ChartErrorText" Foreground="#FFC0392B" VerticalAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="520" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" IsCancel="True" MinWidth="86" Padding="14,7" Margin="0,0,8,0" />
+                <Button x:Name="SaveChartButton" Content="保存图表" IsDefault="True" IsEnabled="False"
+                        MinWidth="120" Padding="16,7" Click="SaveChart_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

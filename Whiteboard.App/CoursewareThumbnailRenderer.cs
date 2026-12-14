@@ -102,6 +102,12 @@ namespace Whiteboard.App
 
             if (element.ObjectMask)
                 drawing.DrawRectangle(null, new Pen(Brushes.LightGray, 1) { DashStyle = DashStyles.Dash }, bounds);
+            else if (element.Type == BoardElementType.Chart)
+            {
+                drawing.PushOpacity(element.Opacity);
+                BoardChartView.Draw(drawing, element.Chart, bounds);
+                drawing.Pop();
+            }
             else if (element.Type == BoardElementType.FunctionGraph)
             {
                 drawing.PushOpacity(element.Opacity);
