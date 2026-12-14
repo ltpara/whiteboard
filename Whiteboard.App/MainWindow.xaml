@@ -202,7 +202,7 @@
                                 Click="MindMenu_Click" ToolTip="插入树形导图或原有组合模板" />
                         <Button x:Name="SubjectToolsButton" Style="{StaticResource ToolButton}" Content="学科工具"
                                 local:Icon.Path="M4 20 H20 M6 17 V11 M10 17 V7 M14 17 V4 M18 17 V9 M5 8 H8 M16 6 H19"
-                                Click="ShowSubjectTools_Click" ToolTip="插入基础数学坐标系或数轴" />
+                                Click="ShowSubjectTools_Click" ToolTip="插入数学图形或语文书写练习" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -260,7 +260,17 @@
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.18" />
                         </Border.Effect>
+                        <ScrollViewer MaxHeight="460" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
+                            <TextBlock Text="语文书写" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button x:Name="AddTianZiWritingPracticeButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="田字格描红" Click="AddTianZiWritingPractice_Click"
+                                    ToolTip="生成可移动、可编辑和可复制的田字格描红练习" />
+                            <Button x:Name="AddMiZiWritingPracticeButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="米字格描红" Click="AddMiZiWritingPractice_Click"
+                                    ToolTip="生成可移动、可编辑和可复制的米字格描红练习" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
@@ -291,6 +301,7 @@
                                     Content="圆规" Click="AddCompass_Click"
                                     ToolTip="设置半径并绘制圆或圆弧" />
                         </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Popup>
 

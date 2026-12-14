@@ -123,6 +123,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Chart checks passed.");
                     return 0;
                 }
+                if (args.Contains("--writing-practice-only"))
+                {
+                    WritingPracticeCreatesGroupsRendersAndPersists();
+                    Console.WriteLine("Writing practice checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -203,6 +209,7 @@ namespace Whiteboard.App.Tests
                 TextEditingBoundaryCasesRemainConsistent();
                 SolidGeometryObjectsEditCopyRenderAndUndo();
                 ChartsCreateEditCopyRenderAndPersist();
+                WritingPracticeCreatesGroupsRendersAndPersists();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();
