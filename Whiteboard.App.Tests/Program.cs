@@ -141,6 +141,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Poem and dictation checks passed.");
                     return 0;
                 }
+                if (args.Contains("--english-only"))
+                {
+                    EnglishDictionaryCardsAndDictationRoundTrip();
+                    Console.WriteLine("English dictionary and dictation checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -224,6 +230,7 @@ namespace Whiteboard.App.Tests
                 WritingPracticeCreatesGroupsRendersAndPersists();
                 HanziStrokeOrderLoadsOfflineAndSteps();
                 PoemLayoutMaskAndDictationWorkTogether();
+                EnglishDictionaryCardsAndDictationRoundTrip();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

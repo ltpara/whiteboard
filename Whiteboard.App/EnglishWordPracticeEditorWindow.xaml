@@ -1,0 +1,121 @@
+<Window x:Class="Whiteboard.App.EnglishWordPracticeEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="英语词典与听写" Width="920" Height="690" MinWidth="820" MinHeight="610"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="英语词典与听写" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="查找英汉释义和国际音标，添加词卡后可在授课时翻卡、听写和判分。"
+                       Margin="0,4,0,0" Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,12">
+            <TextBlock Text="本页标题" Foreground="#FF687386" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBox x:Name="TitleTextBox" Text="英语单词练习" MaxLength="32" Padding="8,6" />
+        </DockPanel>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.1*" />
+                <ColumnDefinition Width="0.9*" />
+            </Grid.ColumnDefinitions>
+            <Grid Grid.Column="0" Margin="0,0,9,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="2*" />
+                    <RowDefinition Height="1.15*" />
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,7">
+                    <Button x:Name="SearchButton" Content="查词" DockPanel.Dock="Right"
+                            MinWidth="76" Padding="13,6" Click="Search_Click" />
+                    <TextBox x:Name="SearchTextBox" Padding="8,6" MaxLength="48"
+                             AutomationProperties.Name="搜索英语单词" KeyDown="SearchTextBox_KeyDown" />
+                </DockPanel>
+                <ListBox x:Name="ResultsListBox" Grid.Row="1" Background="White"
+                         BorderBrush="#FFDDE2E8" BorderThickness="1" SelectionChanged="Results_SelectionChanged">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="4,3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Word}" FontWeight="SemiBold" Foreground="#FF26364B" />
+                                    <TextBlock FontSize="12" Foreground="#FF687386"><Run Text="/"/><Run Text="{Binding Phonetic}"/><Run Text="/"/></TextBlock>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding Translation}" Foreground="#FF46576B"
+                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Grid Grid.Row="2" Margin="0,9,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock x:Name="SelectedWordText" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="#FF26364B" Text="选择词典结果查看释义" />
+                        <TextBlock x:Name="SelectedPhoneticText" Foreground="#FF687386" Margin="0,2,0,3" />
+                        <TextBlock x:Name="SelectedTranslationText" Foreground="#FF35445A"
+                                   TextWrapping="Wrap" MaxHeight="52" />
+                        <TextBlock x:Name="SelectedDefinitionText" Foreground="#FF687386" FontSize="12"
+                                   TextWrapping="Wrap" MaxHeight="36" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Button x:Name="SpeakButton" Content="发音" MinWidth="78" Padding="12,6"
+                                Click="Speak_Click" IsEnabled="False" />
+                        <Button x:Name="AddWordButton" Content="加入词卡" MinWidth="78" Padding="12,6"
+                                Margin="0,6,0,0" Click="AddWord_Click" IsEnabled="False" />
+                        <Button Content="自定义词条" MinWidth="78" Padding="12,6" Margin="0,6,0,0"
+                                Click="AddCustomWord_Click" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+            <Grid Grid.Column="1" Margin="9,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,7">
+                    <TextBlock x:Name="WordCountText" Text="词卡 0 / 24" FontWeight="SemiBold"
+                               Foreground="#FF26364B" VerticalAlignment="Center" />
+                    <Button Content="移除选中项" DockPanel.Dock="Right" Padding="10,5"
+                            Click="RemoveWord_Click" />
+                </DockPanel>
+                <ListBox x:Name="PracticeWordsListBox" Grid.Row="1" Background="White"
+                         BorderBrush="#FFDDE2E8" BorderThickness="1">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="5,4">
+                                <TextBlock Text="{Binding Word}" FontWeight="SemiBold" Foreground="#FF26364B" />
+                                <TextBlock FontSize="12" Foreground="#FF687386"><Run Text="/"/><Run Text="{Binding Phonetic}"/><Run Text="/"/></TextBlock>
+                                <TextBlock Text="{Binding Translation}" Foreground="#FF46576B"
+                                           TextWrapping="Wrap" MaxHeight="38" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="DictionaryStatusText" Grid.Row="2" Foreground="#FF687386"
+                           FontSize="11" TextWrapping="Wrap" Margin="0,7,0,0" />
+            </Grid>
+        </Grid>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="ErrorText" Foreground="#FFC0392B" VerticalAlignment="Center"
+                       TextWrapping="Wrap" MaxWidth="520" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="取消" IsCancel="True" MinWidth="86" Padding="14,7" Margin="0,0,8,0" />
+                <Button x:Name="CreatePracticeButton" Content="生成词卡并设置听写" IsDefault="True"
+                        MinWidth="180" Padding="15,7" Click="CreatePractice_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

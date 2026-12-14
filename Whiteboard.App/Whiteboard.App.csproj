@@ -17,6 +17,7 @@
     <InternalsVisibleTo Include="Whiteboard.App.Tests" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
     <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
+    <EmbeddedResource Include="Data\EnglishDictionarySources.zip" />
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Speech" />
