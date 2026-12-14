@@ -1,0 +1,66 @@
+<Window x:Class="Whiteboard.App.MusicToolWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="五线谱与虚拟乐器" Width="940" Height="590" MinWidth="760" MinHeight="480"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="五线谱与虚拟乐器" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="点击琴键试听并添加音符。插入后五线谱、音符、谱号和说明均为可编辑对象。"
+                       Margin="0,5,0,0" Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="245" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1"
+                    CornerRadius="9" Padding="12" Margin="0,0,14,0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <Button Content="清空音符" DockPanel.Dock="Right" Padding="10,5" Click="ClearNotes_Click" />
+                        <TextBox x:Name="TitleTextBox" Text="我的旋律" Padding="7,5" MaxLength="80"
+                                 AutomationProperties.Name="曲谱标题" TextChanged="Title_TextChanged" />
+                    </DockPanel>
+                    <Canvas x:Name="StaffCanvas" Width="610" Height="300" Background="#FFFCFDFE"
+                            ClipToBounds="True" />
+                    <TextBlock x:Name="StatusText" Foreground="#FF687386" FontSize="12"
+                               TextWrapping="Wrap" Margin="4,8,4,0" />
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1"
+                    CornerRadius="9" Padding="14">
+                <StackPanel>
+                    <TextBlock Text="虚拟钢琴" FontSize="16" FontWeight="SemiBold" Foreground="#FF26364B" />
+                    <TextBlock Text="点击琴键添加音符" Margin="0,4,0,10" Foreground="#FF687386" FontSize="12" />
+                    <WrapPanel x:Name="KeyboardPanel" />
+                    <Border Background="#FFF3F7FA" CornerRadius="6" Padding="9" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="当前音符" Foreground="#FF687386" FontSize="11" />
+                            <TextBlock x:Name="SelectedNoteText" Text="尚未选择" Margin="0,4,0,0"
+                                       FontSize="21" FontWeight="SemiBold" Foreground="#FF386FA4" />
+                            <TextBlock x:Name="NoteCountText" Text="共 0 个音符" Margin="0,3,0,0"
+                                       Foreground="#FF687386" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="范围 C4–G5 · 试听音色为短音符" Margin="0,13,0,0"
+                               Foreground="#FF8A97A5" FontSize="11" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </Grid>
+        <DockPanel Grid.Row="2" Margin="0,13,0,0">
+            <TextBlock Text="音符以字母和八度标识保存，谱面对象可取消组合后分别编辑。"
+                       Foreground="#FF687386" FontSize="11" VerticalAlignment="Center" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="关闭" IsCancel="True" MinWidth="86" Padding="14,7" Margin="0,0,8,0" />
+                <Button x:Name="InsertButton" Content="插入五线谱" IsDefault="True" MinWidth="120"
+                        Padding="15,7" Click="Insert_Click" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

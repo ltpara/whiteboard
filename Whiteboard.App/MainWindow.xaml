@@ -301,6 +301,11 @@
                             <Button x:Name="ShowGeographyButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="地图与地球仪" Click="ShowGeography_Click"
                                     ToolTip="离线浏览世界地图、搜索国家并旋转地球仪" />
+                            <TextBlock Text="音乐工具" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
+                            <Button x:Name="ShowMusicToolButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="五线谱与虚拟乐器" Click="ShowMusicTool_Click"
+                                    ToolTip="编辑五线谱并使用虚拟键盘试听音符" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"

@@ -165,6 +165,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Geography tool checks passed.");
                     return 0;
                 }
+                if (args.Contains("--music-only"))
+                {
+                    MusicNotationAndVirtualKeyboardWorkOffline();
+                    Console.WriteLine("Music tool checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -252,6 +258,7 @@ namespace Whiteboard.App.Tests
                 ScienceToolsExposePeriodicTableAndEditableEquations();
                 PhysicsDiagramTemplatesAreEditableAndRenderable();
                 GeographyMapsAndGlobesAreInteractiveAndEditable();
+                MusicNotationAndVirtualKeyboardWorkOffline();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

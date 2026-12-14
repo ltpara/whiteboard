@@ -82,5 +82,22 @@ namespace Whiteboard.App
             AddSubjectToolElements(elements, window.SelectedView == GeographyView.Globe
                 ? "插入地球仪" : "插入世界地图");
         }
+
+        private void ShowMusicTool_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isTeachingMode || _isPreviewMode) return;
+            CommitSelectedTextEdit();
+            CommitPageTitleEdit();
+            CommitSelectedElementGeometry();
+
+            var window = new MusicToolWindow();
+            if (IsVisible) window.Owner = this;
+            if (window.ShowDialog() != true) return;
+
+            var elements = MusicNotationBuilder.Create(window.Notes, _document.CanvasWidth,
+                _document.CanvasHeight, window.ScoreTitle);
+            AddSubjectToolElements(elements, "插入五线谱");
+        }
     }
 }
