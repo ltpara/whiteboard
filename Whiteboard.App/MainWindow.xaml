@@ -271,6 +271,9 @@
                             <Button x:Name="AddMiZiWritingPracticeButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="米字格描红" Click="AddMiZiWritingPractice_Click"
                                     ToolTip="生成可移动、可编辑和可复制的米字格描红练习" />
+                            <Button x:Name="AddHanziStrokeOrderButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="汉字笔顺" Click="ShowHanziStrokeOrder_Click"
+                                    ToolTip="离线查看汉字拼音、部首、笔画和笔顺演示" />
                             <TextBlock Text="数学工具" FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource PrimaryTextBrush}" Margin="7,4,7,8" />
                             <Button Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"

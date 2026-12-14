@@ -1,0 +1,63 @@
+<Window x:Class="Whiteboard.App.HanziStrokeOrderWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="汉字笔顺" Width="760" Height="570" MinWidth="680" MinHeight="520"
+        WindowStartupLocation="CenterOwner" Background="#FFF7F8FA" FontFamily="Microsoft YaHei UI">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="汉字笔顺" FontSize="20" FontWeight="SemiBold" Foreground="#FF202733" />
+            <TextBlock Text="离线查看笔顺、笔画数、部首与带声调拼音。" Margin="0,5,0,0"
+                       Foreground="#FF687386" TextWrapping="Wrap" />
+        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,14">
+            <Button x:Name="SearchButton" Content="查找汉字" MinWidth="100" Padding="14,7"
+                    DockPanel.Dock="Right" Click="Search_Click" />
+            <TextBox x:Name="CharacterTextBox" Text="永" MaxLength="2" Padding="9,7"
+                     VerticalContentAlignment="Center" AutomationProperties.Name="查询汉字"
+                     KeyDown="CharacterTextBox_KeyDown" />
+        </DockPanel>
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="White" BorderBrush="#FFDDE2E8" BorderThickness="1"
+                    CornerRadius="8" Padding="12" HorizontalAlignment="Left" VerticalAlignment="Top">
+                <local:HanziStrokeView xmlns:local="clr-namespace:Whiteboard.App"
+                                       x:Name="StrokePreview" Width="280" Height="280" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="20,2,0,0">
+                <TextBlock Text="拼音 · 声调" Foreground="#FF687386" FontSize="12" />
+                <TextBlock x:Name="PinyinText" Text="—" FontSize="24" FontWeight="SemiBold"
+                           Foreground="#FF35445A" Margin="0,2,0,14" TextWrapping="Wrap" />
+                <TextBlock Text="部首" Foreground="#FF687386" FontSize="12" />
+                <TextBlock x:Name="RadicalText" Text="—" FontSize="22" Foreground="#FF35445A" Margin="0,2,0,14" />
+                <TextBlock Text="笔画数" Foreground="#FF687386" FontSize="12" />
+                <TextBlock x:Name="StrokeCountText" Text="—" FontSize="22" Foreground="#FF35445A" Margin="0,2,0,14" />
+                <TextBlock x:Name="ProgressText" Text="输入一个汉字开始演示。" Foreground="#FF687386"
+                           TextWrapping="Wrap" Margin="0,6,0,0" />
+                <TextBlock x:Name="StatusText" Foreground="#FFC0392B" TextWrapping="Wrap" Margin="0,8,0,0" />
+            </StackPanel>
+        </Grid>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0">
+            <TextBlock x:Name="DataSourceText" Text="笔画与字典数据随应用离线提供。"
+                       Foreground="#FF687386" FontSize="11" VerticalAlignment="Center" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="PreviousStrokeButton" Content="上一画" MinWidth="76" Padding="10,7"
+                        Margin="0,0,6,0" Click="PreviousStroke_Click" IsEnabled="False" />
+                <Button x:Name="NextStrokeButton" Content="下一画" MinWidth="76" Padding="10,7"
+                        Margin="0,0,6,0" Click="NextStroke_Click" IsEnabled="False" />
+                <Button x:Name="PlayStrokesButton" Content="播放" MinWidth="76" Padding="10,7"
+                        Margin="0,0,6,0" Click="PlayStrokes_Click" IsEnabled="False" />
+                <Button x:Name="ResetStrokesButton" Content="重置" MinWidth="76" Padding="10,7"
+                        Click="ResetStrokes_Click" IsEnabled="False" />
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

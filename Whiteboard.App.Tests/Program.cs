@@ -129,6 +129,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Writing practice checks passed.");
                     return 0;
                 }
+                if (args.Contains("--hanzi-only"))
+                {
+                    HanziStrokeOrderLoadsOfflineAndSteps();
+                    Console.WriteLine("Hanzi stroke-order checks passed.");
+                    return 0;
+                }
                 SavingLegacyDocumentsProtectsOriginalAndRecovery();
                 AutosavedDraftRequiresConfirmationBeforeNewDocument();
                 SavingRecoveredDraftClearsTheLeavePrompt();
@@ -210,6 +216,7 @@ namespace Whiteboard.App.Tests
                 SolidGeometryObjectsEditCopyRenderAndUndo();
                 ChartsCreateEditCopyRenderAndPersist();
                 WritingPracticeCreatesGroupsRendersAndPersists();
+                HanziStrokeOrderLoadsOfflineAndSteps();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();

@@ -16,7 +16,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Whiteboard.App.Tests" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
+    <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
     <Reference Include="Microsoft.VisualBasic" />
+    <Reference Include="System.IO.Compression" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
   </ItemGroup>
