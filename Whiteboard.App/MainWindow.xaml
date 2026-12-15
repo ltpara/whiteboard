@@ -405,6 +405,10 @@
                                     Content="导出当前页为 PNG" Click="ExportPngFromMenu_Click"
                                     local:Icon.Path="M12 4.5 V14.5 M8 10.5 L12 14.5 L16 10.5 M4.5 19.5 H19.5" />
                             <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
+                                    Content="批量导出所有页面图片" Click="ExportImagesFromMenu_Click"
+                                    ToolTip="按页码顺序将全部页面导出为 PNG 图片，并打包为 ZIP"
+                                    local:Icon.Path="M4.5 6.5 H17.5 V18.5 H4.5 Z M7.5 4.5 H20.5 V16.5 M7 15 L10 11.5 L12.5 14 L14 12.5 L17 16.5" />
+                            <Button Style="{StaticResource ToolbarButton}" Height="40" Margin="0,1"
                                     Content="导出全部页面为 PDF" Click="ExportPdfFromMenu_Click"
                                     local:Icon.Path="M6.5 3.5 H14 L18 7.5 V20.5 H6.5 Z M14 3.5 V7.5 H18 M9 12 H15 M9 15.5 H15" />
                             <Border Height="1" Background="{StaticResource DividerBrush}" Margin="5,5" />

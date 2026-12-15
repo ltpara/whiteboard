@@ -35,6 +35,8 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 7)] public double Scale { get; set; } = 1.25;
         [DataMember(Order = 8)] public double Degrees { get; set; } = 90;
         [DataMember(Order = 9, EmitDefaultValue = false)] public List<MotionPoint> Path { get; set; }
+        [DataMember(Order = 10, EmitDefaultValue = false)] public double? ScaleFrom { get; set; }
+        [DataMember(Order = 11, EmitDefaultValue = false)] public double? DegreesFrom { get; set; }
 
         public BoardAnimation Clone(IDictionary<string, string> map = null)
         {
@@ -55,7 +57,9 @@ namespace Whiteboard.Core.Models
             if (string.IsNullOrWhiteSpace(TargetId) || !Enum.IsDefined(typeof(AnimationEffect), Effect) ||
                 !Enum.IsDefined(typeof(AnimationTrigger), Trigger) || DurationMs < 0 || DurationMs > 60000 ||
                 DelayMs < 0 || DelayMs > 60000 || !InRange(OffsetX, 100000) || !InRange(OffsetY, 100000) ||
-                !(Scale >= 0.01 && Scale <= 100) || !InRange(Degrees, 3600))
+                !(Scale >= 0.01 && Scale <= 100) || !InRange(Degrees, 3600) ||
+                (ScaleFrom.HasValue && !(ScaleFrom.Value >= 0.001 && ScaleFrom.Value <= 100)) ||
+                (DegreesFrom.HasValue && !InRange(DegreesFrom.Value, 3600)))
                 throw new InvalidOperationException("动画的目标、效果、时间或变换参数无效。");
             if ((Effect == AnimationEffect.Path && (Path == null || Path.Count < 2)) ||
                 (Path != null && (Path.Count > 2048 || Path.Any(p => p == null || !InRange(p.X, 100000) || !InRange(p.Y, 100000)))))

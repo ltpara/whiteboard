@@ -67,6 +67,7 @@ namespace Whiteboard.App.Tests
                 {
                     RotationAndSnapGuides();
                     ShapeTextAndAppearance();
+                    ShapeGradientsRenderAndRoundTrip();
                     VectorGalleryAndCustomPaths();
                     Console.WriteLine("Vector drawing checks passed.");
                     return 0;
@@ -83,6 +84,7 @@ namespace Whiteboard.App.Tests
                 {
                     FormulaEditorSupportsStructuredInputAndValidation();
                     FormulaObjectsEditCopyRenderAndUndo();
+                    FormulaMatrixRendersAndPersists();
                     Console.WriteLine("Formula editor checks passed.");
                     return 0;
                 }
@@ -153,6 +155,12 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("Science tool checks passed.");
                     return 0;
                 }
+                if (args.Contains("--export-only"))
+                {
+                    PngRenderingExcludesSelectionAndRestoresIt();
+                    Console.WriteLine("Image export checks passed.");
+                    return 0;
+                }
                 if (args.Contains("--physics-only"))
                 {
                     PhysicsDiagramTemplatesAreEditableAndRenderable();
@@ -219,6 +227,7 @@ namespace Whiteboard.App.Tests
                 PictureEditingPreservesOriginal();
                 FormulaEditorSupportsStructuredInputAndValidation();
                 FormulaObjectsEditCopyRenderAndUndo();
+                FormulaMatrixRendersAndPersists();
                 FunctionGraphEditorPreviewsAndValidates();
                 FunctionGraphObjectsEditCopyRenderAndUndo();
                 RulersMoveRotateAndSnapDrawing();
@@ -232,6 +241,7 @@ namespace Whiteboard.App.Tests
                 MindMapsAndSubjectToolsAreGroupedAndUndoable();
                 RotationAndSnapGuides();
                 ShapeTextAndAppearance();
+                ShapeGradientsRenderAndRoundTrip();
                 VectorGalleryAndCustomPaths();
                 StraightLinesAndArrowsFollowDraggedEndpoints();
                 CompactLayoutAndTeachingToolbarRemainUsable();
@@ -1701,6 +1711,11 @@ namespace Whiteboard.App.Tests
             stroke.Points.Add(new BoardStrokePoint { X = 160, Y = 300 });
             stroke.Points.Add(new BoardStrokePoint { X = 280, Y = 320 });
             document.Pages[0].Strokes.Add(stroke);
+            var secondPage = BoardPage.Create("第二页");
+            secondPage.Elements.Add(BoardElement.CreateShape(BoardElementType.Rectangle, 80, 90));
+            var thirdPage = BoardPage.Create("第三页");
+            thirdPage.Elements.Add(BoardElement.CreateShape(BoardElementType.Ellipse, 100, 110));
+            document.Pages.AddRange(new[] { secondPage, thirdPage });
             MainWindow window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "export")),
                 () => MessageBoxResult.Cancel);
             var canvas = (Canvas)window.FindName("BoardCanvas");
@@ -1746,6 +1761,29 @@ namespace Whiteboard.App.Tests
                 Assert(Get<HashSet<string>>(window, "_selectedStrokeIds").SetEquals(new[] { stroke.Id }) &&
                     Get<Canvas>(window, "_selectionAdorner") != null,
                     "PNG export did not restore stroke selection.");
+
+                string archivePath = Path.Combine(_directory, "ordered-pages.zip");
+                window.ExportPagesPng(archivePath);
+                using (var archiveFile = File.OpenRead(archivePath))
+                using (var archive = new ZipArchive(archiveFile, ZipArchiveMode.Read, false))
+                {
+                    string[] names = archive.Entries.Select(entry => entry.FullName).ToArray();
+                    Assert(names.SequenceEqual(new[] { "001-页面 1.png", "002-第二页.png", "003-第三页.png" }),
+                        "Batch PNG output did not preserve page numbers, titles or order.");
+                    using (Stream input = archive.Entries[0].Open())
+                    {
+                        byte[] header = new byte[24];
+                        int read = input.Read(header, 0, header.Length);
+                        int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+                        int height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+                        Assert(read == header.Length && header.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) &&
+                            width == 960 && height == 540,
+                            "Batch export did not create full-resolution PNG pages.");
+                    }
+                }
+                Assert(Get<string>(window, "_activePageId") == document.Pages[0].Id &&
+                    Get<HashSet<string>>(window, "_selectedStrokeIds").SetEquals(new[] { stroke.Id }),
+                    "Batch image export changed the active page or stroke selection.");
             }
         }
 

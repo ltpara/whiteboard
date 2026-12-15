@@ -12,7 +12,7 @@ namespace Whiteboard.App
         public double X, Y, Scale, Rotation, Opacity, Reveal;
         public static PlaybackPose Initial => new PlaybackPose { Scale = 1, Opacity = 1, Reveal = 1 };
 
-        public void Apply(BoardAnimation step, double progress, double flyDistance)
+        public void Apply(BoardAnimation step, double progress, double flyDistanceX, double flyDistanceY)
         {
             double p = progress;
             if (step.IsEntrance) Hidden = false;
@@ -21,8 +21,12 @@ namespace Whiteboard.App
             {
                 case AnimationEffect.FadeIn: Opacity *= p; break;
                 case AnimationEffect.FadeOut: if (p < 1) Opacity *= 1 - p; break;
-                case AnimationEffect.FlyIn: X -= (1 - p) * flyDistance; break;
-                case AnimationEffect.FlyOut: if (p < 1) X += p * flyDistance; break;
+                case AnimationEffect.FlyIn:
+                    ApplyFly(step, (1 - p) * -1, flyDistanceX, flyDistanceY);
+                    break;
+                case AnimationEffect.FlyOut:
+                    if (p < 1) ApplyFly(step, p, flyDistanceX, flyDistanceY);
+                    break;
                 case AnimationEffect.WipeIn: Reveal *= p; break;
                 case AnimationEffect.WipeOut: if (p < 1) Reveal *= 1 - p; break;
                 case AnimationEffect.Move:
@@ -31,9 +35,13 @@ namespace Whiteboard.App
                     break;
                 case AnimationEffect.Scale:
                     // Repeated zooms must not overflow the visual transform or make it singular.
-                    Scale = Math.Max(0.001, Math.Min(1000, Scale * (1 + (step.Scale - 1) * p)));
+                    double scaleFrom = step.ScaleFrom ?? 1;
+                    Scale = Math.Max(0.001, Math.Min(1000, Scale * (scaleFrom + (step.Scale - scaleFrom) * p)));
                     break;
-                case AnimationEffect.Rotate: Rotation += step.Degrees * p; break;
+                case AnimationEffect.Rotate:
+                    double degreesFrom = step.DegreesFrom ?? 0;
+                    Rotation += degreesFrom + (step.Degrees - degreesFrom) * p;
+                    break;
                 case AnimationEffect.Flash: if (p < 1) Opacity *= 0.6 + 0.4 * Math.Cos(4 * Math.PI * p); break;
                 case AnimationEffect.Shake: if (p < 1) X += 12 * Math.Sin(8 * Math.PI * p) * (1 - p); break;
                 case AnimationEffect.Path:
@@ -43,6 +51,17 @@ namespace Whiteboard.App
                     X += a.X + (b.X - a.X) * (position - segment);
                     Y += a.Y + (b.Y - a.Y) * (position - segment);
                     break;
+            }
+        }
+
+        private void ApplyFly(BoardAnimation step, double progress, double flyDistanceX, double flyDistanceY)
+        {
+            if (step.OffsetX == 100 && step.OffsetY == 0)
+                X += progress * flyDistanceX;
+            else
+            {
+                X += progress * step.OffsetX * flyDistanceX;
+                Y += progress * step.OffsetY * flyDistanceY;
             }
         }
     }
@@ -66,7 +85,8 @@ namespace Whiteboard.App
         private readonly Dictionary<string, PlaybackPose> _poses = new Dictionary<string, PlaybackPose>();
         private readonly Dictionary<string, PlaybackPose> _before = new Dictionary<string, PlaybackPose>();
         private readonly Dictionary<string, int> _visibilityOverrides = new Dictionary<string, int>();
-        private readonly double _flyDistance;
+        private readonly double _flyDistanceX;
+        private readonly double _flyDistanceY;
         private int _next;
         private Group _playing;
         public bool HasNext => _next < _groups.Count;
@@ -76,9 +96,11 @@ namespace Whiteboard.App
         public IEnumerable<string> PlayingTargets => _before.Keys;
         public PlaybackPose Pose(string id) => _poses.TryGetValue(id, out var pose) ? pose : PlaybackPose.Initial;
 
-        public PagePlayback(BoardPage page, double canvasWidth, BoardAnimation single = null, bool preview = false)
+        public PagePlayback(BoardPage page, double canvasWidth, BoardAnimation single = null, bool preview = false,
+            double canvasHeight = 0)
         {
-            _flyDistance = canvasWidth * 1.5;
+            _flyDistanceX = canvasWidth * 1.5;
+            _flyDistanceY = (canvasHeight > 0 ? canvasHeight : canvasWidth * 9 / 16) * 1.5;
             var ids = new HashSet<string>(page.Elements.Select(element => element.Id));
             var seen = new HashSet<string>();
             if (single == null)
@@ -147,7 +169,7 @@ namespace Whiteboard.App
                     cue.Start <= changed) continue;
                 double progress = Elapsed >= cue.End ? 1 : (Elapsed - cue.Start) / (double)step.DurationMs;
                 var pose = _poses[step.TargetId];
-                pose.Apply(step, progress, _flyDistance);
+                pose.Apply(step, progress, _flyDistanceX, _flyDistanceY);
                 _poses[step.TargetId] = pose;
             }
             if (Elapsed < _playing.Duration) return;

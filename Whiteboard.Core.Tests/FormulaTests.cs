@@ -25,6 +25,12 @@ namespace Whiteboard.Core.Tests
             Assert(root.Items.OfType<BoardFormulaText>().Any(item => item.Text.Contains("π")),
                 "Supported Greek symbol was not parsed.");
 
+            const string matrixMarkup = @"\matrix{a&b\\c&d}";
+            BoardFormulaMatrix matrix = ((BoardFormulaSequence)BoardFormula.Parse(matrixMarkup)).Items[0] as BoardFormulaMatrix;
+            Assert(matrix != null && matrix.Rows.Count == 2 && matrix.Rows.All(row => row.Count == 2) &&
+                ((BoardFormulaSequence)matrix.Rows[1][1]).Items.OfType<BoardFormulaText>().Single().Text == "d",
+                "Formula matrix rows and cells were not parsed structurally.");
+
             string path = NewTemporaryPath();
             try
             {
@@ -33,19 +39,23 @@ namespace Whiteboard.Core.Tests
                 formula.Width = 310;
                 formula.Height = 98;
                 document.Pages[0].Elements.Add(formula);
+                document.Pages[0].Elements.Add(BoardElement.CreateFormula(matrixMarkup, 380, 65, 32));
                 document.Validate();
                 var store = new BoardDocumentStore();
                 store.Save(path, document);
                 BoardDocument reopened = store.Open(path);
-                BoardElement persisted = reopened.Pages[0].Elements.Single();
+                BoardElement persisted = reopened.Pages[0].Elements.Single(element => element.Content == markup);
+                BoardElement persistedMatrix = reopened.Pages[0].Elements.Single(element => element.Content == matrixMarkup);
                 Assert(persisted.Type == BoardElementType.Formula && persisted.Content == markup &&
-                    persisted.FontSize == 32 && persisted.Width == 310 && persisted.Height == 98,
-                    "Formula markup or object geometry did not survive save and reopen.");
+                    persisted.FontSize == 32 && persisted.Width == 310 && persisted.Height == 98 &&
+                    ((BoardFormulaSequence)BoardFormula.Parse(persistedMatrix.Content)).Items[0] is BoardFormulaMatrix,
+                    "Formula markup, matrix structure or object geometry did not survive save and reopen.");
                 reopened.Dispose();
             }
             finally { if (File.Exists(path)) File.Delete(path); }
 
-            foreach (string invalid in new[] { @"\frac{a}", @"\frac{a}{b", "x_", "x^", "_i", "x_{i}_{j}", @"\unknown{x}", "{x", "x}" })
+            foreach (string invalid in new[] { @"\frac{a}", @"\frac{a}{b", "x_", "x^", "_i", "x_{i}_{j}", @"\unknown{x}", "{x", "x}",
+                @"\matrix{a&b\\c}", @"\matrix{a&&b}" })
             {
                 bool rejected = false;
                 try { BoardFormula.Parse(invalid); }

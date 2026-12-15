@@ -80,6 +80,9 @@ namespace Whiteboard.App
             {
                 appearance.GradientEnd = ShapeGradient.SelectedIndex <= 0 ? null : appearance.GradientEnd ?? "#FFFFFF";
                 appearance.Horizontal = ShapeGradient.SelectedIndex == 2;
+                appearance.GradientKind = ShapeGradientKind.Linear;
+                appearance.GradientAngle = appearance.Horizontal ? 0 : 90;
+                if (appearance.GradientEnd == null) appearance.GradientStops = null;
             }
             else return;
             ApplyShapeStyle(appearance);
@@ -98,9 +101,16 @@ namespace Whiteboard.App
                 var c = dialog.Color;
                 string color = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
                 if (outline) { appearance.Outline = color; if (appearance.Thickness == 0) appearance.Thickness = 1; }
-                else appearance.GradientEnd = color;
+                else SetGradientEnd(appearance, color);
             }
             ApplyShapeStyle(appearance);
+        }
+
+        private static void SetGradientEnd(ShapeAppearance appearance, string color)
+        {
+            appearance.GradientEnd = color;
+            if (appearance.GradientStops?.Count > 0)
+                appearance.GradientStops[appearance.GradientStops.Count - 1].Color = color;
         }
 
         internal void ApplyShapeStyle(ShapeAppearance style)

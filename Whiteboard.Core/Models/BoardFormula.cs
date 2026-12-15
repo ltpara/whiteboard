@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace Whiteboard.Core.Models
@@ -39,6 +40,16 @@ namespace Whiteboard.Core.Models
         public BoardFormulaNode Base { get; }
         public BoardFormulaNode Subscript { get; }
         public BoardFormulaNode Superscript { get; }
+    }
+
+    public sealed class BoardFormulaMatrix : BoardFormulaNode
+    {
+        public BoardFormulaMatrix(IEnumerable<IEnumerable<BoardFormulaNode>> rows)
+        {
+            Rows = rows.Select(row => (IList<BoardFormulaNode>)row.ToList()).ToList();
+        }
+
+        public IList<IList<BoardFormulaNode>> Rows { get; }
     }
 
     /// <summary>
@@ -86,7 +97,7 @@ namespace Whiteboard.Core.Models
             public Parser(string source) { _source = source; }
             public bool AtEnd => _position >= _source.Length;
 
-            public BoardFormulaSequence ReadSequence(bool grouped, int depth)
+            public BoardFormulaSequence ReadSequence(bool grouped, int depth, bool stopAtMatrixDelimiter = false)
             {
                 CheckDepth(depth);
                 var sequence = new BoardFormulaSequence();
@@ -99,6 +110,9 @@ namespace Whiteboard.Core.Models
                         if (!grouped) throw Error("多余的右花括号");
                         break;
                     }
+                    if (stopAtMatrixDelimiter && (current == '&' ||
+                        current == '\\' && _position + 1 < _source.Length && _source[_position + 1] == '\\'))
+                        break;
                     if (current == '^' || current == '_')
                     {
                         BoardFormulaNode basis;
@@ -176,6 +190,12 @@ namespace Whiteboard.Core.Models
                     CountNode();
                     return new BoardFormulaRadical(radicand);
                 }
+                if (command == "matrix")
+                {
+                    BoardFormulaMatrix matrix = ReadMatrix(depth + 1);
+                    CountNode();
+                    return matrix;
+                }
                 string symbol;
                 if (Symbols.TryGetValue(command, out symbol))
                 {
@@ -183,6 +203,46 @@ namespace Whiteboard.Core.Models
                     return new BoardFormulaText(symbol);
                 }
                 throw Error("不支持公式命令 \\" + command + "");
+            }
+
+            private BoardFormulaMatrix ReadMatrix(int depth)
+            {
+                CheckDepth(depth);
+                SkipSpaces();
+                Expect('{');
+                var rows = new List<IEnumerable<BoardFormulaNode>>();
+                var row = new List<BoardFormulaNode>();
+                while (true)
+                {
+                    BoardFormulaSequence cell = ReadSequence(true, depth + 1, true);
+                    if (cell.Items.Count == 0) throw Error("矩阵单元格不能为空");
+                    row.Add(cell);
+                    if (AtEnd) throw Error("矩阵缺少右花括号");
+                    if (_source[_position] == '&')
+                    {
+                        _position++;
+                        continue;
+                    }
+                    if (_source[_position] == '\\' && _position + 1 < _source.Length && _source[_position + 1] == '\\')
+                    {
+                        _position += 2;
+                        rows.Add(row);
+                        row = new List<BoardFormulaNode>();
+                        continue;
+                    }
+                    if (_source[_position] == '}')
+                    {
+                        _position++;
+                        rows.Add(row);
+                        break;
+                    }
+                    throw Error("矩阵单元格需要用 & 分隔，矩阵行需要用双反斜杠分隔");
+                }
+
+                int columns = rows[0].Count();
+                if (rows.Count > 8 || columns == 0 || columns > 8 || rows.Any(matrixRow => matrixRow.Count() != columns))
+                    throw Error("矩阵需要 1 到 8 行、1 到 8 列，且每行列数一致");
+                return new BoardFormulaMatrix(rows);
             }
 
             private BoardFormulaNode ReadRequiredGroup(int depth, string label)

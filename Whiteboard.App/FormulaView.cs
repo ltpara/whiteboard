@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 using Whiteboard.Core.Models;
@@ -115,6 +117,11 @@ namespace Whiteboard.App
                     Math.Max(basis.Ascent, script.Superscript == null ? 0 : upperOffset + sup.Ascent),
                     Math.Max(basis.Descent, script.Subscript == null ? 0 : lowerOffset + sub.Descent));
             }
+            if (node is BoardFormulaMatrix matrix)
+            {
+                MatrixLayout layout = LayoutMatrix(matrix, size);
+                return new FormulaMetrics(layout.Width, layout.Height / 2, layout.Height / 2);
+            }
             throw new InvalidOperationException("公式结构不受支持。");
         }
 
@@ -178,7 +185,98 @@ namespace Whiteboard.App
                     Draw(context, script.Subscript, x + basis.Width, baseline + lowerOffset, size * .62);
                 return;
             }
+            if (node is BoardFormulaMatrix matrix)
+            {
+                DrawMatrix(context, matrix, x, baseline, size);
+                return;
+            }
             throw new InvalidOperationException("公式结构不受支持。");
+        }
+
+        private void DrawMatrix(DrawingContext context, BoardFormulaMatrix matrix, double x, double baseline, double size)
+        {
+            MatrixLayout layout = LayoutMatrix(matrix, size);
+            double childSize = size * .82;
+            double top = baseline - layout.Height / 2;
+            double rowTop = top;
+            for (int row = 0; row < matrix.Rows.Count; row++)
+            {
+                double rowBaseline = rowTop + layout.RowAscents[row];
+                double cellX = x + layout.BracketWidth;
+                for (int column = 0; column < matrix.Rows[row].Count; column++)
+                {
+                    BoardFormulaNode cell = matrix.Rows[row][column];
+                    FormulaMetrics metrics = Measure(cell, childSize);
+                    Draw(context, cell, cellX + (layout.ColumnWidths[column] - metrics.Width) / 2,
+                        rowBaseline, childSize);
+                    cellX += layout.ColumnWidths[column] + layout.ColumnGap;
+                }
+                rowTop += layout.RowAscents[row] + layout.RowDescents[row] + layout.RowGap;
+            }
+
+            double left = x + layout.BracketWidth * .7;
+            double right = x + layout.Width - layout.BracketWidth * .7;
+            double bottom = top + layout.Height;
+            double hook = layout.BracketWidth * .3;
+            var pen = new Pen(_brush, Math.Max(1, size * .055));
+            context.DrawLine(pen, new Point(left + hook, top), new Point(left, top));
+            context.DrawLine(pen, new Point(left, top), new Point(left, bottom));
+            context.DrawLine(pen, new Point(left, bottom), new Point(left + hook, bottom));
+            context.DrawLine(pen, new Point(right - hook, top), new Point(right, top));
+            context.DrawLine(pen, new Point(right, top), new Point(right, bottom));
+            context.DrawLine(pen, new Point(right, bottom), new Point(right - hook, bottom));
+        }
+
+        private MatrixLayout LayoutMatrix(BoardFormulaMatrix matrix, double size)
+        {
+            int columnCount = matrix.Rows[0].Count;
+            double childSize = size * .82;
+            var columns = new double[columnCount];
+            var ascents = new double[matrix.Rows.Count];
+            var descents = new double[matrix.Rows.Count];
+            for (int row = 0; row < matrix.Rows.Count; row++)
+            {
+                for (int column = 0; column < columnCount; column++)
+                {
+                    FormulaMetrics cell = Measure(matrix.Rows[row][column], childSize);
+                    columns[column] = Math.Max(columns[column], cell.Width);
+                    ascents[row] = Math.Max(ascents[row], cell.Ascent);
+                    descents[row] = Math.Max(descents[row], cell.Descent);
+                }
+            }
+
+            double columnGap = size * .3;
+            double rowGap = size * .2;
+            double height = ascents.Zip(descents, (ascent, descent) => ascent + descent).Sum() +
+                rowGap * (matrix.Rows.Count - 1);
+            double bracketWidth = size * .42;
+            double width = columns.Sum() + columnGap * (columnCount - 1) + bracketWidth * 2;
+            return new MatrixLayout(columns, ascents, descents, columnGap, rowGap, bracketWidth, width, height);
+        }
+
+        private sealed class MatrixLayout
+        {
+            public MatrixLayout(double[] columnWidths, double[] rowAscents, double[] rowDescents,
+                double columnGap, double rowGap, double bracketWidth, double width, double height)
+            {
+                ColumnWidths = columnWidths;
+                RowAscents = rowAscents;
+                RowDescents = rowDescents;
+                ColumnGap = columnGap;
+                RowGap = rowGap;
+                BracketWidth = bracketWidth;
+                Width = width;
+                Height = height;
+            }
+
+            public double[] ColumnWidths { get; }
+            public double[] RowAscents { get; }
+            public double[] RowDescents { get; }
+            public double ColumnGap { get; }
+            public double RowGap { get; }
+            public double BracketWidth { get; }
+            public double Width { get; }
+            public double Height { get; }
         }
 
         private struct FormulaMetrics

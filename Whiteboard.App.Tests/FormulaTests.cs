@@ -117,6 +117,44 @@ namespace Whiteboard.App.Tests
                     "Inserted and copied formulas did not survive document save/reopen.");
         }
 
+        private static void FormulaMatrixRendersAndPersists()
+        {
+            const string markup = @"\matrix{a&b\\c&d}";
+            var document = BoardDocument.CreateNew("公式矩阵");
+            BoardElement formula = BoardElement.CreateFormula(markup, 70, 80, 32);
+            document.Pages[0].Elements.Add(formula);
+            document.Validate();
+
+            var preview = new FormulaView(markup, 32, "#FF202733");
+            int width = (int)Math.Ceiling(preview.NaturalSize.Width);
+            int height = (int)Math.Ceiling(preview.NaturalSize.Height);
+            var rendered = PictureRender(preview, width, height);
+            var pixels = new byte[rendered.PixelWidth * rendered.PixelHeight * 4];
+            rendered.CopyPixels(pixels, rendered.PixelWidth * 4, 0);
+            int visiblePixels = 0;
+            for (int index = 0; index < pixels.Length; index += 4)
+                if (pixels[index + 3] > 0) visiblePixels++;
+            Assert(width > 60 && height > 30 && visiblePixels > 50,
+                "The formula matrix did not render cells and surrounding brackets. " +
+                "Size=" + width + "x" + height + "; pixels=" + visiblePixels);
+
+            string path = Path.Combine(_directory, "formula-matrix.wboard");
+            var store = new BoardDocumentStore();
+            store.Save(path, document);
+            using (BoardDocument reopened = store.Open(path))
+            {
+                BoardElement restored = reopened.Pages[0].Elements.Single();
+                Assert(restored.Content == markup &&
+                    ((BoardFormulaSequence)BoardFormula.Parse(restored.Content)).Items[0] is BoardFormulaMatrix,
+                    "The editable formula matrix did not survive save and reopen.");
+                BitmapSource thumbnail = (BitmapSource)CoursewareThumbnailRenderer.Render(reopened, reopened.Pages[0], 960, 540);
+                var thumbnailPixels = new byte[thumbnail.PixelWidth * thumbnail.PixelHeight * 4];
+                thumbnail.CopyPixels(thumbnailPixels, thumbnail.PixelWidth * 4, 0);
+                Assert(thumbnailPixels.Where((value, index) => index % 4 == 3 && value > 0).Count() > 20,
+                    "The courseware thumbnail omitted the formula matrix.");
+            }
+        }
+
         private static System.Collections.Generic.IEnumerable<DependencyObject> LogicalDescendants(DependencyObject root)
         {
             if (root == null) yield break;

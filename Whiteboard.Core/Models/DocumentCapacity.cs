@@ -103,7 +103,8 @@ namespace Whiteboard.Core.Models
                 if (element.Table != null)
                     bytes += 256 + 32L * (element.Table.Rows + element.Table.Columns) +
                         element.Table.Cells.Sum(cell => 192L + TextBytes(cell.Text) + TextBytes(cell.Fill) + TextBytes(cell.Border));
-                if (element.Appearance != null) bytes += 256;
+                if (element.Appearance != null)
+                    bytes += 256L + (element.Appearance.GradientStops?.Sum(stop => 64L + TextBytes(stop.Color)) ?? 0);
                 if (element.Vector != null) bytes += 128 + 80L * (element.Vector.Points?.Count ?? 0);
                 if (element.Pivot != RotationAnchor.Center) bytes += 16;
                 if (element.ObjectMask) bytes += 24;

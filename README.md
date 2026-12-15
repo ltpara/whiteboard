@@ -61,7 +61,7 @@ A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8
 - Use Ctrl+A to select all objects, Ctrl+G to group or ungroup, and arrow keys to nudge the selection; Shift+arrow moves it farther.
 - See unsaved-change state and a save prompt before leaving a modified document.
 
-Additional classroom activity types and more advanced editing tools are planned for later iterations. The current build includes page-specific matching and choice activities, a basic mind-map template, and editable math coordinate-grid and number-line tools.
+See `docs/开发任务清单.md` for the remaining roadmap, including additional subject tools, expanded courseware compatibility, and real-device acceptance. The current build includes mind maps, classroom activities, math instruments, media, and presentation tools.
 
 ## Requirements
 

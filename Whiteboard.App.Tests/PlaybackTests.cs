@@ -85,6 +85,29 @@ namespace Whiteboard.App.Tests
                     end.X == (effect == AnimationEffect.Move ? 100 : effect == AnimationEffect.Path ? 90 : 0),
                     "Temporary effect persisted: " + effect);
             }
+
+            page.Animations.Clear();
+            page.Animations.Add(new BoardAnimation
+            {
+                TargetId = a.Id, Effect = AnimationEffect.Scale, DurationMs = 1000,
+                ScaleFrom = .05, Scale = 1
+            });
+            page.Animations.Add(new BoardAnimation
+            {
+                TargetId = a.Id, Effect = AnimationEffect.Rotate, Trigger = AnimationTrigger.WithPrevious,
+                DurationMs = 1000, DegreesFrom = -90, Degrees = 0
+            });
+            var endpointPlayback = new PagePlayback(page, 960);
+            endpointPlayback.Advance();
+            Assert(Math.Abs(endpointPlayback.Pose(a.Id).Scale - .05) < .001 && endpointPlayback.Pose(a.Id).Rotation == -90,
+                "Imported animation start values were not applied on the first frame.");
+            endpointPlayback.Seek(500);
+            Assert(Math.Abs(endpointPlayback.Pose(a.Id).Scale - .525) < .001 && endpointPlayback.Pose(a.Id).Rotation == -45,
+                "Imported animation endpoints did not interpolate together.");
+            endpointPlayback.Seek(1000);
+            Assert(endpointPlayback.Pose(a.Id).Scale == 1 && endpointPlayback.Pose(a.Id).Rotation == 0,
+                "Imported animation end values did not settle correctly.");
+
             page.Animations.Clear();
             page.Animations.Add(CueFor(a, AnimationEffect.FadeIn, 900, AnimationTrigger.AfterPrevious));
             var auto = new PagePlayback(page, 960);

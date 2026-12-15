@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Whiteboard.Core.Models;
@@ -326,41 +328,407 @@ namespace Whiteboard.Core.Infrastructure
         private void ImportAnimations(XElement slideRoot, BoardPage page,
             IDictionary<string, List<string>> shapeElementIds)
         {
-            foreach (XElement effect in slideRoot?.Element(P + "timing")?.Descendants(P + "animEffect") ?? Enumerable.Empty<XElement>())
+            var sourceAnimations = slideRoot?.Element(P + "timing")?.Descendants()
+                .Where(element => element.Name == P + "animEffect" || element.Name == P + "anim" ||
+                    element.Name == P + "animMotion" || element.Name == P + "animScale")
+                .ToList() ?? new List<XElement>();
+            var imported = new List<ImportedAnimationStep>();
+            var processedPropertyAnimations = new HashSet<XElement>();
+
+            foreach (XElement source in sourceAnimations)
             {
-                XElement target = effect.Ancestors(P + "cTn").SelectMany(node => node.Descendants(P + "spTgt"))
-                    .FirstOrDefault();
-                string shapeId = (string)target?.Attribute("spid");
-                if (string.IsNullOrWhiteSpace(shapeId) || !shapeElementIds.TryGetValue(shapeId, out List<string> targetIds) ||
-                    targetIds.Count == 0)
+                if (source.Name == P + "anim")
+                {
+                    if (!processedPropertyAnimations.Add(source)) continue;
+                    ImportPropertyAnimations(source, sourceAnimations, page, shapeElementIds,
+                        processedPropertyAnimations, imported);
+                    continue;
+                }
+
+                string shapeId = ReadAnimationTargetId(source);
+                if (!TryGetAnimationTargets(shapeId, shapeElementIds, out List<string> targetIds))
                 {
                     SkipItem("animationTarget");
                     continue;
                 }
 
-                string transition = (string)effect.Attribute("transition");
-                string filter = ((string)effect.Attribute("filter") ?? string.Empty).ToLowerInvariant();
-                AnimationEffect animationEffect = transition == "out"
-                    ? filter.Contains("fade") ? AnimationEffect.FadeOut
-                    : filter.Contains("fly") ? AnimationEffect.FlyOut
-                    : filter.Contains("wipe") ? AnimationEffect.WipeOut : AnimationEffect.Disappear
-                    : filter.Contains("fade") ? AnimationEffect.FadeIn
-                    : filter.Contains("fly") ? AnimationEffect.FlyIn
-                    : filter.Contains("wipe") ? AnimationEffect.WipeIn : AnimationEffect.Appear;
-                XElement timingNode = effect.Ancestors(P + "cTn").FirstOrDefault();
-                int duration = ParseAnimationTime((string)timingNode?.Attribute("dur"), 500);
-                AnimationTrigger trigger = ReadAnimationTrigger(timingNode);
-                for (int index = 0; index < targetIds.Count; index++)
+                XElement timingGroup = AnimationTimingGroup(source);
+                XElement behaviorTiming = source.Element(P + "cBhvr")?.Element(P + "cTn") ??
+                    source.Ancestors(P + "cTn").FirstOrDefault(node => node.Attribute("dur") != null);
+                if (source.Name == P + "animEffect")
                 {
-                    page.Animations.Add(new BoardAnimation
+                    string transition = (string)source.Attribute("transition");
+                    string filter = ((string)source.Attribute("filter") ?? string.Empty).ToLowerInvariant();
+                    AnimationEffect effect = ReadAnimationEffect(transition, filter);
+                    var animation = new BoardAnimation
                     {
-                        TargetId = targetIds[index],
-                        Effect = animationEffect,
-                        Trigger = index == 0 ? trigger : AnimationTrigger.WithPrevious,
-                        DurationMs = duration,
-                        DelayMs = ParseAnimationTime((string)timingNode?.Element(P + "stCondLst")?.Element(P + "cond")?.Attribute("delay"), 0)
-                    });
+                        Effect = effect,
+                        DurationMs = ReadAnimationDuration(behaviorTiming)
+                    };
+                    SetFlyDirection(animation, filter, transition == "out");
+                    AddAnimationTargets(imported, source, timingGroup, targetIds, animation, sourceAnimations.IndexOf(source));
                 }
+                else if (source.Name == P + "animMotion")
+                {
+                    List<MotionPoint> path = ReadMotionPath((string)source.Attribute("path"),
+                        (string)source.Attribute("origin"), _document.CanvasWidth, _document.CanvasHeight);
+                    if (path == null || path.Count < 2)
+                    {
+                        SkipItem("animationPath");
+                        continue;
+                    }
+                    AddAnimationTargets(imported, source, timingGroup, targetIds, new BoardAnimation
+                    {
+                        Effect = AnimationEffect.Path,
+                        Path = path,
+                        DurationMs = ReadAnimationDuration(behaviorTiming)
+                    }, sourceAnimations.IndexOf(source));
+                }
+                else
+                {
+                    BoardAnimation animation = ReadAnimationScale(source, ReadAnimationDuration(behaviorTiming));
+                    if (animation == null)
+                    {
+                        SkipItem("animationScale");
+                        continue;
+                    }
+                    AddAnimationTargets(imported, source, timingGroup, targetIds, animation, sourceAnimations.IndexOf(source));
+                }
+            }
+
+            var sequenceCounts = new Dictionary<XElement, int>();
+            foreach (ImportedAnimationStep step in imported.OrderBy(item => item.Order))
+            {
+                XElement sequence = step.TimingGroup ?? step.Source;
+                sequenceCounts.TryGetValue(sequence, out int sequenceCount);
+                step.Animation.Trigger = sequenceCount == 0
+                    ? ReadAnimationTrigger(step.TimingGroup)
+                    : AnimationTrigger.WithPrevious;
+                step.Animation.DelayMs = sequenceCount == 0
+                    ? ReadAnimationDelay(step.TimingGroup)
+                    : 0;
+                sequenceCounts[sequence] = sequenceCount + 1;
+                page.Animations.Add(step.Animation);
+            }
+        }
+
+        private sealed class ImportedAnimationStep
+        {
+            public int Order { get; set; }
+            public XElement Source { get; set; }
+            public XElement TimingGroup { get; set; }
+            public BoardAnimation Animation { get; set; }
+        }
+
+        private static AnimationEffect ReadAnimationEffect(string transition, string filter)
+        {
+            bool exit = transition == "out";
+            if (filter.Contains("fade")) return exit ? AnimationEffect.FadeOut : AnimationEffect.FadeIn;
+            if (filter.Contains("fly") || filter.Contains("slide")) return exit ? AnimationEffect.FlyOut : AnimationEffect.FlyIn;
+            if (!string.IsNullOrWhiteSpace(filter)) return exit ? AnimationEffect.WipeOut : AnimationEffect.WipeIn;
+            return exit ? AnimationEffect.Disappear : AnimationEffect.Appear;
+        }
+
+        private static void SetFlyDirection(BoardAnimation animation, string filter, bool exit)
+        {
+            string direction = filter.ToLowerInvariant();
+            if (direction.Contains("fromleft")) animation.OffsetX = 1;
+            else if (direction.Contains("fromright")) animation.OffsetX = -1;
+            else if (direction.Contains("toleft")) animation.OffsetX = -1;
+            else if (direction.Contains("toright")) animation.OffsetX = 1;
+            else if (direction.Contains("fromtop") || direction.Contains("fromup")) animation.OffsetY = 1;
+            else if (direction.Contains("frombottom") || direction.Contains("fromdown")) animation.OffsetY = -1;
+            else if (direction.Contains("totop")) animation.OffsetY = -1;
+            else if (direction.Contains("tobottom")) animation.OffsetY = 1;
+            if (animation.OffsetY != 0) animation.OffsetX = 0;
+            if (!exit && direction.Contains("to"))
+            {
+                animation.OffsetX = -animation.OffsetX;
+                animation.OffsetY = -animation.OffsetY;
+            }
+        }
+
+        private void ImportPropertyAnimations(XElement first, IList<XElement> sourceAnimations, BoardPage page,
+            IDictionary<string, List<string>> shapeElementIds, ISet<XElement> processedPropertyAnimations,
+            ICollection<ImportedAnimationStep> imported)
+        {
+            string shapeId = ReadAnimationTargetId(first);
+            if (!TryGetAnimationTargets(shapeId, shapeElementIds, out List<string> targetIds))
+            {
+                SkipItem("animationTarget");
+                return;
+            }
+
+            XElement timingGroup = AnimationTimingGroup(first);
+            List<XElement> properties = sourceAnimations.Where(node => node.Name == P + "anim" &&
+                ReferenceEquals(AnimationTimingGroup(node), timingGroup) && ReadAnimationTargetId(node) == shapeId).ToList();
+            foreach (XElement property in properties) processedPropertyAnimations.Add(property);
+            var nodesByAttribute = properties.SelectMany(node => (node.Element(P + "cBhvr")?.Element(P + "attrNameLst")?
+                    .Elements(P + "attrName") ?? Enumerable.Empty<XElement>())
+                .Select(attribute => new { Name = attribute.Value, Node = node }))
+                .GroupBy(item => item.Name, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.Node).ToList(), StringComparer.Ordinal);
+
+            var propertySteps = new List<Tuple<int, BoardAnimation>>();
+            if (nodesByAttribute.Keys.Any(name => name == "ppt_x" || name == "ppt_y"))
+            {
+                double offsetX = ReadAnimationDelta(nodesByAttribute, "ppt_x", targetIds[0], page,
+                    _document.CanvasWidth, _document.CanvasHeight);
+                double offsetY = ReadAnimationDelta(nodesByAttribute, "ppt_y", targetIds[0], page,
+                    _document.CanvasWidth, _document.CanvasHeight);
+                if (Math.Abs(offsetX) > .001 || Math.Abs(offsetY) > .001)
+                    propertySteps.Add(Tuple.Create(FirstPropertyOrder(nodesByAttribute, "ppt_x", "ppt_y", sourceAnimations),
+                        new BoardAnimation { Effect = AnimationEffect.Move, OffsetX = offsetX, OffsetY = offsetY,
+                            DurationMs = ReadAnimationDuration(FirstPropertyNode(nodesByAttribute, "ppt_x", "ppt_y")?.Element(P + "cBhvr")?.Element(P + "cTn")) }));
+            }
+
+            if (nodesByAttribute.Keys.Any(name => name == "ppt_w" || name == "ppt_h") &&
+                TryReadAnimatedScale(nodesByAttribute, targetIds[0], page, _document.CanvasWidth, _document.CanvasHeight,
+                    out double scaleFrom, out double scaleTo))
+                propertySteps.Add(Tuple.Create(FirstPropertyOrder(nodesByAttribute, "ppt_w", "ppt_h", sourceAnimations),
+                    new BoardAnimation { Effect = AnimationEffect.Scale, ScaleFrom = scaleFrom, Scale = scaleTo,
+                        DurationMs = ReadAnimationDuration(FirstPropertyNode(nodesByAttribute, "ppt_w", "ppt_h")?.Element(P + "cBhvr")?.Element(P + "cTn")) }));
+
+            if (nodesByAttribute.TryGetValue("style.rotation", out List<XElement> rotationNodes) &&
+                TryReadAnimationEndpoints(rotationNodes[0], targetIds[0], page, _document.CanvasWidth, _document.CanvasHeight,
+                    out double rotationFrom, out double rotationTo))
+                propertySteps.Add(Tuple.Create(rotationNodes.Min(sourceAnimations.IndexOf),
+                    new BoardAnimation { Effect = AnimationEffect.Rotate, DegreesFrom = rotationFrom, Degrees = rotationTo,
+                        DurationMs = ReadAnimationDuration(rotationNodes[0].Element(P + "cBhvr")?.Element(P + "cTn")) }));
+
+            foreach (string attribute in nodesByAttribute.Keys)
+                if (attribute != "ppt_x" && attribute != "ppt_y" && attribute != "ppt_w" &&
+                    attribute != "ppt_h" && attribute != "style.rotation")
+                    SkipItem("animationProperty:" + attribute);
+
+            foreach (Tuple<int, BoardAnimation> step in propertySteps.OrderBy(item => item.Item1))
+                AddAnimationTargets(imported, first, timingGroup, targetIds, step.Item2, step.Item1);
+        }
+
+        private static XElement FirstPropertyNode(IDictionary<string, List<XElement>> properties, params string[] names) =>
+            names.Where(properties.ContainsKey).SelectMany(name => properties[name]).FirstOrDefault();
+
+        private static int FirstPropertyOrder(IDictionary<string, List<XElement>> properties, string first,
+            string second, IList<XElement> sourceAnimations) =>
+            new[] { first, second }.Where(properties.ContainsKey).SelectMany(name => properties[name])
+                .Min(sourceAnimations.IndexOf);
+
+        private static double ReadAnimationDelta(IDictionary<string, List<XElement>> properties, string attribute,
+            string targetId, BoardPage page, double canvasWidth, double canvasHeight)
+        {
+            if (!properties.TryGetValue(attribute, out List<XElement> nodes) || nodes.Count == 0 ||
+                !TryReadAnimationEndpoints(nodes[0], targetId, page, canvasWidth, canvasHeight, out double from, out double to)) return 0;
+            return (to - from) * (attribute == "ppt_x" ? canvasWidth : canvasHeight);
+        }
+
+        private static bool TryReadAnimatedScale(IDictionary<string, List<XElement>> properties, string targetId,
+            BoardPage page, double canvasWidth, double canvasHeight, out double scaleFrom, out double scaleTo)
+        {
+            var fromValues = new List<double>();
+            var toValues = new List<double>();
+            foreach (string attribute in new[] { "ppt_w", "ppt_h" })
+            {
+                if (!properties.TryGetValue(attribute, out List<XElement> nodes) || nodes.Count == 0) continue;
+                if (!TryReadAnimationEndpoints(nodes[0], targetId, page, canvasWidth, canvasHeight, out double from, out double to)) continue;
+                BoardElement target = page.Elements.FirstOrDefault(element => element.Id == targetId);
+                if (target == null) continue;
+                double extent = attribute == "ppt_w" ? target.Width / canvasWidth : target.Height / canvasHeight;
+                if (extent <= 0) continue;
+                fromValues.Add(Math.Max(.001, Math.Min(100, from / extent)));
+                toValues.Add(Math.Max(.001, Math.Min(100, to / extent)));
+            }
+
+            if (fromValues.Count == 0)
+            {
+                scaleFrom = scaleTo = 1;
+                return false;
+            }
+            scaleFrom = Math.Sqrt(fromValues.Aggregate(1.0, (product, value) => product * value));
+            scaleTo = Math.Sqrt(toValues.Aggregate(1.0, (product, value) => product * value));
+            return Math.Abs(scaleFrom - scaleTo) > .001;
+        }
+
+        private static bool TryReadAnimationEndpoints(XElement animation, string targetId, BoardPage page,
+            double canvasWidth, double canvasHeight, out double from, out double to)
+        {
+            from = to = 0;
+            List<XElement> values = animation.Element(P + "tavLst")?.Elements(P + "tav")
+                .Select(entry => entry.Element(P + "val")?.Elements().FirstOrDefault())
+                .Where(value => value != null)
+                .ToList();
+            if (values == null || values.Count < 2) return false;
+            BoardElement target = page.Elements.FirstOrDefault(element => element.Id == targetId);
+            if (target == null) return false;
+            string fromExpression = (string)values[0].Attribute("val") ?? values[0].Value;
+            string toExpression = (string)values[values.Count - 1].Attribute("val") ?? values[values.Count - 1].Value;
+            return TryEvaluateAnimationExpression(fromExpression, target, canvasWidth, canvasHeight, out from) &&
+                TryEvaluateAnimationExpression(toExpression, target, canvasWidth, canvasHeight, out to);
+        }
+
+        private static bool TryEvaluateAnimationExpression(string expression, BoardElement target,
+            double canvasWidth, double canvasHeight,
+            out double value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(expression)) return false;
+            string normalized = Regex.Replace(expression, @"#?ppt_[xywh]", match =>
+            {
+                string variable = match.Value.TrimStart('#').ToLowerInvariant();
+                double variableValue = variable == "ppt_w" ? target.Width / canvasWidth
+                    : variable == "ppt_h" ? target.Height / canvasHeight : 0;
+                return variableValue.ToString("R", CultureInfo.InvariantCulture);
+            }, RegexOptions.IgnoreCase);
+            if (!Regex.IsMatch(normalized, @"^[0-9eE+\-*/().\s]+$")) return false;
+            try
+            {
+                using (var table = new DataTable())
+                {
+                    object result = table.Compute(normalized, string.Empty);
+                    return double.TryParse(Convert.ToString(result, CultureInfo.InvariantCulture),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                        !double.IsNaN(value) && !double.IsInfinity(value);
+                }
+            }
+            catch (EvaluateException) { return false; }
+            catch (SyntaxErrorException) { return false; }
+        }
+
+        private static List<MotionPoint> ReadMotionPath(string value, string origin, double canvasWidth, double canvasHeight)
+        {
+            if (string.IsNullOrWhiteSpace(value) || (origin != null && origin != "layout" && origin != "parent")) return null;
+            string[] tokens = Regex.Matches(value,
+                @"[MLCZmlcz]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+                .Cast<Match>().Select(match => match.Value).ToArray();
+            if (tokens.Length < 5) return null;
+            double scaleX = origin == "parent" ? 1 : canvasWidth;
+            double scaleY = origin == "parent" ? 1 : canvasHeight;
+            var points = new List<MotionPoint>();
+            char command = '\0';
+            double currentX = 0, currentY = 0;
+            for (int index = 0; index < tokens.Length;)
+            {
+                if (char.IsLetter(tokens[index][0]))
+                {
+                    command = tokens[index++][0];
+                    if (command != 'M' && command != 'm' && command != 'L' && command != 'l' &&
+                        command != 'C' && command != 'c' && command != 'Z' && command != 'z') return null;
+                }
+                if (command == '\0') return null;
+                if (command == 'Z' || command == 'z')
+                {
+                    if (points.Count == 0) return null;
+                    command = '\0';
+                    continue;
+                }
+
+                if (command == 'C' || command == 'c')
+                {
+                    if (index + 5 >= tokens.Length ||
+                        !ReadMotionNumber(tokens, ref index, out double control1X) ||
+                        !ReadMotionNumber(tokens, ref index, out double control1Y) ||
+                        !ReadMotionNumber(tokens, ref index, out double control2X) ||
+                        !ReadMotionNumber(tokens, ref index, out double control2Y) ||
+                        !ReadMotionNumber(tokens, ref index, out double endX) ||
+                        !ReadMotionNumber(tokens, ref index, out double endY)) return null;
+                    if (char.IsLower(command))
+                    {
+                        control1X += currentX; control1Y += currentY;
+                        control2X += currentX; control2Y += currentY;
+                        endX += currentX; endY += currentY;
+                    }
+                    double startX = currentX, startY = currentY;
+                    for (int sample = 1; sample <= 10; sample++)
+                    {
+                        double t = sample / 10.0, inverse = 1 - t;
+                        double x = inverse * inverse * inverse * startX + 3 * inverse * inverse * t * control1X +
+                            3 * inverse * t * t * control2X + t * t * t * endX;
+                        double y = inverse * inverse * inverse * startY + 3 * inverse * inverse * t * control1Y +
+                            3 * inverse * t * t * control2Y + t * t * t * endY;
+                        points.Add(new MotionPoint { X = x * scaleX, Y = y * scaleY });
+                    }
+                    currentX = endX; currentY = endY;
+                    continue;
+                }
+
+                if (index + 1 >= tokens.Length || !ReadMotionNumber(tokens, ref index, out double pointX) ||
+                    !ReadMotionNumber(tokens, ref index, out double pointY)) return null;
+                if (char.IsLower(command)) { pointX += currentX; pointY += currentY; }
+                currentX = pointX; currentY = pointY;
+                points.Add(new MotionPoint { X = pointX * scaleX, Y = pointY * scaleY });
+                if (command == 'M') command = 'L';
+                if (command == 'm') command = 'l';
+                if (points.Count > 2048) return null;
+            }
+            return points;
+        }
+
+        private static bool ReadMotionNumber(IList<string> tokens, ref int index, out double value)
+        {
+            value = 0;
+            return index < tokens.Count && !char.IsLetter(tokens[index][0]) &&
+                double.TryParse(tokens[index++], NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        private static BoardAnimation ReadAnimationScale(XElement animation, int duration)
+        {
+            XElement from = animation.Element(P + "from");
+            XElement to = animation.Element(P + "to");
+            XElement by = animation.Element(P + "by");
+            if (from == null && to == null && by == null) return null;
+            double fromX = ReadAnimationScaleComponent(from, "x", 1);
+            double fromY = ReadAnimationScaleComponent(from, "y", 1);
+            double toX = to == null ? fromX * ReadAnimationScaleComponent(by, "x", 1) : ReadAnimationScaleComponent(to, "x", fromX);
+            double toY = to == null ? fromY * ReadAnimationScaleComponent(by, "y", 1) : ReadAnimationScaleComponent(to, "y", fromY);
+            double startScale = Math.Sqrt(fromX * fromY);
+            double endScale = Math.Sqrt(toX * toY);
+            return startScale >= .001 && startScale <= 100 && endScale >= .01 && endScale <= 100
+                ? new BoardAnimation { Effect = AnimationEffect.Scale, ScaleFrom = from == null ? (double?)null : startScale,
+                    Scale = endScale, DurationMs = duration }
+                : null;
+        }
+
+        private static double ReadAnimationScaleComponent(XElement element, string axis, double fallback) =>
+            ParseDouble((string)element?.Attribute(axis), double.NaN) is double value && !double.IsNaN(value)
+                ? value / 100000.0 : fallback;
+
+        private static string ReadAnimationTargetId(XElement animation) =>
+            (string)(animation.Element(P + "cBhvr")?.Element(P + "tgtEl") ?? animation.Element(P + "targetEl"))?
+                .Element(P + "spTgt")?.Attribute("spid");
+
+        private bool TryGetAnimationTargets(string shapeId, IDictionary<string, List<string>> shapeElementIds,
+            out List<string> targetIds)
+        {
+            if (!string.IsNullOrWhiteSpace(shapeId) && shapeElementIds.TryGetValue(shapeId, out targetIds) && targetIds.Count > 0)
+                return true;
+            targetIds = null;
+            return false;
+        }
+
+        private static XElement AnimationTimingGroup(XElement animation) =>
+            animation.Ancestors(P + "cTn").FirstOrDefault(node => node.Element(P + "childTnLst") != null) ??
+            animation.Ancestors(P + "cTn").FirstOrDefault();
+
+        private static int ReadAnimationDuration(XElement behaviorTiming) =>
+            ParseAnimationTime((string)behaviorTiming?.Attribute("dur"), 500);
+
+        private static int ReadAnimationDelay(XElement timingGroup) =>
+            ParseAnimationTime((string)timingGroup?.Element(P + "stCondLst")?.Element(P + "cond")?.Attribute("delay"), 0);
+
+        private static void AddAnimationTargets(ICollection<ImportedAnimationStep> imported, XElement source,
+            XElement timingGroup, IEnumerable<string> targetIds, BoardAnimation prototype, int? order = null)
+        {
+            int itemOrder = order ?? 0;
+            foreach (string targetId in targetIds)
+            {
+                BoardAnimation animation = prototype.Clone();
+                animation.TargetId = targetId;
+                imported.Add(new ImportedAnimationStep
+                {
+                    Order = itemOrder,
+                    Source = source,
+                    TimingGroup = timingGroup,
+                    Animation = animation
+                });
             }
         }
 
@@ -518,9 +886,10 @@ namespace Whiteboard.Core.Infrastructure
                 visual.Width = width;
                 visual.Height = height;
                 visual.Rotation = ReadRotation(transform);
-                visual.FillColor = type == BoardElementType.Line || type == BoardElementType.Arrow
-                    ? ReadColor(shapeProperties?.Element(A + "ln")?.Element(A + "solidFill"), "#FF202733")
-                    : ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
+                if (type == BoardElementType.Line || type == BoardElementType.Arrow)
+                    visual.FillColor = ReadColor(shapeProperties?.Element(A + "ln")?.Element(A + "solidFill"), "#FF202733");
+                else
+                    ApplyShapeFill(visual, shapeProperties);
                 visual.StrokeThickness = ReadLineWidth(shapeProperties?.Element(A + "ln"));
                 if (visual.Type == BoardElementType.Line || visual.Type == BoardElementType.Arrow)
                 {
@@ -535,7 +904,7 @@ namespace Whiteboard.Core.Infrastructure
                 visual.Width = width;
                 visual.Height = height;
                 visual.Rotation = ReadRotation(transform) + PresetRotation(preset);
-                visual.FillColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
+                ApplyShapeFill(visual, shapeProperties);
                 visual.StrokeThickness = ReadLineWidth(shapeProperties?.Element(A + "ln"));
                 page.Elements.Add(visual);
             }
@@ -550,6 +919,75 @@ namespace Whiteboard.Core.Infrastructure
             BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
+        }
+
+        private void ApplyShapeFill(BoardElement visual, XElement shapeProperties)
+        {
+            XElement gradient = shapeProperties?.Element(A + "gradFill");
+            List<ShapeGradientStop> stops = ReadGradientStops(gradient);
+            if (stops != null)
+            {
+                XElement line = shapeProperties.Element(A + "ln");
+                XElement linear = gradient.Element(A + "lin");
+                double angle = NormalizeGradientAngle(ParseDouble((string)linear?.Attribute("ang"), 0) / 60000.0);
+                var appearance = new ShapeAppearance
+                {
+                    Outline = ReadColor(line?.Element(A + "solidFill"), "#FF708090"),
+                    Thickness = line == null && visual.Type == BoardElementType.Vector ? 1.5 : ReadLineWidth(line),
+                    GradientEnd = stops[stops.Count - 1].Color,
+                    Horizontal = Math.Abs(angle) < .001 || Math.Abs(angle - 180) < .001,
+                    GradientStops = stops,
+                    GradientKind = gradient.Element(A + "path") == null
+                        ? ShapeGradientKind.Linear : ShapeGradientKind.Radial,
+                    GradientAngle = linear == null ? (double?)null : angle
+                };
+                XElement fillToRect = gradient.Element(A + "path")?.Element(A + "fillToRect");
+                if (fillToRect != null)
+                {
+                    // fillToRect is expressed in 1/100000 of the shape bounds. The
+                    // midpoint of the end rectangle is the radial focus and the
+                    // rectangle's half extents define the origin bias.
+                    double left = ParseDouble((string)fillToRect.Attribute("l"), 0) / 100000.0;
+                    double top = ParseDouble((string)fillToRect.Attribute("t"), 0) / 100000.0;
+                    double right = 1 - ParseDouble((string)fillToRect.Attribute("r"), 100000) / 100000.0;
+                    double bottom = 1 - ParseDouble((string)fillToRect.Attribute("b"), 100000) / 100000.0;
+                    appearance.RadialCenterX = Math.Max(0, Math.Min(1, (left + right) / 2));
+                    appearance.RadialCenterY = Math.Max(0, Math.Min(1, (top + bottom) / 2));
+                    appearance.RadialOriginX = appearance.RadialCenterX;
+                    appearance.RadialOriginY = appearance.RadialCenterY;
+                    appearance.RadialRadiusX = Math.Max(.001, Math.Min(1, (right - left) / 2));
+                    appearance.RadialRadiusY = Math.Max(.001, Math.Min(1, (bottom - top) / 2));
+                }
+                visual.FillColor = stops[0].Color;
+                visual.Appearance = appearance;
+                return;
+            }
+
+            visual.FillColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
+        }
+
+        private List<ShapeGradientStop> ReadGradientStops(XElement gradient)
+        {
+            List<ShapeGradientStop> stops = gradient?.Element(A + "gsLst")?.Elements(A + "gs")
+                .Select(stop =>
+                {
+                    XElement color = stop.Elements().FirstOrDefault();
+                    double offset = ParseDouble((string)stop.Attribute("pos"), double.NaN) / 100000.0;
+                    string value = ReadColorElement(color, null);
+                    if (double.IsNaN(offset) || string.IsNullOrWhiteSpace(value)) return null;
+                    return new ShapeGradientStop { Offset = offset, Color = value };
+                })
+                .Where(stop => stop != null)
+                .OrderBy(stop => stop.Offset)
+                .ToList();
+            return stops?.Count >= 2 ? stops : null;
+        }
+
+        private static double NormalizeGradientAngle(double angle)
+        {
+            double normalized = angle % 360;
+            if (normalized < 0) normalized += 360;
+            return normalized;
         }
 
         private static VectorShape ReadPresetVector(string preset)
@@ -719,6 +1157,12 @@ namespace Whiteboard.Core.Infrastructure
                 return "\\frac{" + ConvertMathChild(node, "num") + "}{" + ConvertMathChild(node, "den") + "}";
             if (node.Name == M + "rad")
                 return "\\sqrt{" + ConvertMathChild(node, "e") + "}";
+            if (node.Name == M + "m")
+            {
+                string[] rows = node.Elements(M + "mr").Select(row =>
+                    string.Join("&", row.Elements(M + "e").Select(ConvertMathToMarkup))).ToArray();
+                return rows.Length == 0 ? string.Empty : "\\matrix{" + string.Join(@"\\", rows) + "}";
+            }
             if (node.Name == M + "sSub")
                 return ConvertMathChild(node, "e") + "_{" + ConvertMathChild(node, "sub") + "}";
             if (node.Name == M + "sSup")
@@ -1103,6 +1547,11 @@ namespace Whiteboard.Core.Infrastructure
             if (fill == null) return fallback;
             XElement color = fill.Elements().FirstOrDefault(element =>
                 element.Name == A + "srgbClr" || element.Name == A + "sysClr" || element.Name == A + "schemeClr");
+            return ReadColorElement(color, fallback);
+        }
+
+        private string ReadColorElement(XElement color, string fallback)
+        {
             if (color == null) return fallback;
 
             string rgb = color.Name == A + "srgbClr" ? (string)color.Attribute("val")
@@ -1111,12 +1560,81 @@ namespace Whiteboard.Core.Infrastructure
                     ? themeColor : null;
             if (string.IsNullOrWhiteSpace(rgb) || rgb.Length != 6 || !rgb.All(Uri.IsHexDigit)) return fallback;
 
-            int alpha = 255;
-            XElement alphaElement = color.Element(A + "alpha");
-            if (alphaElement != null && int.TryParse((string)alphaElement.Attribute("val"), NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out int alphaValue))
-                alpha = Math.Max(0, Math.Min(255, (int)Math.Round(alphaValue * 255.0 / 100000.0)));
-            return "#" + alpha.ToString("X2", CultureInfo.InvariantCulture) + rgb.ToUpperInvariant();
+            int red = int.Parse(rgb.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            int green = int.Parse(rgb.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            int blue = int.Parse(rgb.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            double alpha = 1;
+            foreach (XElement transform in color.Elements())
+            {
+                double value = ParseDouble((string)transform.Attribute("val"), 100000) / 100000.0;
+                if (transform.Name == A + "alpha") alpha = value;
+                else if (transform.Name == A + "alphaMod") alpha *= value;
+                else if (transform.Name == A + "alphaOff") alpha += value;
+                else if (transform.Name == A + "lumMod")
+                    AdjustLuminosity(ref red, ref green, ref blue, value, 0);
+                else if (transform.Name == A + "lumOff")
+                    AdjustLuminosity(ref red, ref green, ref blue, 1, value);
+                else if (transform.Name == A + "tint")
+                {
+                    red = (int)Math.Round(red + (255 - red) * value);
+                    green = (int)Math.Round(green + (255 - green) * value);
+                    blue = (int)Math.Round(blue + (255 - blue) * value);
+                }
+                else if (transform.Name == A + "shade")
+                {
+                    red = (int)Math.Round(red * value);
+                    green = (int)Math.Round(green * value);
+                    blue = (int)Math.Round(blue * value);
+                }
+            }
+
+            red = Math.Max(0, Math.Min(255, red));
+            green = Math.Max(0, Math.Min(255, green));
+            blue = Math.Max(0, Math.Min(255, blue));
+            int alphaByte = Math.Max(0, Math.Min(255, (int)Math.Round(alpha * 255)));
+            return "#" + alphaByte.ToString("X2", CultureInfo.InvariantCulture) + red.ToString("X2", CultureInfo.InvariantCulture) +
+                green.ToString("X2", CultureInfo.InvariantCulture) + blue.ToString("X2", CultureInfo.InvariantCulture);
+        }
+
+        private static void AdjustLuminosity(ref int red, ref int green, ref int blue, double multiplier, double offset)
+        {
+            double r = red / 255.0, g = green / 255.0, b = blue / 255.0;
+            double maximum = Math.Max(r, Math.Max(g, b));
+            double minimum = Math.Min(r, Math.Min(g, b));
+            double lightness = (maximum + minimum) / 2;
+            double hue = 0, saturation = 0;
+            double difference = maximum - minimum;
+            if (difference > 0)
+            {
+                saturation = lightness > .5 ? difference / (2 - maximum - minimum) : difference / (maximum + minimum);
+                if (maximum == r) hue = (g - b) / difference + (g < b ? 6 : 0);
+                else if (maximum == g) hue = (b - r) / difference + 2;
+                else hue = (r - g) / difference + 4;
+                hue /= 6;
+            }
+
+            lightness = Math.Max(0, Math.Min(1, lightness * multiplier + offset));
+            if (saturation == 0)
+            {
+                red = green = blue = (int)Math.Round(lightness * 255);
+                return;
+            }
+
+            double q = lightness < .5 ? lightness * (1 + saturation) : lightness + saturation - lightness * saturation;
+            double p = 2 * lightness - q;
+            red = (int)Math.Round(HueToRgb(p, q, hue + 1.0 / 3) * 255);
+            green = (int)Math.Round(HueToRgb(p, q, hue) * 255);
+            blue = (int)Math.Round(HueToRgb(p, q, hue - 1.0 / 3) * 255);
+        }
+
+        private static double HueToRgb(double p, double q, double hue)
+        {
+            if (hue < 0) hue += 1;
+            if (hue > 1) hue -= 1;
+            if (hue < 1.0 / 6) return p + (q - p) * 6 * hue;
+            if (hue < 1.0 / 2) return q;
+            if (hue < 2.0 / 3) return p + (q - p) * (2.0 / 3 - hue) * 6;
+            return p;
         }
 
         private static bool HasTextDecoration(string value) => !string.IsNullOrWhiteSpace(value) &&
@@ -1221,11 +1739,17 @@ namespace Whiteboard.Core.Infrastructure
             XElement scheme = theme.Descendants(A + "clrScheme").FirstOrDefault();
             foreach (XElement entry in scheme?.Elements() ?? Enumerable.Empty<XElement>())
             {
-                string value = (string)entry.Elements().FirstOrDefault()?.Attribute("val") ??
-                    (string)entry.Elements().FirstOrDefault()?.Attribute("lastClr");
+                XElement color = entry.Elements().FirstOrDefault();
+                string value = color?.Name == A + "sysClr"
+                    ? (string)color.Attribute("lastClr")
+                    : (string)color?.Attribute("val");
                 if (!string.IsNullOrWhiteSpace(value) && value.Length == 6 && value.All(Uri.IsHexDigit))
                     colors[entry.Name.LocalName] = value.ToUpperInvariant();
             }
+            if (colors.TryGetValue("lt1", out string light1)) colors["bg1"] = light1;
+            if (colors.TryGetValue("dk1", out string dark1)) colors["tx1"] = dark1;
+            if (colors.TryGetValue("lt2", out string light2)) colors["bg2"] = light2;
+            if (colors.TryGetValue("dk2", out string dark2)) colors["tx2"] = dark2;
             _themeColorsByPart.Add(themeEntry.FullName, colors);
             return colors;
         }

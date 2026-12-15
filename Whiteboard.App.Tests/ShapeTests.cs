@@ -115,6 +115,68 @@ namespace Whiteboard.App.Tests
                     e.Appearance.Thickness == 6 && e.Appearance.Horizontal && e.Appearance.GradientEnd == "#0000FF"), "Shape labels or styles lost.");
         }
 
+        private static void ShapeGradientsRenderAndRoundTrip()
+        {
+            var document = BoardDocument.CreateNew("渐变形状");
+            BoardElement shape = BoardElement.CreateShape(BoardElementType.Rectangle, 30, 30);
+            shape.Width = 180;
+            shape.Height = 120;
+            shape.FillColor = "#FFFF0000";
+            shape.Appearance = new ShapeAppearance
+            {
+                Outline = "#FF202733",
+                Thickness = 1,
+                GradientKind = ShapeGradientKind.Linear,
+                GradientAngle = 0,
+                GradientStops = new List<ShapeGradientStop>
+                {
+                    new ShapeGradientStop { Offset = 0, Color = "#FFFF0000" },
+                    new ShapeGradientStop { Offset = .5, Color = "#FF00FF00" },
+                    new ShapeGradientStop { Offset = 1, Color = "#FF0000FF" }
+                }
+            };
+            document.Pages[0].Elements.Add(shape);
+            var window = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "shape-gradients")),
+                () => MessageBoxResult.Cancel);
+
+            var linear = PictureRender(PlaybackVisual(window, shape), 180, 120);
+            Color linearStart = PixelColor(PicturePixel(linear, 5, 60));
+            Color linearMiddle = PixelColor(PicturePixel(linear, 90, 60));
+            Color linearEnd = PixelColor(PicturePixel(linear, 174, 60));
+            Assert(linearStart.R > linearStart.G && linearMiddle.G > linearMiddle.R && linearMiddle.G > linearMiddle.B &&
+                linearEnd.B > linearEnd.R,
+                "A multi-stop linear gradient did not render its endpoints and middle color.");
+
+            var radialAppearance = shape.Appearance.Clone();
+            radialAppearance.GradientKind = ShapeGradientKind.Radial;
+            ChooseBoardElement(window, shape);
+            window.ApplyShapeStyle(radialAppearance);
+            var radial = PictureRender(PlaybackVisual(window, shape), 180, 120);
+            Color radialCenter = PixelColor(PicturePixel(radial, 90, 60));
+            Color radialMiddle = PixelColor(PicturePixel(radial, 45, 60));
+            Color radialEdge = PixelColor(PicturePixel(radial, 5, 60));
+            Assert(radialCenter.R > radialCenter.B && radialMiddle.G > radialMiddle.R &&
+                radialEdge.B > radialEdge.R,
+                "A multi-stop radial gradient did not render from its center through the outer stop. " +
+                $"center={radialCenter}, middle={radialMiddle}, edge={radialEdge}");
+
+            var copy = shape.Appearance.Clone();
+            copy.GradientStops[1].Color = "#FFFFFFFF";
+            Assert(shape.Appearance.GradientStops[1].Color == "#FF00FF00",
+                "Cloning a shape appearance shared mutable gradient stops.");
+
+            string file = Path.Combine(_directory, "shape-gradients.wboard");
+            var store = new BoardDocumentStore();
+            store.Save(file, document);
+            using (BoardDocument reopened = store.Open(file))
+            {
+                ShapeAppearance appearance = reopened.Pages[0].Elements[0].Appearance;
+                Assert(appearance.GradientKind == ShapeGradientKind.Radial && appearance.GradientStops.Count == 3 &&
+                    appearance.GradientStops[1].Color == "#FF00FF00" && appearance.GradientAngle == 0,
+                    "Multi-stop radial gradient data did not survive save and reopen.");
+            }
+        }
+
         private static void VectorGalleryAndCustomPaths()
         {
             var doc = BoardDocument.CreateNew();
@@ -200,5 +262,8 @@ namespace Whiteboard.App.Tests
             catch (InvalidOperationException) { rejected = true; }
             Assert(rejected, "Invalid custom coordinate accepted.");
         }
+
+        private static Color PixelColor(int pixel) => Color.FromArgb((byte)(pixel >> 24), (byte)(pixel >> 16),
+            (byte)(pixel >> 8), (byte)pixel);
     }
 }

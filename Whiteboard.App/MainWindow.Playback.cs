@@ -47,7 +47,8 @@ namespace Whiteboard.App
             AnimationError.Text = "";
             CloseMediaPlayer();
             _previewingAnimation = true;
-            _playback = new PagePlayback(ActivePage, _document.CanvasWidth, draft, preview: true);
+            _playback = new PagePlayback(ActivePage, _document.CanvasWidth, draft, preview: true,
+                canvasHeight: _document.CanvasHeight);
             AnimationPreviewLabel.Text = single ? "正在预览此效果" : "正在预览整页动画";
             AnimationPreviewOverlay.Visibility = Visibility.Visible;
             StopAnimationPreview.Focus();
@@ -86,7 +87,7 @@ namespace Whiteboard.App
         {
             if (!_pagePlaybacks.TryGetValue(_activePageId, out _playback))
             {
-                _playback = new PagePlayback(ActivePage, _document.CanvasWidth);
+                _playback = new PagePlayback(ActivePage, _document.CanvasWidth, canvasHeight: _document.CanvasHeight);
                 _pagePlaybacks.Add(_activePageId, _playback);
             }
             StartPlaybackClock();
@@ -187,7 +188,8 @@ namespace Whiteboard.App
 
         private BoardPage NavigationPreview(BoardPage page)
         {
-            if (!_pagePlaybacks.TryGetValue(page.Id, out var state)) state = new PagePlayback(page, _document.CanvasWidth);
+            if (!_pagePlaybacks.TryGetValue(page.Id, out var state))
+                state = new PagePlayback(page, _document.CanvasWidth, canvasHeight: _document.CanvasHeight);
             // Never show an unrevealed answer in the presentation's page picker.
             return new BoardPage
             {

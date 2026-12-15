@@ -27,9 +27,7 @@ namespace Whiteboard.App
             var appearance = item.Appearance;
             bool open = item.Vector?.IsOpen == true;
             var primary = ColorOf(item.FillColor, Colors.LightBlue);
-            Brush brush = new SolidColorBrush(primary);
-            if (appearance?.GradientEnd != null)
-                brush = new LinearGradientBrush(primary, ColorOf(appearance.GradientEnd, Colors.White), appearance.Horizontal ? 0 : 90);
+            Brush brush = ShapeFillBrush(appearance, primary);
             double stroke = scale * (open ? item.StrokeThickness : appearance?.Thickness ?? (item.Vector == null ? 1 : 1.5));
             Brush outline = open ? brush : new SolidColorBrush(ColorOf(appearance?.Outline, Colors.SlateGray));
             var pen = stroke <= 0 ? null : new Pen(outline, stroke) { LineJoin = PenLineJoin.Round,
@@ -55,6 +53,30 @@ namespace Whiteboard.App
             dc.PushClip(geometry);
             dc.DrawText(label, new Point(bounds.X + inset, bounds.Y + inset + (height - label.Height) / 2));
             dc.Pop();
+        }
+
+        private static Brush ShapeFillBrush(ShapeAppearance appearance, Color primary)
+        {
+            if (appearance?.GradientStops?.Count >= 2)
+            {
+                var stops = new GradientStopCollection(appearance.GradientStops.Select(stop =>
+                    new GradientStop(ColorOf(stop.Color, Colors.Transparent), stop.Offset)));
+                if (appearance.GradientKind == ShapeGradientKind.Radial)
+                    return new RadialGradientBrush(stops)
+                    {
+                        Center = new Point(appearance.RadialCenterX ?? .5, appearance.RadialCenterY ?? .5),
+                        GradientOrigin = new Point(appearance.RadialOriginX ?? appearance.RadialCenterX ?? .5,
+                            appearance.RadialOriginY ?? appearance.RadialCenterY ?? .5),
+                        RadiusX = appearance.RadialRadiusX ?? .5,
+                        RadiusY = appearance.RadialRadiusY ?? .5
+                    };
+                return new LinearGradientBrush(stops, appearance.GradientAngle ?? (appearance.Horizontal ? 0 : 90));
+            }
+
+            if (appearance?.GradientEnd != null)
+                return new LinearGradientBrush(primary, ColorOf(appearance.GradientEnd, Colors.White),
+                    appearance.Horizontal ? 0 : 90);
+            return new SolidColorBrush(primary);
         }
 
         private static Color ColorOf(string value, Color fallback)

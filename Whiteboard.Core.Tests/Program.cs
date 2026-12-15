@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Runtime.Serialization.Json;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
@@ -62,6 +63,8 @@ namespace Whiteboard.Core.Tests
                 PowerPointFlattensGroupsIntoEditableObjects();
                 PowerPointImportsCommonPresetAndFreeformShapes();
                 PowerPointUsesThemeLinkedToEachMaster();
+                PowerPointImportsShapeGradients();
+                PowerPointImportsMotionAndPropertyAnimations();
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 PowerPointOffice2024FixtureImportsAndRoundTrips();
                 PowerPointImportsLinkedAudioAndVideo();
@@ -313,7 +316,12 @@ namespace Whiteboard.Core.Tests
                 "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Theme font'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr>" +
                 "<p:spPr><a:xfrm><a:off x='1200' y='100'/><a:ext cx='2000' cy='800'/></a:xfrm></p:spPr>" +
                 "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz='2400'><a:latin typeface='+mj-lt'/></a:rPr>" +
-                "<a:t>Theme font</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+                "<a:t>Theme font</a:t></a:r></a:p></p:txBody></p:sp>" +
+                "<p:sp><p:nvSpPr><p:cNvPr id='3' name='Theme gradient'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='3400' y='100'/><a:ext cx='1000' cy='1000'/></a:xfrm><a:gradFill><a:gsLst>" +
+                "<a:gs pos='0'><a:schemeClr val='bg1'/></a:gs><a:gs pos='50000'><a:schemeClr val='accent1'/></a:gs>" +
+                "<a:gs pos='100000'><a:schemeClr val='bg1'/></a:gs></a:gsLst><a:lin ang='0'/></a:gradFill>" +
+                "<a:prstGeom prst='rect'/></p:spPr></p:sp></p:spTree></p:cSld></p:sld>";
             string Theme(string color, string majorLatin) =>
                 "<a:theme xmlns:a='" + drawingNamespace + "'><a:themeElements><a:clrScheme name='test'>" +
                 "<a:dk1><a:sysClr val='windowText' lastClr='000000'/></a:dk1>" +
@@ -362,11 +370,15 @@ namespace Whiteboard.Core.Tests
                 PowerPointImportResult result = PowerPointImporter.Import(path);
                 try
                 {
-                    BoardElement firstShape = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Rectangle);
-                    BoardElement secondShape = result.Document.Pages[1].Elements.Single(element => element.Type == BoardElementType.Rectangle);
+                    BoardElement firstShape = result.Document.Pages[0].Elements.First(element => element.Type == BoardElementType.Rectangle);
+                    BoardElement secondShape = result.Document.Pages[1].Elements.First(element => element.Type == BoardElementType.Rectangle);
+                    BoardElement firstGradient = result.Document.Pages[0].Elements.Single(element => element.Appearance?.GradientStops != null);
+                    BoardElement secondGradient = result.Document.Pages[1].Elements.Single(element => element.Appearance?.GradientStops != null);
                     BoardElement firstText = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Text);
                     BoardElement secondText = result.Document.Pages[1].Elements.Single(element => element.Type == BoardElementType.Text);
                     Assert(firstShape.FillColor == "#FFFF0000" && secondShape.FillColor == "#FF0000FF" &&
+                        firstGradient.Appearance.GradientStops.Select(stop => stop.Color).SequenceEqual(new[] { "#FFFFFFFF", "#FFFF0000", "#FFFFFFFF" }) &&
+                        secondGradient.Appearance.GradientStops.Select(stop => stop.Color).SequenceEqual(new[] { "#FFFFFFFF", "#FF0000FF", "#FFFFFFFF" }) &&
                         firstText.RichText.Paragraphs[0].Runs[0].FontFamily == "Arial" &&
                         secondText.RichText.Paragraphs[0].Runs[0].FontFamily == "Georgia",
                         "Theme colors or major fonts were not selected from each slide's linked master.");
@@ -589,7 +601,10 @@ namespace Whiteboard.Core.Tests
                     document.Pages[0].Animations[0].DurationMs == 750 &&
                     document.Pages[0].Animations[0].TargetId == document.Pages[0].Elements.Single(element =>
                         element.Type == BoardElementType.Rectangle).Id,
-                    "PowerPoint fade animation was not mapped to the editable animation model.");
+                    "PowerPoint fade animation was not mapped to the editable animation model. " +
+                    "Count=" + document.Pages[0].Animations.Count + "; skipped=" + result.SkippedItemCount + "; kinds=" +
+                    string.Join(",", result.SkippedItemKinds.Select(item => item.Key + "=" + item.Value)) + "; " +
+                    string.Join(";", document.Pages[0].Animations.Select(animation => animation.Effect + "/" + animation.TargetId + "/" + animation.DurationMs)));
                 Assert(result.SkippedItemCount == 0, "PowerPoint import unexpectedly skipped a supported object.");
 
                 string outputPath = Path.ChangeExtension(path, ".wboard");
@@ -759,12 +774,171 @@ namespace Whiteboard.Core.Tests
             }
         }
 
+        private static void PowerPointImportsShapeGradients()
+        {
+            string path = NewTemporaryPath();
+            string outputPath = Path.ChangeExtension(path, ".wboard");
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Linear gradient'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x='100' y='100'/><a:ext cx='2000' cy='1000'/></a:xfrm><a:gradFill rotWithShape='1'><a:gsLst>" +
+                        "<a:gs pos='0'><a:srgbClr val='000000'/></a:gs><a:gs pos='50000'><a:srgbClr val='808080'><a:lumMod val='60000'/></a:srgbClr></a:gs>" +
+                        "<a:gs pos='100000'><a:srgbClr val='FFFFFF'><a:alpha val='50000'/></a:srgbClr></a:gs></a:gsLst><a:lin ang='5400000' scaled='1'/></a:gradFill><a:prstGeom prst='rect'><a:avLst/></a:prstGeom></p:spPr></p:sp>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Radial gradient'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x='3000' y='100'/><a:ext cx='2000' cy='1000'/></a:xfrm><a:gradFill><a:gsLst>" +
+                        "<a:gs pos='0'><a:srgbClr val='112233'/></a:gs><a:gs pos='50000'><a:srgbClr val='445566'/></a:gs><a:gs pos='100000'><a:srgbClr val='778899'/></a:gs></a:gsLst><a:path path='circle'><a:fillToRect l='10000' t='10000' r='10000' b='10000'/></a:path></a:gradFill><a:prstGeom prst='ellipse'><a:avLst/></a:prstGeom></p:spPr></p:sp>" +
+                        "</p:spTree></p:cSld></p:sld>");
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement linear = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Rectangle);
+                    BoardElement radial = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Ellipse);
+                    Assert(linear.Appearance.GradientKind == ShapeGradientKind.Linear && linear.Appearance.GradientAngle == 90 &&
+                        linear.Appearance.GradientStops.Count == 3 && linear.Appearance.GradientStops[1].Color == "#FF4D4D4D" &&
+                        linear.Appearance.GradientStops[2].Color == "#80FFFFFF" && linear.Appearance.GradientStops[2].Offset == 1 &&
+                        radial.Appearance.GradientKind == ShapeGradientKind.Radial && radial.Appearance.GradientStops.Count == 3 &&
+                        radial.Appearance.RadialCenterX == .5 && radial.Appearance.RadialCenterY == .5 &&
+                        radial.Appearance.RadialRadiusX == .4 && radial.Appearance.RadialRadiusY == .4 &&
+                        result.SkippedItemCount == 0,
+                        "PowerPoint multi-stop linear or radial gradients were not imported with color transforms.");
+
+                    var store = new BoardDocumentStore();
+                    store.Save(outputPath, result.Document);
+                    using (BoardDocument reopened = store.Open(outputPath))
+                    {
+                        BoardElement reopenedLinear = reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Rectangle);
+                        BoardElement reopenedRadial = reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Ellipse);
+                        Assert(reopenedLinear.Appearance.GradientStops.Count == 3 &&
+                            reopenedLinear.Appearance.GradientStops[1].Color == "#FF4D4D4D" &&
+                            reopenedLinear.Appearance.GradientAngle == 90 &&
+                            reopenedRadial.Appearance.GradientKind == ShapeGradientKind.Radial &&
+                            reopenedRadial.Appearance.RadialRadiusX == .4 &&
+                            reopenedRadial.Appearance.GradientStops[2].Color == "#FF778899",
+                            "PowerPoint gradient data did not survive whiteboard save and reopen.");
+                    }
+                }
+                finally { result.Document.Dispose(); }
+
+                var serializer = new DataContractJsonSerializer(typeof(ShapeAppearance));
+                using (var legacyJson = new MemoryStream(Encoding.UTF8.GetBytes(
+                    "{\"Outline\":\"#FF000000\",\"Thickness\":1,\"GradientEnd\":\"#FFFFFFFF\",\"Horizontal\":true}")))
+                {
+                    var legacyAppearance = (ShapeAppearance)serializer.ReadObject(legacyJson);
+                    legacyAppearance.Validate();
+                    Assert(legacyAppearance.GradientStops == null && legacyAppearance.GradientKind == ShapeGradientKind.Linear &&
+                        !legacyAppearance.GradientAngle.HasValue,
+                        "A legacy shape appearance without gradient metadata did not retain its defaults.");
+                }
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(outputPath);
+                DeleteIfExists(outputPath + ".tmp");
+            }
+        }
+
+        private static void PowerPointImportsMotionAndPropertyAnimations()
+        {
+            string path = NewTemporaryPath();
+            string outputPath = Path.ChangeExtension(path, ".wboard");
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            const string officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            string propertyAnimation(string id, string attribute, string from, string to) =>
+                "<p:anim><p:cBhvr><p:cTn id='" + id + "' dur='1000' fill='hold'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl>" +
+                "<p:attrNameLst><p:attrName>" + attribute + "</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>" +
+                "<p:tav tm='0'><p:val><p:strVal val='" + from + "'/></p:val></p:tav>" +
+                "<p:tav tm='100000'><p:val><p:strVal val='" + to + "'/></p:val></p:tav></p:tavLst></p:anim>";
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + officeRelationships + "'><p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rId1' Type='" + officeRelationships + "/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Animated rectangle'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>" +
+                        "<a:xfrm><a:off x='100' y='100'/><a:ext cx='2000' cy='1000'/></a:xfrm><a:solidFill><a:srgbClr val='336699'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp>" +
+                        "</p:spTree></p:cSld><p:timing><p:tnLst><p:par><p:cTn id='1' dur='indefinite' nodeType='tmRoot'><p:childTnLst><p:par><p:cTn id='2' dur='2000' nodeType='clickEffect'><p:stCondLst><p:cond evt='onClick' delay='0'/></p:stCondLst><p:childTnLst>" +
+                        "<p:animEffect transition='in' filter='fade'><p:cBhvr><p:cTn id='3' dur='500'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                        "<p:animMotion origin='layout' path='M 0 0 C 0.1 0 0.2 0.25 0.25 0.5'><p:cBhvr><p:cTn id='4' dur='1000'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animMotion>" +
+                        "<p:animScale><p:cBhvr><p:cTn id='5' dur='1000'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr><p:by x='150000' y='150000'/></p:animScale>" +
+                        propertyAnimation("6", "ppt_x", "#ppt_x", "#ppt_x+0.1") +
+                        propertyAnimation("7", "ppt_y", "#ppt_y", "#ppt_y-0.2") +
+                        propertyAnimation("8", "ppt_w", "#ppt_w*0.05", "#ppt_w") +
+                        propertyAnimation("9", "ppt_h", "#ppt_h*0.05", "#ppt_h") +
+                        propertyAnimation("10", "style.rotation", "-90", "0") +
+                        "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>");
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardAnimation[] animations = result.Document.Pages[0].Animations.ToArray();
+                    BoardAnimation motion = animations.Single(animation => animation.Effect == AnimationEffect.Path);
+                    BoardAnimation scaleBy = animations.Single(animation => animation.Effect == AnimationEffect.Scale && !animation.ScaleFrom.HasValue);
+                    BoardAnimation move = animations.Single(animation => animation.Effect == AnimationEffect.Move);
+                    BoardAnimation size = animations.Single(animation => animation.Effect == AnimationEffect.Scale && animation.ScaleFrom.HasValue);
+                    BoardAnimation rotation = animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
+                    Assert(animations.Length == 6 && animations[0].Effect == AnimationEffect.FadeIn &&
+                        animations.All(animation => animation.Trigger == AnimationTrigger.OnClick ||
+                            animation.Trigger == AnimationTrigger.WithPrevious) &&
+                        animations.Skip(1).All(animation => animation.Trigger == AnimationTrigger.WithPrevious) &&
+                        motion.Path.Count == 11 && motion.Path[10].X == 240 && motion.Path[10].Y == 270 &&
+                        scaleBy.Scale == 1.5 && Math.Abs(move.OffsetX - 96) < .001 && Math.Abs(move.OffsetY + 108) < .001 &&
+                        Math.Abs(size.ScaleFrom.Value - .05) < .001 && size.Scale == 1 &&
+                        rotation.DegreesFrom == -90 && rotation.Degrees == 0 && result.SkippedItemCount == 0,
+                        "PowerPoint motion paths, scale, movement, rotation or click grouping were not imported.");
+
+                    var store = new BoardDocumentStore();
+                    store.Save(outputPath, result.Document);
+                    using (BoardDocument reopened = store.Open(outputPath))
+                    {
+                        BoardAnimation savedSize = reopened.Pages[0].Animations.Single(animation => animation.ScaleFrom.HasValue);
+                        BoardAnimation savedRotation = reopened.Pages[0].Animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
+                        Assert(savedSize.ScaleFrom == .05 && savedSize.Scale == 1 && savedRotation.DegreesFrom == -90,
+                            "Imported animation endpoints were lost after saving and reopening.");
+                    }
+                }
+                finally { result.Document.Dispose(); }
+            }
+            finally
+            {
+                DeleteIfExists(path);
+                DeleteIfExists(outputPath);
+                DeleteIfExists(outputPath + ".tmp");
+            }
+        }
+
         private static void PowerPointImportsOfficeMathFormula()
         {
             string path = NewTemporaryPath();
             const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
             const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
             const string mathNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+            string matrixShape =
+                "<p:sp><p:nvSpPr><p:cNvPr id='2' name='Matrix'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='914400' y='2500000'/><a:ext cx='3657600' cy='1500000'/></a:xfrm></p:spPr>" +
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><m:oMath><m:m><m:mPr/>" +
+                "<m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr>" +
+                "<m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr>" +
+                "</m:m></m:oMath></a:p></p:txBody></p:sp>";
             try
             {
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
@@ -776,14 +950,20 @@ namespace Whiteboard.Core.Tests
                         "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide' Target='slides/slide1.xml'/></Relationships>");
                     WriteEntry(archive, "ppt/slides/slide1.xml",
                         "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "' xmlns:m='" + mathNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
-                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Formula'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x='914400' y='914400'/><a:ext cx='3657600' cy='914400'/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f><m:sSup><m:e><m:r><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>");
+                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Formula'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x='914400' y='914400'/><a:ext cx='3657600' cy='914400'/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f><m:sSup><m:e><m:r><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></a:p></p:txBody></p:sp>" +
+                        matrixShape + "</p:spTree></p:cSld></p:sld>");
                 }
                 PowerPointImportResult result = PowerPointImporter.Import(path);
                 try
                 {
-                    BoardElement formula = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Formula);
-                    Assert(formula.Content == "\\frac{x}{2}y^{2}" && result.SkippedItemCount == 0,
-                        "Office Math fraction and superscript were not converted to an editable formula.");
+                    BoardElement formula = result.Document.Pages[0].Elements.Single(element =>
+                        element.Type == BoardElementType.Formula && element.Content == "\\frac{x}{2}y^{2}");
+                    BoardElement matrix = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Formula &&
+                        element.Content == @"\matrix{a&b\\c&d}");
+                    Assert(formula.Content == "\\frac{x}{2}y^{2}" &&
+                        ((BoardFormulaSequence)BoardFormula.Parse(matrix.Content)).Items[0] is BoardFormulaMatrix &&
+                        result.SkippedItemCount == 0,
+                        "Office Math fraction, superscript or matrix was not converted to an editable formula.");
                 }
                 finally { result.Document.Dispose(); }
             }

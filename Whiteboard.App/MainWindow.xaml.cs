@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.IO.Compression;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -533,6 +534,109 @@ namespace Whiteboard.App
             }
         }
 
+        private void ExportImages_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "批量导出所有页面为 PNG 图片包",
+                Filter = "PNG 图片包 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                AddExtension = true,
+                FileName = MakeSafeFileName(_document.Title) + "-页面图片.zip"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                ExportPagesPng(dialog.FileName);
+                MessageBox.Show(this, "已导出 " + _document.Pages.Count + " 张页面图片。", "导出完成",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to export courseware pages as PNG images.", exception);
+                MessageBox.Show(this, "批量导出图片失败。\n\n" + exception.Message,
+                    "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        internal void ExportPagesPng(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("必须指定图片包保存位置。", "path");
+
+            string fullPath = System.IO.Path.GetFullPath(path);
+            string directory = System.IO.Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(directory)) throw new InvalidOperationException("图片包保存目录无效。");
+            Directory.CreateDirectory(directory);
+            string temporaryPath = fullPath + ".tmp";
+            string originalPageId = _activePageId;
+            string originalPrimarySelection = _selectedElementId;
+            string[] originalSelection = _selectedElementIds.ToArray();
+            string originalPrimaryStrokeSelection = _selectedStrokeId;
+            string[] originalStrokeSelection = _selectedStrokeIds.ToArray();
+
+            try
+            {
+                CommitSelectedTextEdit();
+                CommitPageTitleEdit();
+                CommitSelectedElementGeometry();
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+
+                using (var file = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(file, ZipArchiveMode.Create, false))
+                {
+                    for (int index = 0; index < _document.Pages.Count; index++)
+                    {
+                        BoardPage page = _document.Pages[index];
+                        _activePageId = page.Id;
+                        SelectOnly(null);
+                        RenderCanvas();
+
+                        int width = (int)Math.Ceiling(_document.CanvasWidth);
+                        int height = (int)Math.Ceiling(_document.CanvasHeight);
+                        if (width < 1 || height < 1 || width > 20000 || height > 20000 ||
+                            (long)width * height > MaximumPdfPagePixels)
+                            throw new InvalidOperationException("页面像素尺寸过大，无法安全导出为 PNG。");
+
+                        var pageSize = new Size(_document.CanvasWidth, _document.CanvasHeight);
+                        BoardCanvas.Measure(pageSize);
+                        BoardCanvas.Arrange(new Rect(pageSize));
+                        BoardCanvas.UpdateLayout();
+                        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                        bitmap.Render(BoardCanvas);
+
+                        string entryName = (index + 1).ToString("D3", CultureInfo.InvariantCulture) + "-" +
+                            MakeSafeFileName(page.Title) + ".png";
+                        ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.NoCompression);
+                        byte[] pngData;
+                        using (var image = new MemoryStream())
+                        {
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                            encoder.Save(image);
+                            pngData = image.ToArray();
+                        }
+                        using (Stream output = entry.Open()) output.Write(pngData, 0, pngData.Length);
+                    }
+                }
+
+                if (File.Exists(fullPath)) File.Replace(temporaryPath, fullPath, null);
+                else File.Move(temporaryPath, fullPath);
+            }
+            finally
+            {
+                _activePageId = originalPageId;
+                if (originalStrokeSelection.Length > 0)
+                    SelectStrokes(ActivePage.Strokes.Where(item => originalStrokeSelection.Contains(item.Id)),
+                        originalPrimaryStrokeSelection);
+                else
+                    SelectMany(ActivePage.Elements.Where(item => originalSelection.Contains(item.Id)),
+                        originalPrimarySelection);
+                RenderAll();
+                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            }
+        }
+
         private RenderTargetBitmap RenderCurrentPageBitmap()
         {
             CommitSelectedTextEdit();
@@ -759,6 +863,12 @@ namespace Whiteboard.App
         {
             FileMenuPopup.IsOpen = false;
             ExportPage_Click(sender, e);
+        }
+
+        private void ExportImagesFromMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ExportImages_Click(sender, e);
         }
 
         private void ExportPdfFromMenu_Click(object sender, RoutedEventArgs e)
@@ -5582,6 +5692,12 @@ namespace Whiteboard.App
                 {
                     Text(element.Appearance.Outline); Number(element.Appearance.Thickness);
                     Text(element.Appearance.GradientEnd); Number(element.Appearance.Horizontal ? 1 : 0);
+                    Number((int)element.Appearance.GradientKind);
+                    Number(element.Appearance.GradientAngle ?? -1);
+                    foreach (ShapeGradientStop stop in element.Appearance.GradientStops ?? Enumerable.Empty<ShapeGradientStop>())
+                    {
+                        Number(stop.Offset); Text(stop.Color);
+                    }
                 }
                 if (element.Vector != null)
                 {
