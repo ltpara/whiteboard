@@ -13,7 +13,7 @@ namespace Whiteboard.App
 {
     public partial class MainWindow
     {
-        private static readonly string[] EffectNames = { "出现", "淡入", "飞入", "擦入", "移动", "缩放", "旋转", "闪烁", "抖动", "自定义路径", "消失", "淡出", "飞出", "擦出" };
+        private static readonly string[] EffectNames = { "出现", "淡入", "飞入", "擦入", "移动", "缩放", "旋转", "闪烁", "抖动", "自定义路径", "消失", "淡出", "飞出", "擦出", "颜色" };
         private static readonly string[] TriggerNames = { "单击时", "与上一项同时", "上一项结束后" };
         private static readonly string[] TypeNames = { "文字", "矩形", "椭圆", "图片", "表格", "直线", "箭头", "音频", "视频", "附件", "网页", "形状", "树形导图" };
         private bool _updatingInspector;
@@ -205,6 +205,10 @@ namespace Whiteboard.App
                     label = "相对坐标 X,Y（空格分隔）";
                     value = step.Path == null ? "0,0 80,-60 160,0" : string.Join(" ", step.Path.Select(p => FormattableString.Invariant($"{p.X},{p.Y}")));
                     break;
+                case AnimationEffect.Color:
+                    label = "起始颜色,结束颜色";
+                    value = (step.ColorFrom ?? "#FFFFFFFF") + "," + (step.ColorTo ?? "#FF202733");
+                    break;
             }
             AnimationParameters.Visibility = label == null ? Visibility.Collapsed : Visibility.Visible;
             AnimationParameterLabel.Text = label;
@@ -254,6 +258,12 @@ namespace Whiteboard.App
                 case AnimationEffect.Scale: step.Scale = AnimationNumber(parameter); break;
                 case AnimationEffect.Path:
                     step.Path = parameter.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Select(ReadMotionPoint).ToList();
+                    break;
+                case AnimationEffect.Color:
+                    string[] colors = parameter.Split(',', '，');
+                    if (colors.Length != 2) throw new FormatException("颜色动画需要两个颜色，例如 #FFFFFFFF,#FF202733。");
+                    step.ColorFrom = colors[0].Trim();
+                    step.ColorTo = colors[1].Trim();
                     break;
             }
             step.Validate();

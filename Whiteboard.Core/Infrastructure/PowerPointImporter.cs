@@ -496,9 +496,22 @@ namespace Whiteboard.Core.Infrastructure
                     new BoardAnimation { Effect = AnimationEffect.Rotate, DegreesFrom = rotationFrom, Degrees = rotationTo,
                         DurationMs = ReadAnimationDuration(rotationNodes[0].Element(P + "cBhvr")?.Element(P + "cTn")) }));
 
+            foreach (string attribute in new[] { "style.color", "fillcolor" })
+            {
+                if (!nodesByAttribute.TryGetValue(attribute, out List<XElement> colorNodes) || colorNodes.Count == 0) continue;
+                if (TryReadAnimationColors(colorNodes[0], out string colorFrom, out string colorTo, out double jumpProgress))
+                    propertySteps.Add(Tuple.Create(colorNodes.Min(sourceAnimations.IndexOf),
+                        new BoardAnimation { Effect = AnimationEffect.Color, ColorFrom = colorFrom, ColorTo = colorTo,
+                            ColorTarget = attribute == "fillcolor" ? AnimationColorTarget.Fill : AnimationColorTarget.Text,
+                            ColorJumpProgress = jumpProgress,
+                            DurationMs = ReadAnimationDuration(colorNodes[0].Element(P + "cBhvr")?.Element(P + "cTn")) }));
+                else SkipItem("animationProperty:" + attribute);
+            }
+
             foreach (string attribute in nodesByAttribute.Keys)
                 if (attribute != "ppt_x" && attribute != "ppt_y" && attribute != "ppt_w" &&
-                    attribute != "ppt_h" && attribute != "style.rotation")
+                    attribute != "ppt_h" && attribute != "style.rotation" && attribute != "style.color" &&
+                    attribute != "fillcolor")
                     SkipItem("animationProperty:" + attribute);
 
             foreach (Tuple<int, BoardAnimation> step in propertySteps.OrderBy(item => item.Item1))
@@ -563,6 +576,47 @@ namespace Whiteboard.Core.Infrastructure
             string toExpression = (string)values[values.Count - 1].Attribute("val") ?? values[values.Count - 1].Value;
             return TryEvaluateAnimationExpression(fromExpression, target, canvasWidth, canvasHeight, out from) &&
                 TryEvaluateAnimationExpression(toExpression, target, canvasWidth, canvasHeight, out to);
+        }
+
+        private bool TryReadAnimationColors(XElement animation, out string from, out string to, out double jumpProgress)
+        {
+            from = to = null;
+            jumpProgress = 1;
+            List<XElement> entries = animation.Element(P + "tavLst")?.Elements(P + "tav").ToList();
+            if (entries == null || entries.Count < 2) return false;
+            from = ReadAnimationColor(entries[0].Element(P + "val")?.Elements().FirstOrDefault());
+            to = ReadAnimationColor(entries[entries.Count - 1].Element(P + "val")?.Elements().FirstOrDefault());
+            if ((string)animation.Attribute("calcmode") == "discrete")
+                jumpProgress = Math.Max(0, Math.Min(1, ParseDouble((string)entries[entries.Count - 1].Attribute("tm"), 100000) / 100000.0));
+            return BoardDocument.IsValidColor(from) && BoardDocument.IsValidColor(to);
+        }
+
+        private string ReadAnimationColor(XElement value)
+        {
+            if (value.Name == A + "srgbClr" || value.Name == A + "schemeClr" || value.Name == A + "sysClr")
+            {
+                string resolved = ReadColorElement(value, null);
+                if (string.IsNullOrWhiteSpace(resolved)) return null;
+                return resolved.Length == 9 ? resolved : NormalizeColor(resolved.TrimStart('#'), "#FF");
+            }
+            if (value.Name == A + "scrgbClr")
+            {
+                double r = ParseDouble((string)value.Attribute("r"), 0) / 100000.0;
+                double g = ParseDouble((string)value.Attribute("g"), 0) / 100000.0;
+                double b = ParseDouble((string)value.Attribute("b"), 0) / 100000.0;
+                return string.Format(CultureInfo.InvariantCulture, "#FF{0:X2}{1:X2}{2:X2}",
+                    (int)Math.Round(Math.Max(0, Math.Min(1, r)) * 255),
+                    (int)Math.Round(Math.Max(0, Math.Min(1, g)) * 255),
+                    (int)Math.Round(Math.Max(0, Math.Min(1, b)) * 255));
+            }
+            if (value.Name.LocalName == "clrVal") return ReadAnimationColor(value.Elements().FirstOrDefault());
+            return null;
+        }
+
+        private static string NormalizeColor(string hex, string alpha)
+        {
+            if (string.IsNullOrWhiteSpace(hex) || !Regex.IsMatch(hex, "^[0-9a-fA-F]{6}$")) return null;
+            return alpha + hex.ToUpperInvariant();
         }
 
         private static bool TryEvaluateAnimationExpression(string expression, BoardElement target,

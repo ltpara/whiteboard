@@ -884,6 +884,8 @@ namespace Whiteboard.Core.Tests
                         propertyAnimation("8", "ppt_w", "#ppt_w*0.05", "#ppt_w") +
                         propertyAnimation("9", "ppt_h", "#ppt_h*0.05", "#ppt_h") +
                         propertyAnimation("10", "style.rotation", "-90", "0") +
+                        "<p:anim><p:cBhvr><p:cTn id='11' dur='1000'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl><p:attrNameLst><p:attrName>style.color</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>" +
+                        "<p:tav tm='0'><p:val><a:srgbClr val='336699'/></p:val></p:tav><p:tav tm='100000'><p:val><a:srgbClr val='CC3333'/></p:val></p:tav></p:tavLst></p:anim>" +
                         "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>");
                 }
 
@@ -896,14 +898,16 @@ namespace Whiteboard.Core.Tests
                     BoardAnimation move = animations.Single(animation => animation.Effect == AnimationEffect.Move);
                     BoardAnimation size = animations.Single(animation => animation.Effect == AnimationEffect.Scale && animation.ScaleFrom.HasValue);
                     BoardAnimation rotation = animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
-                    Assert(animations.Length == 6 && animations[0].Effect == AnimationEffect.FadeIn &&
+                    BoardAnimation color = animations.Single(animation => animation.Effect == AnimationEffect.Color);
+                    Assert(animations.Length == 7 && animations[0].Effect == AnimationEffect.FadeIn &&
                         animations.All(animation => animation.Trigger == AnimationTrigger.OnClick ||
                             animation.Trigger == AnimationTrigger.WithPrevious) &&
                         animations.Skip(1).All(animation => animation.Trigger == AnimationTrigger.WithPrevious) &&
                         motion.Path.Count == 11 && motion.Path[10].X == 240 && motion.Path[10].Y == 270 &&
                         scaleBy.Scale == 1.5 && Math.Abs(move.OffsetX - 96) < .001 && Math.Abs(move.OffsetY + 108) < .001 &&
                         Math.Abs(size.ScaleFrom.Value - .05) < .001 && size.Scale == 1 &&
-                        rotation.DegreesFrom == -90 && rotation.Degrees == 0 && result.SkippedItemCount == 0,
+                        rotation.DegreesFrom == -90 && rotation.Degrees == 0 && color.ColorFrom == "#FF336699" &&
+                        color.ColorTo == "#FFCC3333" && result.SkippedItemCount == 0,
                         "PowerPoint motion paths, scale, movement, rotation or click grouping were not imported.");
 
                     var store = new BoardDocumentStore();
@@ -912,7 +916,9 @@ namespace Whiteboard.Core.Tests
                     {
                         BoardAnimation savedSize = reopened.Pages[0].Animations.Single(animation => animation.ScaleFrom.HasValue);
                         BoardAnimation savedRotation = reopened.Pages[0].Animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
-                        Assert(savedSize.ScaleFrom == .05 && savedSize.Scale == 1 && savedRotation.DegreesFrom == -90,
+                        BoardAnimation savedColor = reopened.Pages[0].Animations.Single(animation => animation.Effect == AnimationEffect.Color);
+                        Assert(savedSize.ScaleFrom == .05 && savedSize.Scale == 1 && savedRotation.DegreesFrom == -90 &&
+                            savedColor.ColorFrom == "#FF336699" && savedColor.ColorTo == "#FFCC3333",
                             "Imported animation endpoints were lost after saving and reopening.");
                     }
                 }

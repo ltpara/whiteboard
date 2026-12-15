@@ -37,6 +37,16 @@ namespace Whiteboard.App
             UpdateMask();
         }
 
+        public void SetAnimatedColors(string textColor, string fillColor)
+        {
+            if (!string.IsNullOrWhiteSpace(textColor))
+                new TextRange(_text.Document.ContentStart, _text.Document.ContentEnd)
+                    .ApplyPropertyValue(TextElement.ForegroundProperty, RichTextAdapter.Brush(textColor));
+            _content.Background = string.IsNullOrWhiteSpace(fillColor)
+                ? string.IsNullOrWhiteSpace(_element.FillColor) ? Brushes.Transparent : RichTextAdapter.Brush(_element.FillColor)
+                : RichTextAdapter.Brush(fillColor);
+        }
+
         private void UpdateMask()
         {
             bool masked = _showMask && _element.TextEffects?.Masked == true;

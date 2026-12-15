@@ -11,6 +11,8 @@ namespace Whiteboard.App
     {
         private readonly BoardElement _item;
         private readonly double _scale;
+        private string _animatedFillColor;
+        private string _animatedTextColor;
         public VectorView(BoardElement item, double scale = 1)
         {
             _item = item;
@@ -19,15 +21,24 @@ namespace Whiteboard.App
             Height = item.Height * scale;
         }
 
-        protected override void OnRender(DrawingContext dc) => Draw(dc, _item, new Rect(RenderSize), _scale);
+        protected override void OnRender(DrawingContext dc) => Draw(dc, _item, new Rect(RenderSize), _scale,
+            _animatedFillColor, _animatedTextColor);
 
-        internal static void Draw(DrawingContext dc, BoardElement item, Rect bounds, double scale = 1)
+        internal void SetAnimatedColors(string fillColor, string textColor)
+        {
+            _animatedFillColor = fillColor;
+            _animatedTextColor = textColor;
+            InvalidateVisual();
+        }
+
+        internal static void Draw(DrawingContext dc, BoardElement item, Rect bounds, double scale = 1,
+            string animatedFillColor = null, string animatedTextColor = null)
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
             var appearance = item.Appearance;
             bool open = item.Vector?.IsOpen == true;
-            var primary = ColorOf(item.FillColor, Colors.LightBlue);
-            Brush brush = ShapeFillBrush(appearance, primary);
+            var primary = ColorOf(animatedFillColor ?? item.FillColor, Colors.LightBlue);
+            Brush brush = animatedFillColor == null ? ShapeFillBrush(appearance, primary) : new SolidColorBrush(primary);
             double stroke = scale * (open ? item.StrokeThickness : appearance?.Thickness ?? (item.Vector == null ? 1 : 1.5));
             Brush outline = open ? brush : new SolidColorBrush(ColorOf(appearance?.Outline, Colors.SlateGray));
             var pen = stroke <= 0 ? null : new Pen(outline, stroke) { LineJoin = PenLineJoin.Round,
@@ -45,7 +56,7 @@ namespace Whiteboard.App
             if (width < 1 || height < 1) return;
             var label = new FormattedText(item.Content, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                 new Typeface("Microsoft YaHei"), Math.Max(.1, Math.Min(1000, item.FontSize > 0 ? item.FontSize : 22) * scale),
-                new SolidColorBrush(ColorOf(item.TextColor, Colors.Black)), 1)
+                new SolidColorBrush(ColorOf(animatedTextColor ?? item.TextColor, Colors.Black)), 1)
             {
                 TextAlignment = TextAlignment.Center, MaxTextWidth = width, MaxTextHeight = height,
                 Trimming = TextTrimming.CharacterEllipsis

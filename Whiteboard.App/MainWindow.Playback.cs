@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Whiteboard.Core.Models;
 
@@ -184,6 +185,16 @@ namespace Whiteboard.App
             visual.RenderTransformOrigin = PivotPoint(element);
             visual.RenderTransform = new MatrixTransform(matrix);
             visual.Clip = pose.Reveal >= 1 ? null : new RectangleGeometry(new Rect(0, 0, element.Width * pose.Reveal, element.Height));
+            if (visual is VectorView vector) vector.SetAnimatedColors(pose.FillColor, pose.TextColor);
+            if (visual is Border textBorder && textBorder.Child is TextPresentationView textPresentation)
+                textPresentation.SetAnimatedColors(pose.TextColor, pose.FillColor);
+            else TextPresentation.FindView(visual)?.SetAnimatedColors(pose.TextColor, pose.FillColor);
+            if (visual is Border border && border.Child is Path path && !string.IsNullOrWhiteSpace(pose.FillColor))
+            {
+                Brush color = RichTextAdapter.Brush(pose.FillColor);
+                path.Stroke = color;
+                if (element.Type != BoardElementType.Line && element.Type != BoardElementType.Arrow) path.Fill = color;
+            }
         }
 
         private BoardPage NavigationPreview(BoardPage page)

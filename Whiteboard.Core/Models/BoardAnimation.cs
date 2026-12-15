@@ -7,10 +7,11 @@ namespace Whiteboard.Core.Models
 {
     public enum BoardTransition { None, Fade, Push, Wipe }
     public enum AnimationTrigger { OnClick, WithPrevious, AfterPrevious }
+    public enum AnimationColorTarget { Text, Fill }
     public enum AnimationEffect
     {
         Appear, FadeIn, FlyIn, WipeIn, Move, Scale, Rotate, Flash, Shake, Path,
-        Disappear, FadeOut, FlyOut, WipeOut
+        Disappear, FadeOut, FlyOut, WipeOut, Color
     }
     public enum InteractionAction { Show, Hide, Toggle, GoToPage, Return, PlayAudio, CloneSelf }
 
@@ -37,6 +38,10 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 9, EmitDefaultValue = false)] public List<MotionPoint> Path { get; set; }
         [DataMember(Order = 10, EmitDefaultValue = false)] public double? ScaleFrom { get; set; }
         [DataMember(Order = 11, EmitDefaultValue = false)] public double? DegreesFrom { get; set; }
+        [DataMember(Order = 12, EmitDefaultValue = false)] public string ColorFrom { get; set; }
+        [DataMember(Order = 13, EmitDefaultValue = false)] public string ColorTo { get; set; }
+        [DataMember(Order = 14, EmitDefaultValue = false)] public AnimationColorTarget ColorTarget { get; set; }
+        [DataMember(Order = 15, EmitDefaultValue = false)] public double ColorJumpProgress { get; set; } = 1;
 
         public BoardAnimation Clone(IDictionary<string, string> map = null)
         {
@@ -59,7 +64,12 @@ namespace Whiteboard.Core.Models
                 DelayMs < 0 || DelayMs > 60000 || !InRange(OffsetX, 100000) || !InRange(OffsetY, 100000) ||
                 !(Scale >= 0.01 && Scale <= 100) || !InRange(Degrees, 3600) ||
                 (ScaleFrom.HasValue && !(ScaleFrom.Value >= 0.001 && ScaleFrom.Value <= 100)) ||
-                (DegreesFrom.HasValue && !InRange(DegreesFrom.Value, 3600)))
+                (DegreesFrom.HasValue && !InRange(DegreesFrom.Value, 3600)) ||
+                (Effect == AnimationEffect.Color &&
+                    (!BoardDocument.IsValidColor(ColorFrom) || !BoardDocument.IsValidColor(ColorTo) ||
+                     !Enum.IsDefined(typeof(AnimationColorTarget), ColorTarget) ||
+                     double.IsNaN(ColorJumpProgress) || double.IsInfinity(ColorJumpProgress) ||
+                     ColorJumpProgress < 0 || ColorJumpProgress > 1)))
                 throw new InvalidOperationException("动画的目标、效果、时间或变换参数无效。");
             if ((Effect == AnimationEffect.Path && (Path == null || Path.Count < 2)) ||
                 (Path != null && (Path.Count > 2048 || Path.Any(p => p == null || !InRange(p.X, 100000) || !InRange(p.Y, 100000)))))

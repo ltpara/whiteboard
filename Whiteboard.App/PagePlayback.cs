@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Whiteboard.Core.Models;
+using System.Windows.Media;
 
 namespace Whiteboard.App
 {
@@ -10,6 +11,7 @@ namespace Whiteboard.App
     {
         public bool Hidden;
         public double X, Y, Scale, Rotation, Opacity, Reveal;
+        public string TextColor, FillColor;
         public static PlaybackPose Initial => new PlaybackPose { Scale = 1, Opacity = 1, Reveal = 1 };
 
         public void Apply(BoardAnimation step, double progress, double flyDistanceX, double flyDistanceY)
@@ -51,6 +53,13 @@ namespace Whiteboard.App
                     X += a.X + (b.X - a.X) * (position - segment);
                     Y += a.Y + (b.Y - a.Y) * (position - segment);
                     break;
+                case AnimationEffect.Color:
+                    string color = step.ColorJumpProgress < 1
+                        ? (p < step.ColorJumpProgress ? step.ColorFrom : step.ColorTo)
+                        : InterpolateColor(step.ColorFrom, step.ColorTo, p);
+                    if (step.ColorTarget == AnimationColorTarget.Fill) FillColor = color;
+                    else TextColor = color;
+                    break;
             }
         }
 
@@ -63,6 +72,20 @@ namespace Whiteboard.App
                 X += progress * step.OffsetX * flyDistanceX;
                 Y += progress * step.OffsetY * flyDistanceY;
             }
+        }
+
+        private static string InterpolateColor(string from, string to, double progress)
+        {
+            if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to)) return to ?? from;
+            try
+            {
+                var start = (Color)ColorConverter.ConvertFromString(from);
+                var end = (Color)ColorConverter.ConvertFromString(to);
+                byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * Math.Max(0, Math.Min(1, progress)));
+                return $"#{Mix(start.A, end.A):X2}{Mix(start.R, end.R):X2}{Mix(start.G, end.G):X2}{Mix(start.B, end.B):X2}";
+            }
+            catch (FormatException) { return progress >= 1 ? to : from; }
+            catch (NotSupportedException) { return progress >= 1 ? to : from; }
         }
     }
 

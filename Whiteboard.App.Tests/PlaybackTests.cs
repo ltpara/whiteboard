@@ -97,6 +97,12 @@ namespace Whiteboard.App.Tests
                 TargetId = a.Id, Effect = AnimationEffect.Rotate, Trigger = AnimationTrigger.WithPrevious,
                 DurationMs = 1000, DegreesFrom = -90, Degrees = 0
             });
+            page.Animations.Add(new BoardAnimation
+            {
+                TargetId = a.Id, Effect = AnimationEffect.Color, Trigger = AnimationTrigger.WithPrevious,
+                DurationMs = 1000, ColorFrom = "#FF000000", ColorTo = "#FFFFFFFF",
+                ColorTarget = AnimationColorTarget.Text
+            });
             var endpointPlayback = new PagePlayback(page, 960);
             endpointPlayback.Advance();
             Assert(Math.Abs(endpointPlayback.Pose(a.Id).Scale - .05) < .001 && endpointPlayback.Pose(a.Id).Rotation == -90,
@@ -104,8 +110,10 @@ namespace Whiteboard.App.Tests
             endpointPlayback.Seek(500);
             Assert(Math.Abs(endpointPlayback.Pose(a.Id).Scale - .525) < .001 && endpointPlayback.Pose(a.Id).Rotation == -45,
                 "Imported animation endpoints did not interpolate together.");
+            Assert(endpointPlayback.Pose(a.Id).TextColor == "#FF808080", "Color animation did not interpolate text color.");
             endpointPlayback.Seek(1000);
-            Assert(endpointPlayback.Pose(a.Id).Scale == 1 && endpointPlayback.Pose(a.Id).Rotation == 0,
+            Assert(endpointPlayback.Pose(a.Id).Scale == 1 && endpointPlayback.Pose(a.Id).Rotation == 0 &&
+                endpointPlayback.Pose(a.Id).TextColor == "#FFFFFFFF",
                 "Imported animation end values did not settle correctly.");
 
             page.Animations.Clear();
