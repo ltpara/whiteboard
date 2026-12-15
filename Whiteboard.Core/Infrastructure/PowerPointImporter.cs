@@ -544,6 +544,15 @@ namespace Whiteboard.Core.Infrastructure
             if (preset == "hexagon") return new VectorShape { Kind = VectorKind.RegularPolygon, Sides = 6 };
             if (preset == "rightArrow") return new VectorShape { Kind = VectorKind.BlockArrow };
             if (preset == "downArrow") return new VectorShape { Kind = VectorKind.BlockArrow };
+            if (preset == "cloud") return ReadCloudVector(false);
+            if (preset == "cloudCallout") return ReadCloudVector(true);
+            if (preset == "irregularSeal1") return ReadBurstVector();
+            if (preset == "flowChartPunchedTape") return CreatePresetPath(VectorKind.Polygon,
+                0, .15, .12, .07, .25, .02, .38, .07, .5, .15, .62, .23, .75, .2, .88, .12, 1, .08,
+                1, .82, .88, .88, .75, .96, .62, .93, .5, .85, .38, .77, .25, .8, .12, .88, 0, .92);
+            if (preset == "leftBrace" || preset == "rightBrace") return ReadBraceVector(preset == "leftBrace");
+            if (preset == "borderCallout2") return CreatePresetPath(VectorKind.Polygon,
+                .08, 0, 1, 0, 1, .84, .48, .84, .15, 1, .24, .84, .08, .84);
             if (preset == "upDownArrow") return new VectorShape
             {
                 Kind = VectorKind.Polygon,
@@ -557,6 +566,59 @@ namespace Whiteboard.Core.Infrastructure
                 }
             };
             return null;
+        }
+
+        private static VectorShape ReadCloudVector(bool callout)
+        {
+            return callout
+                ? CreatePresetPath(VectorKind.Polygon,
+                    .25, .22, .32, .08, .45, .12, .53, .20, .62, .11, .76, .15, .84, .27, .96, .29,
+                    .98, .42, .92, .52, .97, .64, .93, .77, .82, .82, .72, .79, .67, .91, .54, .95,
+                    .45, .88, .34, .96, .22, .91, .19, .80, .09, .78, .03, .68, .05, .57, .16, .50,
+                    .09, .47, .02, .43, .11, .40, .17, .34)
+                : CreatePresetPath(VectorKind.Polygon,
+                    .16, .40, .07, .36, .04, .27, .08, .18, .17, .14, .26, .16, .30, .07, .41, .04,
+                    .51, .08, .55, .18, .66, .11, .79, .15, .83, .25, .93, .27, .98, .38, .95, .50,
+                    .86, .57, .95, .66, .93, .77, .84, .83, .73, .81, .68, .91, .55, .95, .46, .89,
+                    .34, .96, .22, .91, .18, .81, .08, .80, .02, .71, .03, .59, .13, .53, .05, .47,
+                    .07, .41);
+        }
+
+        private static VectorShape ReadBurstVector()
+        {
+            const int pointCount = 24;
+            var coordinates = new double[pointCount * 2];
+            for (int index = 0; index < pointCount; index++)
+            {
+                double angle = index * Math.PI * 2 / pointCount - Math.PI / 2;
+                double radius = index % 2 == 0
+                    ? .46 + .04 * Math.Sin(index * Math.PI / 6)
+                    : .35 + .035 * Math.Cos(index * Math.PI / 4);
+                coordinates[index * 2] = .5 + radius * Math.Cos(angle);
+                coordinates[index * 2 + 1] = .5 + radius * Math.Sin(angle);
+            }
+            return CreatePresetPath(VectorKind.Polygon, coordinates);
+        }
+
+        private static VectorShape ReadBraceVector(bool left)
+        {
+            var points = CreatePresetPath(VectorKind.Polyline,
+                .9, 0, .7, 0, .57, .06, .52, .18, .52, .37, .46, .46, .2, .5,
+                .46, .54, .52, .63, .52, .82, .57, .94, .7, 1, .9, 1);
+            if (!left)
+                foreach (MotionPoint point in points.Points)
+                    point.X = 1 - point.X;
+            return points;
+        }
+
+        private static VectorShape CreatePresetPath(VectorKind kind, params double[] coordinates)
+        {
+            if (coordinates.Length % 2 != 0)
+                throw new InvalidOperationException("Office 预设图形路径必须由坐标对组成。");
+            var points = new List<MotionPoint>(coordinates.Length / 2);
+            for (int index = 0; index < coordinates.Length; index += 2)
+                points.Add(new MotionPoint { X = coordinates[index], Y = coordinates[index + 1] });
+            return new VectorShape { Kind = kind, Points = points };
         }
 
         private static double PresetRotation(string preset) => preset == "downArrow" ? 90 : 0;

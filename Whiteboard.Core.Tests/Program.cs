@@ -463,10 +463,14 @@ namespace Whiteboard.Core.Tests
                         "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
                         Shape("1", "Hexagon", "hexagon", "100", "200") + Shape("2", "Arrow", "rightArrow", "3000", "200") +
                         Shape("3", "Down arrow", "downArrow", "5000", "200") + Shape("4", "Freeform", null, "7000", "200") +
-                        "<p:sp><p:nvSpPr><p:cNvPr id='5' name='Unsupported callout'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                        Shape("5", "Cloud", "cloud", "100", "1400") + Shape("6", "Cloud callout", "cloudCallout", "2200", "1400") +
+                        Shape("7", "Burst", "irregularSeal1", "4300", "1400") + Shape("8", "Punched tape", "flowChartPunchedTape", "6400", "1400") +
+                        Shape("9", "Left brace", "leftBrace", "100", "2600") + Shape("10", "Right brace", "rightBrace", "2200", "2600") +
+                        Shape("11", "Border callout", "borderCallout2", "4300", "2600") +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='12' name='Unsupported shape'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
                         "<p:spPr><a:xfrm><a:off x='100' y='1600'/><a:ext cx='2000' cy='1000'/></a:xfrm>" +
-                        "<a:prstGeom prst='cloudCallout'><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr>" +
-                        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang='zh-CN'/><a:t>Callout text remains</a:t></a:r><a:endParaRPr lang='zh-CN'/></a:p></p:txBody></p:sp>" +
+                        "<a:prstGeom prst='unsupportedPreset'><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr>" +
+                        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang='zh-CN'/><a:t>Unknown shape text remains</a:t></a:r><a:endParaRPr lang='zh-CN'/></a:p></p:txBody></p:sp>" +
                         "</p:spTree></p:cSld></p:sld>");
                 }
 
@@ -475,13 +479,16 @@ namespace Whiteboard.Core.Tests
                 {
                     BoardElement[] vectors = result.Document.Pages[0].Elements.Where(element => element.Type == BoardElementType.Vector).ToArray();
                     BoardElement retainedText = result.Document.Pages[0].Elements.FirstOrDefault(element =>
-                        element.Type == BoardElementType.Text && element.Content == "Callout text remains");
-                    Assert(vectors.Length == 4 && vectors[0].Vector.Kind == VectorKind.RegularPolygon && vectors[0].Vector.Sides == 6 &&
+                        element.Type == BoardElementType.Text && element.Content == "Unknown shape text remains");
+                    Assert(vectors.Length == 11 && vectors[0].Vector.Kind == VectorKind.RegularPolygon && vectors[0].Vector.Sides == 6 &&
                         vectors[1].Vector.Kind == VectorKind.BlockArrow && vectors[2].Vector.Kind == VectorKind.BlockArrow &&
                         vectors[2].Rotation == 90 && vectors[3].Vector.Kind == VectorKind.Polygon &&
-                        vectors[3].Vector.Points.Count == 10 && vectors.All(element => element.FillColor == "#FF336699") &&
+                        vectors[3].Vector.Points.Count == 10 && vectors.Skip(4).Take(4).All(element => element.Vector.Kind == VectorKind.Polygon) &&
+                        vectors[8].Vector.Kind == VectorKind.Polyline && vectors[9].Vector.Kind == VectorKind.Polyline &&
+                        Math.Abs(vectors[8].Vector.Points[0].X - .9) < .001 && Math.Abs(vectors[9].Vector.Points[0].X - .1) < .001 &&
+                        vectors[10].Vector.Kind == VectorKind.Polygon && vectors.All(element => element.FillColor == "#FF336699") &&
                         retainedText != null && result.SkippedItemCount == 1 &&
-                        result.SkippedItemKinds.TryGetValue("sp:cloudCallout", out int skippedCallouts) && skippedCallouts == 1,
+                        result.SkippedItemKinds.TryGetValue("sp:unsupportedPreset", out int skippedPresets) && skippedPresets == 1,
                         "Common Office vectors, retained text, or unsupported visual diagnostics were not imported as expected.");
                 }
                 finally { result.Document.Dispose(); }
