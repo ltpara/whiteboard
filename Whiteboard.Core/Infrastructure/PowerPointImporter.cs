@@ -137,6 +137,12 @@ namespace Whiteboard.Core.Infrastructure
                 int skippedBefore = _skippedItemCount;
                 BoardPage page = BoardPage.Create("页面 " + (index + 1).ToString(CultureInfo.InvariantCulture));
                 page.BackgroundColor = ReadSlideBackground(slide.Root);
+                XElement backgroundBlip = slide.Root?.Element(P + "cSld")?.Element(P + "bg")?.Element(P + "bgPr")?
+                    .Element(A + "blipFill")?.Element(A + "blip");
+                string backgroundRelationshipId = (string)backgroundBlip?.Attribute(R + "embed");
+                if (!string.IsNullOrWhiteSpace(backgroundRelationshipId) &&
+                    TryImportImageAsset(backgroundRelationshipId, slideRelationships, out string backgroundAssetId))
+                    page.BackgroundAssetId = backgroundAssetId;
                 var shapeElementIds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
                 XElement shapeTree = slide.Root?.Element(P + "cSld")?.Element(P + "spTree");
                 foreach (XElement item in shapeTree?.Elements() ?? Enumerable.Empty<XElement>())
@@ -1010,6 +1016,7 @@ namespace Whiteboard.Core.Infrastructure
 
             BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
+            text.FillColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
             page.Elements.Add(text);
         }
 
@@ -1290,6 +1297,30 @@ namespace Whiteboard.Core.Infrastructure
                 SkipItem("mediaRelationship");
                 return true;
             }
+
+            if (Uri.TryCreate(mediaPart, UriKind.Absolute, out Uri externalUri))
+            {
+                if (!IsSupportedExternalMediaUri(externalUri))
+                {
+                    SkipItem("externalMediaUrl");
+                    return true;
+                }
+
+                ReadElementBounds(item, BoardElementType.WebLink, out double externalLeft, out double externalTop,
+                    out double externalWidth, out double externalHeight);
+                page.Elements.Add(new BoardElement
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Type = BoardElementType.WebLink,
+                    Left = externalLeft,
+                    Top = externalTop,
+                    Width = externalWidth,
+                    Height = externalHeight,
+                    Content = externalUri.AbsoluteUri
+                });
+                return true;
+            }
+
             if (!_entries.TryGetValue(mediaPart, out ZipArchiveEntry mediaEntry) || mediaEntry.Length <= 0 ||
                 mediaEntry.Length > DocumentCapacity.MaximumMediaFileBytes)
             {
@@ -1318,13 +1349,14 @@ namespace Whiteboard.Core.Infrastructure
                     _mediaIdsByPart.Add(mediaPart, mediaId);
                 }
 
-                XElement transform = item.Element(P + "spPr")?.Element(A + "xfrm");
-                if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
+                ReadElementBounds(item, type, out double left, out double top, out double width, out double height);
+                string coverAssetId = null;
+                if (type == BoardElementType.Video)
                 {
-                    width = type == BoardElementType.Video ? 480 : 236;
-                    height = type == BoardElementType.Video ? 270 : 58;
-                    left = Math.Max(0, (_document.CanvasWidth - width) / 2);
-                    top = Math.Max(0, (_document.CanvasHeight - height) / 2);
+                    XElement poster = item.Descendants(A + "blip").FirstOrDefault();
+                    string posterRelationshipId = (string)poster?.Attribute(R + "embed");
+                    if (!string.IsNullOrWhiteSpace(posterRelationshipId))
+                        TryImportImageAsset(posterRelationshipId, relationships, out coverAssetId);
                 }
                 page.Elements.Add(new BoardElement
                 {
@@ -1338,7 +1370,7 @@ namespace Whiteboard.Core.Infrastructure
                     Content = Path.GetFileName(mediaPart),
                     FillColor = type == BoardElementType.Video ? "#FFE7F4FF" : "#FFEAF7EE",
                     TextColor = type == BoardElementType.Video ? "#FF18569A" : "#FF287044",
-                    MediaSettings = new MediaSettings()
+                    MediaSettings = new MediaSettings { CoverAssetId = coverAssetId }
                 });
             }
             catch (InvalidDataException)
@@ -1347,6 +1379,22 @@ namespace Whiteboard.Core.Infrastructure
             }
             return true;
         }
+
+        private void ReadElementBounds(XElement item, BoardElementType type, out double left, out double top,
+            out double width, out double height)
+        {
+            XElement transform = item.Element(P + "spPr")?.Element(A + "xfrm");
+            if (TryGetBounds(transform, out left, out top, out width, out height)) return;
+
+            width = type == BoardElementType.Video ? 480 : 236;
+            height = type == BoardElementType.Video ? 270 : 58;
+            left = Math.Max(0, (_document.CanvasWidth - width) / 2);
+            top = Math.Max(0, (_document.CanvasHeight - height) / 2);
+        }
+
+        private static bool IsSupportedExternalMediaUri(Uri uri) => uri != null && uri.IsAbsoluteUri &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+            !string.IsNullOrEmpty(uri.Host) && string.IsNullOrEmpty(uri.UserInfo) && uri.AbsoluteUri.Length <= 2048;
 
         private void ImportPicture(XElement picture, BoardPage page, IDictionary<string, string> relationships)
         {
@@ -1358,20 +1406,33 @@ namespace Whiteboard.Core.Infrastructure
             }
 
             string relationshipId = (string)picture.Descendants(A + "blip").FirstOrDefault()?.Attribute(R + "embed");
-            if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string imagePart))
+            if (!TryImportImageAsset(relationshipId, relationships, out string assetId))
             {
-                SkipItem("pictureRelationship");
                 return;
             }
 
-            if (!_assetIdsByPart.TryGetValue(imagePart, out string assetId))
+            BoardElement element = BoardElement.CreateImage(assetId, left, top, width, height);
+            element.Rotation = ReadRotation(transform);
+            page.Elements.Add(element);
+        }
+
+        private bool TryImportImageAsset(string relationshipId, IDictionary<string, string> relationships, out string assetId)
+        {
+            assetId = null;
+            if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string imagePart))
+            {
+                SkipItem("pictureRelationship");
+                return false;
+            }
+
+            if (!_assetIdsByPart.TryGetValue(imagePart, out assetId))
             {
                 if (!_entries.TryGetValue(imagePart, out ZipArchiveEntry imageEntry) || imageEntry.Length <= 0 ||
                     imageEntry.Length > MaximumImageLength || _assets.Count >= DocumentCapacity.MaximumAssets ||
                     _assets.Sum(asset => (long)asset.Data.Length) + imageEntry.Length > DocumentCapacity.MaximumAssetBytes)
                 {
                     SkipItem("picturePayload");
-                    return;
+                    return false;
                 }
 
                 string contentType = GetContentType(imagePart);
@@ -1379,7 +1440,7 @@ namespace Whiteboard.Core.Infrastructure
                     contentType != "image/bmp" && contentType != "image/gif")
                 {
                     SkipItem("pictureType");
-                    return;
+                    return false;
                 }
 
                 byte[] bytes = ReadEntryBytes(imageEntry, MaximumImageLength);
@@ -1393,10 +1454,7 @@ namespace Whiteboard.Core.Infrastructure
                 });
                 _assetIdsByPart.Add(imagePart, assetId);
             }
-
-            BoardElement element = BoardElement.CreateImage(assetId, left, top, width, height);
-            element.Rotation = ReadRotation(transform);
-            page.Elements.Add(element);
+            return true;
         }
 
         private void ImportTable(XElement graphicFrame, BoardPage page)
@@ -1743,9 +1801,18 @@ namespace Whiteboard.Core.Infrastructure
             {
                 string id = (string)relationship.Attribute("Id");
                 string target = (string)relationship.Attribute("Target");
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target) ||
-                    string.Equals((string)relationship.Attribute("TargetMode"), "External", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(target))
                     continue;
+                bool external = string.Equals((string)relationship.Attribute("TargetMode"), "External",
+                    StringComparison.OrdinalIgnoreCase);
+                string type = (string)relationship.Attribute("Type") ?? string.Empty;
+                if (external)
+                {
+                    if (type.EndsWith("/video", StringComparison.Ordinal) || type.EndsWith("/audio", StringComparison.Ordinal))
+                        relationships[id] = target;
+                    continue;
+                }
+
                 relationships[id] = ResolvePartTarget(sourcePart, target);
                 if (parentType != null && (string)relationship.Attribute("Type") == RelationshipNamespace + "/" + parentType)
                     parentPart = relationships[id];

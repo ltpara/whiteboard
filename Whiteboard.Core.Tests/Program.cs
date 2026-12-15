@@ -559,14 +559,16 @@ namespace Whiteboard.Core.Tests
                 BoardDocument document = result.Document;
                 Assert(document.Pages.Count == 2 && document.CanvasWidth == 960 && document.CanvasHeight == 540,
                     "PowerPoint import did not preserve slide order and widescreen dimensions.");
-                Assert(document.Pages[0].BackgroundColor == "#FFF2F2F2" &&
+                Assert(document.Pages[0].BackgroundAssetId == document.Assets.Single().Id &&
+                    document.Pages[1].BackgroundColor == "#FFF2F2F2" &&
                     document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Rectangle &&
                         element.FillColor == "#FF0080FF"),
-                    "PowerPoint import did not preserve slide background or shape fill.");
+                    "PowerPoint import did not preserve a slide background image, solid background, or shape fill.");
                 BoardElement text = document.Pages[0].Elements.FirstOrDefault(element => element.Type == BoardElementType.Text);
                 Assert(text != null && text.Content == "First slide" && text.RichText != null &&
-                    text.RichText.Paragraphs[0].Runs[0].Bold && text.RichText.Paragraphs[0].Runs[0].FontSize == 24,
-                    "PowerPoint import did not preserve editable rich text formatting.");
+                    text.RichText.Paragraphs[0].Runs[0].Bold && text.RichText.Paragraphs[0].Runs[0].FontSize == 24 &&
+                    text.FillColor == "#FFFFFF00",
+                    "PowerPoint import did not preserve editable rich text formatting or text-box fill.");
                 Assert(document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Line) &&
                     document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Arrow) &&
                     document.Pages[0].Elements.Any(element => element.Type == BoardElementType.Table),
@@ -614,6 +616,8 @@ namespace Whiteboard.Core.Tests
                     BoardElement reopenedTableElement = reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Table);
                     BoardTable reopenedTable = reopenedTableElement.Table;
                     Assert(reopened.Pages.Count == 2 && reopened.Assets.Count == 1 &&
+                        reopened.Pages[0].BackgroundAssetId == reopened.Assets[0].Id &&
+                        reopened.Pages[1].BackgroundColor == "#FFF2F2F2" &&
                         reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
                             reopened.Assets[0].Id && reopened.Pages[0].Animations.Count == 1 &&
                         reopened.Pages[0].Animations[0].Effect == AnimationEffect.FadeIn &&
@@ -709,11 +713,15 @@ namespace Whiteboard.Core.Tests
             const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
             byte[] audioBytes = Encoding.ASCII.GetBytes("synthetic mp3 payload");
             byte[] videoBytes = Encoding.ASCII.GetBytes("synthetic mp4 payload");
+            byte[] posterBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO5qU1cAAAAASUVORK5CYII=");
             try
             {
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
                 {
+                    WriteEntry(archive, "[Content_Types].xml",
+                        "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'><Default Extension='rels' ContentType='application/vnd.openxmlformats-package.relationships+xml'/>" +
+                        "<Default Extension='xml' ContentType='application/xml'/><Default Extension='png' ContentType='image/png'/></Types>");
                     WriteEntry(archive, "ppt/presentation.xml",
                         "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + relationshipNamespace + "'>" +
                         "<p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
@@ -726,14 +734,23 @@ namespace Whiteboard.Core.Tests
                         "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Audio'/><p:cNvSpPr/><p:nvPr><a:audioFile r:link='rIdAudio'/></p:nvPr></p:nvSpPr>" +
                         "<p:spPr><a:xfrm><a:off x='914400' y='914400'/><a:ext cx='3657600' cy='914400'/></a:xfrm></p:spPr></p:sp>" +
                         "<p:pic><p:nvPicPr><p:cNvPr id='2' name='Video'/><p:cNvPicPr/><p:nvPr><a:videoFile r:link='rIdVideo'/></p:nvPr></p:nvPicPr>" +
-                        "<p:blipFill/><p:spPr><a:xfrm><a:off x='4572000' y='914400'/><a:ext cx='3657600' cy='2057400'/></a:xfrm></p:spPr></p:pic>" +
+                        "<p:blipFill><a:blip r:embed='rIdPoster'/></p:blipFill><p:spPr><a:xfrm><a:off x='4572000' y='914400'/><a:ext cx='3657600' cy='2057400'/></a:xfrm></p:spPr></p:pic>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='3' name='External video'/><p:cNvSpPr/><p:nvPr><a:videoFile r:link='rIdExternalVideo'/></p:nvPr></p:nvSpPr>" +
+                        "<p:spPr><a:xfrm><a:off x='914400' y='3000000'/><a:ext cx='3657600' cy='900000'/></a:xfrm></p:spPr></p:sp>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='4' name='External audio'/><p:cNvSpPr/><p:nvPr><a:audioFile r:link='rIdExternalAudio'/></p:nvPr></p:nvSpPr>" +
+                        "<p:spPr><a:xfrm><a:off x='4572000' y='3000000'/><a:ext cx='3657600' cy='900000'/></a:xfrm></p:spPr></p:sp>" +
                         "</p:spTree></p:cSld></p:sld>");
                     WriteEntry(archive, "ppt/slides/_rels/slide1.xml.rels",
                         "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rIdAudio' Type='" +
                         relationshipNamespace + "/audio' Target='../media/audio.mp3'/><Relationship Id='rIdVideo' Type='" +
-                        relationshipNamespace + "/video' Target='../media/video.mp4'/></Relationships>");
+                        relationshipNamespace + "/video' Target='../media/video.mp4'/><Relationship Id='rIdPoster' Type='" +
+                        relationshipNamespace + "/image' Target='../media/poster.png'/><Relationship Id='rIdExternalVideo' Type='" +
+                        relationshipNamespace + "/video' Target='https://example.org/lesson.mp4?start=5' TargetMode='External'/>" +
+                        "<Relationship Id='rIdExternalAudio' Type='" + relationshipNamespace +
+                        "/audio' Target='https://example.org/read-aloud.mp3' TargetMode='External'/></Relationships>");
                     WriteEntry(archive, "ppt/media/audio.mp3", audioBytes);
                     WriteEntry(archive, "ppt/media/video.mp4", videoBytes);
+                    WriteEntry(archive, "ppt/media/poster.png", posterBytes);
                 }
 
                 PowerPointImportResult result = PowerPointImporter.Import(path);
@@ -747,18 +764,31 @@ namespace Whiteboard.Core.Tests
                             "; media=" + result.Document.Media.Items.Count + "; skipped=" + result.SkippedItemCount);
                     BoardMedia audioMedia = result.Document.Media.Find(audio.AssetId);
                     BoardMedia videoMedia = result.Document.Media.Find(video.AssetId);
+                    BoardElement[] links = result.Document.Pages[0].Elements.Where(element => element.Type == BoardElementType.WebLink)
+                        .OrderBy(element => element.Content, StringComparer.Ordinal).ToArray();
                     Assert(result.SkippedItemCount == 0 && result.Document.Media.Items.Count == 2 &&
                         audioMedia != null && audioMedia.FileName == "audio.mp3" && audioMedia.ContentType == "audio/mpeg" &&
                         videoMedia != null && videoMedia.FileName == "video.mp4" && videoMedia.ContentType == "video/mp4" &&
+                        video.ImageAssetId != null && result.Document.Assets.Count == 1 &&
+                        result.Document.Assets[0].Id == video.ImageAssetId && result.Document.Assets[0].Data.SequenceEqual(posterBytes) &&
+                        links.Length == 2 && links[0].Content == "https://example.org/lesson.mp4?start=5" &&
+                        links[1].Content == "https://example.org/read-aloud.mp3" &&
                         audio.Width == 365760 && audio.Height == 91440 && video.Width == 365760 && video.Height == 205740,
-                        "PowerPoint audio or video relationships were not imported as local media objects.");
+                        "PowerPoint media relationships or the video poster were not imported. " +
+                        "Skipped=" + result.SkippedItemCount + "; media=" + result.Document.Media.Items.Count +
+                        "; assets=" + result.Document.Assets.Count + "; cover=" + video.ImageAssetId +
+                        "; links=" + string.Join(",", links.Select(link => link.Content)) +
+                        "; audio=" + audioMedia?.FileName + "; video=" + videoMedia?.FileName);
 
                     new BoardDocumentStore().Save(outputPath, result.Document);
                     using (BoardDocument reopened = new BoardDocumentStore().Open(outputPath))
                     {
                         Assert(reopened.Media.Items.Count == 2 &&
-                            reopened.Pages[0].Elements.Count(element => element.IsMedia) == 2,
-                            "Imported PowerPoint media did not survive whiteboard save and reopen.");
+                            reopened.Pages[0].Elements.Count(element => element.IsMedia) == 2 &&
+                            reopened.Pages[0].Elements.Count(element => element.Type == BoardElementType.WebLink) == 2 &&
+                            reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Video).ImageAssetId != null &&
+                            reopened.Assets.Count == 1 && reopened.Assets[0].Data.SequenceEqual(posterBytes),
+                            "Imported PowerPoint media, links, or video poster did not survive whiteboard save and reopen.");
                     }
                 }
                 finally
@@ -988,6 +1018,9 @@ namespace Whiteboard.Core.Tests
 
         private static string PowerPointTestSlideXml(bool includeImage)
         {
+            string background = includeImage
+                ? "<p:bg><p:bgPr><a:blipFill><a:blip r:embed=\"rIdImage\"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:bgPr></p:bg>"
+                : "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg>";
             string image = includeImage
                 ? "<p:pic><p:nvPicPr><p:cNvPr id=\"4\" name=\"Picture 1\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rIdImage\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"914400\" y=\"914400\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
                 : string.Empty;
@@ -997,6 +1030,8 @@ namespace Whiteboard.Core.Tests
             string importedArrow = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"6\" name=\"Arrow 1\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm flipH=\"1\"><a:off x=\"6400800\" y=\"2743200\"/><a:ext cx=\"1828800\" cy=\"914400\"/></a:xfrm><a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"333333\"/></a:solidFill><a:prstDash val=\"dashDot\"/><a:tailEnd type=\"diamond\"/></a:ln></p:spPr></p:cxnSp>";
             if (includeImage)
             {
+                content = content.Replace("</a:prstGeom></p:spPr><p:txBody>",
+                    "</a:prstGeom><a:solidFill><a:srgbClr val=\"FFFF00\"/></a:solidFill></p:spPr><p:txBody>");
                 content = content.Replace("<a:gridCol w=\"914400\"/><a:gridCol w=\"914400\"/>",
                     "<a:gridCol w=\"609600\"/><a:gridCol w=\"1219200\"/>");
                 content = content.Replace("<a:tr h=\"457200\">", "<a:tr h=\"304800\">");
@@ -1013,7 +1048,7 @@ namespace Whiteboard.Core.Tests
             string timing = includeImage
                 ? "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"><p:childTnLst><p:par><p:cTn id=\"2\" dur=\"750\"><p:stCondLst><p:cond delay=\"0\" evt=\"onClick\"/></p:stCondLst><p:childTnLst><p:animEffect transition=\"in\" filter=\"fade\"><p:targetEl><p:spTgt spid=\"2\"/></p:targetEl></p:animEffect></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
                 : string.Empty;
-            return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld>" + timing + "</p:sld>";
+            return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld>" + background + "<p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld>" + timing + "</p:sld>";
         }
 
         private static void RichTextPackagesPreserveFormattingAndRejectInvalidRuns()
