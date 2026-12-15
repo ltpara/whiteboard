@@ -17,6 +17,7 @@ namespace Whiteboard.Core.Infrastructure
         public int SkippedItemCount { get; internal set; }
         public IReadOnlyList<int> SkippedItemPages { get; internal set; }
         public IReadOnlyList<int> ApproximateLayoutPages { get; internal set; }
+        public IReadOnlyDictionary<string, int> SkippedItemKinds { get; internal set; }
     }
 
     /// <summary>
@@ -60,6 +61,7 @@ namespace Whiteboard.Core.Infrastructure
         private BoardDocument _document;
         private double _scale;
         private int _skippedItemCount;
+        private readonly Dictionary<string, int> _skippedItemKinds = new Dictionary<string, int>(StringComparer.Ordinal);
 
         private PowerPointImporter(ZipArchive archive)
         {
@@ -150,7 +152,7 @@ namespace Whiteboard.Core.Infrastructure
                     else if (item.Name == P + "graphicFrame")
                         ImportTable(item, page);
                     else if (item.Name != P + "nvGrpSpPr" && item.Name != P + "grpSpPr")
-                        _skippedItemCount++;
+                        SkipItem(item.Name.LocalName);
                     RegisterShapeElement(item, page, elementCountBefore, shapeElementIds);
                 }
                 ImportAnimations(slide.Root, page, shapeElementIds);
@@ -178,7 +180,16 @@ namespace Whiteboard.Core.Infrastructure
                 SkippedItemCount = _skippedItemCount,
                 SkippedItemPages = skippedPages.AsReadOnly(),
                 ApproximateLayoutPages = approximatePages.AsReadOnly()
+                ,SkippedItemKinds = new Dictionary<string, int>(_skippedItemKinds, StringComparer.Ordinal)
             };
+        }
+
+        private void SkipItem(string kind)
+        {
+            _skippedItemCount++;
+            kind = string.IsNullOrWhiteSpace(kind) ? "unknown" : kind;
+            _skippedItemKinds.TryGetValue(kind, out int count);
+            _skippedItemKinds[kind] = count + 1;
         }
 
         private sealed class PlaceholderMap : Dictionary<string, XElement>

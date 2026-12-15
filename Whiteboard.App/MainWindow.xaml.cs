@@ -452,7 +452,11 @@ namespace Whiteboard.App
 
                 string message = "已导入 " + _document.Pages.Count + " 张幻灯片。请将课件保存为 .wboard 文件。";
                 if (imported.SkippedItemCount > 0)
+                {
                     message += "\n第 " + string.Join("、", imported.SkippedItemPages) + " 页共 " + imported.SkippedItemCount + " 个对象未导入。";
+                    if (imported.SkippedItemKinds.Count > 0)
+                        message += "\n类型：" + string.Join("、", imported.SkippedItemKinds.Select(pair => pair.Key + " " + pair.Value + " 个")) + "。";
+                }
                 if (imported.ApproximateLayoutPages.Count > 0)
                     message += "\n第 " + string.Join("、", imported.ApproximateLayoutPages) + " 页有占位符缺少位置，已保留文字，请检查排版。";
                 MessageBox.Show(this, message, "PowerPoint 导入完成", MessageBoxButton.OK,

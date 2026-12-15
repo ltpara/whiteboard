@@ -286,7 +286,9 @@ namespace Whiteboard.Core.Tests
                 var fallback = result.Document.Pages[1].Elements;
                 Assert(fallback.Count == 2 && fallback[0].Content == "保留文字" && fallback[1].Top > fallback[0].Top &&
                     result.SkippedItemCount == 1 && result.SkippedItemPages.SequenceEqual(new[] { 2 }) &&
-                    result.ApproximateLayoutPages.SequenceEqual(new[] { 2 }), "Missing layout text or page diagnostics were lost.");
+                    result.ApproximateLayoutPages.SequenceEqual(new[] { 2 }) &&
+                    result.SkippedItemKinds.ContainsKey("grpSp") && result.SkippedItemKinds["grpSp"] == 1,
+                    "Missing layout text or skipped-object diagnostics were lost.");
             }
             finally { DeleteIfExists(path); }
         }
