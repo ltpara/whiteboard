@@ -365,6 +365,9 @@ namespace Whiteboard.Core.Infrastructure
                         Effect = effect,
                         DurationMs = ReadAnimationDuration(behaviorTiming)
                     };
+                    animation.WipeDirection = ReadWipeDirection(filter);
+                    animation.WipePattern = ReadWipePattern(filter);
+                    animation.WipeSpokes = ReadWipeSpokes(filter);
                     SetFlyDirection(animation, filter, transition == "out");
                     AddAnimationTargets(imported, source, timingGroup, targetIds, animation, sourceAnimations.IndexOf(source));
                 }
@@ -446,6 +449,41 @@ namespace Whiteboard.Core.Infrastructure
                 animation.OffsetX = -animation.OffsetX;
                 animation.OffsetY = -animation.OffsetY;
             }
+        }
+
+        private static AnimationWipeDirection ReadWipeDirection(string filter)
+        {
+            string value = filter.ToLowerInvariant();
+            if (value.Contains("up")) return AnimationWipeDirection.BottomToTop;
+            if (value.Contains("down")) return AnimationWipeDirection.TopToBottom;
+            if (value.Contains("left")) return AnimationWipeDirection.RightToLeft;
+            if (value.Contains("right")) return AnimationWipeDirection.LeftToRight;
+            if (value.Contains("vertical")) return AnimationWipeDirection.TopToBottom;
+            return AnimationWipeDirection.LeftToRight;
+        }
+
+        private static AnimationWipePattern ReadWipePattern(string filter)
+        {
+            string value = filter.ToLowerInvariant();
+            if (value.Contains("blinds(horizontal)")) return AnimationWipePattern.BlindsHorizontal;
+            if (value.Contains("blinds(vertical)")) return AnimationWipePattern.BlindsVertical;
+            if (value.Contains("checkerboard(across)")) return AnimationWipePattern.CheckerboardAcross;
+            if (value.Contains("checkerboard(down)")) return AnimationWipePattern.CheckerboardDown;
+            if (value.Contains("barn(invertical)")) return AnimationWipePattern.BarnVertical;
+            if (value.Contains("barn(inhorizontal)")) return AnimationWipePattern.BarnHorizontal;
+            if (value.Contains("box(in)")) return AnimationWipePattern.BoxIn;
+            if (value.Contains("box(out)")) return AnimationWipePattern.BoxOut;
+            if (value.Contains("diamond(in)")) return AnimationWipePattern.DiamondIn;
+            if (value.Contains("diamond(out)")) return AnimationWipePattern.DiamondOut;
+            if (value.Contains("wheel")) return AnimationWipePattern.Wheel;
+            return AnimationWipePattern.Edge;
+        }
+
+        private static int ReadWipeSpokes(string filter)
+        {
+            Match spokes = Regex.Match(filter, @"wheel\((\d+)\)", RegexOptions.IgnoreCase);
+            return spokes.Success && int.TryParse(spokes.Groups[1].Value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out int count) ? Math.Max(1, Math.Min(8, count)) : 1;
         }
 
         private void ImportPropertyAnimations(XElement first, IList<XElement> sourceAnimations, BoardPage page,

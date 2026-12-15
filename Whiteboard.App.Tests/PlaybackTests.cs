@@ -123,6 +123,33 @@ namespace Whiteboard.App.Tests
             auto.SetHidden(a.Id, true);
             auto.Seek(800);
             Assert(auto.Pose(a.Id).Hidden, "A later frame overwrote a manual visibility change.");
+
+            var directionalWipe = CueFor(a, AnimationEffect.WipeIn, 1000);
+            directionalWipe.WipeDirection = AnimationWipeDirection.BottomToTop;
+            var wipePlayback = new PagePlayback(page, 960, directionalWipe);
+            wipePlayback.Seek(500);
+            Rect clip = ((Geometry)typeof(MainWindow).GetMethod("WipeClip", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(null, new object[] { a, wipePlayback.Pose(a.Id) })).Bounds;
+            Assert(clip.X == 0 && clip.Y == a.Height / 2 && clip.Width == a.Width && clip.Height == a.Height / 2,
+                "Directional wipe did not reveal from the configured edge.");
+
+            Geometry PatternGeometry(AnimationWipePattern pattern)
+            {
+                directionalWipe.WipePattern = pattern;
+                directionalWipe.WipeSpokes = pattern == AnimationWipePattern.Wheel ? 4 : 1;
+                var patternPlayback = new PagePlayback(page, 960, directionalWipe);
+                patternPlayback.Seek(500);
+                return (Geometry)typeof(MainWindow).GetMethod("WipeClip",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { a, patternPlayback.Pose(a.Id) });
+            }
+            Assert(((GeometryGroup)PatternGeometry(AnimationWipePattern.BlindsHorizontal)).Children.Count == 8 &&
+                ((GeometryGroup)PatternGeometry(AnimationWipePattern.CheckerboardAcross)).Children.Count == 24 &&
+                ((GeometryGroup)PatternGeometry(AnimationWipePattern.BarnVertical)).Children.Count == 2 &&
+                ((GeometryGroup)PatternGeometry(AnimationWipePattern.BoxOut)).Children.Count == 4 &&
+                ((GeometryGroup)PatternGeometry(AnimationWipePattern.DiamondIn)).Children.Count == 1 &&
+                ((GeometryGroup)PatternGeometry(AnimationWipePattern.Wheel)).Children.Count == 4,
+                "Imported patterned wipes did not create their expected clipping geometry.");
             page.Elements.Clear();
             Assert(!new PagePlayback(page, 960).HasNext, "A missing target left an empty click group.");
         }

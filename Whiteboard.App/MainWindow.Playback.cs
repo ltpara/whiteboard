@@ -184,7 +184,7 @@ namespace Whiteboard.App
             matrix.Translate(pose.X, pose.Y);
             visual.RenderTransformOrigin = PivotPoint(element);
             visual.RenderTransform = new MatrixTransform(matrix);
-            visual.Clip = pose.Reveal >= 1 ? null : new RectangleGeometry(new Rect(0, 0, element.Width * pose.Reveal, element.Height));
+            visual.Clip = pose.Reveal >= 1 ? null : WipeClip(element, pose);
             if (visual is VectorView vector) vector.SetAnimatedColors(pose.FillColor, pose.TextColor);
             if (visual is Border textBorder && textBorder.Child is TextPresentationView textPresentation)
                 textPresentation.SetAnimatedColors(pose.TextColor, pose.FillColor);
@@ -194,6 +194,161 @@ namespace Whiteboard.App
                 Brush color = RichTextAdapter.Brush(pose.FillColor);
                 path.Stroke = color;
                 if (element.Type != BoardElementType.Line && element.Type != BoardElementType.Arrow) path.Fill = color;
+            }
+        }
+
+        private static Geometry WipeClip(BoardElement element, PlaybackPose pose)
+        {
+            double progress = Math.Max(0, Math.Min(1, pose.WipeProgress));
+            double width = element.Width, height = element.Height;
+            if (progress >= 1) return new RectangleGeometry(new Rect(0, 0, width, height));
+            if (progress <= 0) return Geometry.Empty;
+            var pieces = new GeometryGroup { FillRule = FillRule.Nonzero };
+            switch (pose.WipePattern)
+            {
+                case AnimationWipePattern.BlindsHorizontal:
+                    AddBlinds(pieces, width, height, progress, true);
+                    break;
+                case AnimationWipePattern.BlindsVertical:
+                    AddBlinds(pieces, width, height, progress, false);
+                    break;
+                case AnimationWipePattern.CheckerboardAcross:
+                    AddCheckerboard(pieces, width, height, progress, true);
+                    break;
+                case AnimationWipePattern.CheckerboardDown:
+                    AddCheckerboard(pieces, width, height, progress, false);
+                    break;
+                case AnimationWipePattern.BarnVertical:
+                    pieces.Children.Add(new RectangleGeometry(new Rect(0, 0, width * progress / 2, height)));
+                    pieces.Children.Add(new RectangleGeometry(new Rect(width * (1 - progress / 2), 0, width * progress / 2, height)));
+                    break;
+                case AnimationWipePattern.BarnHorizontal:
+                    pieces.Children.Add(new RectangleGeometry(new Rect(0, 0, width, height * progress / 2)));
+                    pieces.Children.Add(new RectangleGeometry(new Rect(0, height * (1 - progress / 2), width, height * progress / 2)));
+                    break;
+                case AnimationWipePattern.BoxIn:
+                    pieces.Children.Add(new RectangleGeometry(new Rect(width * (1 - progress) / 2,
+                        height * (1 - progress) / 2, width * progress, height * progress)));
+                    break;
+                case AnimationWipePattern.BoxOut:
+                    AddBoxFrame(pieces, width, height, 1 - progress);
+                    break;
+                case AnimationWipePattern.DiamondIn:
+                case AnimationWipePattern.DiamondOut:
+                    AddDiamond(pieces, width, height, progress);
+                    break;
+                case AnimationWipePattern.Wheel:
+                    AddWheel(pieces, width, height, progress, pose.WipeSpokes);
+                    break;
+                default:
+                    Rect bounds;
+                    switch (pose.WipeDirection)
+                    {
+                        case AnimationWipeDirection.RightToLeft:
+                            bounds = new Rect(width * (1 - progress), 0, width * progress, height);
+                            break;
+                        case AnimationWipeDirection.TopToBottom:
+                            bounds = new Rect(0, 0, width, height * progress);
+                            break;
+                        case AnimationWipeDirection.BottomToTop:
+                            bounds = new Rect(0, height * (1 - progress), width, height * progress);
+                            break;
+                        default:
+                            bounds = new Rect(0, 0, width * progress, height);
+                            break;
+                    }
+                    pieces.Children.Add(new RectangleGeometry(bounds));
+                    break;
+            }
+            pieces.Freeze();
+            return pieces;
+        }
+
+        private static void AddBlinds(GeometryGroup geometry, double width, double height, double progress, bool horizontal)
+        {
+            const int count = 8;
+            for (int index = 0; index < count; index++)
+            {
+                if (horizontal)
+                {
+                    double bandHeight = height / count;
+                    double visibleHeight = bandHeight * progress;
+                    geometry.Children.Add(new RectangleGeometry(new Rect(0,
+                        index * bandHeight + (bandHeight - visibleHeight) / 2, width, visibleHeight)));
+                }
+                else
+                {
+                    double bandWidth = width / count;
+                    double visibleWidth = bandWidth * progress;
+                    geometry.Children.Add(new RectangleGeometry(new Rect(
+                        index * bandWidth + (bandWidth - visibleWidth) / 2, 0, visibleWidth, height)));
+                }
+            }
+        }
+
+        private static void AddCheckerboard(GeometryGroup geometry, double width, double height, double progress, bool across)
+        {
+            int columns = across ? 8 : 6, rows = across ? 6 : 8;
+            double cellWidth = width / columns, cellHeight = height / rows;
+            for (int row = 0; row < rows; row++)
+            for (int column = 0; column < columns; column++)
+            {
+                if ((row + column) % 2 != 0) continue;
+                double visibleWidth = cellWidth * progress, visibleHeight = cellHeight * progress;
+                geometry.Children.Add(new RectangleGeometry(new Rect(column * cellWidth + (cellWidth - visibleWidth) / 2,
+                    row * cellHeight + (cellHeight - visibleHeight) / 2, visibleWidth, visibleHeight)));
+            }
+        }
+
+        private static void AddBoxFrame(GeometryGroup geometry, double width, double height, double holeScale)
+        {
+            if (holeScale <= 0) return;
+            double innerWidth = width * holeScale, innerHeight = height * holeScale;
+            double left = (width - innerWidth) / 2, top = (height - innerHeight) / 2;
+            geometry.Children.Add(new RectangleGeometry(new Rect(0, 0, width, top)));
+            geometry.Children.Add(new RectangleGeometry(new Rect(0, top + innerHeight, width, height - top - innerHeight)));
+            geometry.Children.Add(new RectangleGeometry(new Rect(0, top, left, innerHeight)));
+            geometry.Children.Add(new RectangleGeometry(new Rect(left + innerWidth, top, width - left - innerWidth, innerHeight)));
+        }
+
+        private static void AddDiamond(GeometryGroup geometry, double width, double height, double progress)
+        {
+            var points = new[] { new Point(width / 2, 0), new Point(width, height / 2),
+                new Point(width / 2, height), new Point(0, height / 2) };
+            Point center = new Point(width / 2, height / 2);
+            var polygon = new System.Windows.Media.StreamGeometry();
+            using (var context = polygon.Open())
+            {
+                Point first = center + (points[0] - center) * progress;
+                context.BeginFigure(first, true, true);
+                for (int index = 1; index < points.Length; index++)
+                    context.LineTo(center + (points[index] - center) * progress, true, false);
+            }
+            polygon.Freeze();
+            geometry.Children.Add(polygon);
+        }
+
+        private static void AddWheel(GeometryGroup geometry, double width, double height, double progress, int spokes)
+        {
+            Point center = new Point(width / 2, height / 2);
+            double radius = Math.Sqrt(width * width + height * height) * 1.1;
+            double fullAngle = 2 * Math.PI / spokes;
+            double sweep = fullAngle * progress;
+            for (int index = 0; index < spokes; index++)
+            {
+                double startAngle = -Math.PI / 2 + fullAngle * index;
+                Point start = new Point(center.X + radius * Math.Cos(startAngle), center.Y + radius * Math.Sin(startAngle));
+                double endAngle = startAngle + sweep;
+                Point end = new Point(center.X + radius * Math.Cos(endAngle), center.Y + radius * Math.Sin(endAngle));
+                var figure = new PathFigure { StartPoint = center, IsClosed = true, IsFilled = true };
+                figure.Segments.Add(new LineSegment(start, true));
+                figure.Segments.Add(new ArcSegment(end, new Size(radius, radius), 0, sweep > Math.PI,
+                    SweepDirection.Clockwise, true));
+                figure.Segments.Add(new LineSegment(center, true));
+                var path = new PathGeometry();
+                path.Figures.Add(figure);
+                path.Freeze();
+                geometry.Children.Add(path);
             }
         }
 

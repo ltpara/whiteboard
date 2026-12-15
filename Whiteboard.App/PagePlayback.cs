@@ -10,9 +10,12 @@ namespace Whiteboard.App
     internal struct PlaybackPose
     {
         public bool Hidden;
-        public double X, Y, Scale, Rotation, Opacity, Reveal;
+        public double X, Y, Scale, Rotation, Opacity, Reveal, WipeProgress;
+        public AnimationWipeDirection WipeDirection;
+        public AnimationWipePattern WipePattern;
+        public int WipeSpokes;
         public string TextColor, FillColor;
-        public static PlaybackPose Initial => new PlaybackPose { Scale = 1, Opacity = 1, Reveal = 1 };
+        public static PlaybackPose Initial => new PlaybackPose { Scale = 1, Opacity = 1, Reveal = 1, WipeProgress = 1 };
 
         public void Apply(BoardAnimation step, double progress, double flyDistanceX, double flyDistanceY)
         {
@@ -29,8 +32,14 @@ namespace Whiteboard.App
                 case AnimationEffect.FlyOut:
                     if (p < 1) ApplyFly(step, p, flyDistanceX, flyDistanceY);
                     break;
-                case AnimationEffect.WipeIn: Reveal *= p; break;
-                case AnimationEffect.WipeOut: if (p < 1) Reveal *= 1 - p; break;
+                case AnimationEffect.WipeIn:
+                case AnimationEffect.WipeOut:
+                    WipeProgress = step.Effect == AnimationEffect.WipeIn ? p : (p < 1 ? 1 - p : 1);
+                    WipeDirection = step.WipeDirection;
+                    WipePattern = step.WipePattern;
+                    WipeSpokes = step.WipeSpokes;
+                    Reveal = WipeProgress;
+                    break;
                 case AnimationEffect.Move:
                     X += step.OffsetX * p;
                     Y += step.OffsetY * p;

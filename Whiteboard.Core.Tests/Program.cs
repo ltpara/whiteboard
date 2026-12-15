@@ -877,6 +877,8 @@ namespace Whiteboard.Core.Tests
                         "<a:xfrm><a:off x='100' y='100'/><a:ext cx='2000' cy='1000'/></a:xfrm><a:solidFill><a:srgbClr val='336699'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp>" +
                         "</p:spTree></p:cSld><p:timing><p:tnLst><p:par><p:cTn id='1' dur='indefinite' nodeType='tmRoot'><p:childTnLst><p:par><p:cTn id='2' dur='2000' nodeType='clickEffect'><p:stCondLst><p:cond evt='onClick' delay='0'/></p:stCondLst><p:childTnLst>" +
                         "<p:animEffect transition='in' filter='fade'><p:cBhvr><p:cTn id='3' dur='500'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                        "<p:animEffect transition='in' filter='wipe(up)'><p:cBhvr><p:cTn id='12' dur='500'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                        "<p:animEffect transition='in' filter='wheel(4)'><p:cBhvr><p:cTn id='13' dur='500'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animEffect>" +
                         "<p:animMotion origin='layout' path='M 0 0 C 0.1 0 0.2 0.25 0.25 0.5'><p:cBhvr><p:cTn id='4' dur='1000'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr></p:animMotion>" +
                         "<p:animScale><p:cBhvr><p:cTn id='5' dur='1000'/><p:tgtEl><p:spTgt spid='1'/></p:tgtEl></p:cBhvr><p:by x='150000' y='150000'/></p:animScale>" +
                         propertyAnimation("6", "ppt_x", "#ppt_x", "#ppt_x+0.1") +
@@ -899,7 +901,13 @@ namespace Whiteboard.Core.Tests
                     BoardAnimation size = animations.Single(animation => animation.Effect == AnimationEffect.Scale && animation.ScaleFrom.HasValue);
                     BoardAnimation rotation = animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
                     BoardAnimation color = animations.Single(animation => animation.Effect == AnimationEffect.Color);
-                    Assert(animations.Length == 7 && animations[0].Effect == AnimationEffect.FadeIn &&
+                    BoardAnimation wipe = animations.Single(animation => animation.Effect == AnimationEffect.WipeIn &&
+                        animation.WipePattern == AnimationWipePattern.Edge);
+                    BoardAnimation wheel = animations.Single(animation => animation.Effect == AnimationEffect.WipeIn &&
+                        animation.WipePattern == AnimationWipePattern.Wheel);
+                    Assert(animations.Length == 9 && animations[0].Effect == AnimationEffect.FadeIn &&
+                        wipe.WipeDirection == AnimationWipeDirection.BottomToTop &&
+                        wheel.WipeSpokes == 4 &&
                         animations.All(animation => animation.Trigger == AnimationTrigger.OnClick ||
                             animation.Trigger == AnimationTrigger.WithPrevious) &&
                         animations.Skip(1).All(animation => animation.Trigger == AnimationTrigger.WithPrevious) &&
@@ -917,8 +925,10 @@ namespace Whiteboard.Core.Tests
                         BoardAnimation savedSize = reopened.Pages[0].Animations.Single(animation => animation.ScaleFrom.HasValue);
                         BoardAnimation savedRotation = reopened.Pages[0].Animations.Single(animation => animation.Effect == AnimationEffect.Rotate);
                         BoardAnimation savedColor = reopened.Pages[0].Animations.Single(animation => animation.Effect == AnimationEffect.Color);
+                        BoardAnimation savedWheel = reopened.Pages[0].Animations.Single(animation =>
+                            animation.Effect == AnimationEffect.WipeIn && animation.WipePattern == AnimationWipePattern.Wheel);
                         Assert(savedSize.ScaleFrom == .05 && savedSize.Scale == 1 && savedRotation.DegreesFrom == -90 &&
-                            savedColor.ColorFrom == "#FF336699" && savedColor.ColorTo == "#FFCC3333",
+                            savedColor.ColorFrom == "#FF336699" && savedColor.ColorTo == "#FFCC3333" && savedWheel.WipeSpokes == 4,
                             "Imported animation endpoints were lost after saving and reopening.");
                     }
                 }
