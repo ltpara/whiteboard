@@ -135,7 +135,7 @@ namespace Whiteboard.Core.Infrastructure
                 int skippedBefore = _skippedItemCount;
                 BoardPage page = BoardPage.Create("页面 " + (index + 1).ToString(CultureInfo.InvariantCulture));
                 page.BackgroundColor = ReadSlideBackground(slide.Root);
-                var shapeElementIds = new Dictionary<string, string>(StringComparer.Ordinal);
+                var shapeElementIds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
                 XElement shapeTree = slide.Root?.Element(P + "cSld")?.Element(P + "spTree");
                 foreach (XElement item in shapeTree?.Elements() ?? Enumerable.Empty<XElement>())
                 {
@@ -215,7 +215,7 @@ namespace Whiteboard.Core.Infrastructure
         }
 
         private void ImportGroup(XElement group, BoardPage page, PlaceholderMap layout, List<BoardElement> unplacedText,
-            IDictionary<string, string> shapeElementIds, IDictionary<string, string> slideRelationships,
+            IDictionary<string, List<string>> shapeElementIds, IDictionary<string, string> slideRelationships,
             GroupTransform parentTransform, string groupId)
         {
             if (!group.Elements().Any(child => child.Name != P + "nvGrpSpPr" && child.Name != P + "grpSpPr"))
@@ -256,6 +256,7 @@ namespace Whiteboard.Core.Infrastructure
                 if (child.Name == P + "grpSp")
                 {
                     ImportGroup(child, page, layout, unplacedText, shapeElementIds, slideRelationships, childTransform, groupId);
+                    RegisterShapeElement(child, page, elementCountBefore, shapeElementIds);
                 }
                 else
                 {
@@ -307,22 +308,31 @@ namespace Whiteboard.Core.Infrastructure
             Math.Round(value).ToString(CultureInfo.InvariantCulture);
 
         private static void RegisterShapeElement(XElement item, BoardPage page, int elementCountBefore,
-            IDictionary<string, string> shapeElementIds)
+            IDictionary<string, List<string>> shapeElementIds)
         {
             if (page.Elements.Count <= elementCountBefore) return;
             string shapeId = (string)item.Element(P + "nvSpPr")?.Element(P + "cNvPr")?.Attribute("id") ??
-                (string)item.Element(P + "nvPicPr")?.Element(P + "cNvPr")?.Attribute("id");
-            if (!string.IsNullOrWhiteSpace(shapeId)) shapeElementIds[shapeId] = page.Elements[page.Elements.Count - 1].Id;
+                (string)item.Element(P + "nvCxnSpPr")?.Element(P + "cNvPr")?.Attribute("id") ??
+                (string)item.Element(P + "nvPicPr")?.Element(P + "cNvPr")?.Attribute("id") ??
+                (string)item.Element(P + "nvGraphicFramePr")?.Element(P + "cNvPr")?.Attribute("id") ??
+                (string)item.Element(P + "nvGrpSpPr")?.Element(P + "cNvPr")?.Attribute("id");
+            if (string.IsNullOrWhiteSpace(shapeId)) return;
+
+            List<string> elementIds = page.Elements.Skip(elementCountBefore)
+                .Select(element => element.Id).Distinct(StringComparer.Ordinal).ToList();
+            if (elementIds.Count > 0) shapeElementIds[shapeId] = elementIds;
         }
 
-        private void ImportAnimations(XElement slideRoot, BoardPage page, IDictionary<string, string> shapeElementIds)
+        private void ImportAnimations(XElement slideRoot, BoardPage page,
+            IDictionary<string, List<string>> shapeElementIds)
         {
             foreach (XElement effect in slideRoot?.Element(P + "timing")?.Descendants(P + "animEffect") ?? Enumerable.Empty<XElement>())
             {
                 XElement target = effect.Ancestors(P + "cTn").SelectMany(node => node.Descendants(P + "spTgt"))
                     .FirstOrDefault();
                 string shapeId = (string)target?.Attribute("spid");
-                if (string.IsNullOrWhiteSpace(shapeId) || !shapeElementIds.TryGetValue(shapeId, out string targetId))
+                if (string.IsNullOrWhiteSpace(shapeId) || !shapeElementIds.TryGetValue(shapeId, out List<string> targetIds) ||
+                    targetIds.Count == 0)
                 {
                     SkipItem("animationTarget");
                     continue;
@@ -340,14 +350,17 @@ namespace Whiteboard.Core.Infrastructure
                 XElement timingNode = effect.Ancestors(P + "cTn").FirstOrDefault();
                 int duration = ParseAnimationTime((string)timingNode?.Attribute("dur"), 500);
                 AnimationTrigger trigger = ReadAnimationTrigger(timingNode);
-                page.Animations.Add(new BoardAnimation
+                for (int index = 0; index < targetIds.Count; index++)
                 {
-                    TargetId = targetId,
-                    Effect = animationEffect,
-                    Trigger = trigger,
-                    DurationMs = duration,
-                    DelayMs = ParseAnimationTime((string)timingNode?.Element(P + "stCondLst")?.Element(P + "cond")?.Attribute("delay"), 0)
-                });
+                    page.Animations.Add(new BoardAnimation
+                    {
+                        TargetId = targetIds[index],
+                        Effect = animationEffect,
+                        Trigger = index == 0 ? trigger : AnimationTrigger.WithPrevious,
+                        DurationMs = duration,
+                        DelayMs = ParseAnimationTime((string)timingNode?.Element(P + "stCondLst")?.Element(P + "cond")?.Attribute("delay"), 0)
+                    });
+                }
             }
         }
 

@@ -410,7 +410,14 @@ namespace Whiteboard.Core.Tests
                         "<p:grpSp><p:nvGrpSpPr><p:cNvPr id='12' name='Inner'/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
                         "<p:grpSpPr><a:xfrm><a:off x='300' y='200'/><a:ext cx='400' cy='200'/><a:chOff x='0' y='0'/><a:chExt cx='200' cy='100'/></a:xfrm></p:grpSpPr>" +
                         rectangle("13", "20", "10", "20", "10") +
-                        "</p:grpSp></p:grpSp></p:spTree></p:cSld></p:sld>");
+                        "</p:grpSp></p:grpSp></p:spTree></p:cSld>" +
+                        "<p:timing><p:tnLst><p:par><p:cTn id='1' dur='indefinite'><p:childTnLst>" +
+                        "<p:par><p:cTn id='2' dur='500'><p:stCondLst><p:cond evt='onClick' delay='0'/></p:stCondLst><p:childTnLst>" +
+                        "<p:animEffect transition='in' filter='fade'><p:cBhvr><p:cTn id='3' dur='500'/><p:tgtEl><p:spTgt spid='10'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                        "</p:childTnLst></p:cTn></p:par>" +
+                        "<p:par><p:cTn id='4' dur='500'><p:stCondLst><p:cond evt='withEffect' delay='0'/></p:stCondLst><p:childTnLst>" +
+                        "<p:animEffect transition='in' filter='wipe(left)'><p:cBhvr><p:cTn id='5' dur='500'/><p:tgtEl><p:spTgt spid='12'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                        "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing></p:sld>");
                 }
 
                 PowerPointImportResult result = PowerPointImporter.Import(path);
@@ -418,15 +425,21 @@ namespace Whiteboard.Core.Tests
                 {
                     BoardElement[] rectangles = result.Document.Pages[0].Elements.Where(element =>
                         element.Type == BoardElementType.Rectangle).ToArray();
+                    BoardAnimation[] animations = result.Document.Pages[0].Animations.ToArray();
                     Assert(rectangles.Length == 2 && rectangles[0].Left == 120 && rectangles[0].Top == 210 &&
                         rectangles[0].Width == 20 && rectangles[0].Height == 10 &&
                         rectangles[1].Left == 148 && rectangles[1].Top == 224 &&
                         rectangles[1].Width == 8 && rectangles[1].Height == 4 &&
                         rectangles.All(element => element.GroupId == rectangles[0].GroupId) &&
-                        !string.IsNullOrWhiteSpace(rectangles[0].GroupId) && result.SkippedItemCount == 0,
-                        "Nested grouped shapes did not preserve scaled position, size, or group membership. " +
+                        !string.IsNullOrWhiteSpace(rectangles[0].GroupId) && result.SkippedItemCount == 0 &&
+                        animations.Length == 3 && animations[0].TargetId == rectangles[0].Id &&
+                        animations[0].Trigger == AnimationTrigger.OnClick && animations[1].TargetId == rectangles[1].Id &&
+                        animations[1].Trigger == AnimationTrigger.WithPrevious && animations[2].TargetId == rectangles[1].Id &&
+                        animations[2].Trigger == AnimationTrigger.WithPrevious,
+                        "Nested groups did not preserve geometry or map group animations to their child objects. " +
                         string.Join(";", rectangles.Select(element => string.Join(",", element.Left, element.Top,
-                            element.Width, element.Height, element.GroupId))) + "; skipped=" + result.SkippedItemCount);
+                            element.Width, element.Height, element.GroupId))) + "; skipped=" + result.SkippedItemCount +
+                        "; animations=" + animations.Length);
                 }
                 finally { result.Document.Dispose(); }
             }
@@ -450,6 +463,11 @@ namespace Whiteboard.Core.Tests
                       "<a:lnTo><a:pt x='100' y='0'/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"
                     : "<a:prstGeom prst='" + preset + "'><a:avLst/></a:prstGeom>") +
                 "<a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr></p:sp>";
+            string ConnectorAnimation(string shapeId) =>
+                "<p:timing><p:tnLst><p:par><p:cTn id='1' dur='indefinite'><p:childTnLst><p:par>" +
+                "<p:cTn id='2' dur='500'><p:stCondLst><p:cond evt='onClick' delay='0'/></p:stCondLst><p:childTnLst>" +
+                "<p:animEffect transition='in' filter='fade'><p:cBhvr><p:cTn id='3' dur='500'/><p:tgtEl><p:spTgt spid='" + shapeId + "'/></p:tgtEl></p:cBhvr></p:animEffect>" +
+                "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>";
             try
             {
                 using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
@@ -471,7 +489,10 @@ namespace Whiteboard.Core.Tests
                         "<p:spPr><a:xfrm><a:off x='100' y='1600'/><a:ext cx='2000' cy='1000'/></a:xfrm>" +
                         "<a:prstGeom prst='unsupportedPreset'><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr>" +
                         "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang='zh-CN'/><a:t>Unknown shape text remains</a:t></a:r><a:endParaRPr lang='zh-CN'/></a:p></p:txBody></p:sp>" +
-                        "</p:spTree></p:cSld></p:sld>");
+                        "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id='13' name='Arrow connector'/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>" +
+                        "<p:spPr><a:xfrm><a:off x='100' y='3800'/><a:ext cx='2000' cy='0'/></a:xfrm>" +
+                        "<a:prstGeom prst='straightConnector1'><a:avLst/></a:prstGeom><a:ln w='12700'><a:tailEnd type='triangle'/></a:ln></p:spPr></p:cxnSp>" +
+                        "</p:spTree></p:cSld>" + ConnectorAnimation("13") + "</p:sld>");
                 }
 
                 PowerPointImportResult result = PowerPointImporter.Import(path);
@@ -480,6 +501,7 @@ namespace Whiteboard.Core.Tests
                     BoardElement[] vectors = result.Document.Pages[0].Elements.Where(element => element.Type == BoardElementType.Vector).ToArray();
                     BoardElement retainedText = result.Document.Pages[0].Elements.FirstOrDefault(element =>
                         element.Type == BoardElementType.Text && element.Content == "Unknown shape text remains");
+                    BoardElement connector = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Arrow);
                     Assert(vectors.Length == 11 && vectors[0].Vector.Kind == VectorKind.RegularPolygon && vectors[0].Vector.Sides == 6 &&
                         vectors[1].Vector.Kind == VectorKind.BlockArrow && vectors[2].Vector.Kind == VectorKind.BlockArrow &&
                         vectors[2].Rotation == 90 && vectors[3].Vector.Kind == VectorKind.Polygon &&
@@ -488,7 +510,9 @@ namespace Whiteboard.Core.Tests
                         Math.Abs(vectors[8].Vector.Points[0].X - .9) < .001 && Math.Abs(vectors[9].Vector.Points[0].X - .1) < .001 &&
                         vectors[10].Vector.Kind == VectorKind.Polygon && vectors.All(element => element.FillColor == "#FF336699") &&
                         retainedText != null && result.SkippedItemCount == 1 &&
-                        result.SkippedItemKinds.TryGetValue("sp:unsupportedPreset", out int skippedPresets) && skippedPresets == 1,
+                        result.SkippedItemKinds.TryGetValue("sp:unsupportedPreset", out int skippedPresets) && skippedPresets == 1 &&
+                        result.Document.Pages[0].Animations.Count == 1 &&
+                        result.Document.Pages[0].Animations[0].TargetId == connector.Id,
                         "Common Office vectors, retained text, or unsupported visual diagnostics were not imported as expected.");
                 }
                 finally { result.Document.Dispose(); }
