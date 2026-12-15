@@ -1,0 +1,23 @@
+<UserControl x:Class="Whiteboard.App.TutorAvatarControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="112" Height="112">
+    <Grid>
+        <Ellipse Width="82" Height="88" Fill="#473B3A" VerticalAlignment="Top" Margin="0,8,0,0" />
+        <Ellipse x:Name="Face" Width="70" Height="78" Fill="#FFE2C8" Stroke="#EFC8AA"
+                 StrokeThickness="1" VerticalAlignment="Top" Margin="0,17,0,0" />
+        <Border Width="70" Height="29" Background="#473B3A" CornerRadius="30,30,14,14"
+                VerticalAlignment="Top" Margin="0,13,0,0" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top"
+                    Margin="0,46,0,0">
+            <Ellipse Width="7" Height="7" Fill="#302D35" Margin="0,0,17,0" />
+            <Ellipse Width="7" Height="7" Fill="#302D35" />
+        </StackPanel>
+        <Border x:Name="Mouth" Width="14" Height="3" Background="#9F4D58" CornerRadius="2"
+                VerticalAlignment="Top" Margin="0,66,0,0" />
+        <Border Width="10" Height="8" Background="#F2C8A9" CornerRadius="3"
+                VerticalAlignment="Top" Margin="0,88,0,0" />
+        <TextBlock x:Name="StateText" Text="待机" FontSize="12" Foreground="#546174"
+                   HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+    </Grid>
+</UserControl>

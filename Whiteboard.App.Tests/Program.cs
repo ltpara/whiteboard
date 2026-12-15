@@ -17,6 +17,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ClassroomAi.Core.Translation;
+using ClassroomAi.Onnx;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Infrastructure;
 using Whiteboard.Core.Models;
@@ -149,6 +151,21 @@ namespace Whiteboard.App.Tests
                     Console.WriteLine("English dictionary and dictation checks passed.");
                     return 0;
                 }
+                if (args.Contains("--translation-only"))
+                {
+                    TranslationToolIsNonModalAndTeachingScoped();
+                    Console.WriteLine("Classroom translation window checks passed.");
+                    return 0;
+                }
+                if (args.Contains("--translation-model-smoke"))
+                {
+                    int optionIndex = Array.IndexOf(args, "--translation-model-smoke");
+                    if (optionIndex + 1 >= args.Length)
+                        throw new ArgumentException("--translation-model-smoke requires a model directory.");
+                    TranslationModelSmokeAsync(args[optionIndex + 1]).GetAwaiter().GetResult();
+                    Console.WriteLine(".NET Framework x64 translation model checks passed.");
+                    return 0;
+                }
                 if (args.Contains("--science-only"))
                 {
                     ScienceToolsExposePeriodicTableAndEditableEquations();
@@ -196,6 +213,7 @@ namespace Whiteboard.App.Tests
                 TimerAndNamesStayInClass();
                 PartialEraseKeepsBothSides();
                 FocusToolsRespectPageLayout();
+                TranslationToolIsNonModalAndTeachingScoped();
                 CaptureAndDesktopInkPreserveLesson();
                 if (args.Contains("--desktop-ink")) DesktopOverlayHitTesting();
                 AnimationInspectorEditsAndOrdersSteps();

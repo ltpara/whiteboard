@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
 $installerPath = (Resolve-Path -LiteralPath $InstallerPath).Path
 $firstInstallerPath = $installerPath
 if (-not [string]::IsNullOrWhiteSpace($PreviousInstallerPath)) {
@@ -74,10 +75,32 @@ try {
         }
     }
 
-    foreach ($requiredFile in @("Whiteboard.App.exe", "Whiteboard.Core.dll", "README.md", "快速开始.md", "unins000.exe")) {
+    foreach ($requiredFile in @(
+        "Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
+        "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
+        "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
+        "onnxruntime.dll", "onnxruntime_providers_shared.dll", "hf_tokenizers.dll",
+        "sherpa-onnx-c-api.dll", "runtimes\win-x64\native\avx2\llama.dll",
+        "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "VC-REDIST-NOTICE.md",
+        "README.md", "快速开始.md", "unins000.exe")) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $requiredFile) -PathType Leaf)) {
             throw "安装目录缺少必要文件：$requiredFile"
         }
+    }
+    $installedModelDirectory = Join-Path $installRoot "Models\Translation"
+    & (Join-Path $repositoryRoot "scripts\Get-AiTranslationModels.ps1") -OutputDirectory $installedModelDirectory -VerifyOnly
+    $frameworkSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
+    if (-not (Test-Path -LiteralPath $frameworkSmokeTest -PathType Leaf)) {
+        throw "找不到 .NET Framework x64 翻译验证宿主：$frameworkSmokeTest"
+    }
+    $translationLog = Join-Path $sandboxRoot "translation-smoke.log"
+    $translationErrorLog = Join-Path $sandboxRoot "translation-smoke-error.log"
+    $translationProcess = Start-Process -FilePath $frameworkSmokeTest -ArgumentList @("--translation-model-smoke", ('"' + $installedModelDirectory + '"')) -RedirectStandardOutput $translationLog -RedirectStandardError $translationErrorLog -PassThru -Wait -WindowStyle Hidden
+    if ($translationProcess.ExitCode -ne 0) {
+        $smokeOutput = @()
+        if (Test-Path -LiteralPath $translationLog) { $smokeOutput += Get-Content -LiteralPath $translationLog }
+        if (Test-Path -LiteralPath $translationErrorLog) { $smokeOutput += Get-Content -LiteralPath $translationErrorLog }
+        throw "Installed model inference failed with exit code $($translationProcess.ExitCode). $($smokeOutput -join ' ')"
     }
     if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) {
         throw "安装程序没有创建开始菜单快捷方式。"

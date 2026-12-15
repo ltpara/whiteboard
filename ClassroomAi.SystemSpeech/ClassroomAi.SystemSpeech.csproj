@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net10.0-windows</TargetFrameworks>
+    <RootNamespace>ClassroomAi.SystemSpeech</RootNamespace>
+    <AssemblyName>ClassroomAi.SystemSpeech</AssemblyName>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsPackable>true</IsPackable>
+    <PackageId>ClassroomAi.SystemSpeech</PackageId>
+    <Description>Windows system speech voice adapter for ClassroomAi.Core.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/ltpara/whiteboard</RepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="README.md" />
+    <ProjectReference Include="../ClassroomAi.Core/ClassroomAi.Core.csproj" />
+    <Reference Include="System.Speech" Condition="'$(TargetFramework)' == 'net48'" />
+    <PackageReference Include="System.Speech" Version="10.0.0"
+                      Condition="'$(TargetFramework)' == 'net10.0-windows'" />
+  </ItemGroup>
+</Project>

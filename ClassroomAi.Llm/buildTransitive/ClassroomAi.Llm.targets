@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <ClassroomAiLlamaBackendVersion Condition="'$(ClassroomAiLlamaBackendVersion)' == ''">0.30.0</ClassroomAiLlamaBackendVersion>
+  </PropertyGroup>
+  <Target Name="ValidateClassroomAiLlmWindowsArchitecture" BeforeTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' != 'x64'">
+    <Error Text="ClassroomAi.Llm requires a Windows x64 .NET Framework host. Set PlatformTarget to x64 and Prefer32Bit to false." />
+  </Target>
+  <Target Name="CopyClassroomAiLlmWindowsNativeDependencies" AfterTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' == 'x64'">
+    <ItemGroup>
+      <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.cpu/$(ClassroomAiLlamaBackendVersion)/LLamaSharpRuntimes/win-x64/native/**/*.dll">
+        <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </ClassroomAiLlmNativeDependency>
+    </ItemGroup>
+    <Error Condition="'@(ClassroomAiLlmNativeDependency)' == ''"
+           Text="ClassroomAi.Llm CPU backend assets were not restored for Windows x64. Restore NuGet packages and rebuild." />
+    <Copy SourceFiles="@(ClassroomAiLlmNativeDependency)" DestinationFiles="@(ClassroomAiLlmNativeDependency->'$(TargetDir)runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

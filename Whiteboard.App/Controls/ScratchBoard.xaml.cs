@@ -22,7 +22,7 @@ namespace Whiteboard.App.Controls
                 var removed = change.Removed.Select(stroke => new { Stroke = stroke, Index = Order.IndexOf(stroke) })
                     .OrderBy(entry => entry.Index).ToArray();
                 var added = change.Added.ToArray();
-                foreach (var entry in removed.Reverse()) Order.RemoveAt(entry.Index);
+                foreach (var entry in System.Linq.Enumerable.Reverse(removed)) Order.RemoveAt(entry.Index);
                 foreach (var stroke in added) Order.Insert(Strokes.IndexOf(stroke), stroke);
                 History.AddLast(() =>
                 {

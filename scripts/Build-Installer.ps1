@@ -2,6 +2,7 @@
 param(
     [string]$CompilerPath = "",
     [string]$OutputDirectory = "",
+    [string]$MsvcRuntimeDirectory = "",
     [switch]$NoRestore
 )
 
@@ -70,6 +71,9 @@ elseif (-not [System.IO.Path]::IsPathRooted($OutputDirectory)) {
 $OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
+$translationModelDirectory = Join-Path $repositoryRoot ".build\Models\Translation"
+& (Join-Path $PSScriptRoot "Get-AiTranslationModels.ps1") -OutputDirectory $translationModelDirectory -VerifyOnly
+
 $buildArguments = @("build", $solutionPath, "--configuration", "Release")
 if ($NoRestore) { $buildArguments += "--no-restore" }
 & $dotnetPath @buildArguments
@@ -82,8 +86,28 @@ if ($LASTEXITCODE -ne 0) { throw "核心验证失败，退出代码：$LASTEXITC
     --configuration Release --no-build
 if ($LASTEXITCODE -ne 0) { throw "应用验证失败，退出代码：$LASTEXITCODE" }
 
+$translationSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
+& $translationSmokeTest --translation-model-smoke $translationModelDirectory
+if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
+
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
-foreach ($requiredFile in @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll")) {
+$runtimeScript = Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1"
+if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
+    & $runtimeScript -AppOutputDirectory $appOutput
+}
+else {
+    & $runtimeScript -AppOutputDirectory $appOutput -RuntimeDirectory $MsvcRuntimeDirectory
+}
+foreach ($requiredFile in @(
+    "Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
+    "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
+    "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
+    "onnxruntime.dll", "onnxruntime_providers_shared.dll", "hf_tokenizers.dll",
+    "sherpa-onnx-c-api.dll", "runtimes\win-x64\native\avx2\llama.dll",
+    "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "VC-REDIST-NOTICE.md",
+    "Models\Translation\manifest.json",
+    "Models\Translation\en-zh\onnx\encoder_model_quantized.onnx",
+    "Models\Translation\zh-en\onnx\encoder_model_quantized.onnx")) {
     if (-not (Test-Path -LiteralPath (Join-Path $appOutput $requiredFile) -PathType Leaf)) {
         throw "Release 输出缺少必要文件：$requiredFile"
     }

@@ -1,0 +1,162 @@
+<Window x:Class="Whiteboard.App.TutorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Whiteboard.App"
+        Title="AI 英语外教" Width="1040" Height="820" MinWidth="820" MinHeight="650"
+        ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#F4F6FA" PreviewKeyDown="Window_PreviewKeyDown" Closed="Window_Closed">
+    <Window.Resources>
+        <Style x:Key="FieldComboBox" TargetType="ComboBox">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#D8DFEA" />
+        </Style>
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#D8DFEA" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#263246" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style x:Key="PrimaryActionButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#2458A6" />
+            <Setter Property="BorderBrush" Value="#2458A6" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <local:TutorAvatarControl x:Name="TutorAvatar" Width="74" Height="74" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="AI 英语外教" FontSize="24" FontWeight="SemiBold" Foreground="#172033" />
+                <TextBlock x:Name="SessionStatusText" Text="选择角色后，可以录音或输入文字开始对话。"
+                           Margin="0,5,0,0" FontSize="13" Foreground="#667085" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox x:Name="ShowTranslationsCheckBox" Content="显示双语字幕" IsChecked="True"
+                          VerticalAlignment="Center" Margin="0,0,16,0" Checked="ShowTranslations_Checked"
+                          Unchecked="ShowTranslations_Unchecked" />
+                <Button Content="重新开始" Style="{StaticResource ActionButton}" Margin="0,0,8,0"
+                        Click="NewSession_Click" />
+                <Button Content="关闭" Style="{StaticResource ActionButton}" Click="CloseButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="White" BorderBrush="#E0E5ED" BorderThickness="1"
+                CornerRadius="9" Padding="12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="1.0*" />
+                    <ColumnDefinition Width="1.65*" />
+                    <ColumnDefinition Width="1.15*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                    <TextBlock Text="当前说话人" FontSize="12" Foreground="#667085" Margin="2,0,0,5" />
+                    <ComboBox x:Name="RoleSelector" Style="{StaticResource FieldComboBox}"
+                              SelectionChanged="RoleSelector_SelectionChanged" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                    <TextBlock Text="识别语言" FontSize="12" Foreground="#667085" Margin="2,0,0,5" />
+                    <ComboBox x:Name="LanguageSelector" Style="{StaticResource FieldComboBox}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                    <TextBlock Text="麦克风" FontSize="12" Foreground="#667085" Margin="2,0,0,5" />
+                    <ComboBox x:Name="MicrophoneSelector" Style="{StaticResource FieldComboBox}"
+                              SelectionChanged="MicrophoneSelector_SelectionChanged" />
+                </StackPanel>
+                <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                    <TextBlock Text="麦克风摆放" FontSize="12" Foreground="#667085" Margin="2,0,0,5" />
+                    <ComboBox x:Name="PlacementSelector" Style="{StaticResource FieldComboBox}"
+                              SelectionChanged="PlacementSelector_SelectionChanged" />
+                </StackPanel>
+                <Button x:Name="CalibrateButton" Grid.Column="4" Content="校准收音" Margin="0,18,0,0"
+                        Style="{StaticResource ActionButton}" Click="CalibrateButton_Click" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Background="#E9EDF4" CornerRadius="9" Padding="12">
+            <ScrollViewer x:Name="ConversationScrollViewer" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ConversationPanel" />
+            </ScrollViewer>
+        </Border>
+
+        <Border Grid.Row="3" Background="White" BorderBrush="#E0E5ED" BorderThickness="1"
+                CornerRadius="9" Padding="12" Margin="0,12,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="PracticeReferenceText" Text="" Visibility="Collapsed"
+                           FontSize="16" FontWeight="SemiBold" Foreground="#2458A6"
+                           TextWrapping="Wrap" Margin="0,0,0,8" />
+                <Grid Grid.Row="1" Margin="0,0,0,8">
+                    <Border Height="12" Background="#E8EDF4" CornerRadius="6" />
+                    <Border x:Name="AudioLevelBar" Height="12" Width="0" HorizontalAlignment="Left"
+                            Background="#3A8D70" CornerRadius="6" />
+                </Grid>
+                <TextBox x:Name="TranscriptPreviewText" Grid.Row="2" IsReadOnly="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" MaxHeight="64" BorderThickness="0"
+                         Background="Transparent" Foreground="#526178" FontSize="14"
+                         Text="实时转写预览会显示在这里。" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <CheckBox x:Name="HoldToTalkCheckBox" Content="按住说话" VerticalAlignment="Center"
+                          Margin="0,0,14,0" />
+                <Button x:Name="RecordButton" Grid.Column="1" Content="开始说话" Width="180"
+                        Style="{StaticResource PrimaryActionButton}" Click="RecordButton_Click"
+                        PreviewMouseLeftButtonDown="RecordButton_PreviewMouseLeftButtonDown"
+                        PreviewMouseLeftButtonUp="RecordButton_PreviewMouseLeftButtonUp"
+                        LostMouseCapture="RecordButton_LostMouseCapture"
+                        PreviewTouchDown="RecordButton_PreviewTouchDown"
+                        PreviewTouchUp="RecordButton_PreviewTouchUp"
+                        LostTouchCapture="RecordButton_LostTouchCapture"
+                        Stylus.IsPressAndHoldEnabled="False" Stylus.IsFlicksEnabled="False" />
+                <TextBox x:Name="ManualInputText" Grid.Column="2" Width="250" Height="40" Margin="10,0,8,0"
+                         VerticalContentAlignment="Center" Padding="10,4" FontSize="14"
+                         ToolTip="也可以输入文字作为本轮对话内容"
+                         KeyDown="ManualInputText_KeyDown" />
+                <Button Grid.Column="3" Content="发送文字" Style="{StaticResource ActionButton}"
+                        Click="SendTextButton_Click" />
+            </Grid>
+            <TextBlock x:Name="AudioQualityStatusText" Grid.Row="1" Text="发音反馈状态：等待录音"
+                       FontSize="12" Foreground="#667085" TextWrapping="Wrap" />
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,1 @@
+The local tutor and grammar-feedback adapter use LLamaSharp and the CPU backend, both distributed under MIT licenses. See the package license files. The optional Qwen2.5-1.5B-Instruct GGUF resource is licensed under Apache-2.0 by the Qwen team. Model and tokenizer details are listed in the model package manifest.

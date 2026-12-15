@@ -11,4 +11,14 @@
     <Reference Include="System.IO.Compression" />
     <ProjectReference Include="..\Whiteboard.App\Whiteboard.App.csproj" />
   </ItemGroup>
+  <Target Name="CopyClassroomAiNativeDependencies" AfterTargets="Build"
+          Condition="'$(PlatformTarget)' == 'x64'">
+    <ItemGroup>
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime/1.32.0/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)tokenizers.dotnet.runtime.win-x64/1.4.1/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)vosk/0.3.38/build/lib/win-x64/*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ClassroomAiNativeDependency)" DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

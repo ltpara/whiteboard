@@ -429,7 +429,7 @@ namespace Whiteboard.App
             }).ToArray();
             if (retained.Length == stack.Count) return;
             stack.Clear();
-            foreach (TextEditSnapshot item in retained.Reverse()) stack.Push(item);
+            foreach (TextEditSnapshot item in System.Linq.Enumerable.Reverse(retained)) stack.Push(item);
         }
 
         private void UpdateTextUndoButtons()

@@ -43,9 +43,12 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "associate"; Description: "将 .wboard 文件关联到 Whiteboard"; GroupDescription: "文件关联："; Flags: unchecked
 
 [Files]
-Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,*.xml"
+Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,*.xml,*.lib,*.a,Models\Translation\en-zh\onnx\*.onnx,Models\Translation\zh-en\onnx\*.onnx"
+Source: "{#AppSourceDir}\Models\Translation\en-zh\onnx\*.onnx"; DestDir: "{app}\Models\Translation\en-zh\onnx"; Flags: ignoreversion nocompression
+Source: "{#AppSourceDir}\Models\Translation\zh-en\onnx\*.onnx"; DestDir: "{app}\Models\Translation\zh-en\onnx"; Flags: ignoreversion nocompression
 Source: "{#RepositoryRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepositoryRoot}\docs\快速开始.md"; DestDir: "{app}"; DestName: "快速开始.md"; Flags: ignoreversion
+Source: "{#RepositoryRoot}\docs\AI教室模块集成.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.wboard"; ValueType: string; ValueName: ""; ValueData: "ltpara.Whiteboard.Courseware"; Flags: uninsdeletevalue; Tasks: associate

@@ -34,6 +34,8 @@ namespace Whiteboard.App
 
         private void ResetTeachingTools()
         {
+            ResetTutorTool();
+            ResetTranslationTool();
             CaptureTool.Dismiss();
             FocusTool.Dismiss();
             LessonClock.CloseTimer();

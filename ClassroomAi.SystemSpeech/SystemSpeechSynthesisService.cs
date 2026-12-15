@@ -1,0 +1,237 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Speech.Synthesis;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ClassroomAi.SystemSpeech
+{
+    public sealed class SystemSpeechSynthesisService : ILocalSpeechSynthesisService
+    {
+        private readonly SystemSpeechSynthesisOptions _options;
+        private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
+        private int _disposeRequested;
+
+        public SystemSpeechSynthesisService(SystemSpeechSynthesisOptions options = null)
+        {
+            _options = options ?? new SystemSpeechSynthesisOptions();
+        }
+
+        public IReadOnlyList<LocalSpeechVoice> GetAvailableEnglishVoices()
+        {
+            using (var synthesizer = new SpeechSynthesizer())
+            {
+                var voices = new List<LocalSpeechVoice>();
+                foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+                {
+                    if (!installedVoice.Enabled) continue;
+                    VoiceInfo info = installedVoice.VoiceInfo;
+                    if (!info.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase)) continue;
+                    voices.Add(new LocalSpeechVoice(info.Name, info.Culture.Name,
+                        info.Gender.ToString(), info.Age.ToString()));
+                }
+                return voices.AsReadOnly();
+            }
+        }
+
+        public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken cancellationToken)
+        {
+            string source = (text ?? string.Empty).Trim();
+            if (source.Length == 0) throw new ArgumentException("Text to synthesize cannot be empty.", nameof(text));
+            if (source.Length > _options.MaximumCharacters)
+                throw new ArgumentException("The text exceeds the configured local speech limit.", nameof(text));
+            ThrowIfDisposed();
+
+            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ThrowIfDisposed();
+                cancellationToken.ThrowIfCancellationRequested();
+                return await Task.Run(() => SynthesizeCoreAsync(source, cancellationToken), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                _workQueue.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _disposeRequested, 1);
+        }
+
+        public Task DisposeAsync()
+        {
+            Dispose();
+            return Task.CompletedTask;
+        }
+
+        private async Task<SpeechSynthesisResult> SynthesizeCoreAsync(string text,
+            CancellationToken cancellationToken)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            using (var synthesizer = new SpeechSynthesizer())
+            using (var output = new MemoryStream())
+            {
+                SelectEnglishVoice(synthesizer);
+                synthesizer.Rate = _options.Rate;
+                synthesizer.SetOutputToWaveStream(output);
+                var completed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+                EventHandler<SpeakCompletedEventArgs> handler = (sender, args) =>
+                {
+                    if (args.Cancelled)
+                        completed.TrySetCanceled();
+                    else
+                        completed.TrySetResult(args.Error);
+                };
+                synthesizer.SpeakCompleted += handler;
+
+                try
+                {
+                    using (cancellationToken.Register(() =>
+                    {
+                        try { synthesizer.SpeakAsyncCancelAll(); }
+                        catch (ObjectDisposedException) { }
+                    }))
+                    {
+                        synthesizer.SpeakAsync(text);
+                        Exception error = await completed.Task.ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (error != null)
+                            throw new SpeechSynthesisUnavailableException("The selected Windows voice could not synthesize the reply.", error);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (!(exception is SpeechSynthesisUnavailableException))
+                {
+                    throw new SpeechSynthesisUnavailableException("The Windows English speech voice is unavailable.", exception);
+                }
+                finally
+                {
+                    synthesizer.SpeakCompleted -= handler;
+                    synthesizer.SetOutputToNull();
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] wave = output.ToArray();
+                WaveFormatInfo format = WaveFormatInfo.Read(wave);
+                var audio = new AudioClip(wave, format.SampleRate, format.Channels, format.BitsPerSample,
+                    TimeSpan.FromSeconds((double)format.DataLength /
+                        (format.SampleRate * format.Channels * format.BitsPerSample / 8.0)));
+                stopwatch.Stop();
+                return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed);
+            }
+        }
+
+        private void SelectEnglishVoice(SpeechSynthesizer synthesizer)
+        {
+            if (!string.IsNullOrWhiteSpace(_options.VoiceName))
+            {
+                foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+                {
+                    if (!installedVoice.Enabled || !string.Equals(installedVoice.VoiceInfo.Name,
+                        _options.VoiceName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!installedVoice.VoiceInfo.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                        throw new SpeechSynthesisUnavailableException("The selected Windows voice is not an English voice.");
+                    synthesizer.SelectVoice(installedVoice.VoiceInfo.Name);
+                    return;
+                }
+                throw new SpeechSynthesisUnavailableException("The selected Windows English voice is not installed.");
+            }
+
+            InstalledVoice englishVoice = null;
+            foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+            {
+                if (!installedVoice.Enabled ||
+                    !installedVoice.VoiceInfo.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                englishVoice = installedVoice;
+                if (string.Equals(installedVoice.VoiceInfo.Culture.Name, "en-US", StringComparison.OrdinalIgnoreCase))
+                    break;
+            }
+
+            if (englishVoice == null)
+                throw new SpeechSynthesisUnavailableException("Windows has no installed English speech voice. Captions remain available.");
+            synthesizer.SelectVoice(englishVoice.VoiceInfo.Name);
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (Volatile.Read(ref _disposeRequested) != 0)
+                throw new ObjectDisposedException(nameof(SystemSpeechSynthesisService));
+        }
+
+        private sealed class WaveFormatInfo
+        {
+            public int SampleRate { get; private set; }
+            public int Channels { get; private set; }
+            public int BitsPerSample { get; private set; }
+            public int DataLength { get; private set; }
+
+            public static WaveFormatInfo Read(byte[] wave)
+            {
+                if (wave == null || wave.Length < 44 || !IsChunk(wave, 0, "RIFF") || !IsChunk(wave, 8, "WAVE"))
+                    throw new InvalidDataException("Windows speech synthesis returned an invalid WAV file.");
+
+                int sampleRate = 0;
+                int channels = 0;
+                int bitsPerSample = 0;
+                int dataLength = 0;
+                int offset = 12;
+                while (offset + 8 <= wave.Length)
+                {
+                    int chunkLength = ReadInt32(wave, offset + 4);
+                    if (chunkLength < 0 || offset + 8L + chunkLength > wave.Length)
+                        throw new InvalidDataException("Windows speech synthesis returned an invalid WAV chunk.");
+                    if (IsChunk(wave, offset, "fmt ") && chunkLength >= 16)
+                    {
+                        if (ReadInt16(wave, offset + 8) != 1)
+                            throw new InvalidDataException("The Windows speech voice returned unsupported audio encoding.");
+                        channels = ReadInt16(wave, offset + 10);
+                        sampleRate = ReadInt32(wave, offset + 12);
+                        bitsPerSample = ReadInt16(wave, offset + 22);
+                    }
+                    else if (IsChunk(wave, offset, "data"))
+                    {
+                        dataLength = chunkLength;
+                    }
+                    offset += 8 + chunkLength + (chunkLength & 1);
+                }
+
+                if (sampleRate <= 0 || channels <= 0 || bitsPerSample <= 0 || dataLength <= 0)
+                    throw new InvalidDataException("Windows speech synthesis returned incomplete WAV metadata.");
+                return new WaveFormatInfo
+                {
+                    SampleRate = sampleRate,
+                    Channels = channels,
+                    BitsPerSample = bitsPerSample,
+                    DataLength = dataLength
+                };
+            }
+
+            private static bool IsChunk(byte[] data, int offset, string name)
+            {
+                return offset >= 0 && offset + 4 <= data.Length && data[offset] == name[0] &&
+                    data[offset + 1] == name[1] && data[offset + 2] == name[2] && data[offset + 3] == name[3];
+            }
+
+            private static int ReadInt32(byte[] data, int offset)
+            {
+                return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24);
+            }
+
+            private static int ReadInt16(byte[] data, int offset)
+            {
+                return data[offset] | (data[offset + 1] << 8);
+            }
+        }
+    }
+}

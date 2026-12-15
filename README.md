@@ -1,5 +1,7 @@
 # Whiteboard
 
+独立 AI 教室组件的模块边界、宿主移植、模型目录与评分限制见 [AI 教室模块集成](docs/AI教室模块集成.md)。
+
 A Windows classroom whiteboard editor built with C#, WPF, and .NET Framework 4.8. The interface uses an original visual theme and a lesson-preparation layout with a page rail, central canvas, toolbars, and a properties panel.
 
 ## Implemented

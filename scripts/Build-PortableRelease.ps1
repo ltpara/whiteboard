@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = "",
+    [string]$MsvcRuntimeDirectory = "",
     [switch]$NoRestore
 )
 
@@ -30,6 +31,9 @@ elseif (-not [System.IO.Path]::IsPathRooted($OutputDirectory)) {
 $OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
+$translationModelDirectory = Join-Path $repositoryRoot ".build\Models\Translation"
+& (Join-Path $PSScriptRoot "Get-AiTranslationModels.ps1") -OutputDirectory $translationModelDirectory -VerifyOnly
+
 $configuration = "Release"
 $buildArguments = @("build", $solutionPath, "--configuration", $configuration)
 if ($NoRestore) { $buildArguments += "--no-restore" }
@@ -51,11 +55,36 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
+$runtimeScript = Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1"
+if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
+    & $runtimeScript -AppOutputDirectory $appOutput
+}
+else {
+    & $runtimeScript -AppOutputDirectory $appOutput -RuntimeDirectory $MsvcRuntimeDirectory
+}
 $applicationPath = Join-Path $appOutput "Whiteboard.App.exe"
 $corePath = Join-Path $appOutput "Whiteboard.Core.dll"
 if (-not (Test-Path -LiteralPath $applicationPath -PathType Leaf) -or
     -not (Test-Path -LiteralPath $corePath -PathType Leaf)) {
     throw "Release 输出缺少应用程序或核心组件。"
+}
+$frameworkSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
+& $frameworkSmokeTest --translation-model-smoke $translationModelDirectory
+if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
+$requiredAiFiles = @(
+    "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
+    "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
+    "onnxruntime.dll", "onnxruntime_providers_shared.dll", "hf_tokenizers.dll",
+    "sherpa-onnx-c-api.dll", "runtimes\win-x64\native\avx2\llama.dll",
+    "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "VC-REDIST-NOTICE.md",
+    "Models\Translation\manifest.json",
+    "Models\Translation\en-zh\onnx\encoder_model_quantized.onnx",
+    "Models\Translation\zh-en\onnx\encoder_model_quantized.onnx"
+)
+foreach ($relativePath in $requiredAiFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $appOutput $relativePath) -PathType Leaf)) {
+        throw "Release 输出缺少 AI 教室组件：$relativePath"
+    }
 }
 $executableStream = [System.IO.File]::OpenRead($applicationPath)
 try {
@@ -92,7 +121,7 @@ if (-not $stagingFullPath.StartsWith($temporaryRoot, [StringComparison]::Ordinal
 try {
     New-Item -ItemType Directory -Path $stagingFullPath | Out-Null
     Get-ChildItem -LiteralPath $appOutput -File -Recurse |
-        Where-Object { $_.Extension -ne ".pdb" -and $_.Extension -ne ".xml" } |
+        Where-Object { $_.Extension -notin @(".pdb", ".xml", ".lib", ".a") } |
         ForEach-Object {
             $relativePath = $_.FullName.Substring($appOutput.Length).TrimStart('\')
             $destinationPath = Join-Path $stagingFullPath $relativePath
@@ -105,7 +134,7 @@ try {
     Copy-Item -LiteralPath $quickStartPath -Destination (Join-Path $stagingFullPath "快速开始.md")
     $documentationDirectory = Join-Path $stagingFullPath "docs"
     New-Item -ItemType Directory -Path $documentationDirectory | Out-Null
-    foreach ($documentName in @("快速开始.md", "版本记录.md")) {
+    foreach ($documentName in @("快速开始.md", "版本记录.md", "AI教室模块集成.md")) {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot "docs\$documentName") -Destination $documentationDirectory
     }
     Compress-Archive -Path (Join-Path $stagingFullPath "*") -DestinationPath $archivePath -CompressionLevel Optimal
@@ -117,12 +146,21 @@ try {
     finally {
         $archive.Dispose()
     }
-    $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll", "README.md", "快速开始.md") |
+    $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
+        "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
+        "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
+        "onnxruntime.dll", "hf_tokenizers.dll", "sherpa-onnx-c-api.dll",
+        "runtimes/win-x64/native/avx2/llama.dll",
+        "Models/Translation/manifest.json", "Models/Translation/en-zh/onnx/encoder_model_quantized.onnx",
+        "Models/Translation/zh-en/onnx/encoder_model_quantized.onnx", "README.md", "快速开始.md",
+        "docs/AI教室模块集成.md") |
         Where-Object { $entryNames -notcontains $_ }
     if ($missingEntries.Count -gt 0) {
         Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
         throw "便携包缺少必要文件：$($missingEntries -join ', ')"
     }
+    & $frameworkSmokeTest --translation-model-smoke (Join-Path $stagingFullPath "Models\Translation")
+    if ($LASTEXITCODE -ne 0) { throw "The portable package model smoke test failed." }
     Write-Output "便携包已生成：$archivePath"
 }
 finally {

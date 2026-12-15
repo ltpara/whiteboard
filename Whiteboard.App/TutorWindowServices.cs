@@ -1,0 +1,95 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Speech;
+using ClassroomAi.Core.Translation;
+using System;
+using System.Threading.Tasks;
+
+namespace Whiteboard.App
+{
+    internal sealed class TutorWindowServices
+    {
+        private readonly object _gate = new object();
+        private Task _disposeTask;
+
+        public ITranslationService Translation { get; }
+        public ISpeechRecognitionService SpeechRecognition { get; }
+        public ILocalConversationService Conversation { get; }
+        public IGrammarFeedbackService GrammarFeedback { get; }
+        public ILocalSpeechSynthesisService SpeechSynthesis { get; }
+        public IAudioPlaybackService AudioPlayback { get; }
+        public IForcedAlignmentService ForcedAlignment { get; }
+        public IPronunciationAssessmentService PronunciationAssessment { get; }
+        public IAudioQualityProfileStore AudioProfiles { get; }
+        public Func<int, IAudioCaptureService> CreateAudioCapture { get; }
+        public string ClassroomTopic { get; }
+        public string ModelDirectory { get; }
+        public bool HasEnglishSpeechVoice { get; }
+
+        public TutorWindowServices(ITranslationService translation,
+            ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
+            IGrammarFeedbackService grammarFeedback, ILocalSpeechSynthesisService speechSynthesis,
+            IAudioPlaybackService audioPlayback, IForcedAlignmentService forcedAlignment,
+            IPronunciationAssessmentService pronunciationAssessment,
+            IAudioQualityProfileStore audioProfiles, Func<int, IAudioCaptureService> createAudioCapture,
+            string classroomTopic, string modelDirectory, bool hasEnglishSpeechVoice)
+        {
+            Translation = translation ?? throw new ArgumentNullException(nameof(translation));
+            SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
+            Conversation = conversation ?? throw new ArgumentNullException(nameof(conversation));
+            GrammarFeedback = grammarFeedback ?? throw new ArgumentNullException(nameof(grammarFeedback));
+            SpeechSynthesis = speechSynthesis ?? throw new ArgumentNullException(nameof(speechSynthesis));
+            AudioPlayback = audioPlayback ?? throw new ArgumentNullException(nameof(audioPlayback));
+            ForcedAlignment = forcedAlignment;
+            PronunciationAssessment = pronunciationAssessment;
+            AudioProfiles = audioProfiles ?? throw new ArgumentNullException(nameof(audioProfiles));
+            CreateAudioCapture = createAudioCapture ?? throw new ArgumentNullException(nameof(createAudioCapture));
+            ClassroomTopic = classroomTopic ?? string.Empty;
+            HasEnglishSpeechVoice = hasEnglishSpeechVoice;
+            if (string.IsNullOrWhiteSpace(modelDirectory))
+                throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
+            ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);
+        }
+
+        public Task DisposeAsync()
+        {
+            lock (_gate)
+            {
+                if (_disposeTask != null) return _disposeTask;
+                _disposeTask = DisposeCoreAsync();
+                return _disposeTask;
+            }
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            Exception firstError = null;
+            await DisposeServiceAsync(PronunciationAssessment, service => service.DisposeAsync(), error => firstError ??= error)
+                .ConfigureAwait(false);
+            await DisposeServiceAsync(ForcedAlignment, service => service.DisposeAsync(), error => firstError ??= error)
+                .ConfigureAwait(false);
+            await DisposeServiceAsync(SpeechRecognition, service => service.DisposeAsync(), error => firstError ??= error)
+                .ConfigureAwait(false);
+            await DisposeServiceAsync(Conversation, service => service.DisposeAsync(), error => firstError ??= error)
+                .ConfigureAwait(false);
+            await DisposeServiceAsync(SpeechSynthesis, service => service.DisposeAsync(), error => firstError ??= error)
+                .ConfigureAwait(false);
+            AudioPlayback.Dispose();
+            if (firstError != null) throw firstError;
+        }
+
+        private static async Task DisposeServiceAsync<T>(T service, Func<T, Task> dispose, Action<Exception> recordError)
+            where T : class
+        {
+            if (service == null) return;
+            try
+            {
+                await dispose(service).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                recordError(error);
+            }
+        }
+    }
+}

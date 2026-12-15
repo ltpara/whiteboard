@@ -177,6 +177,7 @@ namespace Whiteboard.App
                 "当前课件有尚未保存到课件文件的内容。要先保存吗？", "未保存的更改",
                 MessageBoxButton.YesNoCancel, MessageBoxImage.Warning));
             InitializeComponent();
+            Closed += MainWindow_Closed;
             InitializeAnimationInspector();
             InitializeVectorMenu();
             RotationPivot.ItemsSource = new[] { "中心", "左上角", "上边中点", "右上角", "左边中点", "右边中点", "左下角", "下边中点", "右下角" };

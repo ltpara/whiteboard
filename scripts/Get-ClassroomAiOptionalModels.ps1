@@ -1,0 +1,320 @@
+[CmdletBinding()]
+param(
+    [string]$CacheDirectory = "",
+    [string]$ModelDirectory = "",
+    [string]$PackageDirectory = "",
+    [string]$Proxy = "",
+    [switch]$Download,
+    [switch]$VerifyOnly
+)
+
+$ErrorActionPreference = "Stop"
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$buildDirectory = Join-Path $repositoryRoot ".build"
+if ([string]::IsNullOrWhiteSpace($CacheDirectory)) { $CacheDirectory = Join-Path $buildDirectory "ai-classroom-downloads" }
+if ([string]::IsNullOrWhiteSpace($ModelDirectory)) { $ModelDirectory = Join-Path $buildDirectory "Models\ClassroomAi" }
+if ([string]::IsNullOrWhiteSpace($PackageDirectory)) { $PackageDirectory = Join-Path $repositoryRoot "artifacts\ClassroomAi-Models" }
+$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory)
+$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory)
+$PackageDirectory = [System.IO.Path]::GetFullPath($PackageDirectory)
+$packageWorkspace = $PackageDirectory + ".staging-" + [Guid]::NewGuid().ToString("N")
+$packageBackupDirectory = Join-Path $packageWorkspace "backup"
+$modelParentDirectory = Split-Path -Parent $ModelDirectory
+$modelLeafName = Split-Path -Leaf $ModelDirectory
+$packageOutputNames = @(
+    "ClassroomAi-ASR-Models.zip",
+    "ClassroomAi-Tutor-Model.zip",
+    "ClassroomAi-Alignment-Model.zip"
+)
+
+$assets = @(
+    [pscustomobject]@{ Name="vosk-model-small-en-us-0.15.zip"; Url="https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"; Size=41205931L; Sha256="30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498" },
+    [pscustomobject]@{ Name="vosk-model-small-cn-0.22.zip"; Url="https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"; Size=43898754L; Sha256="3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba" },
+    [pscustomobject]@{ Name="english-mfa-v3.1.0.tar.bz2"; Url="https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2"; Size=47559669L; Sha256="945eb4c4a7e620c10ec26d85976b8c9a4221c5d739e01260893acecc0fa81f1f" },
+    [pscustomobject]@{ Name="qwen2.5-1.5b-instruct-q4_k_m.gguf"; Url="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf"; Size=1117320736L; Sha256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e" }
+)
+
+function Get-VerifiedAsset($Asset) {
+    $path = Join-Path $CacheDirectory $Asset.Name
+    if ($Download) {
+        New-Item -ItemType Directory -Path $CacheDirectory -Force | Out-Null
+        $isVerified = $false
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $existingFile = Get-Item -LiteralPath $path
+            if ($existingFile.Length -eq [long]$Asset.Size) {
+                $existingHash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+                $isVerified = $existingHash -eq $Asset.Sha256
+                if (-not $isVerified) { Remove-Item -LiteralPath $path -Force }
+            }
+            elseif ($existingFile.Length -gt [long]$Asset.Size) {
+                Remove-Item -LiteralPath $path -Force
+            }
+        }
+        if (-not $isVerified) {
+            $curl = Get-Command curl.exe -ErrorAction Stop
+            $arguments = @("--location", "--fail", "--retry", "20", "--retry-all-errors", "--retry-delay", "2", "--connect-timeout", "30", "--max-time", "21600", "--continue-at", "-", "--output", $path)
+            if (-not [string]::IsNullOrWhiteSpace($Proxy)) { $arguments += @("--proxy", $Proxy) }
+            $arguments += $Asset.Url
+            & $curl.Source @arguments
+            if ($LASTEXITCODE -ne 0) { throw "下载 $($Asset.Name) 失败，curl 退出代码 $LASTEXITCODE。再次运行 -Download 可续传。" }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "缺少模型资源 $($Asset.Name)。可用 -Download 获取。" }
+    $file = Get-Item -LiteralPath $path
+    if ($file.Length -ne [long]$Asset.Size) { throw "模型资源长度不符：$($Asset.Name)" }
+    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $Asset.Sha256) { throw "模型资源 SHA-256 不符：$($Asset.Name)" }
+    return $path
+}
+
+function Expand-VoskZip([string]$ArchivePath, [string]$ArchiveRoot, [string]$Destination) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    $destinationRoot = [System.IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'
+    try {
+        foreach ($entry in $archive.Entries) {
+            if (-not $entry.FullName.StartsWith($ArchiveRoot + "/", [StringComparison]::Ordinal) -or $entry.FullName.Contains("..") -or $entry.FullName.Contains(":")) {
+                throw "Vosk 模型归档包含不安全或非预期路径：$($entry.FullName)"
+            }
+            $relative = $entry.FullName.Substring($ArchiveRoot.Length).TrimStart('/') -replace '/', '\'
+            if ([string]::IsNullOrWhiteSpace($relative)) { continue }
+            $target = [System.IO.Path]::GetFullPath((Join-Path $Destination $relative))
+            if (-not $target.StartsWith($destinationRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "Vosk 路径越出模型目录。" }
+            if ([string]::IsNullOrEmpty($entry.Name)) { New-Item -ItemType Directory -Path $target -Force | Out-Null; continue }
+            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+            $input = $entry.Open(); $output = [System.IO.File]::Create($target)
+            try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }
+        }
+    }
+    finally { $archive.Dispose() }
+}
+
+function New-Manifest([string]$Directory, [string]$ModelId, [string]$Version, [string]$Source, [string]$Revision, [string]$License) {
+    $manifestPath = Join-Path $Directory "manifest.json"
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Recurse |
+        Where-Object { $_.FullName -ne $manifestPath } | Sort-Object FullName | ForEach-Object {
+            [ordered]@{ path=$_.FullName.Substring($Directory.Length).TrimStart('\').Replace('\', '/'); size=[long]$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+        })
+    if ($files.Count -eq 0) { throw "模型目录没有文件：$Directory" }
+    $manifest = [ordered]@{ schemaVersion=1; modelId=$ModelId; modelVersion=$Version; source=$Source; revision=$Revision; license=$License; files=$files }
+    [System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Test-Manifest([string]$Directory) {
+    $manifestPath = Join-Path $Directory "manifest.json"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "缺少模型 manifest.json：$Directory" }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if ($manifest.schemaVersion -ne 1 -or $manifest.files.Count -eq 0) { throw "模型 manifest 格式无效：$Directory" }
+    $rootPrefix = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+    foreach ($asset in $manifest.files) {
+        $path = [System.IO.Path]::GetFullPath((Join-Path $Directory ($asset.path -replace '/', '\')))
+        if (-not $path.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型 manifest 路径越界：$($asset.path)" }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "模型文件缺失：$($asset.path)" }
+        if ((Get-Item -LiteralPath $path).Length -ne [long]$asset.size) { throw "模型文件大小不符：$($asset.path)" }
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $asset.sha256) { throw "模型文件 SHA-256 不符：$($asset.path)" }
+    }
+}
+
+function Write-Package([string]$SourceRoot, [string]$OutputPath, [string[]]$Prefixes, [string[]]$Files) {
+    Add-Type -AssemblyName System.IO.Compression
+    $temporary = $OutputPath + ".staging-" + [Guid]::NewGuid().ToString("N")
+    $root = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\') + '\'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $OutputPath) -Force | Out-Null
+    try {
+        $includedFiles = @()
+        $stream = [System.IO.File]::Create($temporary)
+        try {
+            $zip = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create, $false, [System.Text.Encoding]::UTF8)
+            try {
+                foreach ($file in (Get-ChildItem -LiteralPath $SourceRoot -File -Recurse | Sort-Object FullName)) {
+                    $relative = $file.FullName.Substring($root.Length).Replace('\', '/')
+                    $include = $Files -contains $relative
+                    foreach ($prefix in $Prefixes) { if ($relative.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $include = $true } }
+                    if (-not $include) { continue }
+                    $includedFiles += $relative
+                    $entry = $zip.CreateEntry($relative, [System.IO.Compression.CompressionLevel]::NoCompression)
+                    $entry.LastWriteTime = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+                    $input = [System.IO.File]::OpenRead($file.FullName); $output = $entry.Open()
+                    try { $input.CopyTo($output) } finally { $input.Dispose(); $output.Dispose() }
+                }
+            }
+            finally { $zip.Dispose() }
+        }
+        finally { $stream.Dispose() }
+
+        if ($includedFiles.Count -eq 0) { throw "模型扩展包没有包含任何文件：$OutputPath" }
+        foreach ($requiredFile in $Files) {
+            if ($includedFiles -notcontains $requiredFile) { throw "模型扩展包缺少必要文件：$requiredFile" }
+        }
+
+        $backup = $OutputPath + ".backup-" + [Guid]::NewGuid().ToString("N")
+        $hasBackup = $false
+        try {
+            if (Test-Path -LiteralPath $OutputPath -PathType Leaf) { Move-Item -LiteralPath $OutputPath -Destination $backup; $hasBackup = $true }
+            Move-Item -LiteralPath $temporary -Destination $OutputPath
+        }
+        catch {
+            if ($hasBackup -and -not (Test-Path -LiteralPath $OutputPath)) { Move-Item -LiteralPath $backup -Destination $OutputPath }
+            throw
+        }
+        if ($hasBackup) {
+            try { Remove-Item -LiteralPath $backup -Force }
+            catch { Write-Warning "新模型包已发布，但旧备份未能删除：$backup" }
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
+        if (Test-Path -LiteralPath $backup -PathType Leaf) { Remove-Item -LiteralPath $backup -Force }
+    }
+}
+
+if ($VerifyOnly) {
+    Test-Manifest (Join-Path $ModelDirectory "ASR\en")
+    Test-Manifest (Join-Path $ModelDirectory "ASR\zh")
+    Test-Manifest (Join-Path $ModelDirectory "Alignment")
+    Test-Manifest (Join-Path $ModelDirectory "Tutor")
+    Write-Output "AI 教室 ASR、对齐和外教模型清单均通过校验：$ModelDirectory"
+    return
+}
+
+$workspaceName = $modelLeafName + ".staging-" + [Guid]::NewGuid().ToString("N")
+$workspace = Join-Path $modelParentDirectory $workspaceName
+$stagedModels = Join-Path $workspace "models"
+$extractDirectory = Join-Path $workspace "extracted"
+$enDirectory = Join-Path $stagedModels "ASR\en"
+$zhDirectory = Join-Path $stagedModels "ASR\zh"
+$alignmentDirectory = Join-Path $stagedModels "Alignment"
+$tutorDirectory = Join-Path $stagedModels "Tutor"
+$licenseDirectory = Join-Path $stagedModels "licenses"
+New-Item -ItemType Directory -Path $enDirectory,$zhDirectory,$alignmentDirectory,$tutorDirectory,$extractDirectory,$licenseDirectory -Force | Out-Null
+$backupName = $modelLeafName + ".backup-" + [Guid]::NewGuid().ToString("N")
+$backupDirectory = Join-Path $modelParentDirectory $backupName
+$backupCreated = $false
+$modelInstalled = $false
+$installedPackagePaths = [System.Collections.Generic.List[string]]::new()
+$backedUpPackagePaths = [System.Collections.Generic.List[string]]::new()
+
+try {
+    $enZip = Get-VerifiedAsset $assets[0]; $zhZip = Get-VerifiedAsset $assets[1]
+    $mfaArchive = Get-VerifiedAsset $assets[2]; $qwenModel = Get-VerifiedAsset $assets[3]
+    Expand-VoskZip $enZip "vosk-model-small-en-us-0.15" $enDirectory
+    Expand-VoskZip $zhZip "vosk-model-small-cn-0.22" $zhDirectory
+    $tar = Get-Command tar.exe -ErrorAction Stop
+    $entries = @(& $tar.Source -tjf $mfaArchive)
+    if ($LASTEXITCODE -ne 0 -or $entries.Count -eq 0) { throw "无法读取 MFA 模型归档。" }
+    foreach ($entry in $entries) {
+        if (-not $entry.StartsWith("english-mfa-v3.1.0/", [StringComparison]::Ordinal) -or $entry.Contains("..") -or $entry.Contains(":")) { throw "MFA 模型归档包含不安全或意外路径：$entry" }
+    }
+    & $tar.Source -xjf $mfaArchive -C $extractDirectory
+    if ($LASTEXITCODE -ne 0) { throw "无法解压 MFA 模型归档。" }
+    $mfaDirectory = Join-Path $extractDirectory "english-mfa-v3.1.0"
+    Get-ChildItem -LiteralPath $mfaDirectory -File | Where-Object { $_.Name -ne "en.wav" } | Copy-Item -Destination $alignmentDirectory
+    Copy-Item -LiteralPath $qwenModel -Destination (Join-Path $tutorDirectory $assets[3].Name)
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\Apache-2.0.txt") -Destination $licenseDirectory
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\CC-BY-4.0.txt") -Destination $licenseDirectory
+    @'
+# Offline speech recognition model notices
+
+The Vosk English vosk-model-small-en-us-0.15 and Chinese vosk-model-small-cn-0.22 archives are distributed under Apache-2.0. Their model page reports English WER 9.85 on LibriSpeech test-clean and 10.38 on TEDLIUM. The Chinese model reports CER 23.54 on SpeechIO-02, 38.29 on SpeechIO-06 and 17.15 on THCHS. These are upstream corpus measurements, not classroom-device results.
+
+Source: https://alphacephei.com/vosk/models
+'@ | Set-Content -LiteralPath (Join-Path $licenseDirectory "ASR-NOTICE.md") -Encoding UTF8
+    @'
+# Local tutor model notice
+
+Qwen2.5-1.5B-Instruct-GGUF at the pinned repository revision is licensed under Apache-2.0. The selected Q4_K_M GGUF file is 1,117,320,736 bytes.
+
+Source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9
+'@ | Set-Content -LiteralPath (Join-Path $licenseDirectory "TUTOR-NOTICE.md") -Encoding UTF8
+    @'
+# English forced-alignment model notice
+
+english-mfa-v3.1.0 is the Sherpa-ONNX packaged Montreal Forced Aligner English acoustic model. Its archive declares CC BY 4.0. The archive's en.wav demonstration recording is excluded. Forced alignment reports word and phone timing against supplied reference text and does not measure pronunciation accuracy.
+
+Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2
+'@ | Set-Content -LiteralPath (Join-Path $licenseDirectory "ALIGNMENT-NOTICE.md") -Encoding UTF8
+    $mfaReadme = Join-Path $mfaDirectory "README.md"
+    if (Test-Path -LiteralPath $mfaReadme -PathType Leaf) { Copy-Item -LiteralPath $mfaReadme -Destination (Join-Path $alignmentDirectory "README.md") }
+
+    New-Manifest $enDirectory "vosk-model-small-en-us" "0.15" $assets[0].Url "0.15" "Apache-2.0"
+    New-Manifest $zhDirectory "vosk-model-small-cn" "0.22" $assets[1].Url "0.22" "Apache-2.0"
+    New-Manifest $alignmentDirectory "english-mfa" "3.1.0" $assets[2].Url "fa-models" "CC-BY-4.0"
+    New-Manifest $tutorDirectory "Qwen2.5-1.5B-Instruct-Q4_K_M" "91cad51170dc346986eccefdc2dd33a9da36ead9" $assets[3].Url "91cad51170dc346986eccefdc2dd33a9da36ead9" "Apache-2.0"
+    Test-Manifest $enDirectory; Test-Manifest $zhDirectory; Test-Manifest $alignmentDirectory; Test-Manifest $tutorDirectory
+
+    New-Item -ItemType Directory -Path $packageWorkspace -Force | Out-Null
+    Write-Package $stagedModels (Join-Path $packageWorkspace $packageOutputNames[0]) @("ASR/") @("licenses/Apache-2.0.txt", "licenses/ASR-NOTICE.md")
+    Write-Package $stagedModels (Join-Path $packageWorkspace $packageOutputNames[1]) @("Tutor/") @("licenses/Apache-2.0.txt", "licenses/TUTOR-NOTICE.md")
+    Write-Package $stagedModels (Join-Path $packageWorkspace $packageOutputNames[2]) @("Alignment/") @("licenses/CC-BY-4.0.txt", "licenses/ALIGNMENT-NOTICE.md")
+
+    if (Test-Path -LiteralPath $ModelDirectory -PathType Container) { Move-Item -LiteralPath $ModelDirectory -Destination $backupDirectory; $backupCreated = $true }
+    Move-Item -LiteralPath $stagedModels -Destination $ModelDirectory
+    $modelInstalled = $true
+    Test-Manifest (Join-Path $ModelDirectory "ASR\en"); Test-Manifest (Join-Path $ModelDirectory "ASR\zh")
+    Test-Manifest (Join-Path $ModelDirectory "Alignment"); Test-Manifest (Join-Path $ModelDirectory "Tutor")
+
+    New-Item -ItemType Directory -Path $PackageDirectory,$packageBackupDirectory -Force | Out-Null
+    foreach ($packageName in $packageOutputNames) {
+        $packageSource = Join-Path $packageWorkspace $packageName
+        $packageDestination = Join-Path $PackageDirectory $packageName
+        if (-not (Test-Path -LiteralPath $packageSource -PathType Leaf)) {
+            throw "没有生成完整的模型扩展包：$packageName"
+        }
+        if (Test-Path -LiteralPath $packageDestination -PathType Leaf) {
+            $packageBackup = Join-Path $packageBackupDirectory $packageName
+            Move-Item -LiteralPath $packageDestination -Destination $packageBackup
+            $backedUpPackagePaths.Add($packageBackup)
+        }
+        Move-Item -LiteralPath $packageSource -Destination $packageDestination
+        $installedPackagePaths.Add($packageDestination)
+    }
+
+    if ($backupCreated) {
+        $prefix = [System.IO.Path]::GetFullPath((Split-Path -Parent $ModelDirectory)).TrimEnd('\') + '\'
+        if (-not [System.IO.Path]::GetFullPath($backupDirectory).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型备份目录超出预期范围。" }
+        try {
+            Remove-Item -LiteralPath $backupDirectory -Recurse -Force
+            $backupCreated = $false
+        }
+        catch {
+            Write-Warning "新模型已校验并启用，但旧模型备份未能删除：$backupDirectory"
+        }
+    }
+}
+catch {
+    foreach ($packagePath in $installedPackagePaths) {
+        if (Test-Path -LiteralPath $packagePath -PathType Leaf) {
+            Remove-Item -LiteralPath $packagePath -Force
+        }
+    }
+    foreach ($packageBackup in $backedUpPackagePaths) {
+        $packageName = Split-Path -Leaf $packageBackup
+        $packageDestination = Join-Path $PackageDirectory $packageName
+        if (-not (Test-Path -LiteralPath $packageDestination)) {
+            Move-Item -LiteralPath $packageBackup -Destination $packageDestination
+        }
+    }
+    if ($modelInstalled -and (Test-Path -LiteralPath $ModelDirectory -PathType Container)) {
+        Remove-Item -LiteralPath $ModelDirectory -Recurse -Force
+        $modelInstalled = $false
+    }
+    if ($backupCreated -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
+        Move-Item -LiteralPath $backupDirectory -Destination $ModelDirectory
+        $backupCreated = $false
+    }
+    throw
+}
+finally {
+    if (Test-Path -LiteralPath $workspace -PathType Container) {
+        $prefix = [System.IO.Path]::GetFullPath((Split-Path -Parent $workspace)).TrimEnd('\') + '\'
+        if (-not [System.IO.Path]::GetFullPath($workspace).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型临时目录超出预期范围。" }
+        Remove-Item -LiteralPath $workspace -Recurse -Force
+    }
+    if (Test-Path -LiteralPath $packageWorkspace -PathType Container) {
+        $prefix = [System.IO.Path]::GetFullPath((Split-Path -Parent $packageWorkspace)).TrimEnd('\') + '\'
+        if (-not [System.IO.Path]::GetFullPath($packageWorkspace).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型扩展包暂存目录超出预期范围。" }
+        Remove-Item -LiteralPath $packageWorkspace -Recurse -Force
+    }
+}
+
+Write-Output "可选离线 AI 教室模型准备完成：$ModelDirectory"
+Write-Output "扩展包输出位置：$PackageDirectory"

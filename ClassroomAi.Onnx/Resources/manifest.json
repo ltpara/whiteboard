@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "opus-mt-en-zh-67163e6-zh-en-76acd7d",
+  "tokenizerImplementation": "Tokenizers.DotNet 1.4.1",
+  "tokenizerNormalization": "NFKC",
+  "onnxRuntimeVersion": "1.32.0",
+  "assets": [
+    {
+      "direction": "en-zh",
+      "path": "en-zh/config.json",
+      "length": 1503,
+      "sha256": "4727d1229a04f95bf6f39abf949d8080615433d99d6ebd85f81c09edd247d5fa",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-en-zh/resolve/67163e6dad4b713c7818f357874163fd8111fde3/config.json"
+    },
+    {
+      "direction": "en-zh",
+      "path": "en-zh/generation_config.json",
+      "length": 293,
+      "sha256": "b743baabb7da4c1a2f19fe558bd6b4c0c7c3b0762fcb5ca7a48fe5a2c2219803",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-en-zh/resolve/67163e6dad4b713c7818f357874163fd8111fde3/generation_config.json"
+    },
+    {
+      "direction": "en-zh",
+      "path": "en-zh/tokenizer.json",
+      "length": 6380952,
+      "sha256": "d0c7da27056e8f42adce9e76d8e792e5daa64e15f5acd2e7aabf0121877dd4c1",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-en-zh/resolve/67163e6dad4b713c7818f357874163fd8111fde3/tokenizer.json"
+    },
+    {
+      "direction": "en-zh",
+      "path": "en-zh/onnx/encoder_model_quantized.onnx",
+      "length": 52899742,
+      "sha256": "d3b7912bf6a9bd27e4c074c2df91d4ff3d5b4bc5f7f6c8d7cc9c805c98fbafee",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-en-zh/resolve/67163e6dad4b713c7818f357874163fd8111fde3/onnx/encoder_model_quantized.onnx"
+    },
+    {
+      "direction": "en-zh",
+      "path": "en-zh/onnx/decoder_model_merged_quantized.onnx",
+      "length": 60212804,
+      "sha256": "023be4f841f4c47cd65fffcbaa81c0d99d7f7e0138f7ba0e03fa220a4e688aff",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-en-zh/resolve/67163e6dad4b713c7818f357874163fd8111fde3/onnx/decoder_model_merged_quantized.onnx"
+    },
+    {
+      "direction": "zh-en",
+      "path": "zh-en/config.json",
+      "length": 1389,
+      "sha256": "293d318fce41dbf04114eac45037bb88a32d7c4ee21011a75e24a8b98ca45ad1",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-zh-en/resolve/76acd7de3bfc1209bdda1611f1dfef405222584b/config.json"
+    },
+    {
+      "direction": "zh-en",
+      "path": "zh-en/generation_config.json",
+      "length": 293,
+      "sha256": "8dc29fef0fe82109f94ef3c2e6ea6bded3215d357b226c34cf7b4630726766c9",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-zh-en/resolve/76acd7de3bfc1209bdda1611f1dfef405222584b/generation_config.json"
+    },
+    {
+      "direction": "zh-en",
+      "path": "zh-en/tokenizer.json",
+      "length": 6381339,
+      "sha256": "b306d0301cf280bfd647d7067b5ade2a97b987e6d678df110703c002433643ff",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-zh-en/resolve/76acd7de3bfc1209bdda1611f1dfef405222584b/tokenizer.json"
+    },
+    {
+      "direction": "zh-en",
+      "path": "zh-en/onnx/encoder_model_quantized.onnx",
+      "length": 52899742,
+      "sha256": "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-zh-en/resolve/76acd7de3bfc1209bdda1611f1dfef405222584b/onnx/encoder_model_quantized.onnx"
+    },
+    {
+      "direction": "zh-en",
+      "path": "zh-en/onnx/decoder_model_merged_quantized.onnx",
+      "length": 60212804,
+      "sha256": "c6b7f04ff1ba0fbd1bf6852599b4c0cad6fe512d57cd887f44ef36cf705424cb",
+      "url": "https://modelscope.cn/models/Xenova/opus-mt-zh-en/resolve/76acd7de3bfc1209bdda1611f1dfef405222584b/onnx/decoder_model_merged_quantized.onnx"
+    }
+  ]
+}

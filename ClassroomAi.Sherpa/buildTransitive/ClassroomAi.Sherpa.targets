@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <ClassroomAiSherpaRuntimeVersion Condition="'$(ClassroomAiSherpaRuntimeVersion)' == ''">2.0.4</ClassroomAiSherpaRuntimeVersion>
+    <ClassroomAiVoskVersion Condition="'$(ClassroomAiVoskVersion)' == ''">0.3.38</ClassroomAiVoskVersion>
+  </PropertyGroup>
+  <Target Name="ValidateClassroomAiSherpaArchitecture" BeforeTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' != 'x64'">
+    <Error Text="ClassroomAi.Sherpa requires a Windows x64 .NET Framework host. Set PlatformTarget to x64 and Prefer32Bit to false." />
+  </Target>
+  <Target Name="CopyClassroomAiSherpaWindowsNativeDependencies" AfterTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' == 'x64'">
+    <ItemGroup>
+      <ClassroomAiSherpaNativeDependency Include="$(NuGetPackageRoot)org.k2fsa.sherpa.onnx.runtime.win-x64/$(ClassroomAiSherpaRuntimeVersion)/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiVoskNativeDependency Include="$(NuGetPackageRoot)vosk/$(ClassroomAiVoskVersion)/build/lib/win-x64/*.dll" />
+    </ItemGroup>
+    <Error Condition="'@(ClassroomAiSherpaNativeDependency)' == ''"
+           Text="ClassroomAi.Sherpa native runtime assets were not restored for Windows x64. Restore NuGet packages and rebuild." />
+    <Copy SourceFiles="@(ClassroomAiSherpaNativeDependency)" DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ClassroomAiVoskNativeDependency)" DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

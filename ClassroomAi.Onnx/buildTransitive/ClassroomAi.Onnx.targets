@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <ClassroomAiOnnxRuntimeVersion Condition="'$(ClassroomAiOnnxRuntimeVersion)' == ''">1.32.0</ClassroomAiOnnxRuntimeVersion>
+    <ClassroomAiTokenizerRuntimeVersion Condition="'$(ClassroomAiTokenizerRuntimeVersion)' == ''">1.4.1</ClassroomAiTokenizerRuntimeVersion>
+  </PropertyGroup>
+  <Target Name="ValidateClassroomAiWindowsNativeArchitecture" BeforeTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' != 'x64'">
+    <Error Text="ClassroomAi.Onnx requires a Windows x64 .NET Framework host. Set PlatformTarget to x64 and Prefer32Bit to false." />
+  </Target>
+  <Target Name="CopyClassroomAiWindowsNativeDependencies" AfterTargets="Build"
+          Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework' and '$(PlatformTarget)' == 'x64'">
+    <ItemGroup>
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime/$(ClassroomAiOnnxRuntimeVersion)/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)tokenizers.dotnet.runtime.win-x64/$(ClassroomAiTokenizerRuntimeVersion)/runtimes/win-x64/native/*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ClassroomAiNativeDependency)" DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>
