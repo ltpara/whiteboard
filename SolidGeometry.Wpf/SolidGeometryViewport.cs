@@ -455,6 +455,17 @@ namespace SolidGeometry.Wpf
             base.OnMouseLeftButtonUp(e);
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && _interactionMode != SolidViewportInteractionMode.Rotate)
+            {
+                InteractionMode = SolidViewportInteractionMode.Rotate;
+                e.Handled = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
             _isLineCutting = false;
