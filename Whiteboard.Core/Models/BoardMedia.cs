@@ -62,6 +62,7 @@ namespace Whiteboard.Core.Models
                 case ".mp3": return "audio/mpeg";
                 case ".wav": return "audio/wav";
                 case ".mp4": return "video/mp4";
+                case ".wmv": return "video/x-ms-wmv";
                 case ".txt": return "text/plain";
                 case ".pdf": return "application/pdf";
                 case ".docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";

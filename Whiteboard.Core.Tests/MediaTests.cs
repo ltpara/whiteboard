@@ -28,6 +28,7 @@ namespace Whiteboard.Core.Tests
             string sound = Path.Combine(folder, "听力.wav");
             string duplicate = Path.Combine(folder, "重命名.WAV");
             string video = Path.Combine(folder, "实验.mp4");
+            string legacyVideo = Path.Combine(folder, "老格式.wmv");
             string mp3 = Path.Combine(folder, "单词.mp3");
             string saved = Path.Combine(folder, "另存.wboard");
             byte[] sample = new byte[180000];
@@ -38,6 +39,7 @@ namespace Whiteboard.Core.Tests
                 File.WriteAllBytes(sound, sample);
                 File.Copy(sound, duplicate);
                 File.WriteAllBytes(video, new byte[] { 2, 3, 4 });
+                File.WriteAllBytes(legacyVideo, new byte[] { 5, 6, 7 });
                 File.WriteAllBytes(mp3, new byte[] { 10, 40 });
                 string id;
                 using (var doc = BoardDocument.CreateNew())
@@ -45,12 +47,14 @@ namespace Whiteboard.Core.Tests
                     var wav = doc.Media.Import(sound);
                     id = wav.Id;
                     Assert(doc.Media.Import(duplicate) == wav, "Renamed media was imported twice.");
-                    Assert(doc.Media.Import(video).ContentType == "video/mp4" && doc.Media.Import(mp3).ContentType == "audio/mpeg" &&
-                        doc.Media.Items.Count == 3 && doc.Media.TotalBytes == sample.Length + 5, "Media accounting or content types failed.");
+                    Assert(doc.Media.Import(video).ContentType == "video/mp4" && doc.Media.Import(legacyVideo).ContentType == "video/x-ms-wmv" &&
+                        doc.Media.Import(mp3).ContentType == "audio/mpeg" && doc.Media.Items.Count == 4 &&
+                        doc.Media.TotalBytes == sample.Length + 8, "Media accounting or content types failed.");
                     File.Delete(sound);
                     File.Delete(duplicate);
                     File.Delete(mp3);
                     File.Delete(video);
+                    File.Delete(legacyVideo);
                     doc.Media.Remove(id);
                     doc.Media.Restore(wav);
                     Assert(ReadMedia(wav).SequenceEqual(sample), "Moving original media invalidated an import.");
@@ -59,7 +63,7 @@ namespace Whiteboard.Core.Tests
                 using (var file = File.OpenRead(original))
                 using (var zip = new ZipArchive(file, ZipArchiveMode.Read))
                 {
-                    Assert(zip.Entries.Count(e => e.FullName.StartsWith("media/")) == 3, "Package did not deduplicate media.");
+                    Assert(zip.Entries.Count(e => e.FullName.StartsWith("media/")) == 4, "Package did not deduplicate media.");
                     using (var reader = new StreamReader(zip.GetEntry("manifest.json").Open()))
                         Assert(!reader.ReadToEnd().Contains(Path.GetFileName(folder)), "Package retained a local media path.");
                 }

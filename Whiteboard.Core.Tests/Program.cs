@@ -59,6 +59,8 @@ namespace Whiteboard.Core.Tests
                 EmbeddedMediaSurvivesSaveAndRecovery();
                 MediaLimitsAndLazyIntegrityChecks();
                 PowerPointInheritsPlaceholderGeometryAndReportsFallbacks();
+                PowerPointFlattensGroupsIntoEditableObjects();
+                PowerPointImportsCommonPresetAndFreeformShapes();
                 PowerPointUsesThemeLinkedToEachMaster();
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 PowerPointOffice2024FixtureImportsAndRoundTrips();
@@ -378,6 +380,113 @@ namespace Whiteboard.Core.Tests
             {
                 DeleteIfExists(path);
             }
+        }
+
+        private static void PowerPointFlattensGroupsIntoEditableObjects()
+        {
+            string path = NewTemporaryPath();
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            string rectangle(string id, string x, string y, string width, string height) =>
+                "<p:sp><p:nvSpPr><p:cNvPr id='" + id + "' name='Grouped rectangle'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='" + x + "' y='" + y + "'/><a:ext cx='" + width + "' cy='" + height + "'/></a:xfrm>" +
+                "<a:solidFill><a:srgbClr val='FF0000'/></a:solidFill><a:prstGeom prst='rect'/></p:spPr></p:sp>";
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + officeRelationships + "'><p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rId1' Type='" + officeRelationships + "/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
+                        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id='10' name='Outer'/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
+                        "<p:grpSpPr><a:xfrm><a:off x='1000' y='2000'/><a:ext cx='2000' cy='1000'/><a:chOff x='100' y='100'/><a:chExt cx='1000' cy='500'/></a:xfrm></p:grpSpPr>" +
+                        rectangle("11", "200", "150", "100", "50") +
+                        "<p:grpSp><p:nvGrpSpPr><p:cNvPr id='12' name='Inner'/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
+                        "<p:grpSpPr><a:xfrm><a:off x='300' y='200'/><a:ext cx='400' cy='200'/><a:chOff x='0' y='0'/><a:chExt cx='200' cy='100'/></a:xfrm></p:grpSpPr>" +
+                        rectangle("13", "20", "10", "20", "10") +
+                        "</p:grpSp></p:grpSp></p:spTree></p:cSld></p:sld>");
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement[] rectangles = result.Document.Pages[0].Elements.Where(element =>
+                        element.Type == BoardElementType.Rectangle).ToArray();
+                    Assert(rectangles.Length == 2 && rectangles[0].Left == 120 && rectangles[0].Top == 210 &&
+                        rectangles[0].Width == 20 && rectangles[0].Height == 10 &&
+                        rectangles[1].Left == 148 && rectangles[1].Top == 224 &&
+                        rectangles[1].Width == 8 && rectangles[1].Height == 4 &&
+                        rectangles.All(element => element.GroupId == rectangles[0].GroupId) &&
+                        !string.IsNullOrWhiteSpace(rectangles[0].GroupId) && result.SkippedItemCount == 0,
+                        "Nested grouped shapes did not preserve scaled position, size, or group membership. " +
+                        string.Join(";", rectangles.Select(element => string.Join(",", element.Left, element.Top,
+                            element.Width, element.Height, element.GroupId))) + "; skipped=" + result.SkippedItemCount);
+                }
+                finally { result.Document.Dispose(); }
+            }
+            finally { DeleteIfExists(path); }
+        }
+
+        private static void PowerPointImportsCommonPresetAndFreeformShapes()
+        {
+            string path = NewTemporaryPath();
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            string Shape(string id, string name, string preset, string x, string y) =>
+                "<p:sp><p:nvSpPr><p:cNvPr id='" + id + "' name='" + name + "'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                "<p:spPr><a:xfrm><a:off x='" + x + "' y='" + y + "'/><a:ext cx='2000' cy='1000'/></a:xfrm>" +
+                (preset == null
+                    ? "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l='0' t='0' r='r' b='b'/>" +
+                      "<a:pathLst><a:path w='100' h='100'><a:moveTo><a:pt x='0' y='0'/></a:moveTo>" +
+                      "<a:cubicBezTo><a:pt x='0' y='50'/><a:pt x='50' y='100'/><a:pt x='100' y='50'/></a:cubicBezTo>" +
+                      "<a:lnTo><a:pt x='100' y='0'/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"
+                    : "<a:prstGeom prst='" + preset + "'><a:avLst/></a:prstGeom>") +
+                "<a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr></p:sp>";
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + officeRelationships + "'><p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rId1' Type='" + officeRelationships + "/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
+                        Shape("1", "Hexagon", "hexagon", "100", "200") + Shape("2", "Arrow", "rightArrow", "3000", "200") +
+                        Shape("3", "Down arrow", "downArrow", "5000", "200") + Shape("4", "Freeform", null, "7000", "200") +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='5' name='Unsupported callout'/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                        "<p:spPr><a:xfrm><a:off x='100' y='1600'/><a:ext cx='2000' cy='1000'/></a:xfrm>" +
+                        "<a:prstGeom prst='cloudCallout'><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val='336699'/></a:solidFill></p:spPr>" +
+                        "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang='zh-CN'/><a:t>Callout text remains</a:t></a:r><a:endParaRPr lang='zh-CN'/></a:p></p:txBody></p:sp>" +
+                        "</p:spTree></p:cSld></p:sld>");
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement[] vectors = result.Document.Pages[0].Elements.Where(element => element.Type == BoardElementType.Vector).ToArray();
+                    BoardElement retainedText = result.Document.Pages[0].Elements.FirstOrDefault(element =>
+                        element.Type == BoardElementType.Text && element.Content == "Callout text remains");
+                    Assert(vectors.Length == 4 && vectors[0].Vector.Kind == VectorKind.RegularPolygon && vectors[0].Vector.Sides == 6 &&
+                        vectors[1].Vector.Kind == VectorKind.BlockArrow && vectors[2].Vector.Kind == VectorKind.BlockArrow &&
+                        vectors[2].Rotation == 90 && vectors[3].Vector.Kind == VectorKind.Polygon &&
+                        vectors[3].Vector.Points.Count == 10 && vectors.All(element => element.FillColor == "#FF336699") &&
+                        retainedText != null && result.SkippedItemCount == 1 &&
+                        result.SkippedItemKinds.TryGetValue("sp:cloudCallout", out int skippedCallouts) && skippedCallouts == 1,
+                        "Common Office vectors, retained text, or unsupported visual diagnostics were not imported as expected.");
+                }
+                finally { result.Document.Dispose(); }
+            }
+            finally { DeleteIfExists(path); }
         }
 
         private static void PowerPointImportPreservesPagesAndSupportedObjects()

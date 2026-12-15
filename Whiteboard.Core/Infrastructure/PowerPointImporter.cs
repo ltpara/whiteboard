@@ -145,7 +145,10 @@ namespace Whiteboard.Core.Infrastructure
                         RegisterShapeElement(item, page, elementCountBefore, shapeElementIds);
                         continue;
                     }
-                    if (item.Name == P + "sp" || item.Name == P + "cxnSp")
+                    if (item.Name == P + "grpSp")
+                        ImportGroup(item, page, layout, unplacedText, shapeElementIds, slideRelationships,
+                            GroupTransform.Identity, Guid.NewGuid().ToString("N"));
+                    else if (item.Name == P + "sp" || item.Name == P + "cxnSp")
                         ImportShape(item, page, layout, unplacedText);
                     else if (item.Name == P + "pic")
                         ImportPicture(item, page, slideRelationships);
@@ -179,8 +182,8 @@ namespace Whiteboard.Core.Infrastructure
                 Document = _document,
                 SkippedItemCount = _skippedItemCount,
                 SkippedItemPages = skippedPages.AsReadOnly(),
-                ApproximateLayoutPages = approximatePages.AsReadOnly()
-                ,SkippedItemKinds = new Dictionary<string, int>(_skippedItemKinds, StringComparer.Ordinal)
+                ApproximateLayoutPages = approximatePages.AsReadOnly(),
+                SkippedItemKinds = new Dictionary<string, int>(_skippedItemKinds, StringComparer.Ordinal)
             };
         }
 
@@ -201,6 +204,108 @@ namespace Whiteboard.Core.Infrastructure
                 TextDefaults.TryGetValue(key, out properties);
         }
 
+        private struct GroupTransform
+        {
+            public double ScaleX;
+            public double ScaleY;
+            public double OffsetX;
+            public double OffsetY;
+
+            public static GroupTransform Identity => new GroupTransform { ScaleX = 1, ScaleY = 1 };
+        }
+
+        private void ImportGroup(XElement group, BoardPage page, PlaceholderMap layout, List<BoardElement> unplacedText,
+            IDictionary<string, string> shapeElementIds, IDictionary<string, string> slideRelationships,
+            GroupTransform parentTransform, string groupId)
+        {
+            if (!group.Elements().Any(child => child.Name != P + "nvGrpSpPr" && child.Name != P + "grpSpPr"))
+            {
+                SkipItem("grpSp");
+                return;
+            }
+
+            XElement transform = group.Element(P + "grpSpPr")?.Element(A + "xfrm");
+            long offsetX = ParseLong((string)transform?.Element(A + "off")?.Attribute("x"));
+            long offsetY = ParseLong((string)transform?.Element(A + "off")?.Attribute("y"));
+            long extentX = ParsePositiveLong((string)transform?.Element(A + "ext")?.Attribute("cx"));
+            long extentY = ParsePositiveLong((string)transform?.Element(A + "ext")?.Attribute("cy"));
+            long childOffsetX = ParseLong((string)transform?.Element(A + "chOff")?.Attribute("x"));
+            long childOffsetY = ParseLong((string)transform?.Element(A + "chOff")?.Attribute("y"));
+            long childExtentX = ParsePositiveLong((string)transform?.Element(A + "chExt")?.Attribute("cx"));
+            long childExtentY = ParsePositiveLong((string)transform?.Element(A + "chExt")?.Attribute("cy"));
+            if (extentX == 0 || extentY == 0 || childExtentX == 0 || childExtentY == 0)
+            {
+                SkipItem("grpSpTransform");
+                return;
+            }
+
+            var childTransform = new GroupTransform
+            {
+                ScaleX = parentTransform.ScaleX * extentX / childExtentX,
+                ScaleY = parentTransform.ScaleY * extentY / childExtentY,
+                OffsetX = parentTransform.OffsetX + parentTransform.ScaleX *
+                    (offsetX - childOffsetX * (double)extentX / childExtentX),
+                OffsetY = parentTransform.OffsetY + parentTransform.ScaleY *
+                    (offsetY - childOffsetY * (double)extentY / childExtentY)
+            };
+
+            foreach (XElement child in group.Elements())
+            {
+                if (child.Name == P + "nvGrpSpPr" || child.Name == P + "grpSpPr") continue;
+                int elementCountBefore = page.Elements.Count;
+                if (child.Name == P + "grpSp")
+                {
+                    ImportGroup(child, page, layout, unplacedText, shapeElementIds, slideRelationships, childTransform, groupId);
+                }
+                else
+                {
+                    XElement transformed = new XElement(child);
+                    if (!TryApplyGroupTransform(transformed, childTransform))
+                    {
+                        SkipItem("groupChildTransform");
+                        continue;
+                    }
+                    if (!TryImportMedia(transformed, page, slideRelationships))
+                    {
+                        if (transformed.Name == P + "sp" || transformed.Name == P + "cxnSp")
+                            ImportShape(transformed, page, layout, unplacedText);
+                        else if (transformed.Name == P + "pic")
+                            ImportPicture(transformed, page, slideRelationships);
+                        else if (transformed.Name == P + "graphicFrame")
+                            ImportTable(transformed, page);
+                        else
+                            SkipItem(transformed.Name.LocalName);
+                    }
+                    RegisterShapeElement(transformed, page, elementCountBefore, shapeElementIds);
+                }
+
+                for (int index = elementCountBefore; index < page.Elements.Count; index++)
+                    page.Elements[index].GroupId = groupId;
+            }
+        }
+
+        private bool TryApplyGroupTransform(XElement item, GroupTransform transform)
+        {
+            XElement properties = item.Name == P + "graphicFrame" ? item.Element(P + "xfrm")
+                : item.Element(P + "spPr")?.Element(A + "xfrm");
+            XElement offset = properties?.Element(A + "off");
+            XElement extent = properties?.Element(A + "ext");
+            if (offset == null || extent == null) return false;
+
+            long x = ParseLong((string)offset.Attribute("x"));
+            long y = ParseLong((string)offset.Attribute("y"));
+            long width = ParseLong((string)extent.Attribute("cx"));
+            long height = ParseLong((string)extent.Attribute("cy"));
+            offset.SetAttributeValue("x", FormatEmu(transform.OffsetX + transform.ScaleX * x));
+            offset.SetAttributeValue("y", FormatEmu(transform.OffsetY + transform.ScaleY * y));
+            extent.SetAttributeValue("cx", FormatEmu(transform.ScaleX * width));
+            extent.SetAttributeValue("cy", FormatEmu(transform.ScaleY * height));
+            return true;
+        }
+
+        private static string FormatEmu(double value) =>
+            Math.Round(value).ToString(CultureInfo.InvariantCulture);
+
         private static void RegisterShapeElement(XElement item, BoardPage page, int elementCountBefore,
             IDictionary<string, string> shapeElementIds)
         {
@@ -219,7 +324,7 @@ namespace Whiteboard.Core.Infrastructure
                 string shapeId = (string)target?.Attribute("spid");
                 if (string.IsNullOrWhiteSpace(shapeId) || !shapeElementIds.TryGetValue(shapeId, out string targetId))
                 {
-                    _skippedItemCount++;
+                    SkipItem("animationTarget");
                     continue;
                 }
 
@@ -342,7 +447,7 @@ namespace Whiteboard.Core.Infrastructure
             {
                 if (!TryGetBounds(transform, out double mathLeft, out double mathTop, out double mathWidth, out double mathHeight))
                 {
-                    _skippedItemCount++;
+                    SkipItem("mathBounds");
                     return;
                 }
                 try
@@ -357,7 +462,7 @@ namespace Whiteboard.Core.Infrastructure
                 }
                 catch (FormatException)
                 {
-                    _skippedItemCount++;
+                    SkipItem("mathStructure");
                 }
                 return;
             }
@@ -371,7 +476,7 @@ namespace Whiteboard.Core.Infrastructure
             }
             if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
             {
-                if (ph == null) { _skippedItemCount++; return; }
+                if (ph == null) { SkipItem("shapeBounds"); return; }
                 BoardElement fallback = CreateTextElement(textBody, _document.CanvasWidth * 0.05, 0,
                     _document.CanvasWidth * 0.9, _document.CanvasHeight, inheritedTextDefaults);
                 fallback.Rotation = ReadRotation(transform);
@@ -382,6 +487,9 @@ namespace Whiteboard.Core.Infrastructure
 
             XElement geometry = shapeProperties?.Element(A + "prstGeom");
             string preset = (string)geometry?.Attribute("prst");
+            VectorShape vector = ReadPresetVector(preset);
+            if (vector == null && shapeProperties?.Element(A + "custGeom") != null)
+                vector = ReadCustomVector(shapeProperties.Element(A + "custGeom"));
             bool connector = shape.Name == P + "cxnSp";
             bool textBox = shape.Name == P + "sp" &&
                 (string)shape.Element(P + "nvSpPr")?.Element(P + "cNvSpPr")?.Attribute("txBox") == "1";
@@ -408,9 +516,20 @@ namespace Whiteboard.Core.Infrastructure
                 }
                 page.Elements.Add(visual);
             }
-            else if (!textBox && !type.HasValue && !HasAnyText(shape.Element(P + "txBody")))
+            else if (!textBox && !type.HasValue && vector != null)
             {
-                _skippedItemCount++;
+                BoardElement visual = BoardElement.CreateVector(vector, left, top);
+                visual.Width = width;
+                visual.Height = height;
+                visual.Rotation = ReadRotation(transform) + PresetRotation(preset);
+                visual.FillColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
+                visual.StrokeThickness = ReadLineWidth(shapeProperties?.Element(A + "ln"));
+                page.Elements.Add(visual);
+            }
+            else if (!textBox && !type.HasValue &&
+                (geometry != null || shapeProperties?.Element(A + "custGeom") != null))
+            {
+                SkipItem(shape.Name.LocalName + ":" + (preset ?? "customGeom"));
             }
 
             if (!HasAnyText(textBody)) return;
@@ -418,6 +537,100 @@ namespace Whiteboard.Core.Infrastructure
             BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
+        }
+
+        private static VectorShape ReadPresetVector(string preset)
+        {
+            if (preset == "hexagon") return new VectorShape { Kind = VectorKind.RegularPolygon, Sides = 6 };
+            if (preset == "rightArrow") return new VectorShape { Kind = VectorKind.BlockArrow };
+            if (preset == "downArrow") return new VectorShape { Kind = VectorKind.BlockArrow };
+            if (preset == "upDownArrow") return new VectorShape
+            {
+                Kind = VectorKind.Polygon,
+                Points = new List<MotionPoint>
+                {
+                    new MotionPoint { X = .36, Y = .28 }, new MotionPoint { X = .16, Y = .28 },
+                    new MotionPoint { X = .5, Y = 0 }, new MotionPoint { X = .84, Y = .28 },
+                    new MotionPoint { X = .64, Y = .28 }, new MotionPoint { X = .64, Y = .72 },
+                    new MotionPoint { X = .84, Y = .72 }, new MotionPoint { X = .5, Y = 1 },
+                    new MotionPoint { X = .16, Y = .72 }, new MotionPoint { X = .36, Y = .72 }
+                }
+            };
+            return null;
+        }
+
+        private static double PresetRotation(string preset) => preset == "downArrow" ? 90 : 0;
+
+        private static VectorShape ReadCustomVector(XElement customGeometry)
+        {
+            List<XElement> paths = customGeometry.Element(A + "pathLst")?.Elements(A + "path").ToList();
+            if (paths == null || paths.Count != 1) return null;
+            XElement path = paths[0];
+            double pathWidth = ParseDouble((string)path.Attribute("w"), 0);
+            double pathHeight = ParseDouble((string)path.Attribute("h"), 0);
+            if (pathWidth <= 0 || pathHeight <= 0) return null;
+
+            var points = new List<MotionPoint>();
+            double currentX = 0, currentY = 0;
+            bool hasCurrent = false;
+            bool closed = false;
+            foreach (XElement command in path.Elements())
+            {
+                if (command.Name == A + "close")
+                {
+                    closed = true;
+                    continue;
+                }
+                if (command.Name == A + "moveTo" || command.Name == A + "lnTo")
+                {
+                    XElement point = command.Element(A + "pt");
+                    if (point == null || !TryReadPathPoint(point, pathWidth, pathHeight, out currentX, out currentY)) return null;
+                    if (command.Name == A + "moveTo" && points.Count > 0) return null;
+                    points.Add(new MotionPoint { X = currentX, Y = currentY });
+                    hasCurrent = true;
+                    continue;
+                }
+                if (command.Name == A + "cubicBezTo" && hasCurrent)
+                {
+                    List<XElement> controls = command.Elements(A + "pt").ToList();
+                    if (controls.Count != 3 || controls.Any(control =>
+                        !TryReadPathPoint(control, pathWidth, pathHeight, out _, out _))) return null;
+                    TryReadPathPoint(controls[0], pathWidth, pathHeight, out double firstX, out double firstY);
+                    TryReadPathPoint(controls[1], pathWidth, pathHeight, out double secondX, out double secondY);
+                    TryReadPathPoint(controls[2], pathWidth, pathHeight, out double endX, out double endY);
+                    double startX = currentX, startY = currentY;
+                    for (int step = 1; step <= 8; step++)
+                    {
+                        double t = step / 8.0, inverse = 1 - t;
+                        points.Add(new MotionPoint
+                        {
+                            X = inverse * inverse * inverse * startX + 3 * inverse * inverse * t * firstX +
+                                3 * inverse * t * t * secondX + t * t * t * endX,
+                            Y = inverse * inverse * inverse * startY + 3 * inverse * inverse * t * firstY +
+                                3 * inverse * t * t * secondY + t * t * t * endY
+                        });
+                    }
+                    currentX = endX;
+                    currentY = endY;
+                    continue;
+                }
+                return null;
+            }
+
+            if (points.Count < (closed ? 3 : 2)) return null;
+            return new VectorShape
+            {
+                Kind = closed ? VectorKind.Polygon : VectorKind.Polyline,
+                Points = points
+            };
+        }
+
+        private static bool TryReadPathPoint(XElement point, double width, double height, out double x, out double y)
+        {
+            x = ParseDouble((string)point.Attribute("x"), double.NaN) / width;
+            y = ParseDouble((string)point.Attribute("y"), double.NaN) / height;
+            return !double.IsNaN(x) && !double.IsNaN(y) && !double.IsInfinity(x) && !double.IsInfinity(y) &&
+                x >= 0 && x <= 1 && y >= 0 && y <= 1;
         }
 
         private string ConvertMathToMarkup(XElement node)
@@ -463,22 +676,22 @@ namespace Whiteboard.Core.Infrastructure
                 (string)mediaReference.Attribute(R + "embed");
             if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string mediaPart))
             {
-                _skippedItemCount++;
+                SkipItem("mediaRelationship");
                 return true;
             }
             if (!_entries.TryGetValue(mediaPart, out ZipArchiveEntry mediaEntry) || mediaEntry.Length <= 0 ||
                 mediaEntry.Length > DocumentCapacity.MaximumMediaFileBytes)
             {
-                _skippedItemCount++;
+                SkipItem("mediaPayload");
                 return true;
             }
 
             string extension = Path.GetExtension(mediaPart).ToLowerInvariant();
-            BoardElementType type = extension == ".mp4" ? BoardElementType.Video
+            BoardElementType type = extension == ".mp4" || extension == ".wmv" ? BoardElementType.Video
                 : extension == ".mp3" || extension == ".wav" ? BoardElementType.Audio : (BoardElementType)(-1);
             if (type == (BoardElementType)(-1))
             {
-                _skippedItemCount++;
+                SkipItem("mediaType");
                 return true;
             }
 
@@ -519,7 +732,7 @@ namespace Whiteboard.Core.Infrastructure
             }
             catch (InvalidDataException)
             {
-                _skippedItemCount++;
+                SkipItem("mediaImport");
             }
             return true;
         }
@@ -529,14 +742,14 @@ namespace Whiteboard.Core.Infrastructure
             XElement transform = picture.Element(P + "spPr")?.Element(A + "xfrm");
             if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
             {
-                _skippedItemCount++;
+                SkipItem("pictureBounds");
                 return;
             }
 
             string relationshipId = (string)picture.Descendants(A + "blip").FirstOrDefault()?.Attribute(R + "embed");
             if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string imagePart))
             {
-                _skippedItemCount++;
+                SkipItem("pictureRelationship");
                 return;
             }
 
@@ -546,7 +759,7 @@ namespace Whiteboard.Core.Infrastructure
                     imageEntry.Length > MaximumImageLength || _assets.Count >= DocumentCapacity.MaximumAssets ||
                     _assets.Sum(asset => (long)asset.Data.Length) + imageEntry.Length > DocumentCapacity.MaximumAssetBytes)
                 {
-                    _skippedItemCount++;
+                    SkipItem("picturePayload");
                     return;
                 }
 
@@ -554,7 +767,7 @@ namespace Whiteboard.Core.Infrastructure
                 if (contentType != "image/png" && contentType != "image/jpeg" &&
                     contentType != "image/bmp" && contentType != "image/gif")
                 {
-                    _skippedItemCount++;
+                    SkipItem("pictureType");
                     return;
                 }
 
@@ -581,7 +794,7 @@ namespace Whiteboard.Core.Infrastructure
             XElement transform = graphicFrame.Element(P + "xfrm");
             if (table == null || !TryGetBounds(transform, out double left, out double top, out double width, out double height))
             {
-                _skippedItemCount++;
+                SkipItem("tableBounds");
                 return;
             }
 
@@ -593,7 +806,7 @@ namespace Whiteboard.Core.Infrastructure
             if (sourceRows.Count == 0 || sourceRows.Count > 50 || columnCount == 0 || columnCount > 50 ||
                 sourceRows.Any(row => row.Elements(A + "tc").Count() > columnCount))
             {
-                _skippedItemCount++;
+                SkipItem("tableStructure");
                 return;
             }
 
@@ -651,7 +864,7 @@ namespace Whiteboard.Core.Infrastructure
             }
             catch (InvalidOperationException)
             {
-                _skippedItemCount++;
+                SkipItem("tableSpan");
                 return;
             }
             var element = new BoardElement
