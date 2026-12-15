@@ -169,7 +169,14 @@ namespace Whiteboard.Core.Infrastructure
             };
         }
 
-        private sealed class PlaceholderMap : Dictionary<string, XElement> { }
+        private sealed class PlaceholderMap : Dictionary<string, XElement>
+        {
+            public Dictionary<string, XElement> TextDefaults { get; } =
+                new Dictionary<string, XElement>(StringComparer.Ordinal);
+
+            public bool TryGetTextDefaults(string key, out XElement properties) =>
+                TextDefaults.TryGetValue(key, out properties);
+        }
 
         private static XElement Placeholder(XElement shape) =>
             shape.Element(P + "nvSpPr")?.Element(P + "nvPr")?.Element(P + "ph");
@@ -208,9 +215,23 @@ namespace Whiteboard.Core.Infrastructure
                 string key = isLayout ? (string)ph.Attribute("idx") ?? "0" : MasterKey(ph);
                 var transform = InheritTransform(shape.Element(P + "spPr")?.Element(A + "xfrm"), master, MasterKey(ph));
                 if (transform != null && !map.ContainsKey(key)) map.Add(key, new XElement(transform));
+                XElement textDefaults = ReadDefaultRunProperties(shape);
+                if (textDefaults == null && master != null)
+                    master.TryGetTextDefaults(MasterKey(ph), out textDefaults);
+                if (textDefaults != null && !map.TextDefaults.ContainsKey(key))
+                    map.TextDefaults.Add(key, new XElement(textDefaults));
             }
             cache.Add(part, map);
             return map;
+        }
+
+        private static XElement ReadDefaultRunProperties(XElement shape)
+        {
+            XElement textBody = shape.Element(P + "txBody");
+            XElement paragraphDefaults = textBody?.Elements(A + "p")
+                .Select(paragraph => paragraph.Element(A + "pPr")?.Element(A + "defRPr"))
+                .FirstOrDefault(properties => properties != null);
+            return paragraphDefaults ?? textBody?.Element(A + "lstStyle")?.Descendants(A + "defRPr").FirstOrDefault();
         }
 
         private static XElement InheritTransform(XElement local, PlaceholderMap parents, string key)
@@ -230,16 +251,19 @@ namespace Whiteboard.Core.Infrastructure
             XElement transform = shapeProperties?.Element(A + "xfrm");
             XElement ph = Placeholder(shape);
             XElement textBody = shape.Element(P + "txBody");
+            XElement inheritedTextDefaults = null;
             if (ph != null)
             {
                 if (!HasAnyText(textBody)) return;
-                transform = InheritTransform(transform, layout, (string)ph.Attribute("idx") ?? "0");
+                string key = (string)ph.Attribute("idx") ?? "0";
+                transform = InheritTransform(transform, layout, key);
+                layout?.TryGetTextDefaults(key, out inheritedTextDefaults);
             }
             if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
             {
                 if (ph == null) { _skippedItemCount++; return; }
                 BoardElement fallback = CreateTextElement(textBody, _document.CanvasWidth * 0.05, 0,
-                    _document.CanvasWidth * 0.9, _document.CanvasHeight);
+                    _document.CanvasWidth * 0.9, _document.CanvasHeight, inheritedTextDefaults);
                 fallback.Rotation = ReadRotation(transform);
                 page.Elements.Add(fallback);
                 unplacedText.Add(fallback);
@@ -281,7 +305,7 @@ namespace Whiteboard.Core.Infrastructure
 
             if (!HasAnyText(textBody)) return;
 
-            BoardElement text = CreateTextElement(textBody, left, top, width, height);
+            BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
         }
@@ -449,14 +473,16 @@ namespace Whiteboard.Core.Infrastructure
             return values.Select(value => Math.Max(0.000001, value * 1000.0 / maximum)).ToList();
         }
 
-        private BoardElement CreateTextElement(XElement textBody, double left, double top, double width, double height)
+        private BoardElement CreateTextElement(XElement textBody, double left, double top, double width, double height,
+            XElement inheritedTextDefaults = null)
         {
             var richText = new BoardRichText();
             XElement bodyProperties = textBody.Element(A + "bodyPr");
             foreach (XElement paragraphElement in textBody.Elements(A + "p"))
             {
                 XElement paragraphProperties = paragraphElement.Element(A + "pPr");
-                XElement defaultRunProperties = paragraphProperties?.Element(A + "defRPr");
+                XElement defaultRunProperties = MergeRunProperties(
+                    paragraphProperties?.Element(A + "defRPr"), inheritedTextDefaults);
                 var paragraph = new BoardTextParagraph
                 {
                     Alignment = ReadParagraphAlignment((string)paragraphProperties?.Attribute("algn")),
@@ -477,23 +503,23 @@ namespace Whiteboard.Core.Infrastructure
                     {
                         string value = string.Concat(run.Descendants(A + "t").Select(text => text.Value));
                         if (value.Length > 0)
-                            paragraph.Runs.Add(ReadTextRun(value, run.Element(A + "rPr") ?? defaultRunProperties));
+                            paragraph.Runs.Add(ReadTextRun(value, run.Element(A + "rPr"), defaultRunProperties));
                     }
                     else if (run.Name == A + "br")
                     {
-                        paragraph.Runs.Add(ReadTextRun("\n", run.Element(A + "rPr") ?? defaultRunProperties));
+                            paragraph.Runs.Add(ReadTextRun("\n", run.Element(A + "rPr"), defaultRunProperties));
                     }
                 }
 
                 if (paragraph.Runs.Count == 0)
-                    paragraph.Runs.Add(ReadTextRun(string.Empty, defaultRunProperties));
+                    paragraph.Runs.Add(ReadTextRun(string.Empty, null, defaultRunProperties));
                 richText.Paragraphs.Add(paragraph);
             }
 
             if (richText.Paragraphs.Count == 0)
                 richText.Paragraphs.Add(new BoardTextParagraph
                 {
-                    Runs = new List<BoardTextRun> { ReadTextRun(string.Empty, null) }
+                    Runs = new List<BoardTextRun> { ReadTextRun(string.Empty, null, inheritedTextDefaults) }
                 });
 
             string plainText = richText.PlainText;
@@ -514,8 +540,9 @@ namespace Whiteboard.Core.Infrastructure
             return element;
         }
 
-        private BoardTextRun ReadTextRun(string value, XElement properties)
+        private BoardTextRun ReadTextRun(string value, XElement properties, XElement inheritedProperties = null)
         {
+            properties = MergeRunProperties(properties, inheritedProperties);
             string typeface = (string)properties?.Element(A + "latin")?.Attribute("typeface") ??
                 (string)properties?.Element(A + "ea")?.Attribute("typeface");
             typeface = ResolveTypeface(typeface);
@@ -533,6 +560,23 @@ namespace Whiteboard.Core.Infrastructure
                 Strikethrough = HasTextDecoration((string)properties?.Attribute("strike")),
                 Script = ReadScript(properties)
             };
+        }
+
+        private static XElement MergeRunProperties(XElement local, XElement inherited)
+        {
+            if (local == null) return inherited;
+            if (inherited == null) return local;
+            var merged = new XElement(inherited);
+            foreach (XAttribute attribute in local.Attributes())
+            {
+                merged.SetAttributeValue(attribute.Name, attribute.Value);
+            }
+            foreach (XElement child in local.Elements())
+            {
+                merged.Element(child.Name)?.Remove();
+                merged.Add(new XElement(child));
+            }
+            return merged;
         }
 
         private string ResolveTypeface(string typeface)

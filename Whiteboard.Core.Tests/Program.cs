@@ -239,6 +239,10 @@ namespace Whiteboard.Core.Tests
             string Shape(string placeholder, string transform, string text, string style = "") =>
                 $"<p:sp><p:nvSpPr><p:cNvSpPr txBox='1'/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>" +
                 $"<p:spPr>{transform}</p:spPr><p:txBody><a:p><a:r><a:rPr {style}/><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>";
+            string ShapeWithDefaults(string placeholder, string transform, string text, string style) =>
+                $"<p:sp><p:nvSpPr><p:cNvSpPr txBox='1'/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>" +
+                $"<p:spPr>{transform}</p:spPr><p:txBody><a:p><a:pPr><a:defRPr {style}/></a:pPr>" +
+                $"<a:r><a:rPr/><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>";
             const string bounds = "<a:xfrm rot='1800000'><a:off x='300' y='600'/><a:ext cx='4800' cy='2400'/></a:xfrm>";
             try
             {
@@ -251,7 +255,8 @@ namespace Whiteboard.Core.Tests
                     WriteEntry(archive, "ppt/slides/_rels/a.xml.rels", Rels(Rel("slideLayout", "../layouts/lesson.xml")));
                     WriteEntry(archive, "ppt/layouts/_rels/lesson.xml.rels", Rels(Rel("slideMaster", "../templates/base.xml")));
                     WriteEntry(archive, "ppt/templates/base.xml", Tree("sldMaster",
-                        Shape("<p:ph type='title'/>", bounds, "master prompt") + Shape("<p:ph type='body' idx='4'/>", bounds, "body prompt")));
+                        ShapeWithDefaults("<p:ph type='title'/>", bounds, "master prompt", "b='1' sz='2600'") +
+                        Shape("<p:ph type='body' idx='4'/>", bounds, "body prompt")));
                     WriteEntry(archive, "ppt/layouts/lesson.xml", Tree("sldLayout",
                         Shape("<p:ph type='ctrTitle'/>", "", "title prompt") +
                         Shape("<p:ph idx='1'/>", "<a:xfrm><a:off x='800' y='1100'/></a:xfrm>", "layout prompt")));
@@ -268,7 +273,9 @@ namespace Whiteboard.Core.Tests
                 var body = elements[1];
                 Assert(elements.Count == 3 && title.Content == "标题" && title.Left == 30 && title.Top == 60 &&
                     title.Rotation == 30 && title.RichText.Paragraphs[0].Runs[0].Underline &&
-                    title.RichText.Paragraphs[0].Runs[0].Strikethrough, "Master geometry or decoration was lost.");
+                    title.RichText.Paragraphs[0].Runs[0].Strikethrough &&
+                    title.RichText.Paragraphs[0].Runs[0].Bold &&
+                    title.RichText.Paragraphs[0].Runs[0].FontSize == 26, "Master geometry or text defaults were lost.");
                 Assert(body.Content == "正文" && body.Left == 80 && body.Top == 110 && body.Width == 660 &&
                     body.Rotation == 0 && !body.RichText.Paragraphs[0].Runs[0].Underline &&
                     !body.RichText.Paragraphs[0].Runs[0].Strikethrough, "Layout or slide override was ignored.");
