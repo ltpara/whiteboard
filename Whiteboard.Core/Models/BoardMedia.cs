@@ -125,36 +125,45 @@ namespace Whiteboard.Core.Models
             string type = BoardMedia.TypeFor(name);
             using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                long length = input.Length;
-                if (length < 1 || length > DocumentCapacity.MaximumMediaFileBytes)
-                    throw new InvalidDataException("媒体文件不能为空，单个文件最多 512 MiB。");
-                string temporary = Path.Combine(Path.GetTempPath(), "Whiteboard-Import-" + Guid.NewGuid().ToString("N") + ".tmp");
-                var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
-                    FileOptions.DeleteOnClose | FileOptions.SequentialScan);
-                try
-                {
-                    string id = BoardMedia.Transfer(input, file, length);
-                    if (_items.TryGetValue(id, out BoardMedia existing))
-                    {
-                        if (existing.ContentType != type) throw new InvalidDataException("相同媒体内容的扩展名不一致。");
-                        return existing;
-                    }
-                    var backing = file;
-                    var item = new BoardMedia(id, name, type, length, output =>
-                    {
-                        lock (backing)
-                        {
-                            backing.Position = 0;
-                            BoardMedia.Transfer(backing, output, length, id);
-                        }
-                    });
-                    Add(item);
-                    Own(backing);
-                    file = null;
-                    return item;
-                }
-                finally { file?.Dispose(); }
+                return Import(name, input, input.Length);
             }
+        }
+
+        internal BoardMedia Import(string name, Stream input, long length)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(MediaLibrary));
+            if (input == null || !input.CanRead) throw new ArgumentException("需要可读的媒体源。", nameof(input));
+            name = Path.GetFileName(name);
+            string type = BoardMedia.TypeFor(name);
+            if (length < 1 || length > DocumentCapacity.MaximumMediaFileBytes)
+                throw new InvalidDataException("媒体文件不能为空，单个文件最多 512 MiB。");
+
+            string temporary = Path.Combine(Path.GetTempPath(), "Whiteboard-Import-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
+                FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+            try
+            {
+                string id = BoardMedia.Transfer(input, file, length);
+                if (_items.TryGetValue(id, out BoardMedia existing))
+                {
+                    if (existing.ContentType != type) throw new InvalidDataException("相同媒体内容的扩展名不一致。");
+                    return existing;
+                }
+                var backing = file;
+                var item = new BoardMedia(id, name, type, length, output =>
+                {
+                    lock (backing)
+                    {
+                        backing.Position = 0;
+                        BoardMedia.Transfer(backing, output, length, id);
+                    }
+                });
+                Add(item);
+                Own(backing);
+                file = null;
+                return item;
+            }
+            finally { file?.Dispose(); }
         }
 
         internal void Own(IDisposable source) => _sources.Add(source);

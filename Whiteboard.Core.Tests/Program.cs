@@ -62,6 +62,7 @@ namespace Whiteboard.Core.Tests
                 PowerPointUsesThemeLinkedToEachMaster();
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 PowerPointOffice2024FixtureImportsAndRoundTrips();
+                PowerPointImportsLinkedAudioAndVideo();
                 StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
                 LineEndpointsRoundTripAndLegacySchemaMigrates();
                 LegacyPackageOpensWithoutAssetMetadata();
@@ -526,6 +527,81 @@ namespace Whiteboard.Core.Tests
             finally
             {
                 result.Document.Dispose();
+                DeleteIfExists(outputPath);
+                DeleteIfExists(outputPath + ".tmp");
+            }
+        }
+
+        private static void PowerPointImportsLinkedAudioAndVideo()
+        {
+            string path = NewTemporaryPath();
+            string outputPath = Path.ChangeExtension(path, ".wboard");
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string relationshipNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            const string packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+            byte[] audioBytes = Encoding.ASCII.GetBytes("synthetic mp3 payload");
+            byte[] videoBytes = Encoding.ASCII.GetBytes("synthetic mp4 payload");
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='" + relationshipNamespace + "'>" +
+                        "<p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rId1' Type='" +
+                        relationshipNamespace + "/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "' xmlns:r='" + relationshipNamespace + "'><p:cSld><p:spTree>" +
+                        "<p:nvGrpSpPr/><p:grpSpPr/>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Audio'/><p:cNvSpPr/><p:nvPr><a:audioFile r:link='rIdAudio'/></p:nvPr></p:nvSpPr>" +
+                        "<p:spPr><a:xfrm><a:off x='914400' y='914400'/><a:ext cx='3657600' cy='914400'/></a:xfrm></p:spPr></p:sp>" +
+                        "<p:pic><p:nvPicPr><p:cNvPr id='2' name='Video'/><p:cNvPicPr/><p:nvPr><a:videoFile r:link='rIdVideo'/></p:nvPr></p:nvPicPr>" +
+                        "<p:blipFill/><p:spPr><a:xfrm><a:off x='4572000' y='914400'/><a:ext cx='3657600' cy='2057400'/></a:xfrm></p:spPr></p:pic>" +
+                        "</p:spTree></p:cSld></p:sld>");
+                    WriteEntry(archive, "ppt/slides/_rels/slide1.xml.rels",
+                        "<Relationships xmlns='" + packageRelationships + "'><Relationship Id='rIdAudio' Type='" +
+                        relationshipNamespace + "/audio' Target='../media/audio.mp3'/><Relationship Id='rIdVideo' Type='" +
+                        relationshipNamespace + "/video' Target='../media/video.mp4'/></Relationships>");
+                    WriteEntry(archive, "ppt/media/audio.mp3", audioBytes);
+                    WriteEntry(archive, "ppt/media/video.mp4", videoBytes);
+                }
+
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement audio = result.Document.Pages[0].Elements.FirstOrDefault(element => element.Type == BoardElementType.Audio);
+                    BoardElement video = result.Document.Pages[0].Elements.FirstOrDefault(element => element.Type == BoardElementType.Video);
+                    if (audio == null || video == null)
+                        throw new InvalidOperationException("PowerPoint media element types: " +
+                            string.Join(",", result.Document.Pages[0].Elements.Select(element => element.Type.ToString())) +
+                            "; media=" + result.Document.Media.Items.Count + "; skipped=" + result.SkippedItemCount);
+                    BoardMedia audioMedia = result.Document.Media.Find(audio.AssetId);
+                    BoardMedia videoMedia = result.Document.Media.Find(video.AssetId);
+                    Assert(result.SkippedItemCount == 0 && result.Document.Media.Items.Count == 2 &&
+                        audioMedia != null && audioMedia.FileName == "audio.mp3" && audioMedia.ContentType == "audio/mpeg" &&
+                        videoMedia != null && videoMedia.FileName == "video.mp4" && videoMedia.ContentType == "video/mp4" &&
+                        audio.Width == 365760 && audio.Height == 91440 && video.Width == 365760 && video.Height == 205740,
+                        "PowerPoint audio or video relationships were not imported as local media objects.");
+
+                    new BoardDocumentStore().Save(outputPath, result.Document);
+                    using (BoardDocument reopened = new BoardDocumentStore().Open(outputPath))
+                    {
+                        Assert(reopened.Media.Items.Count == 2 &&
+                            reopened.Pages[0].Elements.Count(element => element.IsMedia) == 2,
+                            "Imported PowerPoint media did not survive whiteboard save and reopen.");
+                    }
+                }
+                finally
+                {
+                    result.Document.Dispose();
+                }
+            }
+            finally
+            {
+                DeleteIfExists(path);
                 DeleteIfExists(outputPath);
                 DeleteIfExists(outputPath + ".tmp");
             }

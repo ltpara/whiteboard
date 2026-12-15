@@ -51,6 +51,7 @@ namespace Whiteboard.Core.Infrastructure
             new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         private Dictionary<string, string> _themeFonts;
         private readonly Dictionary<string, string> _assetIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _mediaIdsByPart = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _layouts = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
         private readonly Dictionary<string, PlaceholderMap> _masters = new Dictionary<string, PlaceholderMap>(StringComparer.Ordinal);
         private readonly List<BoardAsset> _assets = new List<BoardAsset>();
@@ -133,6 +134,8 @@ namespace Whiteboard.Core.Infrastructure
                 XElement shapeTree = slide.Root?.Element(P + "cSld")?.Element(P + "spTree");
                 foreach (XElement item in shapeTree?.Elements() ?? Enumerable.Empty<XElement>())
                 {
+                    if (TryImportMedia(item, page, slideRelationships))
+                        continue;
                     if (item.Name == P + "sp" || item.Name == P + "cxnSp")
                         ImportShape(item, page, layout, unplacedText);
                     else if (item.Name == P + "pic")
@@ -308,6 +311,77 @@ namespace Whiteboard.Core.Infrastructure
             BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
+        }
+
+        private bool TryImportMedia(XElement item, BoardPage page, IDictionary<string, string> relationships)
+        {
+            XElement mediaReference = item.Descendants().FirstOrDefault(element =>
+                element.Name.LocalName == "videoFile" || element.Name.LocalName == "audioFile");
+            if (mediaReference == null) return false;
+
+            string relationshipId = (string)mediaReference.Attribute(R + "link") ??
+                (string)mediaReference.Attribute(R + "embed");
+            if (string.IsNullOrWhiteSpace(relationshipId) || !relationships.TryGetValue(relationshipId, out string mediaPart))
+            {
+                _skippedItemCount++;
+                return true;
+            }
+            if (!_entries.TryGetValue(mediaPart, out ZipArchiveEntry mediaEntry) || mediaEntry.Length <= 0 ||
+                mediaEntry.Length > DocumentCapacity.MaximumMediaFileBytes)
+            {
+                _skippedItemCount++;
+                return true;
+            }
+
+            string extension = Path.GetExtension(mediaPart).ToLowerInvariant();
+            BoardElementType type = extension == ".mp4" ? BoardElementType.Video
+                : extension == ".mp3" || extension == ".wav" ? BoardElementType.Audio : (BoardElementType)(-1);
+            if (type == (BoardElementType)(-1))
+            {
+                _skippedItemCount++;
+                return true;
+            }
+
+            try
+            {
+                if (!_mediaIdsByPart.TryGetValue(mediaPart, out string mediaId))
+                {
+                    using (Stream input = mediaEntry.Open())
+                    {
+                        BoardMedia media = _document.Media.Import(Path.GetFileName(mediaPart), input, mediaEntry.Length);
+                        mediaId = media.Id;
+                    }
+                    _mediaIdsByPart.Add(mediaPart, mediaId);
+                }
+
+                XElement transform = item.Element(P + "spPr")?.Element(A + "xfrm");
+                if (!TryGetBounds(transform, out double left, out double top, out double width, out double height))
+                {
+                    width = type == BoardElementType.Video ? 480 : 236;
+                    height = type == BoardElementType.Video ? 270 : 58;
+                    left = Math.Max(0, (_document.CanvasWidth - width) / 2);
+                    top = Math.Max(0, (_document.CanvasHeight - height) / 2);
+                }
+                page.Elements.Add(new BoardElement
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Type = type,
+                    Left = left,
+                    Top = top,
+                    Width = width,
+                    Height = height,
+                    AssetId = mediaId,
+                    Content = Path.GetFileName(mediaPart),
+                    FillColor = type == BoardElementType.Video ? "#FFE7F4FF" : "#FFEAF7EE",
+                    TextColor = type == BoardElementType.Video ? "#FF18569A" : "#FF287044",
+                    MediaSettings = new MediaSettings()
+                });
+            }
+            catch (InvalidDataException)
+            {
+                _skippedItemCount++;
+            }
+            return true;
         }
 
         private void ImportPicture(XElement picture, BoardPage page, IDictionary<string, string> relationships)
