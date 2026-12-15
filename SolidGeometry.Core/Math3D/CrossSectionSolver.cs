@@ -275,31 +275,31 @@ namespace SolidGeometry.Core.Math3D
         }
 
         /// <summary>
-        /// Builds 3 cube edge anchors from a 2D cut line drawn across the cube in view space.
-        /// The cutting plane contains the cut line and is parallel to the viewing direction.
+        /// Projects a normal-shifted arbitrary cutting plane back onto 3 well-spaced cube edge anchors
+        /// so anchor handles always sit exactly on the shifted section boundary without drifting.
         /// </summary>
-        public static List<SolidEdgeAnchor> BuildAnchorsFromViewCutLine(Quat orientation, Vec2 cutStartView, Vec2 cutEndView)
+        public static List<SolidEdgeAnchor> MaterializeShiftedAnchors(IList<SolidEdgeAnchor> anchors, double normalOffset)
         {
-            Vec2 dir2D = cutEndView - cutStartView;
-            if (dir2D.Length < 1e-4) return null;
-            // In view coordinates: screenX = x, screenY = -z (or view space transform).
-            // Using SolidSceneBuilder's exact view transform:
-            // View point V = orientation.Rotate(worldPoint):
-            //   ScreenX = V.X
-            //   ScreenY = -V.Z
-            //   Depth   = V.Y (camera looks along +Y / -Y)
-            // So a point on the screen line satisfies (V.X - s.X)*(-dir.Y) + (-V.Z - s.Y)*(dir.X) = 0
-            // Normal in view space is (-dir2D.Y, 0, -dir2D.X) -> wait:
-            // ScreenY = -V.Z, so d(ScreenY) = -d(V.Z).
-            // Line direction in view space (dX, dY, dZ) = (dir2D.X, 0, -dir2D.Y), camera ray = (0, 1, 0).
-            // Plane normal in view space = Cross(lineDir, ray) = Cross((dir2D.X, 0, -dir2D.Y), (0, 1, 0)) = (dir2D.Y, 0, dir2D.X).
-            Vec3 viewNormal = new Vec3(dir2D.Y, 0, dir2D.X).Normalized();
-            Vec3 viewPointOnPlane = new Vec3(cutStartView.X, 0, -cutStartView.Y);
-            Quat inv = orientation.Conjugate();
-            Vec3 worldNormal = inv.Rotate(viewNormal).Normalized();
-            Vec3 worldPoint = inv.Rotate(viewPointOnPlane);
-            double d = Vec3.Dot(worldNormal, worldPoint);
+            if (anchors == null || anchors.Count != 3) return null;
+            if (Math.Abs(normalOffset) <= 1e-4)
+                return anchors.Select(a => a.Clone()).ToList();
 
+            Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
+            Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(anchors[1].EdgeIndex, anchors[1].Parameter);
+            Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(anchors[2].EdgeIndex, anchors[2].Parameter);
+            Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1);
+            if (normal.Length < 1e-5) return anchors.Select(a => a.Clone()).ToList();
+            normal = normal.Normalized();
+            if (normal.Z < -1e-4 || (Math.Abs(normal.Z) <= 1e-4 && normal.Y < -1e-4) ||
+                (Math.Abs(normal.Z) <= 1e-4 && Math.Abs(normal.Y) <= 1e-4 && normal.X < 0))
+                normal = -normal;
+
+            double d = Vec3.Dot(normal, p1) + normalOffset;
+            return PickThreeBestEdgeAnchorsOnPlane(normal, d) ?? anchors.Select(a => a.Clone()).ToList();
+        }
+
+        private static List<SolidEdgeAnchor> PickThreeBestEdgeAnchorsOnPlane(Vec3 worldNormal, double d)
+        {
             var edgeHits = new List<(SolidEdgeAnchor Anchor, Vec3 Point)>();
             for (int e = 0; e < SolidMeshCatalog.CubeEdges.Length; e++)
             {
@@ -319,7 +319,6 @@ namespace SolidGeometry.Core.Math3D
                 }
             }
 
-            // Pick 3 well-spaced non-collinear hits
             var unique = new List<(SolidEdgeAnchor Anchor, Vec3 Point)>();
             foreach (var hit in edgeHits)
             {
@@ -351,6 +350,23 @@ namespace SolidGeometry.Core.Math3D
                 }
             }
             return bestArea > 1e-4 ? best : null;
+        }
+
+        /// <summary>
+        /// Builds 3 cube edge anchors from a 2D cut line drawn across the cube in view space.
+        /// The cutting plane contains the cut line and is parallel to the viewing direction.
+        /// </summary>
+        public static List<SolidEdgeAnchor> BuildAnchorsFromViewCutLine(Quat orientation, Vec2 cutStartView, Vec2 cutEndView)
+        {
+            Vec2 dir2D = cutEndView - cutStartView;
+            if (dir2D.Length < 1e-4) return null;
+            Vec3 viewNormal = new Vec3(dir2D.Y, 0, dir2D.X).Normalized();
+            Vec3 viewPointOnPlane = new Vec3(cutStartView.X, 0, -cutStartView.Y);
+            Quat inv = orientation.Conjugate();
+            Vec3 worldNormal = inv.Rotate(viewNormal).Normalized();
+            Vec3 worldPoint = inv.Rotate(viewPointOnPlane);
+            double d = Vec3.Dot(worldNormal, worldPoint);
+            return PickThreeBestEdgeAnchorsOnPlane(worldNormal, d);
         }
 
         /// <summary>

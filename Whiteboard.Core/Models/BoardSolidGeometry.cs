@@ -110,7 +110,7 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 8)] public double RollDegrees { get; set; }
         [DataMember(Order = 9)] public double[] OrientationQuaternion { get; set; }
         [DataMember(Order = 10)] public BoardSolidRenderMode RenderMode { get; set; } = BoardSolidRenderMode.Translucent;
-        [DataMember(Order = 11)] public double FillOpacity { get; set; } = 0.68;
+        [DataMember(Order = 11)] public double FillOpacity { get; set; } = 0.44;
         [DataMember(Order = 12)] public bool ShowHiddenEdges { get; set; } = true;
         [DataMember(Order = 13)] public string BaseColorHex { get; set; } = CoreModels.SolidGeometryState.DefaultBaseColorHex;
         [DataMember(Order = 14)] public List<BoardSolidFaceColor> FaceColors { get; set; } = new List<BoardSolidFaceColor>();
@@ -167,7 +167,7 @@ namespace Whiteboard.Core.Models
                 RollDegrees = RollDegrees,
                 OrientationQuaternion = OrientationQuaternion != null ? (double[])OrientationQuaternion.Clone() : null,
                 RenderMode = (CoreModels.SolidRenderMode)(int)RenderMode,
-                FillOpacity = FillOpacity > 0 ? FillOpacity : 0.68,
+                FillOpacity = FillOpacity > 0 ? FillOpacity : 0.44,
                 ShowHiddenEdges = ShowHiddenEdges,
                 BaseColorHex = string.IsNullOrWhiteSpace(BaseColorHex) ? CoreModels.SolidGeometryState.DefaultBaseColorHex : BaseColorHex,
                 FaceColors = FaceColors?.Select(c => new CoreModels.SolidFaceColor(c.FaceIndex, c.ColorHex)).ToList()

@@ -173,11 +173,15 @@ namespace SolidGeometry.Core.Rendering
 
             // Standard 6-layer rendering
             var faceFrontMap = new Dictionary<int, bool>();
-            byte faceAlpha = state.RenderMode == SolidRenderMode.Solid
-                ? (byte)255
+            bool hasInternalSection = section.IsValid && section.WorldPolygon.Count >= 3;
+            double effectiveOpacity = state.RenderMode == SolidRenderMode.Solid
+                ? 1.0
                 : state.RenderMode == SolidRenderMode.Wireframe
-                    ? (byte)0
-                    : (byte)Math.Round(SolidGeometryState.Clamp(state.FillOpacity, 0.1, 1.0) * 255.0);
+                    ? 0.0
+                    : hasInternalSection
+                        ? Math.Min(state.FillOpacity, 0.34)
+                        : SolidGeometryState.Clamp(state.FillOpacity, 0.1, 1.0);
+            byte faceAlpha = (byte)Math.Round(effectiveOpacity * 255.0);
 
             bool drawFaceFill = state.RenderMode != SolidRenderMode.Wireframe;
 
@@ -281,7 +285,7 @@ namespace SolidGeometry.Core.Rendering
             // Layer 3: Internal cross-section polygon and edges
             if (section.IsValid && section.WorldPolygon.Count >= 3)
             {
-                RgbaColor secBase = RgbaColor.FromHex(state.SectionColorHex, 195);
+                RgbaColor secBase = RgbaColor.FromHex(state.SectionColorHex, 215);
                 var secPoly = new SolidRenderPolygon
                 {
                     FaceIndex = -1,
@@ -428,9 +432,12 @@ namespace SolidGeometry.Core.Rendering
                     new RgbaColor(39, 174, 96, 255),
                     new RgbaColor(47, 128, 237, 255)
                 };
-                for (int i = 0; i < 3; i++)
+                List<SolidEdgeAnchor> displayAnchors = Math.Abs(state.SectionNormalOffset) > 1e-4
+                    ? CrossSectionSolver.MaterializeShiftedAnchors(state.SectionAnchors, state.SectionNormalOffset)
+                    : state.SectionAnchors;
+                for (int i = 0; i < 3 && displayAnchors != null && i < displayAnchors.Count; i++)
                 {
-                    SolidEdgeAnchor a = state.SectionAnchors[i];
+                    SolidEdgeAnchor a = displayAnchors[i];
                     Vec3 pt = SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter);
                     scene.AnchorHandles.Add(new SolidRenderHandle
                     {

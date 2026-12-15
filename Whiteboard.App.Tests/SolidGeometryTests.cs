@@ -172,11 +172,15 @@ namespace Whiteboard.App.Tests
             Assert(page.Strokes.Count == strokesBeforeFallback + 1,
                 "Unrecognized sketch did not fall back to regular ink stroke.");
 
-            // Teaching mode entry opens sketch overlay cleanly and respects teaching session isolation
+            // Teaching mode entry opens sketch overlay cleanly, switches active tool to Select upon recognition, and respects isolation
             Call(main, "StartTeaching_Click", null, new RoutedEventArgs());
             Get<Button>(main, "TeachingSolidGeometry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(overlay.Visibility == Visibility.Visible,
                 "Teaching mode solid geometry button did not activate sketch tool.");
+            overlay.RecognizeStrokes(BuildSyntheticCubeStrokes());
+            Assert(overlay.Visibility == Visibility.Collapsed &&
+                Get<object>(main, "_activeTool").ToString() == "Select",
+                "Recognizing a solid in teaching mode did not switch active tool to Select for immediate touch interaction.");
             Call(main, "ResetTeachingTools");
             Assert(overlay.Visibility == Visibility.Collapsed,
                 "ResetTeachingTools did not close solid geometry sketch overlay.");

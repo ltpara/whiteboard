@@ -88,11 +88,13 @@ namespace SolidGeometry.Wpf
                 bounds, 8, 8);
 
             ThreeViewsResult result = ThreeViewsSolver.ComputeThreeViews(state);
-            double pad = 12;
-            double headerH = 22;
-            double gap = 14;
-            double availW = Math.Max(20, bounds.Width - pad * 2 - gap);
-            double availH = Math.Max(20, bounds.Height - pad * 2 - headerH - gap);
+            double pad = 10;
+            double headerH = 24;
+            double hGap = 16;
+            double vGap = 24;
+            double bottomLabelH = 16;
+            double availW = Math.Max(20, bounds.Width - pad * 2 - hGap);
+            double availH = Math.Max(20, bounds.Height - pad * 2 - headerH - vGap - bottomLabelH);
 
             // Calculate shared scale so Front, Left, and Top use identical unit scaling (长对正、高平齐、宽相等)
             double frontW = Math.Max(0.5, result.FrontView.Bounds.Width);
@@ -102,7 +104,7 @@ namespace SolidGeometry.Wpf
 
             double totalWorldW = frontW + leftW;
             double totalWorldH = frontH + topH;
-            double scale = Math.Min((availW - 24) / totalWorldW, (availH - 40) / totalWorldH);
+            double scale = Math.Min((availW - 12) / totalWorldW, (availH - 12) / totalWorldH);
             if (scale <= 0.1) return;
 
             double frontPixelW = frontW * scale;
@@ -110,14 +112,14 @@ namespace SolidGeometry.Wpf
             double leftPixelW = leftW * scale;
             double topPixelH = topH * scale;
 
-            double contentW = frontPixelW + gap + leftPixelW;
-            double contentH = frontPixelH + gap + topPixelH;
+            double contentW = frontPixelW + hGap + leftPixelW;
+            double contentH = frontPixelH + vGap + topPixelH;
             double originX = bounds.Left + (bounds.Width - contentW) * 0.5;
-            double originY = bounds.Top + headerH + (bounds.Height - headerH - contentH) * 0.5;
+            double originY = bounds.Top + headerH + (bounds.Height - headerH - bottomLabelH - contentH) * 0.5;
 
             var frontRect = new Rect(originX, originY, frontPixelW, frontPixelH);
-            var leftRect = new Rect(originX + frontPixelW + gap, originY, leftPixelW, frontPixelH);
-            var topRect = new Rect(originX, originY + frontPixelH + gap, frontPixelW, topPixelH);
+            var leftRect = new Rect(originX + frontPixelW + hGap, originY, leftPixelW, frontPixelH);
+            var topRect = new Rect(originX, originY + frontPixelH + vGap, frontPixelW, topPixelH);
 
             // Title bar
             var titleText = CreateFormattedText("三视图（主 · 左 · 俯）", 11.5, Color.FromRgb(45, 62, 88), true);

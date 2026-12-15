@@ -189,6 +189,20 @@ namespace SolidGeometry.Core.Tests
             Assert(moved.EdgeIndex == 5 && moved.Parameter > 0.1 && moved.Parameter < 0.9,
                 $"Expected anchor to cross onto edge 5, got edge {moved.EdgeIndex} t={moved.Parameter:F2}.");
 
+            // Shifted normal offset materializes back onto 3 exact boundary anchors with zero plane drift
+            var shiftedAnchors = CrossSectionSolver.MaterializeShiftedAnchors(
+                CrossSectionSolver.CreatePresetAnchors("RegularHexagon"), 0.25);
+            Assert(shiftedAnchors != null && shiftedAnchors.Count == 3, "MaterializeShiftedAnchors failed.");
+            var shiftedState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            shiftedState.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("RegularHexagon"), 0.25);
+            CrossSectionResult secBeforeMat = CrossSectionSolver.ComputeSection(shiftedState, SolidMeshCatalog.CreateCubeMesh());
+            shiftedState.SetArbitrarySection(shiftedAnchors, 0.0);
+            CrossSectionResult secAfterMat = CrossSectionSolver.ComputeSection(shiftedState, SolidMeshCatalog.CreateCubeMesh());
+            Assert(secBeforeMat.IsValid && secAfterMat.IsValid &&
+                secBeforeMat.WorldPolygon.Count == secAfterMat.WorldPolygon.Count &&
+                Math.Abs(Vec3.Dot(secBeforeMat.PlaneNormal, secAfterMat.PlaneNormal)) > 0.999,
+                "Materialized shifted anchors changed the cutting plane.");
+
             // View cut line across cube center produces valid 3 anchors
             List<SolidEdgeAnchor> cutAnchors = CrossSectionSolver.BuildAnchorsFromViewCutLine(
                 state.GetEffectiveOrientation(), new Vec2(-1.4, -0.3), new Vec2(1.4, 0.5));

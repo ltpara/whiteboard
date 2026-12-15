@@ -62,6 +62,8 @@ namespace SolidGeometry.Wpf
             Focusable = interactive;
             SnapsToDevicePixels = true;
             IsManipulationEnabled = false;
+            Stylus.SetIsPressAndHoldEnabled(this, false);
+            Stylus.SetIsFlicksEnabled(this, false);
             Cursor = interactive ? Cursors.Hand : Cursors.Arrow;
 
             _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
@@ -309,8 +311,16 @@ namespace SolidGeometry.Wpf
                 int anchorIdx = SolidSceneBuilder.HitTestAnchorHandle(_lastScene, vPos, 18.0);
                 if (anchorIdx >= 0)
                 {
-                    _draggedAnchorIndex = anchorIdx;
                     _gestureStartState = _state.Clone();
+                    // If the plane was shifted along its normal, materialize the shifted boundary into 3 edge anchors
+                    // so dragging starts seamlessly from the exact rendered handle position with zero jump.
+                    if (Math.Abs(_state.SectionNormalOffset) > 1e-4)
+                    {
+                        var materialized = CrossSectionSolver.MaterializeShiftedAnchors(_state.SectionAnchors, _state.SectionNormalOffset);
+                        if (materialized != null && materialized.Count == 3)
+                            _state.SetArbitrarySection(materialized, 0.0);
+                    }
+                    _draggedAnchorIndex = anchorIdx;
                     _gestureOperation = "调节任意切面";
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
                     CaptureMouse();

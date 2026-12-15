@@ -28,6 +28,8 @@ namespace SolidGeometry.Wpf
         public SolidGeometrySketchOverlay()
         {
             Background = Brushes.Transparent;
+            Stylus.SetIsPressAndHoldEnabled(this, false);
+            Stylus.SetIsFlicksEnabled(this, false);
             _surface = new SketchSurface(_strokes);
             Children.Add(_surface);
 

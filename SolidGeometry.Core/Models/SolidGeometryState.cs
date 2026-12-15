@@ -132,7 +132,7 @@ namespace SolidGeometry.Core.Models
         [DataMember(Order = 8)] public double RollDegrees { get; set; }
         [DataMember(Order = 9)] public double[] OrientationQuaternion { get; set; }
         [DataMember(Order = 10)] public SolidRenderMode RenderMode { get; set; } = SolidRenderMode.Translucent;
-        [DataMember(Order = 11)] public double FillOpacity { get; set; } = 0.68;
+        [DataMember(Order = 11)] public double FillOpacity { get; set; } = 0.44;
         [DataMember(Order = 12)] public bool ShowHiddenEdges { get; set; } = true;
         [DataMember(Order = 13)] public string BaseColorHex { get; set; } = DefaultBaseColorHex;
         [DataMember(Order = 14)] public List<SolidFaceColor> FaceColors { get; set; } = new List<SolidFaceColor>();
@@ -222,10 +222,9 @@ namespace SolidGeometry.Core.Models
                 throw new ArgumentOutOfRangeException(nameof(deltaYawDegrees));
 
             Quat current = GetEffectiveOrientation();
-            // Screen-space horizontal drag rotates around camera up (screen -Y -> world Z after view transform)
-            // Screen-space vertical drag rotates around camera right (screen X)
+            // Horizontal drag rotates around world Z; vertical drag tilts top toward viewer (+X axis)
             Quat qYaw = Quat.FromAxisAngle(new Vec3(0, 0, 1), deltaYawDegrees * Math.PI / 180.0);
-            Quat qPitch = Quat.FromAxisAngle(new Vec3(1, 0, 0), -deltaPitchDegrees * Math.PI / 180.0);
+            Quat qPitch = Quat.FromAxisAngle(new Vec3(1, 0, 0), deltaPitchDegrees * Math.PI / 180.0);
             Quat next = (qPitch * current * qYaw).Normalized();
             SetOrientationQuaternion(next);
 
@@ -254,12 +253,10 @@ namespace SolidGeometry.Core.Models
 
         public static Quat ComputeEulerOrientation(double yawDegrees, double pitchDegrees, double rollDegrees = 0)
         {
-            // Match legacy ViewProjection:
-            // 1. Rotate around Z by yaw: x' = x*cos - y*sin, y' = x*sin + y*cos
-            // 2. Rotate around X by (90 - pitch) so screen X = x', screen Y = y'*sin(pitch) - z'*cos(pitch), depth = y'*cos(pitch) + z'*sin(pitch)
-            // We store orientation in world-to-view space where ViewX = right, ViewY = down, ViewZ = depth (away from viewer -> positive = closer? Let's keep ViewProjection exact!)
+            // Camera sits on -Y looking toward +Y with +Z up:
+            // Positive pitch rotates +Z toward -Y (tilting the top face toward the viewer for standard isometric top-down view).
             Quat qYaw = Quat.FromAxisAngle(Vec3.UnitZ, yawDegrees * Math.PI / 180.0);
-            Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, -pitchDegrees * Math.PI / 180.0);
+            Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, pitchDegrees * Math.PI / 180.0);
             Quat qRoll = Quat.FromAxisAngle(Vec3.UnitY, rollDegrees * Math.PI / 180.0);
             return (qRoll * qPitch * qYaw).Normalized();
         }
@@ -516,7 +513,7 @@ namespace SolidGeometry.Core.Models
         {
             if (string.IsNullOrWhiteSpace(BaseColorHex)) BaseColorHex = DefaultBaseColorHex;
             if (string.IsNullOrWhiteSpace(SectionColorHex)) SectionColorHex = DefaultSectionColorHex;
-            if (FillOpacity <= 0) FillOpacity = 0.68;
+            if (FillOpacity <= 0) FillOpacity = 0.44;
             if (FaceColors == null) FaceColors = new List<SolidFaceColor>();
             if (SectionAnchors == null) SectionAnchors = new List<SolidEdgeAnchor>();
             if (SectionEnabled && SectionMode == SolidSectionMode.None)

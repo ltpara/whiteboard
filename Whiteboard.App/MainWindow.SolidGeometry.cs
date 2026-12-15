@@ -67,6 +67,7 @@ namespace Whiteboard.App
             element.SolidGeometry = BoardSolidGeometry.FromCoreState(e.RecognizedState);
 
             SolidSketchOverlay.Visibility = Visibility.Collapsed;
+            SetActiveTool(BoardTool.Select);
             AddElement(element, "手绘识别立体几何");
             if (!ActivePage.Elements.Contains(element)) return;
 
@@ -147,6 +148,7 @@ namespace Whiteboard.App
             element.Width = Math.Max(BoardSolidGeometry.MinimumWidth, width);
             element.Height = Math.Max(BoardSolidGeometry.MinimumHeight, height);
             element.SolidGeometry.SetKind(kind);
+            SetActiveTool(BoardTool.Select);
             AddElement(element, operationName);
         }
 

@@ -80,6 +80,26 @@ namespace SolidGeometry.Wpf
 
             var rootPanel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
+            // 0. Drag-to-move grip (bubbles pointer events to host canvas so user can cleanly move the element)
+            var moveGrip = new Border
+            {
+                Height = 28,
+                Padding = new Thickness(6, 0, 6, 0),
+                Margin = new Thickness(0, 2, 4, 2),
+                CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(Color.FromRgb(239, 244, 250)),
+                Cursor = Cursors.SizeAll,
+                ToolTip = "按住此处拖动移动立体对象位置",
+                Child = new TextBlock
+                {
+                    Text = "⠿",
+                    FontSize = 13,
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            rootPanel.Children.Add(moveGrip);
+
             // 1. Shape selector (all 9 solids)
             _kindSelector = new ComboBox
             {
