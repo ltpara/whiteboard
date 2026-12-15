@@ -31,12 +31,14 @@ namespace Whiteboard.Core.Infrastructure
         private const long MaximumImageLength = 20L * 1024 * 1024;
         private const string PresentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
         private const string DrawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        private const string MathNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math";
         private const string RelationshipNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         private const string PackageRelationshipNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
         private const string ContentTypeNamespace = "http://schemas.openxmlformats.org/package/2006/content-types";
 
         private static readonly XNamespace P = PresentationNamespace;
         private static readonly XNamespace A = DrawingNamespace;
+        private static readonly XNamespace M = MathNamespace;
         private static readonly XNamespace R = RelationshipNamespace;
         private static readonly XNamespace Rel = PackageRelationshipNamespace;
         private static readonly XNamespace Ct = ContentTypeNamespace;
@@ -323,6 +325,31 @@ namespace Whiteboard.Core.Infrastructure
             XElement transform = shapeProperties?.Element(A + "xfrm");
             XElement ph = Placeholder(shape);
             XElement textBody = shape.Element(P + "txBody");
+            XElement math = textBody?.Descendants(M + "oMath").FirstOrDefault() ??
+                textBody?.Descendants(M + "oMathPara").FirstOrDefault();
+            if (math != null)
+            {
+                if (!TryGetBounds(transform, out double mathLeft, out double mathTop, out double mathWidth, out double mathHeight))
+                {
+                    _skippedItemCount++;
+                    return;
+                }
+                try
+                {
+                    string markup = ConvertMathToMarkup(math);
+                    BoardElement formula = BoardElement.CreateFormula(markup, mathLeft, mathTop, 28);
+                    formula.Width = mathWidth;
+                    formula.Height = mathHeight;
+                    formula.Rotation = ReadRotation(transform);
+                    formula.TextColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#FF202733");
+                    page.Elements.Add(formula);
+                }
+                catch (FormatException)
+                {
+                    _skippedItemCount++;
+                }
+                return;
+            }
             XElement inheritedTextDefaults = null;
             if (ph != null)
             {
@@ -380,6 +407,39 @@ namespace Whiteboard.Core.Infrastructure
             BoardElement text = CreateTextElement(textBody, left, top, width, height, inheritedTextDefaults);
             text.Rotation = ReadRotation(transform);
             page.Elements.Add(text);
+        }
+
+        private string ConvertMathToMarkup(XElement node)
+        {
+            if (node == null) return string.Empty;
+            if (node.Name == M + "oMathPara" || node.Name == M + "oMath" || node.Name == M + "e")
+                return string.Concat(node.Elements().Select(ConvertMathToMarkup));
+            if (node.Name == M + "r")
+                return EscapeMathText(string.Concat(node.Descendants(M + "t").Select(text => text.Value)));
+            if (node.Name == M + "f")
+                return "\\frac{" + ConvertMathChild(node, "num") + "}{" + ConvertMathChild(node, "den") + "}";
+            if (node.Name == M + "rad")
+                return "\\sqrt{" + ConvertMathChild(node, "e") + "}";
+            if (node.Name == M + "sSub")
+                return ConvertMathChild(node, "e") + "_{" + ConvertMathChild(node, "sub") + "}";
+            if (node.Name == M + "sSup")
+                return ConvertMathChild(node, "e") + "^{" + ConvertMathChild(node, "sup") + "}";
+            if (node.Name == M + "sSubSup")
+                return ConvertMathChild(node, "e") + "_{" + ConvertMathChild(node, "sub") + "}^{" + ConvertMathChild(node, "sup") + "}";
+            if (node.Name == M + "t") return EscapeMathText(node.Value);
+            return string.Concat(node.Elements().Select(ConvertMathToMarkup));
+        }
+
+        private string ConvertMathChild(XElement parent, string name)
+        {
+            XElement child = parent.Elements(M + name).FirstOrDefault();
+            return child == null ? string.Empty : ConvertMathToMarkup(child);
+        }
+
+        private static string EscapeMathText(string value)
+        {
+            return (value ?? string.Empty).Replace("\\", "\\\\").Replace("{", "\\{")
+                .Replace("}", "\\}").Replace("^", "\\^").Replace("_", "\\_");
         }
 
         private bool TryImportMedia(XElement item, BoardPage page, IDictionary<string, string> relationships)

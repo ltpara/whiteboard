@@ -63,6 +63,7 @@ namespace Whiteboard.Core.Tests
                 PowerPointImportPreservesPagesAndSupportedObjects();
                 PowerPointOffice2024FixtureImportsAndRoundTrips();
                 PowerPointImportsLinkedAudioAndVideo();
+                PowerPointImportsOfficeMathFormula();
                 StrokePressureRoundTripsAndLegacyInkKeepsItsWidth();
                 LineEndpointsRoundTripAndLegacySchemaMigrates();
                 LegacyPackageOpensWithoutAssetMetadata();
@@ -614,6 +615,37 @@ namespace Whiteboard.Core.Tests
                 DeleteIfExists(outputPath);
                 DeleteIfExists(outputPath + ".tmp");
             }
+        }
+
+        private static void PowerPointImportsOfficeMathFormula()
+        {
+            string path = NewTemporaryPath();
+            const string presentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            const string drawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
+            const string mathNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, false))
+                {
+                    WriteEntry(archive, "ppt/presentation.xml",
+                        "<p:presentation xmlns:p='" + presentationNamespace + "' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><p:sldSz cx='9600' cy='5400'/><p:sldIdLst><p:sldId id='1' r:id='rId1'/></p:sldIdLst></p:presentation>");
+                    WriteEntry(archive, "ppt/_rels/presentation.xml.rels",
+                        "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide' Target='slides/slide1.xml'/></Relationships>");
+                    WriteEntry(archive, "ppt/slides/slide1.xml",
+                        "<p:sld xmlns:p='" + presentationNamespace + "' xmlns:a='" + drawingNamespace + "' xmlns:m='" + mathNamespace + "'><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" +
+                        "<p:sp><p:nvSpPr><p:cNvPr id='1' name='Formula'/><p:cNvSpPr txBox='1'/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x='914400' y='914400'/><a:ext cx='3657600' cy='914400'/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f><m:sSup><m:e><m:r><m:t>y</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>");
+                }
+                PowerPointImportResult result = PowerPointImporter.Import(path);
+                try
+                {
+                    BoardElement formula = result.Document.Pages[0].Elements.Single(element => element.Type == BoardElementType.Formula);
+                    Assert(formula.Content == "\\frac{x}{2}y^{2}" && result.SkippedItemCount == 0,
+                        "Office Math fraction and superscript were not converted to an editable formula.");
+                }
+                finally { result.Document.Dispose(); }
+            }
+            finally { DeleteIfExists(path); }
         }
 
         private static string PowerPointTestSlideXml(bool includeImage)
