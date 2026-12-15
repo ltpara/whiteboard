@@ -1,0 +1,547 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using SolidGeometry.Core.Math3D;
+
+namespace SolidGeometry.Core.Models
+{
+    [DataContract]
+    public enum SolidGeometryKind
+    {
+        [EnumMember] Cube = 0,
+        [EnumMember] Cuboid = 1,
+        [EnumMember] Cylinder = 2,
+        [EnumMember] TriangularPrism = 3,
+        [EnumMember] StackedCubes = 4,
+        [EnumMember] Cone = 5,
+        [EnumMember] Sphere = 6,
+        [EnumMember] TriangularPyramid = 7,
+        [EnumMember] SquarePyramid = 8
+    }
+
+    [DataContract]
+    public enum SolidRenderMode
+    {
+        [EnumMember] Translucent = 0,
+        [EnumMember] Solid = 1,
+        [EnumMember] Wireframe = 2
+    }
+
+    [DataContract]
+    public enum CubeNetPattern
+    {
+        [EnumMember] Cross141 = 0,     // 1-4-1: top on back(3), bottom on root(0) -> classic cross
+        [EnumMember] Offset141 = 1,    // 1-4-1: top on left(4)
+        [EnumMember] Shift141 = 2,     // 1-4-1: front-right-back-left strip with shifted caps
+        [EnumMember] Edge141 = 3,      // 1-4-1: T-shape
+        [EnumMember] Tail141 = 4,      // 1-4-1: long tail variant
+        [EnumMember] Step141 = 5,      // 1-4-1: staggered caps
+        [EnumMember] Pattern231A = 6,  // 2-3-1 variant A
+        [EnumMember] Pattern231B = 7,  // 2-3-1 variant B
+        [EnumMember] Pattern231C = 8,  // 2-3-1 variant C
+        [EnumMember] Stairs222 = 9,    // 2-2-2 stairs
+        [EnumMember] Pattern33 = 10    // 3-3 two rows of three
+    }
+
+    [DataContract]
+    public enum SolidSectionMode
+    {
+        [EnumMember] None = 0,
+        [EnumMember] Horizontal = 1,
+        [EnumMember] Arbitrary = 2
+    }
+
+    public enum SolidViewPreset
+    {
+        Isometric = 0,
+        Front = 1,
+        Left = 2,
+        Top = 3
+    }
+
+    [DataContract]
+    public sealed class SolidEdgeAnchor
+    {
+        [DataMember(Order = 0)] public int EdgeIndex { get; set; }
+        [DataMember(Order = 1)] public double Parameter { get; set; }
+
+        public SolidEdgeAnchor() { }
+
+        public SolidEdgeAnchor(int edgeIndex, double parameter)
+        {
+            EdgeIndex = edgeIndex;
+            Parameter = parameter;
+        }
+
+        public SolidEdgeAnchor Clone() => new SolidEdgeAnchor(EdgeIndex, Parameter);
+
+        public void Validate()
+        {
+            if (EdgeIndex < 0 || EdgeIndex > 11 ||
+                double.IsNaN(Parameter) || double.IsInfinity(Parameter) ||
+                Parameter < 0.0 || Parameter > 1.0)
+                throw new InvalidOperationException("切面棱控制点索引或参数无效。");
+        }
+    }
+
+    [DataContract]
+    public sealed class SolidFaceColor
+    {
+        [DataMember(Order = 0)] public int FaceIndex { get; set; }
+        [DataMember(Order = 1)] public string ColorHex { get; set; }
+
+        public SolidFaceColor() { }
+
+        public SolidFaceColor(int faceIndex, string colorHex)
+        {
+            FaceIndex = faceIndex;
+            ColorHex = colorHex;
+        }
+
+        public SolidFaceColor Clone() => new SolidFaceColor(FaceIndex, ColorHex);
+
+        public void Validate()
+        {
+            if (FaceIndex < 0 || FaceIndex > 63 || !SolidGeometryState.IsValidHexColor(ColorHex))
+                throw new InvalidOperationException("立体几何单面填充颜色无效。");
+        }
+    }
+
+    [DataContract]
+    public sealed class SolidGeometryState
+    {
+        public const double DefaultWidth = 420;
+        public const double DefaultHeight = 394;
+        public const double MinimumWidth = 280;
+        public const double MinimumHeight = 240;
+        public const string DefaultBaseColorHex = "#487CCB";
+        public const string DefaultSectionColorHex = "#FAB554";
+
+        [DataMember(Order = 0)] public SolidGeometryKind Kind { get; set; } = SolidGeometryKind.Cube;
+        [DataMember(Order = 1)] public double YawDegrees { get; set; } = 35;
+        [DataMember(Order = 2)] public double PitchDegrees { get; set; } = 22;
+        [DataMember(Order = 3)] public bool SectionEnabled { get; set; }
+        [DataMember(Order = 4)] public double SectionPosition { get; set; } = 0.5;
+        [DataMember(Order = 5)] public int StackColumns { get; set; } = 2;
+        [DataMember(Order = 6)] public int StackRows { get; set; } = 2;
+        [DataMember(Order = 7)] public int StackLayers { get; set; } = 2;
+        [DataMember(Order = 8)] public double RollDegrees { get; set; }
+        [DataMember(Order = 9)] public double[] OrientationQuaternion { get; set; }
+        [DataMember(Order = 10)] public SolidRenderMode RenderMode { get; set; } = SolidRenderMode.Translucent;
+        [DataMember(Order = 11)] public double FillOpacity { get; set; } = 0.68;
+        [DataMember(Order = 12)] public bool ShowHiddenEdges { get; set; } = true;
+        [DataMember(Order = 13)] public string BaseColorHex { get; set; } = DefaultBaseColorHex;
+        [DataMember(Order = 14)] public List<SolidFaceColor> FaceColors { get; set; } = new List<SolidFaceColor>();
+        [DataMember(Order = 15)] public double UnfoldProgress { get; set; }
+        [DataMember(Order = 16)] public CubeNetPattern CubeNetPattern { get; set; } = CubeNetPattern.Cross141;
+        [DataMember(Order = 17)] public bool ShowThreeViews { get; set; }
+        [DataMember(Order = 18)] public bool ShowVertexLabels { get; set; }
+        [DataMember(Order = 19)] public SolidSectionMode SectionMode { get; set; } = SolidSectionMode.None;
+        [DataMember(Order = 20)] public List<SolidEdgeAnchor> SectionAnchors { get; set; } = new List<SolidEdgeAnchor>();
+        [DataMember(Order = 21)] public double SectionNormalOffset { get; set; }
+        [DataMember(Order = 22)] public double SectionSplitGap { get; set; }
+        [DataMember(Order = 23)] public string SectionColorHex { get; set; } = DefaultSectionColorHex;
+
+        public static SolidGeometryState CreateDefault(SolidGeometryKind kind = SolidGeometryKind.Cube)
+        {
+            var state = new SolidGeometryState { Kind = kind };
+            return state;
+        }
+
+        public SolidGeometryState Clone() => new SolidGeometryState
+        {
+            Kind = Kind,
+            YawDegrees = YawDegrees,
+            PitchDegrees = PitchDegrees,
+            SectionEnabled = SectionEnabled,
+            SectionPosition = SectionPosition,
+            StackColumns = StackColumns,
+            StackRows = StackRows,
+            StackLayers = StackLayers,
+            RollDegrees = RollDegrees,
+            OrientationQuaternion = OrientationQuaternion != null ? (double[])OrientationQuaternion.Clone() : null,
+            RenderMode = RenderMode,
+            FillOpacity = FillOpacity,
+            ShowHiddenEdges = ShowHiddenEdges,
+            BaseColorHex = BaseColorHex,
+            FaceColors = FaceColors?.Select(item => item.Clone()).ToList() ?? new List<SolidFaceColor>(),
+            UnfoldProgress = UnfoldProgress,
+            CubeNetPattern = CubeNetPattern,
+            ShowThreeViews = ShowThreeViews,
+            ShowVertexLabels = ShowVertexLabels,
+            SectionMode = SectionMode,
+            SectionAnchors = SectionAnchors?.Select(item => item.Clone()).ToList() ?? new List<SolidEdgeAnchor>(),
+            SectionNormalOffset = SectionNormalOffset,
+            SectionSplitGap = SectionSplitGap,
+            SectionColorHex = SectionColorHex
+        };
+
+        public void SetKind(SolidGeometryKind kind)
+        {
+            if (!Enum.IsDefined(typeof(SolidGeometryKind), kind))
+                throw new ArgumentOutOfRangeException(nameof(kind));
+            Kind = kind;
+            if (Kind != SolidGeometryKind.Cube)
+            {
+                UnfoldProgress = 0;
+                if (SectionMode == SolidSectionMode.Arbitrary)
+                {
+                    SectionMode = SectionEnabled ? SolidSectionMode.Horizontal : SolidSectionMode.None;
+                    SectionAnchors.Clear();
+                    SectionNormalOffset = 0;
+                    SectionSplitGap = 0;
+                }
+            }
+        }
+
+        public void SetRotation(double yawDegrees, double pitchDegrees)
+        {
+            if (!IsFinite(yawDegrees) || !IsFinite(pitchDegrees))
+                throw new ArgumentOutOfRangeException(nameof(yawDegrees));
+            YawDegrees = NormalizeAngle360(yawDegrees);
+            PitchDegrees = Clamp(pitchDegrees, -70, 70);
+            RollDegrees = 0;
+            OrientationQuaternion = null;
+        }
+
+        public void Rotate(double yawDelta, double pitchDelta)
+        {
+            SetRotation(YawDegrees + yawDelta, PitchDegrees + pitchDelta);
+        }
+
+        /// <summary>
+        /// Unrestricted 360-degree touch trackball rotation using quaternion composition.
+        /// </summary>
+        public void RotateFree(double deltaYawDegrees, double deltaPitchDegrees)
+        {
+            if (!IsFinite(deltaYawDegrees) || !IsFinite(deltaPitchDegrees))
+                throw new ArgumentOutOfRangeException(nameof(deltaYawDegrees));
+
+            Quat current = GetEffectiveOrientation();
+            // Screen-space horizontal drag rotates around camera up (screen -Y -> world Z after view transform)
+            // Screen-space vertical drag rotates around camera right (screen X)
+            Quat qYaw = Quat.FromAxisAngle(new Vec3(0, 0, 1), deltaYawDegrees * Math.PI / 180.0);
+            Quat qPitch = Quat.FromAxisAngle(new Vec3(1, 0, 0), -deltaPitchDegrees * Math.PI / 180.0);
+            Quat next = (qPitch * current * qYaw).Normalized();
+            SetOrientationQuaternion(next);
+
+            // Also advance Euler angles so legacy observers and preview keys reflect rotation.
+            YawDegrees = NormalizeAngle360(YawDegrees + deltaYawDegrees);
+            PitchDegrees = Clamp(PitchDegrees + deltaPitchDegrees, -70, 70);
+        }
+
+        public Quat GetEffectiveOrientation()
+        {
+            if (OrientationQuaternion != null && OrientationQuaternion.Length == 4)
+            {
+                var q = new Quat(OrientationQuaternion[0], OrientationQuaternion[1],
+                    OrientationQuaternion[2], OrientationQuaternion[3]).Normalized();
+                if (IsFinite(q.W) && IsFinite(q.X) && IsFinite(q.Y) && IsFinite(q.Z))
+                    return q;
+            }
+            return ComputeEulerOrientation(YawDegrees, PitchDegrees, RollDegrees);
+        }
+
+        public void SetOrientationQuaternion(Quat q)
+        {
+            q = q.Normalized();
+            OrientationQuaternion = new[] { q.W, q.X, q.Y, q.Z };
+        }
+
+        public static Quat ComputeEulerOrientation(double yawDegrees, double pitchDegrees, double rollDegrees = 0)
+        {
+            // Match legacy ViewProjection:
+            // 1. Rotate around Z by yaw: x' = x*cos - y*sin, y' = x*sin + y*cos
+            // 2. Rotate around X by (90 - pitch) so screen X = x', screen Y = y'*sin(pitch) - z'*cos(pitch), depth = y'*cos(pitch) + z'*sin(pitch)
+            // We store orientation in world-to-view space where ViewX = right, ViewY = down, ViewZ = depth (away from viewer -> positive = closer? Let's keep ViewProjection exact!)
+            Quat qYaw = Quat.FromAxisAngle(Vec3.UnitZ, yawDegrees * Math.PI / 180.0);
+            Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, -pitchDegrees * Math.PI / 180.0);
+            Quat qRoll = Quat.FromAxisAngle(Vec3.UnitY, rollDegrees * Math.PI / 180.0);
+            return (qRoll * qPitch * qYaw).Normalized();
+        }
+
+        public void ApplyViewPreset(SolidViewPreset preset)
+        {
+            OrientationQuaternion = null;
+            RollDegrees = 0;
+            switch (preset)
+            {
+                case SolidViewPreset.Front:
+                    YawDegrees = 0;
+                    PitchDegrees = 0;
+                    break;
+                case SolidViewPreset.Left:
+                    YawDegrees = 90;
+                    PitchDegrees = 0;
+                    break;
+                case SolidViewPreset.Top:
+                    YawDegrees = 0;
+                    PitchDegrees = 70;
+                    // True top-down exact quaternion (90 deg pitch)
+                    SetOrientationQuaternion(ComputeEulerOrientation(0, 90, 0));
+                    break;
+                default:
+                    YawDegrees = 35;
+                    PitchDegrees = 22;
+                    break;
+            }
+        }
+
+        public void SetRenderMode(SolidRenderMode mode)
+        {
+            if (!Enum.IsDefined(typeof(SolidRenderMode), mode))
+                throw new ArgumentOutOfRangeException(nameof(mode));
+            RenderMode = mode;
+        }
+
+        public void SetFillOpacity(double opacity)
+        {
+            if (!IsFinite(opacity) || opacity < 0.1 || opacity > 1.0)
+                throw new ArgumentOutOfRangeException(nameof(opacity));
+            FillOpacity = opacity;
+        }
+
+        public void SetBaseColor(string hex)
+        {
+            if (!IsValidHexColor(hex)) throw new ArgumentException("颜色格式无效。", nameof(hex));
+            BaseColorHex = hex.ToUpperInvariant();
+        }
+
+        public void SetFaceColor(int faceIndex, string hex)
+        {
+            if (faceIndex < 0 || faceIndex > 63) throw new ArgumentOutOfRangeException(nameof(faceIndex));
+            if (FaceColors == null) FaceColors = new List<SolidFaceColor>();
+            FaceColors.RemoveAll(item => item.FaceIndex == faceIndex);
+            if (!string.IsNullOrWhiteSpace(hex))
+            {
+                if (!IsValidHexColor(hex)) throw new ArgumentException("颜色格式无效。", nameof(hex));
+                FaceColors.Add(new SolidFaceColor(faceIndex, hex.ToUpperInvariant()));
+            }
+        }
+
+        public string GetFaceColorHex(int faceIndex)
+        {
+            SolidFaceColor entry = FaceColors?.FirstOrDefault(item => item.FaceIndex == faceIndex);
+            return entry != null && IsValidHexColor(entry.ColorHex) ? entry.ColorHex : BaseColorHex;
+        }
+
+        public void ClearFaceColors()
+        {
+            FaceColors?.Clear();
+        }
+
+        public void SetUnfoldProgress(double progress)
+        {
+            if (!IsFinite(progress) || progress < 0.0 || progress > 1.0)
+                throw new ArgumentOutOfRangeException(nameof(progress));
+            UnfoldProgress = Kind == SolidGeometryKind.Cube ? progress : 0.0;
+            if (UnfoldProgress > 1e-4)
+            {
+                SectionSplitGap = 0;
+            }
+        }
+
+        public void SetCubeNetPattern(CubeNetPattern pattern)
+        {
+            if (!Enum.IsDefined(typeof(CubeNetPattern), pattern))
+                throw new ArgumentOutOfRangeException(nameof(pattern));
+            CubeNetPattern = pattern;
+        }
+
+        public void SetSectionEnabled(bool enabled)
+        {
+            SectionEnabled = enabled;
+            if (enabled)
+            {
+                if (SectionMode == SolidSectionMode.None)
+                    SectionMode = SolidSectionMode.Horizontal;
+            }
+            else
+            {
+                SectionMode = SolidSectionMode.None;
+                SectionSplitGap = 0;
+            }
+        }
+
+        public void SetSectionPosition(double position)
+        {
+            if (!IsFinite(position) || position < 0.1 || position > 0.9)
+                throw new ArgumentOutOfRangeException(nameof(position));
+            SectionPosition = position;
+        }
+
+        public void SetArbitrarySection(IEnumerable<SolidEdgeAnchor> anchors, double normalOffset = 0.0)
+        {
+            List<SolidEdgeAnchor> list = anchors?.Select(a => a.Clone()).ToList() ?? new List<SolidEdgeAnchor>();
+            if (list.Count != 3)
+                throw new ArgumentException("任意切面需要恰好 3 个棱控制点。", nameof(anchors));
+            foreach (SolidEdgeAnchor anchor in list) anchor.Validate();
+            if (!IsFinite(normalOffset) || normalOffset < -1.5 || normalOffset > 1.5)
+                throw new ArgumentOutOfRangeException(nameof(normalOffset));
+
+            SectionAnchors = list;
+            SectionNormalOffset = normalOffset;
+            SectionMode = SolidSectionMode.Arbitrary;
+            SectionEnabled = true;
+            UnfoldProgress = 0;
+        }
+
+        public void SetSectionNormalOffset(double offset)
+        {
+            if (!IsFinite(offset) || offset < -1.5 || offset > 1.5)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+            SectionNormalOffset = offset;
+        }
+
+        public void SetSectionSplitGap(double gap)
+        {
+            if (!IsFinite(gap) || gap < 0.0 || gap > 1.0)
+                throw new ArgumentOutOfRangeException(nameof(gap));
+            SectionSplitGap = gap;
+            if (gap > 1e-4) UnfoldProgress = 0;
+        }
+
+        public void ClearSection()
+        {
+            SectionEnabled = false;
+            SectionMode = SolidSectionMode.None;
+            SectionAnchors?.Clear();
+            SectionNormalOffset = 0;
+            SectionSplitGap = 0;
+        }
+
+        public void SetStackDimensions(int columns, int rows, int layers)
+        {
+            if (columns < 1 || columns > 5) throw new ArgumentOutOfRangeException(nameof(columns));
+            if (rows < 1 || rows > 5) throw new ArgumentOutOfRangeException(nameof(rows));
+            if (layers < 1 || layers > 5) throw new ArgumentOutOfRangeException(nameof(layers));
+            StackColumns = columns;
+            StackRows = rows;
+            StackLayers = layers;
+        }
+
+        public void Validate()
+        {
+            if (!Enum.IsDefined(typeof(SolidGeometryKind), Kind) ||
+                !Enum.IsDefined(typeof(SolidRenderMode), RenderMode) ||
+                !Enum.IsDefined(typeof(CubeNetPattern), CubeNetPattern) ||
+                !Enum.IsDefined(typeof(SolidSectionMode), SectionMode) ||
+                !IsFinite(YawDegrees) || YawDegrees < 0 || YawDegrees >= 360 ||
+                !IsFinite(PitchDegrees) || PitchDegrees < -70 || PitchDegrees > 70 ||
+                !IsFinite(RollDegrees) || RollDegrees < 0 || RollDegrees >= 360 ||
+                !IsFinite(SectionPosition) || SectionPosition < 0.1 || SectionPosition > 0.9 ||
+                !IsFinite(FillOpacity) || FillOpacity < 0.1 || FillOpacity > 1.0 ||
+                !IsFinite(UnfoldProgress) || UnfoldProgress < 0.0 || UnfoldProgress > 1.0 ||
+                !IsFinite(SectionNormalOffset) || SectionNormalOffset < -1.5 || SectionNormalOffset > 1.5 ||
+                !IsFinite(SectionSplitGap) || SectionSplitGap < 0.0 || SectionSplitGap > 1.0 ||
+                StackColumns < 1 || StackColumns > 5 ||
+                StackRows < 1 || StackRows > 5 ||
+                StackLayers < 1 || StackLayers > 5 ||
+                !IsValidHexColor(BaseColorHex) ||
+                !IsValidHexColor(SectionColorHex))
+                throw new InvalidOperationException("立体几何的参数配置无效。");
+
+            if (OrientationQuaternion != null)
+            {
+                if (OrientationQuaternion.Length != 4 || OrientationQuaternion.Any(v => !IsFinite(v)))
+                    throw new InvalidOperationException("立体几何旋转四元数无效。");
+                double normSq = OrientationQuaternion.Sum(v => v * v);
+                if (normSq < 1e-6)
+                    throw new InvalidOperationException("立体几何旋转四元数不能为零向量。");
+            }
+
+            if (FaceColors != null)
+            {
+                if (FaceColors.Count > 24)
+                    throw new InvalidOperationException("立体几何单面填色数量超出上限。");
+                foreach (SolidFaceColor color in FaceColors)
+                {
+                    if (color == null) throw new InvalidOperationException("单面填色项不能为空。");
+                    color.Validate();
+                }
+            }
+
+            if (SectionMode == SolidSectionMode.Arbitrary)
+            {
+                if (SectionAnchors == null || SectionAnchors.Count != 3)
+                    throw new InvalidOperationException("任意切面必须包含 3 个有效棱控制点。");
+                foreach (SolidEdgeAnchor anchor in SectionAnchors)
+                {
+                    if (anchor == null) throw new InvalidOperationException("切面控制点不能为空。");
+                    anchor.Validate();
+                }
+            }
+            else if (SectionAnchors != null)
+            {
+                foreach (SolidEdgeAnchor anchor in SectionAnchors)
+                {
+                    if (anchor == null) throw new InvalidOperationException("切面控制点不能为空。");
+                    anchor.Validate();
+                }
+            }
+        }
+
+        public string ToJson()
+        {
+            Validate();
+            var serializer = new DataContractJsonSerializer(typeof(SolidGeometryState));
+            using (var stream = new MemoryStream())
+            {
+                serializer.WriteObject(stream, this);
+                return Encoding.UTF8.GetString(stream.ToArray());
+            }
+        }
+
+        public static SolidGeometryState FromJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                throw new ArgumentException("JSON 内容不能为空。", nameof(json));
+            var serializer = new DataContractJsonSerializer(typeof(SolidGeometryState));
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            using (var stream = new MemoryStream(bytes))
+            {
+                var state = serializer.ReadObject(stream) as SolidGeometryState;
+                if (state == null) throw new InvalidOperationException("无法反序列化立体几何状态。");
+                state.NormalizeAfterDeserialize();
+                state.Validate();
+                return state;
+            }
+        }
+
+        public void NormalizeAfterDeserialize()
+        {
+            if (string.IsNullOrWhiteSpace(BaseColorHex)) BaseColorHex = DefaultBaseColorHex;
+            if (string.IsNullOrWhiteSpace(SectionColorHex)) SectionColorHex = DefaultSectionColorHex;
+            if (FillOpacity <= 0) FillOpacity = 0.68;
+            if (FaceColors == null) FaceColors = new List<SolidFaceColor>();
+            if (SectionAnchors == null) SectionAnchors = new List<SolidEdgeAnchor>();
+            if (SectionEnabled && SectionMode == SolidSectionMode.None)
+                SectionMode = SectionAnchors.Count == 3 ? SolidSectionMode.Arbitrary : SolidSectionMode.Horizontal;
+        }
+
+        public static bool IsValidHexColor(string hex)
+        {
+            if (string.IsNullOrEmpty(hex) || hex.Length != 7 || hex[0] != '#') return false;
+            for (int i = 1; i < 7; i++)
+            {
+                char c = hex[i];
+                bool valid = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!valid) return false;
+            }
+            return true;
+        }
+
+        public static double NormalizeAngle360(double value)
+        {
+            value %= 360.0;
+            return value < 0 ? value + 360.0 : value;
+        }
+
+        public static double Clamp(double value, double min, double max) => Math.Max(min, Math.Min(max, value));
+        public static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+    }
+}

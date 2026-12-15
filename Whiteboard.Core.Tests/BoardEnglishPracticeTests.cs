@@ -46,7 +46,7 @@ namespace Whiteboard.Core.Tests
                 using (BoardDocument reopened = store.Open(path))
                 {
                     BoardEnglishPractice restored = reopened.Pages[0].EnglishPractice;
-                    Assert(reopened.SchemaVersion == 25 && restored != null && restored.Title == practice.Title &&
+                    Assert(reopened.SchemaVersion == BoardDocument.CurrentSchemaVersion && restored != null && restored.Title == practice.Title &&
                         restored.GroupId == practice.GroupId && restored.Words.Count == 2 &&
                         restored.Words[0].Word == "apple" && restored.Words[0].Phonetic == "ˈæp.əl" &&
                         restored.Words[0].Translation == "苹果" && restored.Words[0].Definition == "the round fruit of a tree" &&

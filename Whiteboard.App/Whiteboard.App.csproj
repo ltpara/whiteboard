@@ -15,6 +15,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Whiteboard.App.Tests" />
+    <ProjectReference Include="..\SolidGeometry.Core\SolidGeometry.Core.csproj" />
+    <ProjectReference Include="..\SolidGeometry.Wpf\SolidGeometry.Wpf.csproj" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
     <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
     <EmbeddedResource Include="Data\EnglishDictionarySources.zip" />

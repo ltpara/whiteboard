@@ -1,0 +1,582 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using SolidGeometry.Core.Models;
+
+namespace SolidGeometry.Core.Math3D
+{
+    public sealed class CrossSectionResult
+    {
+        public bool IsValid { get; set; }
+        public Vec3 PlaneNormal { get; set; }
+        public double PlaneOffset { get; set; }
+        public Vec3 Centroid { get; set; }
+        public List<Vec3> WorldPolygon { get; } = new List<Vec3>();
+        public List<Vec2> Local2DPolygon { get; } = new List<Vec2>();
+        public List<int> EdgeFaceIndices { get; } = new List<int>();
+        public List<double> EdgeLengths { get; } = new List<double>();
+        public string ShapeName { get; set; } = string.Empty;
+    }
+
+    public sealed class SplitCubeResult
+    {
+        public SolidMesh PositiveHalf { get; set; }
+        public SolidMesh NegativeHalf { get; set; }
+    }
+
+    public static class CrossSectionSolver
+    {
+        private const double Epsilon = 1e-4;
+
+        public static CrossSectionResult ComputeSection(SolidGeometryState state, SolidMesh mesh)
+        {
+            var empty = new CrossSectionResult { IsValid = false };
+            if (state == null || mesh == null || !state.SectionEnabled || state.SectionMode == SolidSectionMode.None)
+                return empty;
+            if (state.Kind == SolidGeometryKind.Cube && state.UnfoldProgress > 1e-4)
+                return empty;
+
+            if (state.SectionMode == SolidSectionMode.Arbitrary &&
+                state.Kind == SolidGeometryKind.Cube &&
+                state.SectionAnchors != null && state.SectionAnchors.Count == 3)
+            {
+                Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[0].EdgeIndex, state.SectionAnchors[0].Parameter);
+                Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[1].EdgeIndex, state.SectionAnchors[1].Parameter);
+                Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[2].EdgeIndex, state.SectionAnchors[2].Parameter);
+                return ComputePlaneSection(mesh, p1, p2, p3, state.SectionNormalOffset, isCube: true);
+            }
+
+            // Horizontal section (works for all solids)
+            var allPoints = mesh.Faces.SelectMany(f => f.Vertices).ToList();
+            if (allPoints.Count == 0) return empty;
+            double minZ = allPoints.Min(p => p.Z);
+            double maxZ = allPoints.Max(p => p.Z);
+            double z = minZ + (maxZ - minZ) * state.SectionPosition;
+            return ComputePlaneSectionByEquation(mesh, Vec3.UnitZ, z, state.Kind == SolidGeometryKind.Cube);
+        }
+
+        public static CrossSectionResult ComputePlaneSection(SolidMesh mesh, Vec3 p1, Vec3 p2, Vec3 p3,
+            double normalOffset = 0.0, bool isCube = true)
+        {
+            Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1);
+            if (normal.Length < 1e-5)
+                return new CrossSectionResult { IsValid = false };
+            normal = normal.Normalized();
+            // Stabilize normal sign so split/offset direction doesn't randomly flip
+            if (normal.Z < -1e-4 || (Math.Abs(normal.Z) <= 1e-4 && normal.Y < -1e-4) ||
+                (Math.Abs(normal.Z) <= 1e-4 && Math.Abs(normal.Y) <= 1e-4 && normal.X < 0))
+            {
+                normal = -normal;
+            }
+            double d = Vec3.Dot(normal, p1) + normalOffset;
+            return ComputePlaneSectionByEquation(mesh, normal, d, isCube);
+        }
+
+        public static CrossSectionResult ComputePlaneSectionByEquation(SolidMesh mesh, Vec3 normal, double d, bool isCube)
+        {
+            var result = new CrossSectionResult
+            {
+                PlaneNormal = normal.Normalized(),
+                PlaneOffset = d
+            };
+            Vec3 n = result.PlaneNormal;
+            var intersections = new List<Vec3>();
+
+            foreach (SolidMeshFace face in mesh.Faces)
+            {
+                int count = face.Vertices.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Vec3 a = face.Vertices[i];
+                    Vec3 b = face.Vertices[(i + 1) % count];
+                    double sa = Vec3.Dot(n, a) - d;
+                    double sb = Vec3.Dot(n, b) - d;
+
+                    if (Math.Abs(sa) < Epsilon) AddUnique(intersections, a);
+                    if (Math.Abs(sb) < Epsilon) AddUnique(intersections, b);
+                    if ((sa < -Epsilon && sb > Epsilon) || (sb < -Epsilon && sa > Epsilon))
+                    {
+                        double t = sa / (sa - sb);
+                        AddUnique(intersections, Vec3.Lerp(a, b, t));
+                    }
+                }
+            }
+
+            if (intersections.Count < 3) return result;
+
+            Vec3 centroid = new Vec3(
+                intersections.Average(p => p.X),
+                intersections.Average(p => p.Y),
+                intersections.Average(p => p.Z));
+            result.Centroid = centroid;
+
+            // Construct orthonormal basis (u, v) on the section plane
+            Vec3 refAxis = Math.Abs(n.Z) < 0.9 ? Vec3.UnitZ : Vec3.UnitX;
+            Vec3 u = Vec3.Cross(refAxis, n).Normalized();
+            Vec3 v = Vec3.Cross(n, u).Normalized();
+
+            var ordered = intersections
+                .Select(pt =>
+                {
+                    Vec3 rel = pt - centroid;
+                    double lx = Vec3.Dot(rel, u);
+                    double ly = Vec3.Dot(rel, v);
+                    return (Point: pt, Local: new Vec2(lx, ly), Angle: Math.Atan2(ly, lx));
+                })
+                .OrderBy(item => item.Angle)
+                .ToList();
+
+            // Filter nearly collinear redundant vertices on straight boundary
+            var cleaned = new List<(Vec3 Point, Vec2 Local)>();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                Vec2 prev = ordered[(i - 1 + ordered.Count) % ordered.Count].Local;
+                Vec2 curr = ordered[i].Local;
+                Vec2 next = ordered[(i + 1) % ordered.Count].Local;
+                Vec2 d1 = (curr - prev).Normalized();
+                Vec2 d2 = (next - curr).Normalized();
+                if (Math.Abs(Vec2.Cross(d1, d2)) > 1e-3 || ordered.Count <= 3)
+                    cleaned.Add((ordered[i].Point, ordered[i].Local));
+            }
+            if (cleaned.Count < 3) return result;
+
+            foreach (var item in cleaned)
+            {
+                result.WorldPolygon.Add(item.Point);
+                result.Local2DPolygon.Add(item.Local);
+            }
+
+            for (int i = 0; i < cleaned.Count; i++)
+            {
+                Vec3 a = cleaned[i].Point;
+                Vec3 b = cleaned[(i + 1) % cleaned.Count].Point;
+                result.EdgeLengths.Add(Vec3.Distance(a, b));
+                result.EdgeFaceIndices.Add(isCube ? FindCubeFaceContainingMidpoint((a + b) * 0.5) : -1);
+            }
+
+            result.ShapeName = ClassifySectionPolygon(result.Local2DPolygon);
+            result.IsValid = true;
+            return result;
+        }
+
+        public static string ClassifySectionPolygon(IList<Vec2> poly)
+        {
+            if (poly == null || poly.Count < 3) return string.Empty;
+            int n = poly.Count;
+            double[] lengths = new double[n];
+            double[] angles = new double[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vec2 prev = poly[(i - 1 + n) % n];
+                Vec2 curr = poly[i];
+                Vec2 next = poly[(i + 1) % n];
+                lengths[i] = Vec2.Distance(curr, next);
+                Vec2 e1 = (prev - curr).Normalized();
+                Vec2 e2 = (next - curr).Normalized();
+                double dot = Math.Max(-1.0, Math.Min(1.0, Vec2.Dot(e1, e2)));
+                angles[i] = Math.Acos(dot) * 180.0 / Math.PI;
+            }
+
+            double minLen = lengths.Min();
+            double maxLen = lengths.Max();
+            bool allEqualSides = maxLen > 1e-6 && (maxLen - minLen) / maxLen < 0.035;
+            bool allRightAngles = angles.All(a => Math.Abs(a - 90.0) < 2.5);
+
+            if (n == 3)
+            {
+                if (allEqualSides) return "正三角形";
+                bool hasRight = angles.Any(a => Math.Abs(a - 90.0) < 2.5);
+                bool hasIso = NearlyEqual(lengths[0], lengths[1]) || NearlyEqual(lengths[1], lengths[2]) || NearlyEqual(lengths[2], lengths[0]);
+                if (hasRight && hasIso) return "等腰直角三角形";
+                if (hasRight) return "直角三角形";
+                if (hasIso) return "等腰三角形";
+                return "三角形";
+            }
+
+            if (n == 4)
+            {
+                if (allRightAngles && allEqualSides) return "正方形";
+                if (allRightAngles) return "矩形";
+                if (allEqualSides) return "菱形";
+
+                Vec2 v0 = (poly[1] - poly[0]).Normalized();
+                Vec2 v1 = (poly[2] - poly[1]).Normalized();
+                Vec2 v2 = (poly[3] - poly[2]).Normalized();
+                Vec2 v3 = (poly[0] - poly[3]).Normalized();
+                bool p02 = Math.Abs(Vec2.Cross(v0, v2)) < 0.04;
+                bool p13 = Math.Abs(Vec2.Cross(v1, v3)) < 0.04;
+                if (p02 && p13) return "平行四边形";
+                if (p02) return NearlyEqual(lengths[1], lengths[3]) ? "等腰梯形" : "梯形";
+                if (p13) return NearlyEqual(lengths[0], lengths[2]) ? "等腰梯形" : "梯形";
+                return "四边形";
+            }
+
+            if (n == 5) return "五边形";
+            if (n == 6) return allEqualSides ? "正六边形" : "六边形";
+            return $"{n}边形";
+        }
+
+        /// <summary>
+        /// Returns 3 canonical cube edge anchors for classic teaching section presets.
+        /// </summary>
+        public static List<SolidEdgeAnchor> CreatePresetAnchors(string presetName)
+        {
+            switch (presetName)
+            {
+                case "EquilateralTriangle":
+                    // Cut corner A1: midpoints of A1-B1 (4), D1-A1 (7), A-A1 (8)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(4, 0.5),
+                        new SolidEdgeAnchor(7, 0.5),
+                        new SolidEdgeAnchor(8, 0.5)
+                    };
+                case "RegularHexagon":
+                    // Classic regular hexagon through 6 edge midpoints: A-B(0), B-C(1), C-C1(10)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(1, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "DiagonalRectangle":
+                    // Diagonal plane A-B-C1-D1
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.0),
+                        new SolidEdgeAnchor(0, 1.0),
+                        new SolidEdgeAnchor(6, 0.5)
+                    };
+                case "Pentagon":
+                    // Classic symmetric pentagon cut: midpoints of A-B(0), B-C(1) and vertex D1(edge 11, t=1.0)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(1, 0.5),
+                        new SolidEdgeAnchor(11, 1.0)
+                    };
+                case "Trapezoid":
+                    // Isosceles trapezoid through A1-B1 midpoints and bottom diagonal
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(4, 0.5),
+                        new SolidEdgeAnchor(7, 0.5),
+                        new SolidEdgeAnchor(1, 0.0)
+                    };
+                default:
+                    // Horizontal mid-section
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.5),
+                        new SolidEdgeAnchor(9, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+            }
+        }
+
+        /// <summary>
+        /// Builds 3 cube edge anchors from a 2D cut line drawn across the cube in view space.
+        /// The cutting plane contains the cut line and is parallel to the viewing direction.
+        /// </summary>
+        public static List<SolidEdgeAnchor> BuildAnchorsFromViewCutLine(Quat orientation, Vec2 cutStartView, Vec2 cutEndView)
+        {
+            Vec2 dir2D = cutEndView - cutStartView;
+            if (dir2D.Length < 1e-4) return null;
+            // In view coordinates: screenX = x, screenY = -z (or view space transform).
+            // Using SolidSceneBuilder's exact view transform:
+            // View point V = orientation.Rotate(worldPoint):
+            //   ScreenX = V.X
+            //   ScreenY = -V.Z
+            //   Depth   = V.Y (camera looks along +Y / -Y)
+            // So a point on the screen line satisfies (V.X - s.X)*(-dir.Y) + (-V.Z - s.Y)*(dir.X) = 0
+            // Normal in view space is (-dir2D.Y, 0, -dir2D.X) -> wait:
+            // ScreenY = -V.Z, so d(ScreenY) = -d(V.Z).
+            // Line direction in view space (dX, dY, dZ) = (dir2D.X, 0, -dir2D.Y), camera ray = (0, 1, 0).
+            // Plane normal in view space = Cross(lineDir, ray) = Cross((dir2D.X, 0, -dir2D.Y), (0, 1, 0)) = (dir2D.Y, 0, dir2D.X).
+            Vec3 viewNormal = new Vec3(dir2D.Y, 0, dir2D.X).Normalized();
+            Vec3 viewPointOnPlane = new Vec3(cutStartView.X, 0, -cutStartView.Y);
+            Quat inv = orientation.Conjugate();
+            Vec3 worldNormal = inv.Rotate(viewNormal).Normalized();
+            Vec3 worldPoint = inv.Rotate(viewPointOnPlane);
+            double d = Vec3.Dot(worldNormal, worldPoint);
+
+            var edgeHits = new List<(SolidEdgeAnchor Anchor, Vec3 Point)>();
+            for (int e = 0; e < SolidMeshCatalog.CubeEdges.Length; e++)
+            {
+                var edge = SolidMeshCatalog.CubeEdges[e];
+                Vec3 a = SolidMeshCatalog.CubeVertices[edge.Start];
+                Vec3 b = SolidMeshCatalog.CubeVertices[edge.End];
+                double sa = Vec3.Dot(worldNormal, a) - d;
+                double sb = Vec3.Dot(worldNormal, b) - d;
+                if (Math.Abs(sa) < Epsilon)
+                    edgeHits.Add((new SolidEdgeAnchor(e, 0.0), a));
+                else if (Math.Abs(sb) < Epsilon)
+                    edgeHits.Add((new SolidEdgeAnchor(e, 1.0), b));
+                else if ((sa < 0 && sb > 0) || (sb < 0 && sa > 0))
+                {
+                    double t = sa / (sa - sb);
+                    edgeHits.Add((new SolidEdgeAnchor(e, t), Vec3.Lerp(a, b, t)));
+                }
+            }
+
+            // Pick 3 well-spaced non-collinear hits
+            var unique = new List<(SolidEdgeAnchor Anchor, Vec3 Point)>();
+            foreach (var hit in edgeHits)
+            {
+                if (!unique.Any(u => Vec3.DistanceSquared(u.Point, hit.Point) < 1e-4))
+                    unique.Add(hit);
+            }
+            if (unique.Count < 3) return null;
+
+            double bestArea = 0;
+            List<SolidEdgeAnchor> best = null;
+            for (int i = 0; i < unique.Count; i++)
+            {
+                for (int j = i + 1; j < unique.Count; j++)
+                {
+                    for (int k = j + 1; k < unique.Count; k++)
+                    {
+                        double area = Vec3.Cross(unique[j].Point - unique[i].Point, unique[k].Point - unique[i].Point).Length;
+                        if (area > bestArea)
+                        {
+                            bestArea = area;
+                            best = new List<SolidEdgeAnchor>
+                            {
+                                unique[i].Anchor.Clone(),
+                                unique[j].Anchor.Clone(),
+                                unique[k].Anchor.Clone()
+                            };
+                        }
+                    }
+                }
+            }
+            return bestArea > 1e-4 ? best : null;
+        }
+
+        /// <summary>
+        /// Solves smooth dragging of a cube edge anchor along its edge and seamlessly across vertices onto adjacent edges.
+        /// Uses both endpoint overflow and 2D proximity to adjacent edges so acute projected angles still cross cleanly.
+        /// </summary>
+        public static SolidEdgeAnchor SolveDraggedAnchor(
+            IList<SolidEdgeAnchor> currentAnchors,
+            int draggedIndex,
+            Vec2 pointerScreen,
+            Func<Vec3, Vec2> projectToScreen,
+            bool enableSnapping = true)
+        {
+            SolidEdgeAnchor anchor = currentAnchors[draggedIndex];
+            var edge = SolidMeshCatalog.CubeEdges[anchor.EdgeIndex];
+            Vec2 a2 = projectToScreen(SolidMeshCatalog.CubeVertices[edge.Start]);
+            Vec2 b2 = projectToScreen(SolidMeshCatalog.CubeVertices[edge.End]);
+            Vec2 ab = b2 - a2;
+            double lenSq = ab.LengthSquared;
+            double rawT = lenSq > 1e-4 ? Vec2.Dot(pointerScreen - a2, ab) / lenSq : anchor.Parameter;
+            double clampedT = SolidGeometryState.Clamp(rawT, 0.0, 1.0);
+            Vec2 closestOnCurrent = a2 + ab * clampedT;
+            double distCurrent = Vec2.Distance(pointerScreen, closestOnCurrent);
+
+            int candidateEdge = anchor.EdgeIndex;
+            double candidateT = clampedT;
+
+            // Check adjacent edges sharing Start or End vertex when pointer moves off current edge or past endpoints
+            bool checkAdjacent = rawT < -0.05 || rawT > 1.05 || distCurrent > 10.0;
+            if (checkAdjacent)
+            {
+                double bestDist = rawT < -0.05 || rawT > 1.05 ? double.MaxValue : distCurrent * 0.65;
+                int bestEdge = -1;
+                double bestT = 0;
+
+                for (int e = 0; e < SolidMeshCatalog.CubeEdges.Length; e++)
+                {
+                    if (e == anchor.EdgeIndex) continue;
+                    var adj = SolidMeshCatalog.CubeEdges[e];
+                    bool sharesStart = adj.Start == edge.Start || adj.End == edge.Start;
+                    bool sharesEnd = adj.Start == edge.End || adj.End == edge.End;
+                    if (!sharesStart && !sharesEnd) continue;
+
+                    // If pointer clearly overflowed one endpoint, restrict to edges sharing that endpoint
+                    if (rawT < -0.05 && !sharesStart) continue;
+                    if (rawT > 1.05 && !sharesEnd) continue;
+
+                    Vec2 pA = projectToScreen(SolidMeshCatalog.CubeVertices[adj.Start]);
+                    Vec2 pB = projectToScreen(SolidMeshCatalog.CubeVertices[adj.End]);
+                    Vec2 d = pB - pA;
+                    double dLenSq = d.LengthSquared;
+                    if (dLenSq < 1e-4) continue;
+                    double adjT = SolidGeometryState.Clamp(Vec2.Dot(pointerScreen - pA, d) / dLenSq, 0.02, 0.98);
+                    double dist = Vec2.Distance(pointerScreen, pA + d * adjT);
+                    if (dist < bestDist && dist < 36.0 &&
+                        WouldBeNonCollinear(currentAnchors, draggedIndex, new SolidEdgeAnchor(e, adjT)))
+                    {
+                        bestDist = dist;
+                        bestEdge = e;
+                        bestT = adjT;
+                    }
+                }
+
+                if (bestEdge >= 0)
+                {
+                    candidateEdge = bestEdge;
+                    candidateT = bestT;
+                }
+            }
+
+            if (enableSnapping)
+            {
+                candidateT = SnapParameter(candidateT);
+            }
+
+            var proposed = new SolidEdgeAnchor(candidateEdge, candidateT);
+            return WouldBeNonCollinear(currentAnchors, draggedIndex, proposed) ? proposed : anchor.Clone();
+        }
+
+        public static double SnapParameter(double t)
+        {
+            double[] snapPoints = { 0.0, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0 };
+            foreach (double sp in snapPoints)
+            {
+                if (Math.Abs(t - sp) < 0.045) return sp;
+            }
+            return SolidGeometryState.Clamp(t, 0.0, 1.0);
+        }
+
+        public static string DescribeSnapParameter(int edgeIndex, double t)
+        {
+            string edgeName = SolidMeshCatalog.GetCubeEdgeName(edgeIndex);
+            var e = SolidMeshCatalog.CubeEdges[edgeIndex];
+            if (Math.Abs(t) < 0.01) return "顶点 " + SolidMeshCatalog.CubeVertexNames[e.Start];
+            if (Math.Abs(t - 1.0) < 0.01) return "顶点 " + SolidMeshCatalog.CubeVertexNames[e.End];
+            if (Math.Abs(t - 0.5) < 0.01) return $"棱 {edgeName} 中点 (1/2)";
+            if (Math.Abs(t - 1.0 / 3.0) < 0.01) return $"棱 {edgeName} (1/3)";
+            if (Math.Abs(t - 2.0 / 3.0) < 0.01) return $"棱 {edgeName} (2/3)";
+            return $"棱 {edgeName} ({Math.Round(t * 100)}%)";
+        }
+
+        /// <summary>
+        /// Splits the cube along the section plane into two closed convex half-meshes using Sutherland-Hodgman clipping.
+        /// </summary>
+        public static SplitCubeResult BuildSplitCubeMeshes(SolidMesh cubeMesh, CrossSectionResult section, double splitGap)
+        {
+            if (cubeMesh == null || section == null || !section.IsValid || splitGap <= 1e-4)
+                return null;
+
+            Vec3 n = section.PlaneNormal;
+            double d = section.PlaneOffset;
+            double shift = splitGap * 0.62;
+
+            SolidMesh positive = ClipMeshToHalfSpace(cubeMesh, n, d, keepPositive: true, section.WorldPolygon, n * shift);
+            SolidMesh negative = ClipMeshToHalfSpace(cubeMesh, n, d, keepPositive: false, section.WorldPolygon, -n * shift);
+            return new SplitCubeResult { PositiveHalf = positive, NegativeHalf = negative };
+        }
+
+        private static SolidMesh ClipMeshToHalfSpace(SolidMesh source, Vec3 n, double d, bool keepPositive,
+            List<Vec3> sectionPoly, Vec3 translation)
+        {
+            var mesh = new SolidMesh();
+            foreach (SolidMeshFace face in source.Faces)
+            {
+                List<Vec3> clipped = ClipPolygonByPlane(face.Vertices, n, d, keepPositive);
+                if (clipped.Count >= 3)
+                {
+                    mesh.Faces.Add(new SolidMeshFace(face.FaceIndex, clipped.Select(p => p + translation)));
+                }
+            }
+
+            if (sectionPoly != null && sectionPoly.Count >= 3)
+            {
+                // Cap polygon must face outward from this half-space:
+                // For positive half (n·x >= d), cap normal must be -n; for negative half, cap normal must be +n.
+                Vec3 capNormal = ComputeNormal(sectionPoly);
+                bool needReverse = keepPositive ? Vec3.Dot(capNormal, n) > 0 : Vec3.Dot(capNormal, n) < 0;
+                IEnumerable<Vec3> capVerts = needReverse ? sectionPoly.AsEnumerable().Reverse() : sectionPoly;
+                mesh.Faces.Add(new SolidMeshFace(-1, capVerts.Select(p => p + translation), isSectionCap: true));
+            }
+
+            SolidMeshCatalog.BuildEdgesFromFaces(mesh);
+            return mesh;
+        }
+
+        private static List<Vec3> ClipPolygonByPlane(List<Vec3> polygon, Vec3 n, double d, bool keepPositive)
+        {
+            var output = new List<Vec3>();
+            if (polygon == null || polygon.Count < 3) return output;
+
+            double Sign(Vec3 p) => keepPositive ? (Vec3.Dot(n, p) - d) : (d - Vec3.Dot(n, p));
+
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                Vec3 a = polygon[i];
+                Vec3 b = polygon[(i + 1) % polygon.Count];
+                double sa = Sign(a);
+                double sb = Sign(b);
+                bool aIn = sa >= -Epsilon;
+                bool bIn = sb >= -Epsilon;
+
+                if (aIn && bIn)
+                {
+                    AddUnique(output, b);
+                }
+                else if (aIn && !bIn)
+                {
+                    double t = sa / (sa - sb);
+                    AddUnique(output, Vec3.Lerp(a, b, t));
+                }
+                else if (!aIn && bIn)
+                {
+                    double t = sa / (sa - sb);
+                    AddUnique(output, Vec3.Lerp(a, b, t));
+                    AddUnique(output, b);
+                }
+            }
+            return output;
+        }
+
+        private static bool WouldBeNonCollinear(IList<SolidEdgeAnchor> anchors, int replaceIdx, SolidEdgeAnchor proposed)
+        {
+            Vec3[] pts = new Vec3[3];
+            for (int i = 0; i < 3; i++)
+            {
+                SolidEdgeAnchor a = i == replaceIdx ? proposed : anchors[i];
+                pts[i] = SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter);
+            }
+            return Vec3.Cross(pts[1] - pts[0], pts[2] - pts[0]).Length > 1e-3;
+        }
+
+        private static int FindCubeFaceContainingMidpoint(Vec3 mid)
+        {
+            if (Math.Abs(mid.Z + 1.0) < 0.02) return 0; // Bottom
+            if (Math.Abs(mid.Y + 1.0) < 0.02) return 1; // Front
+            if (Math.Abs(mid.X - 1.0) < 0.02) return 2; // Right
+            if (Math.Abs(mid.Y - 1.0) < 0.02) return 3; // Back
+            if (Math.Abs(mid.X + 1.0) < 0.02) return 4; // Left
+            if (Math.Abs(mid.Z - 1.0) < 0.02) return 5; // Top
+            return -1;
+        }
+
+        private static Vec3 ComputeNormal(List<Vec3> verts)
+        {
+            Vec3 normal = Vec3.Zero;
+            for (int i = 0; i < verts.Count; i++)
+            {
+                Vec3 c = verts[i];
+                Vec3 next = verts[(i + 1) % verts.Count];
+                normal.X += (c.Y - next.Y) * (c.Z + next.Z);
+                normal.Y += (c.Z - next.Z) * (c.X + next.X);
+                normal.Z += (c.X - next.X) * (c.Y + next.Y);
+            }
+            return normal.Normalized();
+        }
+
+        private static void AddUnique(List<Vec3> list, Vec3 point)
+        {
+            if (list.Any(p => Vec3.DistanceSquared(p, point) < 1e-6)) return;
+            list.Add(point);
+        }
+
+        private static bool NearlyEqual(double a, double b)
+        {
+            double max = Math.Max(Math.Abs(a), Math.Abs(b));
+            return max < 1e-6 || Math.Abs(a - b) / max < 0.035;
+        }
+    }
+}

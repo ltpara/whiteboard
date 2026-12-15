@@ -40,6 +40,7 @@ namespace Whiteboard.App
             Roster.ResetSession();
             Scratch.Reset();
             RestoreScratch.Visibility = Visibility.Collapsed;
+            CloseSolidGeometrySketchMode();
         }
 
         private void FocusTool_Click(object sender, RoutedEventArgs e)

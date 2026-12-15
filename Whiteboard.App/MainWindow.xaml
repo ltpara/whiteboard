@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Whiteboard.App.Controls"
+        xmlns:solid="clr-namespace:SolidGeometry.Wpf;assembly=SolidGeometry.Wpf"
         Title="Whiteboard"
         Width="1440"
         Height="900"
@@ -322,7 +323,10 @@
                                     ToolTip="插入可拖动控制点的三角形，设置直角或等腰约束并测量长度、角度" />
                             <Button x:Name="AddSolidGeometryButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="立体几何" Click="AddSolidGeometry_Click"
-                                    ToolTip="插入可旋转立体、显示水平截面或堆叠单位立方体" />
+                                    ToolTip="插入可触控旋转、展开/收起、单面填充、三视图和任意切面的 3D 立体几何" />
+                            <Button x:Name="OpenSolidGeometrySketchButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
+                                    Content="手绘立体几何" Click="OpenSolidGeometrySketchTool_Click"
+                                    ToolTip="手绘立体草图并自动识别为标准 3D 立方体、长方体、圆柱、圆锥、球或棱柱" />
                             <Button x:Name="AddStraightRulerButton" Style="{StaticResource ToolbarButton}" Height="42" Margin="0,1"
                                     Content="直尺" Click="AddStraightRuler_Click"
                                     ToolTip="添加可移动直尺；选择画笔或直线工具沿边绘制" />
@@ -579,6 +583,16 @@
                     <Button x:Name="RestoreScratch" Canvas.Left="12" Canvas.Top="12" Content="展开板中板" Visibility="Collapsed"
                             Style="{StaticResource PrimaryButton}" Click="OpenScratch_Click" />
                 </Canvas>
+                <solid:SolidGeometrySketchOverlay x:Name="SolidSketchOverlay" Grid.Row="0" Panel.ZIndex="1055"
+                                                  Visibility="Collapsed"
+                                                  SketchRecognized="SolidSketchOverlay_SketchRecognized"
+                                                  SketchFallbackRequested="SolidSketchOverlay_SketchFallbackRequested"
+                                                  InsertPresetRequested="SolidSketchOverlay_InsertPresetRequested"
+                                                  ExitRequested="SolidSketchOverlay_ExitRequested" />
+                <solid:SolidCandidateBar x:Name="SolidCandidateBar" Grid.Row="0" Panel.ZIndex="1056"
+                                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                                         CandidateSelected="SolidCandidateBar_CandidateSelected"
+                                         RevertToInkRequested="SolidCandidateBar_RevertToInkRequested" />
 
                 <local:ClassTimer x:Name="LessonClock" Grid.Row="0" Panel.ZIndex="1070" HorizontalAlignment="Right"
                                   VerticalAlignment="Top" Margin="12" />
@@ -723,6 +737,8 @@
                                                 Height="44" Margin="2" Click="TeachingDesktop_Click" />
                                         <Button x:Name="TeachingClearInk" Content="清除本页批注" Style="{StaticResource PanelButton}"
                                                 Height="44" Margin="2" Click="TeachingClearInk_Click" ToolTip="保留备课笔迹，可以撤销" />
+                                        <Button x:Name="TeachingSolidGeometry" Content="立体几何" Style="{StaticResource PanelButton}"
+                                                Height="44" Margin="2" Click="TeachingSolidGeometry_Click" ToolTip="打开立体几何工具，手绘立体图形自动识别为 3D 模型" />
                                     </UniformGrid>
                                     <UniformGrid x:Name="TeachingMapTools" Columns="3" Visibility="Collapsed">
                                         <Button x:Name="MapReset" Content="仅中心主题" Style="{StaticResource PanelButton}" Height="44" Margin="2" Click="RevealMap_Click" />

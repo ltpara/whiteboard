@@ -117,9 +117,7 @@ namespace Whiteboard.App
             else if (element.Type == BoardElementType.SolidGeometry)
             {
                 drawing.PushOpacity(element.Opacity);
-                var geometryBounds = new Rect(bounds.X, bounds.Y + BoardSolidGeometry.HeaderHeight,
-                    bounds.Width, Math.Max(0, bounds.Height - BoardSolidGeometry.HeaderHeight));
-                SolidGeometryView.Draw(drawing, element.SolidGeometry, geometryBounds);
+                SolidGeometryView.Draw(drawing, element.SolidGeometry, bounds);
                 drawing.Pop();
             }
             else if (element.Type == BoardElementType.DynamicGeometry)

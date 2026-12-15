@@ -8,7 +8,7 @@ namespace Whiteboard.Core.Models
     [DataContract]
     public sealed class BoardDocument : IDisposable
     {
-        public const int CurrentSchemaVersion = 25;
+        public const int CurrentSchemaVersion = 26;
         private const long MaximumTotalAssetLength = DocumentCapacity.MaximumAssetBytes;
 
         // Validate upgrades the in-memory model. Keep the file version out of the serialized data.
@@ -70,6 +70,8 @@ namespace Whiteboard.Core.Models
                     MigrateLegacyElementOpacity();
                 if (sourceSchemaVersion < 20)
                     MigrateLegacyFunctionGraphParameters();
+                if (sourceSchemaVersion < 26)
+                    MigrateLegacySolidGeometry();
                 SchemaVersion = CurrentSchemaVersion;
             }
             if (SchemaVersion != CurrentSchemaVersion)
@@ -196,8 +198,8 @@ namespace Whiteboard.Core.Models
                     if ((element.Type == BoardElementType.SolidGeometry) != (element.SolidGeometry != null))
                         throw new InvalidOperationException("立体几何对象与配置数据不匹配。");
                     if (element.Type == BoardElementType.SolidGeometry &&
-                        (element.Width != BoardSolidGeometry.DrawingWidth || element.Height != BoardSolidGeometry.DefaultElementHeight))
-                        throw new InvalidOperationException("立体几何对象尺寸无效。");
+                        (element.Width < BoardSolidGeometry.MinimumWidth || element.Height < BoardSolidGeometry.MinimumHeight))
+                        throw new InvalidOperationException("立体几何对象尺寸不能小于 280 × 240。");
                     element.SolidGeometry?.Validate();
                     if ((element.Type == BoardElementType.Chart) != (element.Chart != null))
                         throw new InvalidOperationException("统计图表与配置数据不匹配。");
@@ -345,6 +347,15 @@ namespace Whiteboard.Core.Models
                 element.FunctionGraph.CoefficientA = 1;
                 element.FunctionGraph.CoefficientB = 0;
                 element.FunctionGraph.CoefficientC = 0;
+            }
+        }
+
+        private void MigrateLegacySolidGeometry()
+        {
+            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+            {
+                if (element?.Type != BoardElementType.SolidGeometry || element.SolidGeometry == null) continue;
+                element.SolidGeometry.ApplyLegacySchemaDefaults();
             }
         }
 

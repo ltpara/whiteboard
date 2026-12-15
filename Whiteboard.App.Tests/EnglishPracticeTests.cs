@@ -106,7 +106,7 @@ namespace Whiteboard.App.Tests
             var store = new BoardDocumentStore();
             store.Save(path, document);
             using (BoardDocument reopened = store.Open(path))
-                Assert(reopened.SchemaVersion == 25 && reopened.Pages[0].EnglishPractice.Words.Count == 2 &&
+                Assert(reopened.SchemaVersion == BoardDocument.CurrentSchemaVersion && reopened.Pages[0].EnglishPractice.Words.Count == 2 &&
                     reopened.Pages[0].EnglishPractice.Words[0].Word == "apple" &&
                     reopened.Pages[0].EnglishPractice.Words[0].Phonetic == page.EnglishPractice.Words[0].Phonetic,
                     "English word cards, IPA, or dictation did not survive a schema 25 save and reopen.");

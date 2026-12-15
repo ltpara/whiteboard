@@ -4980,6 +4980,11 @@ namespace Whiteboard.App
                 graph.Width = Math.Max(1, element.Width);
                 graph.Height = Math.Max(1, element.Height);
             }
+            if (element.Type == BoardElementType.SolidGeometry && visual is Border solidHost && solidHost.Child is SolidGeometryControl solidControl)
+            {
+                solidControl.Width = Math.Max(BoardSolidGeometry.MinimumWidth, element.Width);
+                solidControl.Height = Math.Max(BoardSolidGeometry.MinimumHeight, element.Height);
+            }
             if (element.Type == BoardElementType.Line || element.Type == BoardElementType.Arrow)
             {
                 var border = visual as Border;
@@ -5735,9 +5740,25 @@ namespace Whiteboard.App
                 {
                     Number((int)element.SolidGeometry.Kind);
                     Number(element.SolidGeometry.YawDegrees); Number(element.SolidGeometry.PitchDegrees);
+                    Number(element.SolidGeometry.RollDegrees);
+                    if (element.SolidGeometry.OrientationQuaternion != null)
+                        foreach (double qv in element.SolidGeometry.OrientationQuaternion) Number(qv);
                     Number(element.SolidGeometry.SectionEnabled ? 1 : 0); Number(element.SolidGeometry.SectionPosition);
+                    Number((int)element.SolidGeometry.SectionMode);
+                    Number(element.SolidGeometry.SectionNormalOffset); Number(element.SolidGeometry.SectionSplitGap);
+                    Text(element.SolidGeometry.SectionColorHex);
+                    if (element.SolidGeometry.SectionAnchors != null)
+                        foreach (var a in element.SolidGeometry.SectionAnchors) { Number(a.EdgeIndex); Number(a.Parameter); }
                     Number(element.SolidGeometry.StackColumns); Number(element.SolidGeometry.StackRows);
                     Number(element.SolidGeometry.StackLayers);
+                    Number((int)element.SolidGeometry.RenderMode); Number(element.SolidGeometry.FillOpacity);
+                    Number(element.SolidGeometry.ShowHiddenEdges ? 1 : 0);
+                    Text(element.SolidGeometry.BaseColorHex);
+                    if (element.SolidGeometry.FaceColors != null)
+                        foreach (var fc in element.SolidGeometry.FaceColors) { Number(fc.FaceIndex); Text(fc.ColorHex); }
+                    Number(element.SolidGeometry.UnfoldProgress); Number((int)element.SolidGeometry.CubeNetPattern);
+                    Number(element.SolidGeometry.ShowThreeViews ? 1 : 0);
+                    Number(element.SolidGeometry.ShowVertexLabels ? 1 : 0);
                 }
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);
@@ -5879,7 +5900,7 @@ namespace Whiteboard.App
                     {
                         Width = element.Width * scale,
                         Height = element.Height * scale,
-                        Child = new SolidGeometryThumbnailView(element.SolidGeometry)
+                        Child = new SolidGeometryThumbnailView(element.SolidGeometry, element.Width, element.Height)
                     };
                 }
                 else if (element.Type == BoardElementType.DynamicGeometry)
@@ -6077,7 +6098,7 @@ namespace Whiteboard.App
                 else if (element.Type == BoardElementType.SolidGeometry)
                 {
                     var geometryControl = new SolidGeometryControl(element.SolidGeometry,
-                        !element.IsLocked && !_isPreviewMode) { Tag = element.Id };
+                        !element.IsLocked && !_isPreviewMode, element.Width, element.Height) { Tag = element.Id };
                     geometryControl.RotationStarted += SolidGeometry_RotationStarted;
                     geometryControl.PreviewChanged += SolidGeometry_PreviewChanged;
                     geometryControl.Committed += SolidGeometry_Committed;
@@ -6556,8 +6577,7 @@ namespace Whiteboard.App
                 ElementYTextBox.Text = element.Top.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementWidthTextBox.Text = element.Width.ToString("0.##", CultureInfo.CurrentCulture);
                 ElementHeightTextBox.Text = element.Height.ToString("0.##", CultureInfo.CurrentCulture);
-                bool fixedGeometrySize = element.Type == BoardElementType.DynamicGeometry ||
-                    element.Type == BoardElementType.SolidGeometry;
+                bool fixedGeometrySize = element.Type == BoardElementType.DynamicGeometry;
                 ElementWidthTextBox.IsEnabled = !element.IsLocked && !fixedGeometrySize;
                 ElementHeightTextBox.IsEnabled = !element.IsLocked && !fixedGeometrySize;
                 DeleteSelectedButton.IsEnabled = true;
@@ -6726,7 +6746,7 @@ namespace Whiteboard.App
                 };
                 adorner.Children.Add(_rotationHandleLine);
 
-                if (element.Type != BoardElementType.DynamicGeometry && element.Type != BoardElementType.SolidGeometry)
+                if (element.Type != BoardElementType.DynamicGeometry)
                 {
                     AddTransformHandle(adorner, TransformHandleKind.NorthWest, Cursors.SizeNWSE);
                     AddTransformHandle(adorner, TransformHandleKind.North, Cursors.SizeNS);
