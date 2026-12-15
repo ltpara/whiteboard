@@ -440,6 +440,13 @@ namespace Whiteboard.Core.Tests
                     document.Assets.Count == 1 && document.Pages[0].Elements.Single(element =>
                         element.Type == BoardElementType.Image).AssetId == document.Assets[0].Id,
                     "PowerPoint import did not embed and link slide image resources.");
+                Assert(document.Pages[0].Animations.Count == 1 &&
+                    document.Pages[0].Animations[0].Effect == AnimationEffect.FadeIn &&
+                    document.Pages[0].Animations[0].Trigger == AnimationTrigger.OnClick &&
+                    document.Pages[0].Animations[0].DurationMs == 750 &&
+                    document.Pages[0].Animations[0].TargetId == document.Pages[0].Elements.Single(element =>
+                        element.Type == BoardElementType.Rectangle).Id,
+                    "PowerPoint fade animation was not mapped to the editable animation model.");
                 Assert(result.SkippedItemCount == 0, "PowerPoint import unexpectedly skipped a supported object.");
 
                 string outputPath = Path.ChangeExtension(path, ".wboard");
@@ -450,7 +457,9 @@ namespace Whiteboard.Core.Tests
                     BoardTable reopenedTable = reopenedTableElement.Table;
                     Assert(reopened.Pages.Count == 2 && reopened.Assets.Count == 1 &&
                         reopened.Pages[0].Elements.Single(element => element.Type == BoardElementType.Image).AssetId ==
-                            reopened.Assets[0].Id && reopenedTable != null && reopenedTable.Rows == 2 &&
+                            reopened.Assets[0].Id && reopened.Pages[0].Animations.Count == 1 &&
+                        reopened.Pages[0].Animations[0].Effect == AnimationEffect.FadeIn &&
+                        reopenedTable != null && reopenedTable.Rows == 2 &&
                         reopenedTable.At(0, 0).Fill == "#FFFFFF00" && reopenedTable.At(0, 0).Border == "#FF008000" &&
                         reopenedTable.At(0, 0).Alignment == 1 && reopenedTable.At(0, 0).Rows == 2 &&
                         reopenedTable.At(0, 0).Columns == 2 && reopenedTable.Widths[1] == reopenedTable.Widths[0] * 2,
@@ -631,7 +640,10 @@ namespace Whiteboard.Core.Tests
                     "<a:tcPr/></a:tc></a:tr><a:tr h=\"609600\"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>C</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>D</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl>");
                 content = content.Replace("<p:graphicFrame>", importedArrow + "<p:graphicFrame>");
             }
-            return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld></p:sld>";
+            string timing = includeImage
+                ? "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"><p:childTnLst><p:par><p:cTn id=\"2\" dur=\"750\"><p:stCondLst><p:cond delay=\"0\" evt=\"onClick\"/></p:stCondLst><p:childTnLst><p:animEffect transition=\"in\" filter=\"fade\"><p:targetEl><p:spTgt spid=\"2\"/></p:targetEl></p:animEffect></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
+                : string.Empty;
+            return "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"F2F2F2\"/></a:solidFill></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>" + content + "</p:spTree></p:cSld>" + timing + "</p:sld>";
         }
 
         private static void RichTextPackagesPreserveFormattingAndRejectInvalidRuns()
