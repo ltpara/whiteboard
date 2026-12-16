@@ -37,6 +37,7 @@ namespace Whiteboard.App
         public Func<string> DescribePronunciationBackend { get; }
         public Func<bool> IsOnlineApiEnabled { get; }
         public Action<TutorTranscriptDocument> InsertSummaryToWhiteboard { get; }
+        public Action<WordFlashcardData> InsertWordFlashcard { get; }
         public Func<System.Collections.Generic.IReadOnlyList<string>> GetClassRosterNames { get; }
         public Action OpenTranslationWindow { get; }
         public Action OnMinimizedToOrb { get; }
@@ -64,7 +65,8 @@ namespace Whiteboard.App
             Func<System.Collections.Generic.IReadOnlyList<string>> getClassRosterNames = null,
             Action openTranslationWindow = null,
             Action onMinimizedToOrb = null,
-            Action<System.Windows.Window> openClassroomPreflight = null)
+            Action<System.Windows.Window> openClassroomPreflight = null,
+            Action<WordFlashcardData> insertWordFlashcard = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -90,6 +92,7 @@ namespace Whiteboard.App
             DescribePronunciationBackend = describePronunciationBackend;
             IsOnlineApiEnabled = isOnlineApiEnabled;
             InsertSummaryToWhiteboard = insertSummaryToWhiteboard;
+            InsertWordFlashcard = insertWordFlashcard;
             GetClassRosterNames = getClassRosterNames;
             OpenTranslationWindow = openTranslationWindow;
             OnMinimizedToOrb = onMinimizedToOrb;

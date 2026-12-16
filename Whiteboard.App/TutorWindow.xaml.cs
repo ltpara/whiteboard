@@ -2793,13 +2793,19 @@ namespace Whiteboard.App
             StartOperation(() => SpeakReplyAsync(text, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
         }
 
+        private WordFlashcardData _spotlightWordData;
+
         private void ClickableWord_Click(object sender, RoutedEventArgs e)
         {
             string word = null;
             if (sender is Button btn && btn.Tag is string btnWord) word = btnWord;
             else if (sender is Hyperlink link && link.Tag is string linkWord) word = linkWord;
-            if (string.IsNullOrWhiteSpace(word) || _closing ||
-                _processingTurn || _isCalibrating || _isRestarting ||
+            if (string.IsNullOrWhiteSpace(word) || _closing)
+                return;
+
+            ShowWordSpotlight(word.Trim());
+
+            if (_processingTurn || _isCalibrating || _isRestarting ||
                 (_audioCapture != null && _audioCapture.IsRecording))
                 return;
             if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
@@ -2809,6 +2815,74 @@ namespace Whiteboard.App
             }
             SessionStatusText.Text = $"🔊 单词点读：{word}";
             StartOperation(() => SpeakReplyAsync(word, _sessionId, _sessionCancellation.Token, speedOverride: 0.85f));
+        }
+
+        internal void ShowWordSpotlight(string rawWord, string exampleSentence = null)
+        {
+            string cleaned = (rawWord ?? string.Empty).Trim().Trim('.', '!', '?', ',', ';', ':', '"', '\'', '(', ')');
+            if (string.IsNullOrWhiteSpace(cleaned)) return;
+
+            Whiteboard.Core.Models.BoardEnglishWord entry = null;
+            try
+            {
+                List<Whiteboard.Core.Models.BoardEnglishWord> matches = EnglishDictionaryStore.Search(cleaned, 3);
+                entry = matches.FirstOrDefault(m => string.Equals(m.Word, cleaned, StringComparison.OrdinalIgnoreCase))
+                    ?? matches.FirstOrDefault();
+            }
+            catch
+            {
+            }
+
+            _spotlightWordData = new WordFlashcardData
+            {
+                Word = entry?.Word ?? cleaned,
+                Phonetic = entry?.Phonetic ?? string.Empty,
+                Translation = entry?.Translation ?? string.Empty,
+                Definition = entry?.Definition ?? string.Empty,
+                ExampleSentence = (exampleSentence ?? string.Empty).Trim(),
+                ShowingBack = false
+            };
+
+            if (WordSpotlightBanner == null) return;
+            SpotlightWordText.Text = _spotlightWordData.Word;
+            SpotlightPhoneticText.Text = string.IsNullOrWhiteSpace(_spotlightWordData.Phonetic)
+                ? string.Empty
+                : $"/{_spotlightWordData.Phonetic.Trim('/')}/";
+            SpotlightMeaningText.Text = string.IsNullOrWhiteSpace(_spotlightWordData.Translation)
+                ? "点击「🃏 生成闪卡到白板」可将此词贴到白板供全班认读"
+                : _spotlightWordData.Translation;
+            if (SpotlightPinFlashcardButton != null)
+                SpotlightPinFlashcardButton.Visibility = _services.InsertWordFlashcard != null
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            WordSpotlightBanner.Visibility = Visibility.Visible;
+        }
+
+        private void SpotlightSpeakWord_Click(object sender, RoutedEventArgs e)
+        {
+            if (_spotlightWordData == null || _closing || _processingTurn || _isCalibrating || _isRestarting)
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            SessionStatusText.Text = $"🔊 慢速点读单词：{_spotlightWordData.Word}";
+            StartOperation(() => SpeakReplyAsync(_spotlightWordData.Word, _sessionId, _sessionCancellation.Token, speedOverride: 0.80f));
+        }
+
+        private void SpotlightPinFlashcard_Click(object sender, RoutedEventArgs e)
+        {
+            if (_spotlightWordData == null || _services.InsertWordFlashcard == null) return;
+            _services.InsertWordFlashcard(_spotlightWordData.Clone());
+            SessionStatusText.Text = $"🃏 已将单词「{_spotlightWordData.Word}」生成可翻面闪卡插入白板！";
+        }
+
+        private void CloseWordSpotlight_Click(object sender, RoutedEventArgs e)
+        {
+            _spotlightWordData = null;
+            if (WordSpotlightBanner != null)
+                WordSpotlightBanner.Visibility = Visibility.Collapsed;
         }
 
         private void PopulateClickableEnglishWords(MessageCard card, string text)

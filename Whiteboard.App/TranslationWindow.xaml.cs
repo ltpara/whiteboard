@@ -35,6 +35,7 @@ namespace Whiteboard.App
         private bool _suppressDockToggle;
         private CompanionDockMode _dockMode = CompanionDockMode.FloatingCenter;
         private string _activeDictionaryWord;
+        private BoardEnglishWord _activeDictionaryEntry;
         private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
 
         internal sealed class TranslationHistoryItem
@@ -490,12 +491,15 @@ namespace Whiteboard.App
                 if (exact == null) return;
 
                 _activeDictionaryWord = exact.Word;
+                _activeDictionaryEntry = exact;
                 DictWordText.Text = exact.Word;
                 DictPhoneticText.Text = string.IsNullOrWhiteSpace(exact.Phonetic) ? string.Empty : $"/{exact.Phonetic.Trim('/')}/";
                 DictTranslationText.Text = exact.Translation ?? string.Empty;
                 DictDefinitionText.Text = string.IsNullOrWhiteSpace(exact.Definition) ? string.Empty : exact.Definition;
                 DictDefinitionText.Visibility = string.IsNullOrWhiteSpace(exact.Definition) ? Visibility.Collapsed : Visibility.Visible;
                 SpeakDictWordButton.IsEnabled = _services.CanSpeak;
+                if (PinDictFlashcardButton != null)
+                    PinDictFlashcardButton.Visibility = _services.InsertWordFlashcard != null ? Visibility.Visible : Visibility.Collapsed;
                 WordDictionaryCard.Visibility = Visibility.Visible;
             }
             catch (Exception ex)
@@ -507,8 +511,30 @@ namespace Whiteboard.App
         private void HideDictionaryCard()
         {
             _activeDictionaryWord = null;
+            _activeDictionaryEntry = null;
             if (WordDictionaryCard != null)
                 WordDictionaryCard.Visibility = Visibility.Collapsed;
+        }
+
+        internal bool PinActiveDictionaryWordAsFlashcard()
+        {
+            if (_activeDictionaryEntry == null || _services.InsertWordFlashcard == null) return false;
+            var data = new WordFlashcardData
+            {
+                Word = _activeDictionaryEntry.Word,
+                Phonetic = _activeDictionaryEntry.Phonetic,
+                Translation = _activeDictionaryEntry.Translation,
+                Definition = _activeDictionaryEntry.Definition,
+                ShowingBack = false
+            };
+            _services.InsertWordFlashcard(data);
+            StatusText.Text = $"🃏 已生成「{data.Word}」可翻面单词闪卡到白板！";
+            return true;
+        }
+
+        private void PinDictFlashcardButton_Click(object sender, RoutedEventArgs e)
+        {
+            PinActiveDictionaryWordAsFlashcard();
         }
 
         private static string ExtractSingleEnglishWord(string text)

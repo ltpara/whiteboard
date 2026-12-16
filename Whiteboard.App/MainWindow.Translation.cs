@@ -111,7 +111,8 @@ namespace Whiteboard.App
                 ownsPlayback: true,
                 openTutorWindow: () => OpenTutorFromCompanion(dockRight: true),
                 sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
-                onMinimizedToOrb: RefreshAiCompanionOrbState);
+                onMinimizedToOrb: RefreshAiCompanionOrbState,
+                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data));
         }
 
         private static bool HasVoskModelAt(string directory)
@@ -194,6 +195,45 @@ namespace Whiteboard.App
             if (!_isTeachingMode && !_isPreviewMode)
                 SelectOnly(cardId);
             RenderAll();
+        }
+
+        internal BoardElement InsertWordFlashcardToWhiteboard(WordFlashcardData data)
+        {
+            if (ActivePage == null || data == null || string.IsNullOrWhiteSpace(data.Word))
+                return null;
+
+            EndCanvasTextEdit();
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+            BoardElement card = WordFlashcardHelper.CreateFlashcardElement(data, canvasW, canvasH, _bilingualInsertOffsetIndex++);
+
+            page.Elements.Add(card);
+            string capacityError = DocumentCapacity.GetPageError(page);
+            page.Elements.Remove(card);
+            if (capacityError != null)
+            {
+                CapacityRejected(capacityError);
+                return null;
+            }
+
+            string cardId = card.Id;
+            _history.Execute(new UndoableCommand("生成单词闪卡",
+                () =>
+                {
+                    if (!page.Elements.Any(item => item.Id == cardId))
+                        page.Elements.Add(card);
+                },
+                () => page.Elements.RemoveAll(item => item.Id == cardId)));
+
+            if (!_isTeachingMode && !_isPreviewMode)
+                SelectOnly(cardId);
+            _pagePreviewKeys.Remove(page.Id);
+            RenderAll();
+            return card;
         }
 
         private static BoardRichText BuildBilingualRichText(string source, string translated)

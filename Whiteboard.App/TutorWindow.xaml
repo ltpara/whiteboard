@@ -738,6 +738,7 @@
                     <Grid Grid.Row="1">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
@@ -770,7 +771,35 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
+                        <!-- Clicked-Word Spotlight & 1-Tap Flashcard-to-Whiteboard Bar -->
+                        <Border x:Name="WordSpotlightBanner" Grid.Row="1" Visibility="Collapsed"
+                                Background="#FFFBEB" BorderBrush="#FCD34D" BorderThickness="1.5"
+                                CornerRadius="14" Padding="12,8" Margin="0,0,0,8">
+                            <DockPanel LastChildFill="True">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="SpotlightSpeakButton" Content="🔊 慢读"
+                                            Style="{StaticResource PillButton}" Height="34" Padding="10,0" Margin="0,0,6,0"
+                                            Click="SpotlightSpeakWord_Click" />
+                                    <Button x:Name="SpotlightPinFlashcardButton" Content="🃏 生成闪卡到白板"
+                                            Style="{StaticResource PrimaryPillButton}" Height="34" Padding="12,0" Margin="0,0,6,0"
+                                            ToolTip="把该单词做成可翻面单词闪卡插入白板"
+                                            Click="SpotlightPinFlashcard_Click" />
+                                    <Button Content="✕" Style="{StaticResource PillButton}" Width="32" Height="32" Padding="0"
+                                            Click="CloseWordSpotlight_Click" />
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="📖 点词卡 · " FontSize="12" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SpotlightWordText" FontSize="17" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SpotlightPhoneticText" FontSize="13.5" Foreground="#2563EB" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="SpotlightMeaningText" FontSize="13" Foreground="#334155"
+                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
                                 CornerRadius="22" Padding="16,14">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05" Color="#1E3A8A" />

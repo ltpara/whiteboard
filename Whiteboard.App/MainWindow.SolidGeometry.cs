@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using SolidGeometry.Core.Recognition;
 using SolidGeometry.Wpf;
 using Whiteboard.Core.Commands;
@@ -256,6 +257,60 @@ namespace Whiteboard.App
             BoardElement element = page.Elements.Find(item => item.Id == elementId);
             if (element?.Type == BoardElementType.SolidGeometry)
                 element.SolidGeometry = state.Clone();
+        }
+
+        private void SolidGeometry_SnapshotRequested(object sender, SolidGeometrySnapshotEventArgs e)
+        {
+            if (e?.Snapshot == null || _isPreviewMode) return;
+            string elementId = (sender as SolidGeometryControl)?.Tag as string;
+            BoardElement sourceElement = FindElement(elementId);
+            InsertSolidGeometrySnapshotToBoard(sourceElement, e.Snapshot, e.SuggestedTitle);
+        }
+
+        internal BoardElement InsertSolidGeometrySnapshotToBoard(
+            BoardElement sourceElement, BitmapSource snapshot, string suggestedTitle)
+        {
+            if (ActivePage == null || snapshot == null) return null;
+            try
+            {
+                string cleanName = string.IsNullOrWhiteSpace(suggestedTitle) ? "立体几何定格" : suggestedTitle.Trim();
+                BoardAsset asset = PngAsset(snapshot, cleanName + ".png");
+
+                double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+                double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+                double maxW = canvasW * 0.46;
+                double maxH = canvasH * 0.62;
+                double scale = Math.Min(1.0, Math.Min(maxW / Math.Max(1, snapshot.PixelWidth), maxH / Math.Max(1, snapshot.PixelHeight)));
+                double w = Math.Max(180, Math.Round(snapshot.PixelWidth * scale));
+                double h = Math.Max(140, Math.Round(snapshot.PixelHeight * scale));
+
+                double left;
+                double top;
+                if (sourceElement != null)
+                {
+                    left = sourceElement.Left + sourceElement.Width + 18;
+                    if (left + w > canvasW - 12)
+                        left = Math.Max(12, sourceElement.Left - w - 18);
+                    if (left < 12 || left + w > canvasW - 12)
+                        left = Math.Max(12, (canvasW - w) * 0.5 + 24);
+                    top = Math.Max(12, Math.Min(canvasH - h - 12, sourceElement.Top + 14));
+                }
+                else
+                {
+                    left = Math.Max(12, (canvasW - w) * 0.5);
+                    top = Math.Max(12, (canvasH - h) * 0.5);
+                }
+
+                BoardElement imageElement = BoardElement.CreateImage(asset.Id, left, top, w, h);
+                AddImageElement(asset, imageElement, DecodeImage(asset.Data));
+                return ActivePage.Elements.FirstOrDefault(item => item.Id == imageElement.Id);
+            }
+            catch (Exception error)
+            {
+                ApplicationLog.Error("Failed to insert solid geometry snapshot to whiteboard.", error);
+                ResourceMessage("无法定格立体几何贴图到白板：" + error.Message);
+                return null;
+            }
         }
     }
 }

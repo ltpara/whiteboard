@@ -811,6 +811,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 43, EmitDefaultValue = false)]
         public BoardChart Chart { get; set; }
 
+        [DataMember(Order = 44, EmitDefaultValue = false)]
+        public string FlashcardPayload { get; set; }
+
         public IEnumerable<string> ImageAssetIds
         {
             get

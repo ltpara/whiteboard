@@ -606,20 +606,24 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Canvas selected-text following quick capsule bar (iFlytek-style 1-tap speak / translate / follow-along) -->
+                <!-- Canvas selected-text / image-OCR / flashcard following quick capsule bar (touch-friendly >= 38px) -->
                 <Border x:Name="CanvasTextQuickBar" Visibility="Collapsed" Grid.Row="0" Panel.ZIndex="1018"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
-                        Background="#FAFFFFFF" BorderBrush="#93C5FD" BorderThickness="1.4"
-                        CornerRadius="19" Padding="6,4" Effect="{StaticResource FloatShadow}">
+                        Background="#FAFFFFFF" BorderBrush="#93C5FD" BorderThickness="1.5"
+                        CornerRadius="23" Padding="7,4" Effect="{StaticResource FloatShadow}">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="CanvasQuickFlipCardButton" Content="🔄 翻面看释义" Style="{StaticResource PrimaryButton}"
+                                Visibility="Collapsed" Height="38" MinWidth="104" Padding="12,0" Margin="0,0,5,0" FontSize="13"
+                                ToolTip="翻转单词闪卡（切换英文正面 / 中文释义面，支持 Ctrl+Z 撤销）"
+                                Click="CanvasQuickFlipCard_Click" />
                         <Button x:Name="CanvasQuickSpeakButton" Content="🔊 朗读" Style="{StaticResource PanelButton}"
-                                Height="30" Padding="10,0" Margin="0,0,4,0" FontSize="12.5"
+                                Height="38" MinWidth="78" Padding="12,0" Margin="0,0,5,0" FontSize="13"
                                 ToolTip="直接朗读当前选中的英文/中文文本" Click="CanvasQuickSpeak_Click" />
                         <Button x:Name="CanvasQuickTranslateButton" Content="🌐 互译" Style="{StaticResource PanelButton}"
-                                Height="30" Padding="10,0" Margin="0,0,4,0" FontSize="12.5"
+                                Height="38" MinWidth="78" Padding="12,0" Margin="0,0,5,0" FontSize="13"
                                 ToolTip="一键中英互译并弹出双语浮卡" Click="CanvasQuickTranslate_Click" />
                         <Button x:Name="CanvasQuickPracticeButton" Content="🎯 外教跟读" Style="{StaticResource PrimaryButton}"
-                                Height="30" Padding="11,0" FontSize="12.5"
+                                Height="38" MinWidth="96" Padding="12,0" FontSize="13"
                                 ToolTip="将选中句子直接送入右侧分屏外教进行跟读打分" Click="CanvasQuickPractice_Click" />
                     </StackPanel>
                 </Border>
@@ -633,25 +637,25 @@
                     <Border x:Name="AiCompanionMenuPanel" Visibility="Collapsed"
                             Background="#FAFFFFFF" BorderBrush="#BFDBFE" BorderThickness="1.5"
                             CornerRadius="16" Padding="8" Margin="0,0,0,8" Effect="{StaticResource FloatShadow}">
-                        <StackPanel Width="146">
-                            <TextBlock Text="✨ AI 英语同窗" FontSize="12" FontWeight="Bold" Foreground="#1E40AF"
+                        <StackPanel Width="162">
+                            <TextBlock Text="✨ AI 英语同窗" FontSize="12.5" FontWeight="Bold" Foreground="#1E40AF"
                                        Margin="6,2,6,6" />
                             <Button x:Name="AiOrbTutorSplitButton" Content="🤖 外教右侧分屏"
-                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
-                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbTutorSplit_Click" />
+                                    Style="{StaticResource PanelButton}" Height="42" Margin="0,0,0,5" FontSize="13"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Click="AiOrbTutorSplit_Click" />
                             <Button x:Name="AiOrbTranslateSplitButton" Content="🌐 语音实时互译"
-                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
-                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbTranslateSplit_Click" />
+                                    Style="{StaticResource PanelButton}" Height="42" Margin="0,0,0,5" FontSize="13"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Click="AiOrbTranslateSplit_Click" />
                             <Button x:Name="AiOrbPracticeSelectedButton" Content="🎯 选中文本跟读"
-                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
-                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbPracticeSelected_Click" />
+                                    Style="{StaticResource PanelButton}" Height="42" Margin="0,0,0,5" FontSize="13"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Click="AiOrbPracticeSelected_Click" />
                             <Button x:Name="AiOrbReviewButton" Content="📊 本课学情复盘"
-                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
-                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbReview_Click" />
+                                    Style="{StaticResource PanelButton}" Height="42" Margin="0,0,0,5" FontSize="13"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Click="AiOrbReview_Click" />
                             <Border Height="1" Background="#E2E8F0" Margin="4,2,4,6" />
                             <Button x:Name="AiOrbPreflightButton" Content="🩺 一键课堂体检"
-                                    Style="{StaticResource PanelButton}" Height="36"
-                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbPreflight_Click" />
+                                    Style="{StaticResource PanelButton}" Height="42" FontSize="13"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Click="AiOrbPreflight_Click" />
                         </StackPanel>
                     </Border>
                     <StackPanel HorizontalAlignment="Right">

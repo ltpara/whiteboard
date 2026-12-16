@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using SolidGeometry.Core.Models;
 using SolidGeometry.Core.Recognition;
 
@@ -58,5 +59,19 @@ namespace SolidGeometry.Wpf
 
         public IReadOnlyList<SketchStroke2D> OriginalStrokes { get; }
         public string Reason { get; }
+    }
+
+    public sealed class SolidGeometrySnapshotEventArgs : EventArgs
+    {
+        public SolidGeometrySnapshotEventArgs(BitmapSource snapshot, string suggestedTitle, SolidGeometryState state)
+        {
+            Snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
+            SuggestedTitle = string.IsNullOrWhiteSpace(suggestedTitle) ? "立体几何定格" : suggestedTitle;
+            State = state?.Clone();
+        }
+
+        public BitmapSource Snapshot { get; }
+        public string SuggestedTitle { get; }
+        public SolidGeometryState State { get; }
     }
 }

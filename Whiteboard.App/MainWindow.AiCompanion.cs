@@ -12,17 +12,21 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Whiteboard.Core.Commands;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
     public partial class MainWindow
     {
+        // Infrared touch smart-blackboard anti-mistouch thresholds (14 DIP drag threshold + 280ms double-tap debounce)
+        internal const double OrbDragThresholdDip = 14.0;
         private bool _orbPointerDown;
         private bool _orbDragged;
         private Point _orbDragStartPoint;
         private double _orbStartOffsetX;
         private double _orbStartOffsetY;
+        private DateTime _lastOrbToggleUtc = DateTime.MinValue;
         private CancellationTokenSource _canvasSpeakCts;
         private readonly Dictionary<string, string> _imageOcrCache = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _imageOcrBusy;
@@ -46,7 +50,7 @@ namespace Whiteboard.App
             Point current = e.GetPosition(BoardLayoutGrid);
             double dx = current.X - _orbDragStartPoint.X;
             double dy = current.Y - _orbDragStartPoint.Y;
-            if (!_orbDragged && (Math.Abs(dx) > 6 || Math.Abs(dy) > 6))
+            if (!_orbDragged && (Math.Abs(dx) > OrbDragThresholdDip || Math.Abs(dy) > OrbDragThresholdDip))
             {
                 _orbDragged = true;
                 AiCompanionMenuPanel.Visibility = Visibility.Collapsed;
@@ -80,7 +84,12 @@ namespace Whiteboard.App
                 return;
             }
 
-            ToggleAiCompanionMenu();
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastOrbToggleUtc).TotalMilliseconds >= 260)
+            {
+                _lastOrbToggleUtc = now;
+                ToggleAiCompanionMenu();
+            }
             e.Handled = true;
         }
 
@@ -251,9 +260,23 @@ namespace Whiteboard.App
                 return;
             }
 
+            bool isFlashcard = isText && WordFlashcardHelper.IsFlashcard(element);
+            if (CanvasQuickFlipCardButton != null)
+            {
+                if (isFlashcard && WordFlashcardHelper.TryParse(element.FlashcardPayload, out WordFlashcardData cardData))
+                {
+                    CanvasQuickFlipCardButton.Content = cardData.ShowingBack ? "🔄 翻回单词" : "🔄 翻面看释义";
+                    CanvasQuickFlipCardButton.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    CanvasQuickFlipCardButton.Visibility = Visibility.Collapsed;
+                }
+            }
+
             if (CanvasQuickSpeakButton != null && !(_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying))
             {
-                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
+                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : (isFlashcard ? "🔊 读单词" : "🔊 朗读");
                 CanvasQuickSpeakButton.ToolTip = isImage
                     ? "自动识别图片中的英文/中文并直接朗读（Windows 内置离线 OCR）"
                     : "直接朗读当前选中的英文/中文文本";
@@ -261,13 +284,14 @@ namespace Whiteboard.App
             if (CanvasQuickTranslateButton != null)
             {
                 CanvasQuickTranslateButton.Content = isImage ? "🌐 识字互译" : "🌐 互译";
+                CanvasQuickTranslateButton.Visibility = isFlashcard ? Visibility.Collapsed : Visibility.Visible;
                 CanvasQuickTranslateButton.ToolTip = isImage
                     ? "自动识别图片文字并一键中英互译（支持插入双语卡片到白板）"
                     : "一键中英互译并弹出双语浮卡";
             }
             if (CanvasQuickPracticeButton != null)
             {
-                CanvasQuickPracticeButton.Content = isImage ? "🎯 识字跟读" : "🎯 外教跟读";
+                CanvasQuickPracticeButton.Content = isImage ? "🎯 识字跟读" : (isFlashcard ? "🎯 跟读单词" : "🎯 外教跟读");
                 CanvasQuickPracticeButton.ToolTip = isImage
                     ? "识别图片中的英文句子直接送入右侧外教逐句领读与跟读打分"
                     : "将选中句子直接送入右侧分屏外教进行跟读打分";
@@ -288,8 +312,8 @@ namespace Whiteboard.App
                     Point bottomRight = visual.TransformToAncestor(BoardLayoutGrid)
                         .Transform(new Point(visual.ActualWidth > 0 ? visual.ActualWidth : element.Width,
                                              visual.ActualHeight > 0 ? visual.ActualHeight : element.Height));
-                    double barWidth = isImage ? 316 : 276;
-                    double barHeight = 38;
+                    double barWidth = isImage ? 356 : (isFlashcard ? 344 : 308);
+                    double barHeight = 46;
                     double left = (topLeft.X + bottomRight.X - barWidth) * 0.5;
                     double top = topLeft.Y - barHeight - 10;
                     if (top < 10) top = bottomRight.Y + 10;
@@ -456,12 +480,62 @@ namespace Whiteboard.App
             }
         }
 
+        private void CanvasQuickFlipCard_Click(object sender, RoutedEventArgs e)
+        {
+            FlipSelectedFlashcard();
+        }
+
+        internal bool FlipSelectedFlashcard()
+        {
+            BoardElement element = FindElement(_selectedElementId);
+            BoardPage page = ActivePage;
+            if (page == null || element == null || element.IsLocked ||
+                !WordFlashcardHelper.TryParse(element.FlashcardPayload, out WordFlashcardData current))
+                return false;
+
+            void ClearPendingTextTracking()
+            {
+                _textEditOriginal = null;
+                _textEditRichOriginal = null;
+                _textEditElementId = null;
+                _textEditPage = null;
+            }
+
+            EndCanvasTextEdit();
+            CommitSelectedTextEdit();
+            ClearPendingTextTracking();
+
+            WordFlashcardData before = current.Clone();
+            WordFlashcardData after = current.Clone();
+            after.ShowingBack = !before.ShowingBack;
+            string elementId = element.Id;
+
+            _history.Execute(new UndoableCommand("翻转单词闪卡",
+                () =>
+                {
+                    ClearPendingTextTracking();
+                    BoardElement target = page.Elements.FirstOrDefault(item => item.Id == elementId);
+                    if (target != null) WordFlashcardHelper.ApplyFace(target, after);
+                },
+                () =>
+                {
+                    ClearPendingTextTracking();
+                    BoardElement target = page.Elements.FirstOrDefault(item => item.Id == elementId);
+                    if (target != null) WordFlashcardHelper.ApplyFace(target, before);
+                }));
+
+            _pagePreviewKeys.Remove(page.Id);
+            RenderAll();
+            UpdateCanvasTextQuickBar();
+            return true;
+        }
+
         private async void CanvasQuickPractice_Click(object sender, RoutedEventArgs e)
         {
             BoardElement element = FindElement(_selectedElementId);
             if (CanTranslateElement(element))
             {
-                OpenTutorForPracticeSentence(element.Content, dockRight: true);
+                OpenTutorForPracticeSentence(WordFlashcardHelper.GetSpokenText(element), dockRight: true);
                 return;
             }
             if (CanOcrImageElement(element))
@@ -511,7 +585,7 @@ namespace Whiteboard.App
             }
             else
             {
-                text = element.Content.Trim();
+                text = WordFlashcardHelper.GetSpokenText(element);
             }
 
             EnsureQuickSpeechServices();

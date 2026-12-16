@@ -49,6 +49,7 @@ namespace Whiteboard.App
             _workspace.InteractionStarted += Workspace_InteractionStarted;
             _workspace.StatePreviewChanged += Workspace_StatePreviewChanged;
             _workspace.StateCommitted += Workspace_StateCommitted;
+            _workspace.SnapshotRequested += (s, e) => SnapshotRequested?.Invoke(this, e);
             Children.Add(_workspace);
 
             _kindSelector = _workspace.Toolbar.KindSelector;
@@ -62,6 +63,7 @@ namespace Whiteboard.App
         public event EventHandler<SolidGeometryChangedEventArgs> RotationStarted;
         public event EventHandler<SolidGeometryChangedEventArgs> PreviewChanged;
         public event EventHandler<SolidGeometryChangedEventArgs> Committed;
+        public event EventHandler<SolidGeometrySnapshotEventArgs> SnapshotRequested;
 
         public BoardSolidGeometry Geometry => _geometry.Clone();
         public SolidGeometryWorkspace Workspace => _workspace;

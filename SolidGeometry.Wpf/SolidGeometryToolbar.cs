@@ -33,6 +33,7 @@ namespace SolidGeometry.Wpf
         private readonly Button _sectionBtn;
         private readonly Button _labelsBtn;
         private readonly Button _resetViewBtn;
+        private readonly Button _snapshotBtn;
         private readonly StackPanel _stackDimensions;
         private readonly ComboBox _columnsSelector;
         private readonly ComboBox _rowsSelector;
@@ -80,20 +81,20 @@ namespace SolidGeometry.Wpf
 
             var rootPanel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            // 0. Drag-to-move grip (bubbles pointer events to host canvas so user can cleanly move the element)
+            // 0. Drag-to-move grip (touch-friendly 36 DIP height for 4K smart blackboards)
             var moveGrip = new Border
             {
-                Height = 28,
-                Padding = new Thickness(6, 0, 6, 0),
+                Height = 36,
+                Padding = new Thickness(8, 0, 8, 0),
                 Margin = new Thickness(0, 2, 4, 2),
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Color.FromRgb(239, 244, 250)),
                 Cursor = Cursors.SizeAll,
                 ToolTip = "按住此处拖动移动立体对象位置",
                 Child = new TextBlock
                 {
                     Text = "⠿",
-                    FontSize = 13,
+                    FontSize = 15,
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -103,11 +104,11 @@ namespace SolidGeometry.Wpf
             // 1. Shape selector (all 9 solids)
             _kindSelector = new ComboBox
             {
-                Width = 96,
-                Height = 28,
+                Width = 104,
+                Height = 36,
                 Margin = new Thickness(2),
                 VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 11.5,
+                FontSize = 12.5,
                 IsEnabled = interactive,
                 ItemsSource = Enum.GetValues(typeof(SolidGeometryKind))
                     .Cast<SolidGeometryKind>()
@@ -156,6 +157,15 @@ namespace SolidGeometry.Wpf
                 ViewPresetRequested?.Invoke(this, SolidViewPreset.Isometric);
             };
             rootPanel.Children.Add(_resetViewBtn);
+
+            // 7b. One-click High-DPI Snapshot to Whiteboard for direct red-pen auxiliary-line annotation
+            _snapshotBtn = CreateToolButton("📌 定格贴图", "将当前立体图/展开图/切面/三视图高清定格到白板，直接画辅助线与公式批注");
+            _snapshotBtn.Background = new SolidColorBrush(Color.FromRgb(239, 246, 255));
+            _snapshotBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(96, 165, 250));
+            _snapshotBtn.Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
+            _snapshotBtn.FontWeight = FontWeights.SemiBold;
+            _snapshotBtn.Click += (s, e) => SnapshotToBoardRequested?.Invoke(this, EventArgs.Empty);
+            rootPanel.Children.Add(_snapshotBtn);
 
             // 8. Stacked cubes dimensions (visible only for StackedCubes)
             _stackDimensions = new StackPanel
@@ -207,9 +217,11 @@ namespace SolidGeometry.Wpf
         public event EventHandler<SolidViewportInteractionMode> InteractionModeRequested;
         public event EventHandler<string> PaintColorSelected;
         public event EventHandler<bool> ExtractSectionCardToggled;
+        public event EventHandler SnapshotToBoardRequested;
 
         // Public accessors for thin host adapters and automated UI verification
         public ComboBox KindSelector => _kindSelector;
+        public Button SnapshotButton => _snapshotBtn;
         public ComboBox ColumnsSelector => _columnsSelector;
         public ComboBox RowsSelector => _rowsSelector;
         public ComboBox LayersSelector => _layersSelector;
@@ -663,10 +675,11 @@ namespace SolidGeometry.Wpf
         private static Button CreateToolButton(string text, string toolTip) => new Button
         {
             Content = text,
-            Height = 28,
-            Padding = new Thickness(8, 0, 8, 0),
+            Height = 36,
+            MinWidth = 44,
+            Padding = new Thickness(10, 0, 10, 0),
             Margin = new Thickness(2),
-            FontSize = 11.5,
+            FontSize = 12.5,
             Background = new SolidColorBrush(Color.FromRgb(245, 248, 252)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(215, 224, 236)),
             BorderThickness = new Thickness(1),
@@ -678,10 +691,11 @@ namespace SolidGeometry.Wpf
         private static Button CreatePanelActionButton(string text) => new Button
         {
             Content = text,
-            Height = 30,
+            Height = 38,
+            MinWidth = 44,
             Margin = new Thickness(2),
-            Padding = new Thickness(6, 0, 6, 0),
-            FontSize = 11.5,
+            Padding = new Thickness(8, 0, 8, 0),
+            FontSize = 12.5,
             Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
             BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
             BorderThickness = new Thickness(1),
@@ -701,8 +715,9 @@ namespace SolidGeometry.Wpf
 
         private static ComboBox CreateDimBox(string tip) => new ComboBox
         {
-            Width = 34,
-            Height = 26,
+            Width = 42,
+            Height = 34,
+            FontSize = 12,
             Margin = new Thickness(1, 0, 1, 0),
             ItemsSource = new[] { "1", "2", "3", "4", "5" },
             ToolTip = tip

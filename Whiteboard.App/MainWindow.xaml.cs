@@ -6124,6 +6124,7 @@ namespace Whiteboard.App
                     geometryControl.RotationStarted += SolidGeometry_RotationStarted;
                     geometryControl.PreviewChanged += SolidGeometry_PreviewChanged;
                     geometryControl.Committed += SolidGeometry_Committed;
+                    geometryControl.SnapshotRequested += SolidGeometry_SnapshotRequested;
                     visual = new Border
                     {
                         Width = element.Width,

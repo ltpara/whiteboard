@@ -25,6 +25,7 @@ namespace Whiteboard.App
             _insertToWhiteboard = insertToWhiteboard;
             _customTitle = customTitle;
             InitializeComponent();
+            Loaded += (s, e) => WindowDockLayoutHelper.ClampDialogToWorkArea(this, Owner);
             PinToBoardButton.Visibility = _insertToWhiteboard != null ? Visibility.Visible : Visibility.Collapsed;
             PopulateDashboard();
         }

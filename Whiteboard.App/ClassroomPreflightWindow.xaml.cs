@@ -32,7 +32,11 @@ namespace Whiteboard.App
             _onlineApiProvider = onlineApiProvider;
             _azurePronunciationProvider = azurePronunciationProvider;
             InitializeComponent();
-            Loaded += (s, e) => _ = RunCheckAsync();
+            Loaded += (s, e) =>
+            {
+                WindowDockLayoutHelper.ClampDialogToWorkArea(this, Owner);
+                _ = RunCheckAsync();
+            };
             Closed += (s, e) =>
             {
                 _cts?.Cancel();

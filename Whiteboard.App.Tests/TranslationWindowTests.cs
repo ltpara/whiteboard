@@ -633,6 +633,106 @@ namespace Whiteboard.App.Tests
             {
                 try { if (Directory.Exists(sampleTempRoot)) Directory.Delete(sampleTempRoot, true); } catch { }
             }
+
+            // 5. Demo Polish Pack (#1 Word Flashcard + #2 4K High-DPI/Touch + #3 Solid Geometry Snapshot):
+            // 5a. Interactive Word Flashcard creation, front/back flip, spoken text extraction, and Undo
+            var flashcardData = new WordFlashcardData
+            {
+                Word = "apple",
+                Phonetic = "ˈæp.əl",
+                Translation = "n. 苹果",
+                ExampleSentence = "I have three red apples.",
+                ShowingBack = false
+            };
+            int countBeforeFlashcard = document.Pages[0].Elements.Count;
+            BoardElement flashcardEl = window.InsertWordFlashcardToWhiteboard(flashcardData);
+            Assert(flashcardEl != null &&
+                   WordFlashcardHelper.IsFlashcard(flashcardEl) &&
+                   flashcardEl.FillColor == WordFlashcardHelper.FrontFillColor &&
+                   flashcardEl.Content.Contains("apple") &&
+                   !flashcardEl.Content.Contains("n. 苹果") &&
+                   WordFlashcardHelper.GetSpokenText(flashcardEl) == "apple",
+                "Inserted Word Flashcard did not render front face cleanly.");
+
+            Call(window, "SelectOnly", flashcardEl.Id);
+            Call(window, "UpdateSelectionPanel");
+            var flipBtn = (Button)window.FindName("CanvasQuickFlipCardButton");
+            Assert(flipBtn.Visibility == Visibility.Visible && (flipBtn.Content as string) == "🔄 翻面看释义",
+                "CanvasQuickFlipCardButton did not appear for selected Word Flashcard.");
+            Assert(flipBtn.Height >= 38 && quickSpeakBtn.Height >= 38,
+                "Canvas quick bar touch target height should be >= 38 DIP for smart blackboards.");
+
+            Assert(window.FlipSelectedFlashcard(), "FlipSelectedFlashcard returned false.");
+            Assert(flashcardEl.FillColor == WordFlashcardHelper.BackFillColor &&
+                   flashcardEl.Content.Contains("n. 苹果") &&
+                   flashcardEl.Content.Contains("I have three red apples.") &&
+                   (flipBtn.Content as string) == "🔄 翻回单词",
+                "Flipping Word Flashcard did not reveal back face and update capsule label.");
+
+            history.Undo(); // Undo flip -> back to front
+            Assert(flashcardEl.FillColor == WordFlashcardHelper.FrontFillColor,
+                "Undo did not revert flashcard flip back to front face.");
+            history.Undo(); // Undo insert -> removed
+            Assert(document.Pages[0].Elements.Count == countBeforeFlashcard,
+                "Undo did not remove inserted Word Flashcard.");
+
+            // 5b. TranslationWindow dictionary card -> PinActiveDictionaryWordAsFlashcard callback
+            WordFlashcardData pinnedFromTrans = null;
+            var flashTransWin = new TranslationWindow(new TranslationWindowServices(
+                new StubPhase3TranslationService("Stub"),
+                insertWordFlashcard: d => pinnedFromTrans = d,
+                ownsVoiceServices: false,
+                ownsPlayback: false));
+            flashTransWin.Show();
+            flashTransWin.Hide();
+            try
+            {
+                flashTransWin.UpdateWordDictionaryCard("apple", "苹果");
+                Assert(flashTransWin.PinActiveDictionaryWordAsFlashcard() &&
+                       pinnedFromTrans != null &&
+                       string.Equals(pinnedFromTrans.Word, "apple", StringComparison.OrdinalIgnoreCase),
+                    "TranslationWindow dictionary flashcard bridge failed.");
+            }
+            finally
+            {
+                flashTransWin.Close();
+            }
+
+            // 5c. 4K High-DPI (150% / 200%) compact DIP clamping & Anti-mistouch threshold
+            Rect tightWorkArea = new Rect(0, 0, 1280, 680); // 1920x1080 @ 150% DPI
+            Rect dockedTight = WindowDockLayoutHelper.ComputeDockedRightRect(tightWorkArea, tightWorkArea, 0.44, 520);
+            Assert(dockedTight.Width <= tightWorkArea.Width - 16 &&
+                   dockedTight.Height <= tightWorkArea.Height - 16 &&
+                   dockedTight.Left >= tightWorkArea.Left &&
+                   dockedTight.Bottom <= tightWorkArea.Bottom,
+                $"High-DPI right-docked rect overflowed compact work area: {dockedTight}");
+            Rect dialogClamped = WindowDockLayoutHelper.ComputeClampedDialogRect(tightWorkArea, 960, 820);
+            Assert(dialogClamped.Width <= tightWorkArea.Width - 24 &&
+                   dialogClamped.Height <= tightWorkArea.Height - 24,
+                $"High-DPI dialog rect overflowed compact work area: {dialogClamped}");
+            Assert(MainWindow.OrbDragThresholdDip >= 12.0,
+                "AI companion orb anti-mistouch drag threshold should be >= 12 DIP.");
+
+            // 5d. Solid Geometry high-DPI snapshot rendering, touch toolbar height, and whiteboard insertion + Undo
+            var solidState = SolidGeometry.Core.Models.SolidGeometryState.CreateDefault();
+            solidState.ShowThreeViews = true;
+            var solidWorkspace = new SolidGeometry.Wpf.SolidGeometryWorkspace(solidState, interactive: true);
+            Assert(solidWorkspace.Toolbar.SnapshotButton != null && solidWorkspace.Toolbar.SnapshotButton.Height >= 36,
+                "SolidGeometryToolbar snapshot button missing or touch height < 36 DIP.");
+            Assert(SolidGeometry.Wpf.SolidGeometryWorkspace.BuildSnapshotTitle(solidState) == "正方体_三视图定格",
+                "Unexpected SolidGeometry snapshot title.");
+            var solidBitmap = solidWorkspace.RenderSnapshot(2.0);
+            Assert(solidBitmap != null && solidBitmap.PixelWidth >= 600 && solidBitmap.PixelHeight >= 400,
+                "SolidGeometryWorkspace.RenderSnapshot did not produce a crisp high-DPI bitmap.");
+
+            int beforeSolidSnap = document.Pages[0].Elements.Count;
+            BoardElement snapEl = window.InsertSolidGeometrySnapshotToBoard(null, solidBitmap, "正方体_三视图定格");
+            Assert(snapEl != null && snapEl.Type == BoardElementType.Image &&
+                   document.Pages[0].Elements.Count == beforeSolidSnap + 1,
+                "InsertSolidGeometrySnapshotToBoard did not insert image element onto active page.");
+            history.Undo();
+            Assert(document.Pages[0].Elements.Count == beforeSolidSnap,
+                "Undo did not remove the inserted solid geometry snapshot image.");
         }
 
         private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)

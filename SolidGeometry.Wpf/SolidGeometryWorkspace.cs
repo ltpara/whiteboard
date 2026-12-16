@@ -2,8 +2,10 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using SolidGeometry.Core.Math3D;
 using SolidGeometry.Core.Models;
+using SolidGeometry.Core.Recognition;
 
 namespace SolidGeometry.Wpf
 {
@@ -15,6 +17,7 @@ namespace SolidGeometry.Wpf
     public sealed class SolidGeometryWorkspace : Grid
     {
         private readonly SolidGeometryToolbar _toolbar;
+        private readonly Grid _bodyGrid;
         private readonly SolidGeometryViewport _viewport;
         private readonly SolidGeometryThreeViewsPanel _threeViewsPanel;
         private readonly SolidGeometrySectionCard _sectionCard;
@@ -47,20 +50,21 @@ namespace SolidGeometry.Wpf
                 _showSectionCard = show;
                 RefreshSidePanels();
             };
+            _toolbar.SnapshotToBoardRequested += (s, e) => RequestSnapshotToBoard();
             Grid.SetRow(_toolbar, 0);
             Children.Add(_toolbar);
 
-            var bodyGrid = new Grid();
-            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _bodyGrid = new Grid();
+            _bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             _sideColumn = new ColumnDefinition { Width = new GridLength(0) };
-            bodyGrid.ColumnDefinitions.Add(_sideColumn);
+            _bodyGrid.ColumnDefinitions.Add(_sideColumn);
 
             _viewport = new SolidGeometryViewport(_state, interactive);
             _viewport.InteractionStarted += (s, e) => InteractionStarted?.Invoke(this, e);
             _viewport.StatePreviewChanged += Viewport_StatePreviewChanged;
             _viewport.StateCommitted += Viewport_StateCommitted;
             Grid.SetColumn(_viewport, 0);
-            bodyGrid.Children.Add(_viewport);
+            _bodyGrid.Children.Add(_viewport);
 
             _sidePanel = new StackPanel
             {
@@ -78,10 +82,10 @@ namespace SolidGeometry.Wpf
             _sidePanel.Children.Add(_threeViewsPanel);
             _sidePanel.Children.Add(_sectionCard);
             Grid.SetColumn(_sidePanel, 1);
-            bodyGrid.Children.Add(_sidePanel);
+            _bodyGrid.Children.Add(_sidePanel);
 
-            Grid.SetRow(bodyGrid, 1);
-            Children.Add(bodyGrid);
+            Grid.SetRow(_bodyGrid, 1);
+            Children.Add(_bodyGrid);
 
             RefreshSidePanels();
         }
@@ -89,10 +93,71 @@ namespace SolidGeometry.Wpf
         public event EventHandler<SolidGeometryStateChangedEventArgs> InteractionStarted;
         public event EventHandler<SolidGeometryStateChangedEventArgs> StatePreviewChanged;
         public event EventHandler<SolidGeometryStateChangedEventArgs> StateCommitted;
+        public event EventHandler<SolidGeometrySnapshotEventArgs> SnapshotRequested;
 
         public SolidGeometryState State => _state.Clone();
         public SolidGeometryViewport Viewport => _viewport;
         public SolidGeometryToolbar Toolbar => _toolbar;
+
+        public static string BuildSnapshotTitle(SolidGeometryState state)
+        {
+            SolidGeometryState safe = state ?? SolidGeometryState.CreateDefault();
+            string kindName = SolidSketchRecognizer.GetKindDisplayName(safe.Kind);
+            if (safe.SectionEnabled) return $"{kindName}_切面定格";
+            if (safe.UnfoldProgress > 0.05) return $"{kindName}_展开图定格";
+            if (safe.ShowThreeViews) return $"{kindName}_三视图定格";
+            return $"{kindName}_立体图定格";
+        }
+
+        /// <summary>
+        /// Captures the 3D solid viewport (and active side panels such as Three-Views / 2D Section Card)
+        /// without toolbar chrome into a crisp high-DPI card bitmap ready for whiteboard annotation.
+        /// </summary>
+        public BitmapSource RenderSnapshot(double dpiScale = 2.0)
+        {
+            double scale = Math.Max(1.0, Math.Min(3.0, dpiScale));
+            double contentW = _bodyGrid.ActualWidth;
+            double contentH = _bodyGrid.ActualHeight;
+            if (contentW < 40 || contentH < 40)
+            {
+                contentW = _sidePanel.Visibility == Visibility.Visible ? 640 : 480;
+                contentH = 360;
+                _bodyGrid.Measure(new Size(contentW, contentH));
+                _bodyGrid.Arrange(new Rect(0, 0, contentW, contentH));
+                _bodyGrid.UpdateLayout();
+            }
+
+            double pad = 14;
+            double totalW = contentW + pad * 2;
+            double totalH = contentH + pad * 2;
+            int pxW = Math.Max(64, (int)Math.Ceiling(totalW * scale));
+            int pxH = Math.Max(64, (int)Math.Ceiling(totalH * scale));
+
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                var cardRect = new Rect(1, 1, totalW - 2, totalH - 2);
+                var bgBrush = new SolidColorBrush(Color.FromArgb(250, 255, 255, 255));
+                var borderPen = new Pen(new SolidColorBrush(Color.FromRgb(203, 213, 225)), 1.5);
+                dc.DrawRoundedRectangle(bgBrush, borderPen, cardRect, 12, 12);
+
+                var bodyBrush = new VisualBrush(_bodyGrid) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
+                dc.DrawRectangle(bodyBrush, null, new Rect(pad, pad, contentW, contentH));
+            }
+
+            var rtb = new RenderTargetBitmap(pxW, pxH, 96.0 * scale, 96.0 * scale, PixelFormats.Pbgra32);
+            rtb.Render(visual);
+            rtb.Freeze();
+            return rtb;
+        }
+
+        public void RequestSnapshotToBoard()
+        {
+            BitmapSource snapshot = RenderSnapshot(2.0);
+            if (snapshot == null) return;
+            string title = BuildSnapshotTitle(_state);
+            SnapshotRequested?.Invoke(this, new SolidGeometrySnapshotEventArgs(snapshot, title, _state));
+        }
 
         public bool ShowFloatingToolbar
         {

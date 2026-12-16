@@ -175,7 +175,8 @@ namespace Whiteboard.App
                 getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>(),
                 openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
-                openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner));
+                openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner),
+                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data));
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()
