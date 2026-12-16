@@ -1,0 +1,88 @@
+﻿[CmdletBinding()]
+param(
+    [string]$CacheDirectory = "",
+    [string]$ModelDirectory = "",
+    [string]$Proxy = "",
+    [string]$MirrorBaseUrl = "https://hf-mirror.com/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX/resolve/main",
+    [switch]$VerifyOnly
+)
+
+$ErrorActionPreference = "Stop"
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($CacheDirectory)) {
+    $CacheDirectory = Join-Path $repositoryRoot ".build\ai-classroom-downloads\wav2vec2-lv-60-espeak-cv-ft-onnx"
+}
+if ([string]::IsNullOrWhiteSpace($ModelDirectory)) {
+    $localData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    $ModelDirectory = Join-Path $localData "ltpara\Whiteboard\Models\ClassroomAi\Pronunciation"
+}
+$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory)
+$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory)
+
+$filesSpec = @(
+    [pscustomobject]@{ Remote = "onnx/model_int8.onnx";     Name = "model.int8.onnx";          Size = 317712780L; Sha256 = "74174710e34035bbb7f611601d016c32fc575de7a6f53b1078107dc10a84e7ae" },
+    [pscustomobject]@{ Remote = "vocab.json";               Name = "vocab.json";               Size = 4637L;      Sha256 = "d732ab2456c0c017930001dc9af0b41b3b93d25b2eb9740bf9d925508d7d87d0" },
+    [pscustomobject]@{ Remote = "config.json";              Name = "config.json";              Size = 2382L;      Sha256 = "428b7781d080ad9463dca0e17e5066073cb691bfc14a178a85e76ac79c1f4a0f" },
+    [pscustomobject]@{ Remote = "preprocessor_config.json"; Name = "preprocessor_config.json"; Size = 212L;       Sha256 = "a2254a5b58f72cd4de3632f8eee64f3f098b7c1402128d2f419e7d00ae13e335" }
+)
+
+function Test-FileIntegrity($Path, $Spec) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $item = Get-Item -LiteralPath $Path
+    if ($item.Length -ne $Spec.Size) { return $false }
+    return ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ieq $Spec.Sha256)
+}
+
+if ($VerifyOnly) {
+    foreach ($spec in $filesSpec) {
+        $p = Join-Path $ModelDirectory $spec.Name
+        if (-not (Test-FileIntegrity $p $spec)) {
+            throw "Wav2Vec2 发音打分模型文件缺失或校验失败：$p"
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $ModelDirectory "manifest.json") -PathType Leaf)) {
+        throw "Wav2Vec2 发音打分模型缺少 manifest.json：$ModelDirectory"
+    }
+    Write-Output "Wav2Vec2 发音打分模型校验通过：$ModelDirectory"
+    return
+}
+
+New-Item -ItemType Directory -Path $CacheDirectory, $ModelDirectory -Force | Out-Null
+$curl = Get-Command curl.exe -ErrorAction Stop
+
+foreach ($spec in $filesSpec) {
+    $cachedPath = Join-Path $CacheDirectory $spec.Name
+    if (-not (Test-FileIntegrity $cachedPath $spec)) {
+        $url = $MirrorBaseUrl.TrimEnd('/') + "/" + $spec.Remote
+        $args = @("--location", "--fail", "--retry", "10", "--retry-delay", "2", "--connect-timeout", "30", "--continue-at", "-", "--output", $cachedPath)
+        if (-not [string]::IsNullOrWhiteSpace($Proxy)) { $args += @("--proxy", $Proxy) }
+        $args += $url
+        Write-Output "正在下载 $($spec.Name) ($([Math]::Round($spec.Size / 1MB, 1)) MB)..."
+        & $curl.Source @args
+        if ($LASTEXITCODE -ne 0) { throw "下载 $($spec.Name) 失败，退出码 $LASTEXITCODE。" }
+        if (-not (Test-FileIntegrity $cachedPath $spec)) {
+            throw "下载文件校验失败：$cachedPath"
+        }
+    }
+    Copy-Item -LiteralPath $cachedPath -Destination (Join-Path $ModelDirectory $spec.Name) -Force
+}
+
+$manifestFiles = @($filesSpec | Sort-Object Name | ForEach-Object {
+    [ordered]@{
+        path = $_.Name
+        size = $_.Size
+        sha256 = $_.Sha256
+    }
+})
+$manifest = [ordered]@{
+    schemaVersion = 1
+    modelId = "wav2vec2-lv-60-espeak-cv-ft-onnx-int8"
+    modelVersion = "1.0.0"
+    source = "https://huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX"
+    revision = "main"
+    license = "Apache-2.0"
+    files = $manifestFiles
+}
+$manifestPath = Join-Path $ModelDirectory "manifest.json"
+[System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+Write-Output "Wav2Vec2 音素声学发音打分模型已安装并校验通过：$ModelDirectory"

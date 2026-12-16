@@ -20,7 +20,7 @@
 | 需求 | 当前状态 | 已实现能力与代码落点 | 现存缺口 / 待补齐项 |
 | :--- | :---: | :--- | :--- |
 | **1. 虚拟人互动与对话转写** | **基本完成 (90%)** | 授课模式「更多工具 → AI 英语外教」打开窗口（`MainWindow.Tutor.cs`）；3 套 K12 卡通外教形象与 6 态口型动画（`TutorAvatarControl`）；SenseVoiceSmall 中英自动识别 + Qwen2.5-1.5B 多轮对话 + 双引擎 Kokoro 24kHz 流式语音（`TutorWindow.xaml.cs`）；支持学生/教师角色切换、实时转写预览、撤回重说、改字重发与识别确认条 | ① 入口受 `CanUseTeachingTools` 限制，备课模式不能直接一键演示；② 缺少「师生对话转写记录导出 / 一键插入白板」功能，关闭窗口后记录不留存 |
-| **2. 发音准确性打分** | **未完成 (15%)** | 已有接口契约 `IPronunciationAssessmentService`（`PronunciationContracts.cs`）、录音质检 `AudioQualityAnalyzer`、强对齐适配器 `SherpaForcedAlignmentService`、跟读小挑战 UI 词块高亮（`TutorWindow.xaml.cs`） | ① `MainWindow.Tutor.cs` 当前注入的是占位空实现 `UnavailablePronunciationAssessmentService`，不输出任何发音分数；② 本机未安装对齐/声学打分模型；③ 跟读小挑战仅做 ASR 文本词对比，无法给出 0–100 发音准确度/流利度/完整度评分及音素纠偏 |
+| **2. 发音准确性打分** | **已完成 (95%)** | 已完成 `PronunciationScoreSummary` / `WordPronunciationScore` / `PhonemePronunciationScore` / `PhonemeArticulationTips` 契约扩展、`FallbackPronunciationAssessmentService` 与可选 `AzurePronunciationAssessmentService`（`PronunciationApiSettingsStore` DPAPI 加密）；新增 `scripts/Get-PronunciationScorerModel.ps1` 拉取并校验 `wav2vec2-lv-60-espeak-cv-ft` INT8 ONNX 模型；实现 `LocalAcousticPronunciationService`（`EnglishPronunciationG2p` + `CtcGopScorer` CTC 强制对齐与 GOP 评分）；`MainWindow.Tutor.cs` 完成在线优先/离线兜底注入；`TutorWindow.Practice.cs` 升级跟读结果卡片为总分圆环徽章 + 三维进度条 + 红黄绿单词得分块 + 点击 0.78x 慢速示范与中文音素纠偏提示 + 动态能量星奖励 | 仅剩结合真机课堂录音持续微调口音宽容度 |
 | **3. 常见语法错误纠正** | **已完成 (95%)** | 已完成 `OpenAiCompatibleGrammarFeedbackService` + `FallbackGrammarFeedbackService`（在线 API 优先，断网无缝回退本地 Qwen + 规则库）；扩容 `RuleBasedGrammarFeedbackService` 覆盖 35+ 单复数/时态（按分句隔离）/介词/冠词高频规则；新增 `LocateAndNormalize` + `Merge` 自动纠偏定位；升级学生气泡「✨ 魔法润色」为红绿对比高亮 + 彩色 `[单复数]/[时态]/[介词]` 徽章 + 中文讲解 + 范读/跟读（`commit 04b8b7b`） | 仅剩结合真实课堂语料持续扩充规则边界与验收回归 |
 | **4. 一键实时中英互译** | **部分完成 (75%)** | 独立窗口 `TranslationWindow` 支持自动识别/中译英/英译中、边打字边防抖实时翻译（400ms）、三层翻译引擎（在线 DeepSeek/OpenAI API → 本地 Qwen → 离线 Marian）与课堂短语词库；外教窗口支持「双语字幕」一键切换 | ① 独立翻译窗口仅支持键盘输入，**缺少语音实时互译（边说中文实时翻英文、边说英文实时翻中文）与一键朗读译文**；② 缺少「⇄ 一键互换方向」与「📌 插入白板」；③ 主白板选中文本对象后不支持一键翻译 |
 
@@ -209,14 +209,14 @@ public sealed class PhonemePronunciationScore
 - [x] 修改 `Whiteboard.App/TutorWindow.xaml.cs`：升级「✨ 魔法润色」卡片 UI，增加 `[单复数]/[时态]/[介词]` 彩色分类徽章与原句红绿对比高亮。
 - [x] 在 `ClassroomAi.Tests/Program.cs` 中补充单复数、时态、介词、自动定位与在线回退自动化单元测试并通过全部测试套件。
 
-### 阶段 2：发音准确性打分引擎（本地离线声学打分 + 可选在线 API）— ⏳ 待开发（预计 1.5 天）
-- [ ] 扩展 `ClassroomAi.Core/Feedback/PronunciationContracts.cs`：增加 `PronunciationScoreSummary`、`WordPronunciationScore`、`PhonemePronunciationScore` 与 `FallbackPronunciationAssessmentService`。
-- [ ] 编写下载脚本 `scripts/Get-PronunciationScorerModel.ps1`（UTF-8 BOM），拉取并校验 Wav2Vec2-CTC INT8 ONNX 声学模型及 `manifest.json`。
-- [ ] 在 `ClassroomAi.Onnx` 或 `ClassroomAi.Sherpa` 中实现 `LocalAcousticPronunciationService`：声学 ONNX 推理 → CTC Forced Alignment → GOP 音素/词级打分 → 准确度/完整度/流利度/总分计算。
-- [ ] 在 `ClassroomAi.Core` 中实现可选 `AzurePronunciationAssessmentService`，并在 `Whiteboard.App` 设置抽屉增加可选配置入口。
-- [ ] 修改 `Whiteboard.App/MainWindow.Tutor.cs`：将 `UnavailablePronunciationAssessmentService` 替换为 `FallbackPronunciationAssessmentService`（在线优先、离线兜底）。
-- [ ] 修改 `Whiteboard.App/TutorWindow.xaml.cs`：升级跟读结果卡片为总分徽章 + 三维进度条 + 红黄绿单词得分块 + 点击慢速示范读。
-- [ ] 补充真实录音样本与合成测试音频的自动化评分测试（区分标准读音、漏读、错词、静音四类输入）。
+### 阶段 2：发音准确性打分引擎（本地离线声学打分 + 可选在线 API）— ✅ 已完成
+- [x] 扩展 `ClassroomAi.Core/Feedback/PronunciationContracts.cs`：增加 `PronunciationScoreSummary`、`WordPronunciationScore`、`PhonemePronunciationScore`、`PhonemeArticulationTips` 与 `FallbackPronunciationAssessmentService`。
+- [x] 编写下载脚本 `scripts/Get-PronunciationScorerModel.ps1`（UTF-8 BOM），拉取并校验 `wav2vec2-lv-60-espeak-cv-ft` INT8 ONNX 声学模型及 `manifest.json`。
+- [x] 在 `ClassroomAi.Onnx` 中实现 `LocalAcousticPronunciationService`、`EnglishPronunciationG2p` 与 `CtcGopScorer`：声学 ONNX 推理 → CTC Forced Alignment → GOP 音素/词级打分 → 准确度/完整度/流利度/总分计算。
+- [x] 在 `ClassroomAi.Core` 中实现可选 `AzurePronunciationAssessmentService`，并在 `Whiteboard.App` 设置抽屉增加可选配置入口（`PronunciationApiSettingsStore` DPAPI 加密持久化）。
+- [x] 修改 `Whiteboard.App/MainWindow.Tutor.cs`：将 `UnavailablePronunciationAssessmentService` 替换为 `FallbackPronunciationAssessmentService`（在线优先、离线兜底）。
+- [x] 新增 `Whiteboard.App/TutorWindow.Practice.cs` 并更新 `TutorWindow.xaml` / `.xaml.cs`：升级跟读结果卡片为总分徽章 + 三维进度条 + 红黄绿单词得分块 + 点击 0.78x 慢速示范读与音素发音提示 + 动态能量星奖励。
+- [x] 补充合成测试 logits、Azure JSON 解析、回退容错及本机真实 ONNX 语音的自动化评分测试（区分标准读音、错读、漏读、静音四类输入）。
 
 ### 阶段 3：一键实时中英互译（语音实时翻译 + 白板联动）— ⏳ 待开发（预计 1 天）
 - [ ] 修改 `Whiteboard.App/MainWindow.Translation.cs`：向 `TranslationWindow` 注入共享的 ASR、TTS、录音采集服务及“插入白板”回调。

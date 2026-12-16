@@ -976,6 +976,34 @@
                             <Button x:Name="TranslationSettingsButton" Content="配置 DeepSeek / OpenAI 翻译 API…"
                                     Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="38"
                                     Visibility="Collapsed" Click="TranslationSettingsButton_Click" />
+
+                            <!-- Pronunciation Assessment Engine Section -->
+                            <Border Height="1" Background="#E2E8F0" Margin="0,20,0,18" />
+                            <TextBlock Text="发音准确性评测引擎" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
+                            <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1.2"
+                                    CornerRadius="12" Padding="12,10" Margin="0,0,0,12">
+                                <TextBlock x:Name="DrawerPronunciationBackendText" Text="本地离线 Wav2Vec2-GOP 声学评测"
+                                           FontSize="12.5" Foreground="#166534" TextWrapping="Wrap" />
+                            </Border>
+                            <StackPanel x:Name="AzurePronunciationConfigPanel" Visibility="Collapsed">
+                                <CheckBox x:Name="AzurePronunciationEnabledCheckBox"
+                                          Content="启用在线 Azure 发音评测（可选，断网自动回退本地）"
+                                          FontSize="12" Foreground="#334155" Margin="2,0,0,10"
+                                          VerticalContentAlignment="Center" />
+                                <TextBlock Text="Azure 区域 (Region，如 eastasia)" FontSize="12" Foreground="#64748B" Margin="0,0,0,4" />
+                                <TextBox x:Name="AzureRegionTextBox" Height="34" Padding="10,6" FontSize="12.5"
+                                         VerticalContentAlignment="Center" Margin="0,0,0,10"
+                                         BorderBrush="#CBD5E1" BorderThickness="1.2" Background="#F8FAFC" />
+                                <TextBlock Text="订阅密钥 (Speech Subscription Key，本机加密保存)" FontSize="12" Foreground="#64748B" Margin="0,0,0,4" />
+                                <PasswordBox x:Name="AzureKeyPasswordBox" Height="34" Padding="10,6" FontSize="12.5"
+                                             VerticalContentAlignment="Center" Margin="0,0,0,10"
+                                             BorderBrush="#CBD5E1" BorderThickness="1.2" Background="#F8FAFC" />
+                                <Button x:Name="SavePronunciationSettingsButton" Content="保存发音评测配置"
+                                        Style="{StaticResource PillButton}" HorizontalAlignment="Stretch" Height="36"
+                                        Click="SavePronunciationSettingsButton_Click" />
+                                <TextBlock x:Name="PronunciationSettingsHintText" FontSize="11.5" Foreground="#15803D"
+                                           Margin="2,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
 

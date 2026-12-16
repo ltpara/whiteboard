@@ -10,6 +10,7 @@ using ClassroomAi.Windows;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,7 @@ internal static class Program
             RunPlanBUpgradeTests();
             RunKokoroPhonemizerTests();
             await RunGrammarAndOnlineFallbackTests();
+            await RunPronunciationEngineTests();
             await RunHybridFallbackTests();
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
@@ -39,6 +41,9 @@ internal static class Program
             string[] fullModelSmokeArguments = GetFullModelSmokeArguments(args);
             if (fullModelSmokeArguments != null)
                 await RunFullModelSmokeTest(fullModelSmokeArguments[0], fullModelSmokeArguments[1]);
+
+            if (Array.Exists(args, a => string.Equals(a, "--pronunciation-calibrate", StringComparison.OrdinalIgnoreCase)))
+                await RunPronunciationCalibrationAsync();
 
             Console.WriteLine("Classroom AI module checks passed.");
             return 0;
@@ -852,6 +857,336 @@ internal static class Program
             CancellationToken.None);
         True(failingTutor.CallCount == 1 && localStubTutor.CallCount == 1 && reply.Text == "Hello! How are you?",
             "Expected conversation fallback to recover from primary failure.");
+    }
+
+    private static async Task RunPronunciationEngineTests()
+    {
+        // 1. G2P phoneme lookup, suffix handling, rule fallback, and equivalence groups
+        var g2p = new EnglishPronunciationG2p();
+        IReadOnlyList<ReferenceWordPhonemes> refWords = g2p.ConvertSentence("I have three books.");
+        Equal(4, refWords.Count, "Expected 4 reference words");
+        Equal("three", refWords[2].Word, "Expected third word to be 'three'");
+        True(refWords[2].Phonemes.Count >= 3 && refWords[2].Phonemes[0] == "θ",
+            "Expected 'three' to begin with /θ/");
+        True(refWords[3].Phonemes.Contains("ʊ"), "Expected 'books' to contain /ʊ/");
+
+        IReadOnlyList<ReferenceWordPhonemes> oov = g2p.ConvertSentence("glimpt");
+        True(oov.Count == 1 && oov[0].Phonemes.Count >= 4, "Expected rule fallback G2P for OOV word");
+
+        var flapVocab = new Dictionary<string, int>(StringComparer.Ordinal) { ["t"] = 1, ["ɾ"] = 2 };
+        int[] flapIds = EnglishPronunciationG2p.ResolveEquivalentTokenIds("t", flapVocab);
+        True(flapIds.Contains(1) && flapIds.Contains(2), "Expected American flap /ɾ/ in /t/ equivalence group");
+
+        // 2. Deterministic synthetic CTC logits tests (Standard vs Mispronounced vs Omitted vs Pause)
+        var vocab = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["<pad>"] = 0, ["aɪ"] = 1, ["h"] = 2, ["æ"] = 3, ["v"] = 4,
+            ["θ"] = 5, ["ɹ"] = 6, ["iː"] = 7, ["b"] = 8, ["ʊ"] = 9,
+            ["k"] = 10, ["s"] = 11, ["f"] = 12
+        };
+        int vocabSize = vocab.Count;
+        int[] targetSeq = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+        var cal = new GopCalibrationParameters();
+
+        // 2a. Strong target logits -> High score, all words Good
+        float[] stdLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
+            overrideIndex: -1, overrideToken: -1);
+        PronunciationScoreSummary stdSummary = CtcGopScorer.ScoreFromLogits(
+            stdLogits, stdLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have three books", TimeSpan.Zero, "TestEngine", cal);
+        True(stdSummary.OverallScore >= 88.0, $"Expected standard synthetic score >= 88, got {stdSummary.OverallScore:F1}");
+        Equal(100.0, stdSummary.CompletenessScore, "Expected 100% completeness for standard read");
+        True(stdSummary.RewardStars >= 2, "Expected >= 2 stars for standard read");
+        foreach (WordPronunciationScore w in stdSummary.Words)
+            Equal(PronunciationWordStatus.Good, w.Status, $"Expected word '{w.Word}' to be Good");
+
+        // 2b. Mispronounced phoneme: /θ/ (index 4) pronounced as /f/ (token 12)
+        float[] misLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
+            overrideIndex: 4, overrideToken: 12);
+        PronunciationScoreSummary misSummary = CtcGopScorer.ScoreFromLogits(
+            misLogits, misLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have free books", TimeSpan.Zero, "TestEngine", cal);
+        True(misSummary.Words[2].AccuracyScore < 60.0 && misSummary.Words[2].Status == PronunciationWordStatus.NeedsPractice,
+            $"Expected mispronounced 'three' to be NeedsPractice (<60), got {misSummary.Words[2].AccuracyScore:F1}");
+        True(misSummary.Words[2].Phonemes[0].Phoneme == "θ" && !string.IsNullOrWhiteSpace(misSummary.Words[2].Phonemes[0].Tip),
+            "Expected Chinese articulation tip on weak /θ/ phoneme");
+        True(stdSummary.OverallScore - misSummary.OverallScore >= 10.0,
+            "Expected clear score gap between standard and mispronounced speech");
+
+        // 2c. Omitted word: "three" frames blanked & absent in ASR transcript
+        float[] omitLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
+            overrideIndex: -1, overrideToken: -1, blankIndices: new HashSet<int> { 4, 5, 6 });
+        PronunciationScoreSummary omitSummary = CtcGopScorer.ScoreFromLogits(
+            omitLogits, omitLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have books", TimeSpan.Zero, "TestEngine", cal);
+        Equal(PronunciationWordStatus.Omitted, omitSummary.Words[2].Status, "Expected 'three' to be marked Omitted");
+        Equal(0.0, omitSummary.Words[2].AccuracyScore, "Expected omitted word score 0");
+        True(omitSummary.CompletenessScore <= 75.5, $"Expected completeness <= 75%, got {omitSummary.CompletenessScore:F1}");
+
+        // 2d. Abnormal pause reduces fluency score
+        float[] pauseLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
+            overrideIndex: -1, overrideToken: -1, extraPauseBeforeIndex: 4, extraPauseFrames: 75);
+        PronunciationScoreSummary pauseSummary = CtcGopScorer.ScoreFromLogits(
+            pauseLogits, pauseLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have three books", TimeSpan.Zero, "TestEngine", cal);
+        True(pauseSummary.FluencyScore < stdSummary.FluencyScore - 10.0,
+            $"Expected long pause to lower fluency ({pauseSummary.FluencyScore:F1} vs {stdSummary.FluencyScore:F1})");
+
+        // 3. Azure REST JSON parser verification
+        string azureJson = @"{
+          ""RecognitionStatus"": ""Success"",
+          ""NBest"": [{
+            ""PronunciationAssessment"": {
+              ""AccuracyScore"": 82.5, ""FluencyScore"": 88.0, ""CompletenessScore"": 66.7, ""PronScore"": 79.4
+            },
+            ""Words"": [
+              { ""Word"": ""I"", ""Offset"": 1000000, ""Duration"": 2000000,
+                ""PronunciationAssessment"": { ""AccuracyScore"": 96.0, ""ErrorType"": ""None"" },
+                ""Phonemes"": [{ ""Phoneme"": ""aɪ"", ""PronunciationAssessment"": { ""AccuracyScore"": 96.0 } }] },
+              { ""Word"": ""three"", ""Offset"": 3500000, ""Duration"": 4000000,
+                ""PronunciationAssessment"": { ""AccuracyScore"": 48.0, ""ErrorType"": ""Mispronunciation"" },
+                ""Phonemes"": [
+                  { ""Phoneme"": ""θ"", ""PronunciationAssessment"": { ""AccuracyScore"": 25.0 } },
+                  { ""Phoneme"": ""r"", ""PronunciationAssessment"": { ""AccuracyScore"": 90.0 } }
+                ] },
+              { ""Word"": ""books"", ""Offset"": 0, ""Duration"": 0,
+                ""PronunciationAssessment"": { ""AccuracyScore"": 0.0, ""ErrorType"": ""Omission"" } }
+            ]
+          }]
+        }";
+        AudioClip dummyClip = CreatePcm16Clip(16000, 1, i => (short)(Math.Sin(i * 0.1) * 4000));
+        AudioQualityReport dummyQ = AudioQualityAnalyzer.Analyze(dummyClip, null);
+        var azureReq = new PronunciationAssessmentRequest("I three books.", dummyClip, dummyQ, Guid.NewGuid(), Guid.NewGuid());
+        PronunciationAssessmentResult azureRes = AzurePronunciationAssessmentService.ParseAzureResponse(
+            azureReq, azureJson, TimeSpan.FromMilliseconds(120));
+        Equal(PronunciationAssessmentStatus.Completed, azureRes.Status, "Expected Azure JSON parse success");
+        True(azureRes.ScoreSummary != null && Math.Abs(azureRes.ScoreSummary.OverallScore - 79.4) < 0.2,
+            "Expected parsed Azure overall score 79.4");
+        Equal(3, azureRes.ScoreSummary.Words.Count, "Expected 3 parsed Azure words");
+        Equal(PronunciationWordStatus.Good, azureRes.ScoreSummary.Words[0].Status, "Azure word 0 Good");
+        Equal(PronunciationWordStatus.NeedsPractice, azureRes.ScoreSummary.Words[1].Status, "Azure word 1 NeedsPractice");
+        Equal(PronunciationWordStatus.Omitted, azureRes.ScoreSummary.Words[2].Status, "Azure word 2 Omitted");
+        True(!string.IsNullOrWhiteSpace(azureRes.ScoreSummary.Words[1].Phonemes[0].Tip), "Azure weak phoneme tip");
+
+        PronunciationAssessmentResult emptyAzure = AzurePronunciationAssessmentService.ParseAzureResponse(
+            azureReq, "{\"NBest\":[]}", TimeSpan.Zero);
+        Equal(PronunciationAssessmentStatus.AudioRejected, emptyAzure.Status,
+            "Empty Azure NBest must return AudioRejected cleanly");
+
+        PronunciationAssessmentResult badJsonAzure = AzurePronunciationAssessmentService.ParseAzureResponse(
+            azureReq, "{invalid json", TimeSpan.Zero);
+        Equal(PronunciationAssessmentStatus.AlignmentUnavailable, badJsonAzure.Status,
+            "Malformed Azure JSON must degrade cleanly without throwing");
+
+        // 4. FallbackPronunciationAssessmentService: primary error falls back; AudioRejected is preserved
+        bool failureNotified = false;
+        var failingPrimary = new StubPronunciationService(error: new InvalidOperationException("network down"));
+        var okFallback = new StubPronunciationService(result: azureRes);
+        using (var fb = new FallbackPronunciationAssessmentService(
+            failingPrimary, okFallback, () => true, _ => failureNotified = true, ownsPrimary: false, ownsFallback: false))
+        {
+            PronunciationAssessmentResult r = await fb.AssessAsync(azureReq, CancellationToken.None);
+            True(failureNotified && r.Status == PronunciationAssessmentStatus.Completed && okFallback.CallCount == 1,
+                "Expected FallbackPronunciationAssessmentService to recover from primary exception");
+        }
+
+        var rejectedResult = new PronunciationAssessmentResult(
+            azureReq, PronunciationAssessmentStatus.AudioRejected, "静音", Array.Empty<PronunciationFeedback>(), TimeSpan.Zero);
+        var rejectingPrimary = new StubPronunciationService(result: rejectedResult);
+        var untouchedFallback = new StubPronunciationService(result: azureRes);
+        using (var fb2 = new FallbackPronunciationAssessmentService(
+            rejectingPrimary, untouchedFallback, () => true, ownsPrimary: false, ownsFallback: false))
+        {
+            PronunciationAssessmentResult r2 = await fb2.AssessAsync(azureReq, CancellationToken.None);
+            True(r2.Status == PronunciationAssessmentStatus.AudioRejected && untouchedFallback.CallCount == 0,
+                "Expected AudioRejected to propagate without invoking fallback");
+        }
+
+        // 5. LocalAcousticPronunciationService: missing model & pure silence guards
+        string emptyDir = CreateTemporaryDirectory();
+        try
+        {
+            using var missingModelScorer = new LocalAcousticPronunciationService(new LocalPronunciationOptions(emptyDir));
+            PronunciationAssessmentResult missingRes = await missingModelScorer.AssessAsync(azureReq, CancellationToken.None);
+            Equal(PronunciationAssessmentStatus.EngineUnavailable, missingRes.Status,
+                "Missing pronunciation model must return EngineUnavailable");
+            True(missingRes.ScoreSummary == null, "No fabricated score when model is missing");
+        }
+        finally
+        {
+            Directory.Delete(emptyDir, recursive: true);
+        }
+
+        // 6. Real local Wav2Vec2-GOP ONNX integration test (when model is installed on machine)
+        string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string installedModelDir = Path.Combine(localData, "ltpara", "Whiteboard", "Models", "ClassroomAi", "Pronunciation");
+        if (LocalPronunciationOptions.IsModelAvailable(installedModelDir))
+        {
+            using var scorer = new LocalAcousticPronunciationService(new LocalPronunciationOptions(installedModelDir));
+
+            // Silence rejection even when model IS installed
+            AudioClip silenceClip = CreatePcm16Clip(16000, 2, _ => 0);
+            AudioQualityReport silQ = AudioQualityAnalyzer.Analyze(silenceClip, null);
+            PronunciationAssessmentResult silRes = await scorer.AssessAsync(
+                new PronunciationAssessmentRequest("I have three books.", silenceClip, silQ, Guid.NewGuid(), Guid.NewGuid(), ""),
+                CancellationToken.None);
+            Equal(PronunciationAssessmentStatus.AudioRejected, silRes.Status,
+                "Silence must be rejected with AudioRejected");
+            True(silRes.ScoreSummary == null, "No fabricated score on silence");
+
+            using var tts = new ClassroomAi.SystemSpeech.SystemSpeechSynthesisService();
+            if (tts.GetAvailableEnglishVoices().Count > 0)
+            {
+                SpeechSynthesisResult stdAudio = await tts.SynthesizeAsync("I have three books.", CancellationToken.None);
+                PronunciationAssessmentResult realStd = await scorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three books.", stdAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(stdAudio.Audio, null), Guid.NewGuid(), Guid.NewGuid(), "I have three books"),
+                    CancellationToken.None);
+                Equal(PronunciationAssessmentStatus.Completed, realStd.Status, "Real ONNX standard read status");
+                True(realStd.ScoreSummary != null && realStd.ScoreSummary.OverallScore >= 85.0,
+                    $"Expected real ONNX standard score >= 85, got {realStd.ScoreSummary?.OverallScore:F1}");
+
+                SpeechSynthesisResult misAudio = await tts.SynthesizeAsync("I have free box.", CancellationToken.None);
+                PronunciationAssessmentResult realMis = await scorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three books.", misAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(misAudio.Audio, null), Guid.NewGuid(), Guid.NewGuid(), "I have free box"),
+                    CancellationToken.None);
+                Equal(PronunciationAssessmentStatus.Completed, realMis.Status, "Real ONNX mispronounced read status");
+                True(realStd.ScoreSummary.OverallScore - realMis.ScoreSummary.OverallScore >= 10.0,
+                    $"Expected real ONNX standard ({realStd.ScoreSummary.OverallScore:F1}) >> mispronounced ({realMis.ScoreSummary.OverallScore:F1})");
+                Equal(PronunciationWordStatus.NeedsPractice, realMis.ScoreSummary.Words[2].Status,
+                    "Expected real ONNX to flag mispronounced 'three' as NeedsPractice");
+
+                SpeechSynthesisResult omitAudio = await tts.SynthesizeAsync("I have books.", CancellationToken.None);
+                PronunciationAssessmentResult realOmit = await scorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three books.", omitAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(omitAudio.Audio, null), Guid.NewGuid(), Guid.NewGuid(), "I have books"),
+                    CancellationToken.None);
+                Equal(PronunciationAssessmentStatus.Completed, realOmit.Status, "Real ONNX omitted read status");
+                Equal(PronunciationWordStatus.Omitted, realOmit.ScoreSummary.Words[2].Status,
+                    "Expected real ONNX to mark missing 'three' as Omitted");
+                True(realOmit.ScoreSummary.CompletenessScore <= 75.5,
+                    $"Expected real ONNX omitted completeness <= 75%, got {realOmit.ScoreSummary.CompletenessScore:F1}");
+            }
+        }
+    }
+
+    private static float[] BuildSyntheticCtcLogits(
+        int vocabSize,
+        int[] tokenSeq,
+        int framesPerPhoneme,
+        int gapFramesBetween,
+        int overrideIndex,
+        int overrideToken,
+        HashSet<int> blankIndices = null,
+        int extraPauseBeforeIndex = -1,
+        int extraPauseFrames = 0)
+    {
+        var frameTokens = new List<int>();
+        for (int g = 0; g < 2; g++) frameTokens.Add(0);
+        for (int i = 0; i < tokenSeq.Length; i++)
+        {
+            if (i == extraPauseBeforeIndex)
+            {
+                for (int p = 0; p < extraPauseFrames; p++) frameTokens.Add(0);
+            }
+            int tok = tokenSeq[i];
+            if (blankIndices != null && blankIndices.Contains(i)) tok = 0;
+            else if (i == overrideIndex && overrideToken >= 0) tok = overrideToken;
+
+            for (int f = 0; f < framesPerPhoneme; f++) frameTokens.Add(tok);
+            for (int g = 0; g < gapFramesBetween; g++) frameTokens.Add(0);
+        }
+
+        var logits = new float[frameTokens.Count * vocabSize];
+        for (int t = 0; t < frameTokens.Count; t++)
+        {
+            int active = frameTokens[t];
+            int row = t * vocabSize;
+            for (int v = 0; v < vocabSize; v++)
+                logits[row + v] = (v == active) ? 8.0f : 0.0f;
+        }
+        return logits;
+    }
+
+    private sealed class StubPronunciationService : IPronunciationAssessmentService
+    {
+        private readonly PronunciationAssessmentResult _result;
+        private readonly Exception _error;
+        public int CallCount { get; private set; }
+        public StubPronunciationService(PronunciationAssessmentResult result = null, Exception error = null)
+        {
+            _result = result;
+            _error = error;
+        }
+        public Task<PronunciationAssessmentResult> AssessAsync(PronunciationAssessmentRequest request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            if (_error != null) throw _error;
+            return Task.FromResult(_result);
+        }
+        public void Dispose() { }
+        public Task DisposeAsync() => Task.CompletedTask;
+    }
+
+    private static async Task RunPronunciationCalibrationAsync()
+    {
+        string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string modelDir = Path.Combine(localData, "ltpara", "Whiteboard", "Models", "ClassroomAi", "Pronunciation");
+        if (!LocalPronunciationOptions.IsModelAvailable(modelDir))
+        {
+            Console.WriteLine("Pronunciation model not installed at: " + modelDir);
+            return;
+        }
+
+        using var tts = new ClassroomAi.SystemSpeech.SystemSpeechSynthesisService();
+        using var scorer = new LocalAcousticPronunciationService(new LocalPronunciationOptions(modelDir));
+
+        var cases = new (string Label, string Reference, string Spoken, string AsrText)[]
+        {
+            ("STD-1", "I have three books.", "I have three books.", "I have three books"),
+            ("STD-2", "She is good at English.", "She is good at English.", "She is good at English"),
+            ("STD-3", "I like playing football after school.", "I like playing football after school.", "I like playing football after school"),
+            ("MIS-1 (three->free, books->box)", "I have three books.", "I have free box.", "I have free box"),
+            ("MIS-2 (completely wrong)", "She is good at English.", "He is bad at math.", "He is bad at math"),
+            ("MIS-3 (same ASR, wrong audio)", "I have three books.", "I have free box.", "I have three books"),
+            ("OMIT-1 (missing three)", "I have three books.", "I have books.", "I have books"),
+        };
+
+        Console.WriteLine("=== Local Wav2Vec2-GOP Real-Audio Calibration ===");
+        foreach (var c in cases)
+        {
+            SpeechSynthesisResult synth = await tts.SynthesizeAsync(c.Spoken, CancellationToken.None);
+            AudioQualityReport quality = AudioQualityAnalyzer.Analyze(synth.Audio, null);
+            var req = new PronunciationAssessmentRequest(
+                c.Reference, synth.Audio, quality, Guid.NewGuid(), Guid.NewGuid(), c.AsrText);
+            PronunciationAssessmentResult res = await scorer.AssessAsync(req, CancellationToken.None);
+            Console.WriteLine($"\n[{c.Label}] Status={res.Status} Elapsed={res.Elapsed.TotalMilliseconds:F0}ms");
+            if (res.ScoreSummary != null)
+            {
+                PronunciationScoreSummary s = res.ScoreSummary;
+                Console.WriteLine($"  Overall={s.OverallScore:F1} Acc={s.AccuracyScore:F1} Comp={s.CompletenessScore:F1} Flu={s.FluencyScore:F1} Stars={s.RewardStars} Title={s.GradeTitle}");
+                foreach (WordPronunciationScore w in s.Words)
+                {
+                    var phStr = new StringBuilder();
+                    foreach (PhonemePronunciationScore p in w.Phonemes)
+                        phStr.Append($"{p.Phoneme}({p.Score:F0}) ");
+                    Console.WriteLine($"    Word '{w.Word}': {w.AccuracyScore:F1} [{w.Status}] | {phStr}");
+                }
+            }
+            else
+            {
+                Console.WriteLine("  Message: " + res.StatusMessage);
+            }
+        }
+
+        // Silence check
+        AudioClip silence = CreatePcm16Clip(16000, 2, _ => 0);
+        AudioQualityReport silQ = AudioQualityAnalyzer.Analyze(silence, null);
+        PronunciationAssessmentResult silRes = await scorer.AssessAsync(
+            new PronunciationAssessmentRequest("I have three books.", silence, silQ, Guid.NewGuid(), Guid.NewGuid(), ""),
+            CancellationToken.None);
+        Console.WriteLine($"\n[SILENCE] Status={silRes.Status} Msg={silRes.StatusMessage}");
     }
 
     private sealed class SynchronousProgress<T> : IProgress<T>

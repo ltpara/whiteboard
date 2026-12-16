@@ -1,6 +1,7 @@
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Speech;
+using ClassroomAi.Onnx;
 using ClassroomAi.Sherpa;
 using ClassroomAi.SystemSpeech;
 using ClassroomAi.Windows;
@@ -97,7 +98,33 @@ namespace Whiteboard.App
             var audioPlayback = new WindowsAudioPlaybackService();
             var forcedAlignment = new SherpaForcedAlignmentService(
                 new ForcedAlignmentOptions(alignmentDirectory, expectedSampleRate: 16000));
-            var pronunciationAssessment = new UnavailablePronunciationAssessmentService();
+
+            string pronunciationDir = Path.Combine(modelRoot, "Pronunciation");
+            string ttsEnDir = Path.Combine(modelRoot, "TTS", "en");
+            var pronunciationSettings = new PronunciationApiSettingsStore(
+                Path.Combine(aiClassroomDir, "pronunciation-api.json"));
+            var azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
+            var localPronunciation = new LocalAcousticPronunciationService(
+                new LocalPronunciationOptions(pronunciationDir, ttsEnDir));
+            IPronunciationAssessmentService pronunciationAssessment = new FallbackPronunciationAssessmentService(
+                azurePronunciation,
+                localPronunciation,
+                canUsePrimary: () => azurePronunciation.IsAvailable,
+                onPrimaryFailure: error => ApplicationLog.Error("Azure pronunciation API failed; falling back to local Wav2Vec2-GOP.", error));
+
+            Func<string> describePronunciationBackend = () =>
+            {
+                AzurePronunciationOptions azure = pronunciationSettings.Load();
+                bool hasLocal = LocalPronunciationOptions.IsModelAvailable(pronunciationDir);
+                if (azure.IsConfigured)
+                    return hasLocal
+                        ? $"在线 Azure 发音评测 ({azure.Region}) · 离线 Wav2Vec2-GOP 自动回退"
+                        : $"在线 Azure 发音评测 ({azure.Region})";
+                return hasLocal
+                    ? "本地离线 Wav2Vec2-GOP 声学评测"
+                    : "未安装本地发音模型（可运行 Get-PronunciationScorerModel.ps1 或配置 Azure）";
+            };
+
             var profiles = new FileAudioQualityProfileStore(profilePath);
             return new TutorWindowServices(
                 GetTranslationService(),
@@ -120,7 +147,9 @@ namespace Whiteboard.App
                 hasNeuralSpeechModel: hasNeuralSpeechModel,
                 voiceSettings: voiceSettings,
                 hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel,
-                isOnlineApiEnabled: IsOnlineTranslationEnabled);
+                isOnlineApiEnabled: IsOnlineTranslationEnabled,
+                pronunciationSettings: pronunciationSettings,
+                describePronunciationBackend: describePronunciationBackend);
         }
 
         private static ILocalSpeechSynthesisService CreateSpeechSynthesisService(

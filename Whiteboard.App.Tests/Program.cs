@@ -288,6 +288,7 @@ namespace Whiteboard.App.Tests
                 PhysicsDiagramTemplatesAreEditableAndRenderable();
                 GeographyMapsAndGlobesAreInteractiveAndEditable();
                 MusicNotationAndVirtualKeyboardWorkOffline();
+                PronunciationSettingsStoreEncryptsAndRoundTrips();
                 if (args.Contains("--text-gallery")) RenderTextVerificationGallery();
                 if (args.Contains("--preset-gallery")) RenderTextPresetGallery();
                 if (args.Contains("--benchmark")) MeasureEditorRefresh();
@@ -2799,6 +2800,35 @@ namespace Whiteboard.App.Tests
                 new object[] { window, new Rect(0, 0, 1092, 580) });
             Assert(window.Width <= 1092 && window.Height <= 580 && window.MinHeight <= 580,
                 "Window sizing exceeds a small desktop work area.");
+        }
+
+        private static void PronunciationSettingsStoreEncryptsAndRoundTrips()
+        {
+            string settingsFile = Path.Combine(_directory, "pronunciation-api-test.json");
+            var store = new PronunciationApiSettingsStore(settingsFile);
+            string secretKey = "azure-test-secret-key-987654321";
+            bool changedRaised = false;
+            store.SettingsChanged += (s, e) => changedRaised = true;
+
+            var saved = new ClassroomAi.Core.Feedback.AzurePronunciationOptions(
+                enabled: true,
+                region: "eastasia",
+                subscriptionKey: secretKey,
+                language: "en-US",
+                timeout: TimeSpan.FromSeconds(12));
+            store.Save(saved);
+
+            Assert(changedRaised, "PronunciationApiSettingsStore did not raise SettingsChanged.");
+            Assert(File.Exists(settingsFile), "Pronunciation settings file was not written.");
+            string rawJson = File.ReadAllText(settingsFile, Encoding.UTF8);
+            Assert(!rawJson.Contains(secretKey), "Azure subscription key must not be persisted in plaintext.");
+
+            var reloadedStore = new PronunciationApiSettingsStore(settingsFile);
+            ClassroomAi.Core.Feedback.AzurePronunciationOptions loaded = reloadedStore.Load();
+            Assert(loaded.Enabled && loaded.IsConfigured, "Reloaded Azure pronunciation options should be enabled.");
+            Assert(loaded.Region == "eastasia", "Reloaded Azure region mismatch.");
+            Assert(loaded.SubscriptionKey == secretKey, "DPAPI decrypted Azure subscription key mismatch.");
+            Assert(Math.Abs(loaded.Timeout.TotalSeconds - 12.0) < 0.01, "Reloaded Azure timeout mismatch.");
         }
 
         private static void DetachCanvasForRendering(MainWindow window)

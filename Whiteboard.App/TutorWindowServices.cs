@@ -29,8 +29,10 @@ namespace Whiteboard.App
         public bool HasNeuralSpeechModel { get; }
         public bool HasDedicatedChineseSpeechModel { get; }
         public TutorVoiceSettingsStore VoiceSettings { get; }
+        public PronunciationApiSettingsStore PronunciationSettings { get; }
         public Action<System.Windows.Window> OpenTranslationSettings { get; }
         public Func<string> DescribeTranslationBackend { get; }
+        public Func<string> DescribePronunciationBackend { get; }
         public Func<bool> IsOnlineApiEnabled { get; }
 
         public TutorWindowServices(ITranslationService translation,
@@ -46,7 +48,9 @@ namespace Whiteboard.App
             bool hasNeuralSpeechModel = false,
             TutorVoiceSettingsStore voiceSettings = null,
             bool hasDedicatedChineseSpeechModel = false,
-            Func<bool> isOnlineApiEnabled = null)
+            Func<bool> isOnlineApiEnabled = null,
+            PronunciationApiSettingsStore pronunciationSettings = null,
+            Func<string> describePronunciationBackend = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -63,9 +67,11 @@ namespace Whiteboard.App
             HasNeuralSpeechModel = hasNeuralSpeechModel;
             HasDedicatedChineseSpeechModel = hasDedicatedChineseSpeechModel;
             VoiceSettings = voiceSettings;
+            PronunciationSettings = pronunciationSettings;
             _ownsConversation = ownsConversation;
             OpenTranslationSettings = openTranslationSettings;
             DescribeTranslationBackend = describeTranslationBackend;
+            DescribePronunciationBackend = describePronunciationBackend;
             IsOnlineApiEnabled = isOnlineApiEnabled;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));

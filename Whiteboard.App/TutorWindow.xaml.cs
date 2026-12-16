@@ -136,6 +136,7 @@ namespace Whiteboard.App
 
             CheckOptionalModels();
             InitializeSelectors();
+            InitializePronunciationSettingsSection();
             RefreshMicrophones();
             if (_services.OpenTranslationSettings != null)
                 TranslationSettingsButton.Visibility = Visibility.Visible;
@@ -380,6 +381,7 @@ namespace Whiteboard.App
             _hasTutorModel = System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory, "manifest.json")) &&
                 System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory,
                 "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
+            CheckPronunciationModel();
         }
 
         private static bool HasVoskModel(string directory)
@@ -424,8 +426,9 @@ namespace Whiteboard.App
                 ? translationDesc.Split('·')[0].Trim()
                 : translationDesc.Contains("Qwen") ? "本地 Qwen" : "离线 Marian";
             EngineBadgeText.Text = $"{asrShort} · {ttsShort} · {translationShort}";
-            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n对话/纠错/翻译策略：{translationDesc}";
+            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n对话/纠错/翻译策略：{translationDesc}\n发音评测：{GetPronunciationBackendDescription()}";
             DrawerTranslationBackendText.Text = "当前策略：" + translationDesc;
+            UpdatePronunciationReadinessDisplay();
 
             var messages = new List<string>();
             if (!HasAnySpeechModel)
@@ -1463,7 +1466,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception exception)
                 {
-                    AudioQualityStatusText.Text = "收音配置无法读取，本次跟读不生成发音分数。";
+                    AudioQualityStatusText.Text = "收音配置无法读取，将使用默认收音阈值继续评测。";
                     ApplicationLog.Error("Unable to load an audio profile for the current recording.", exception);
                 }
 
@@ -2398,137 +2401,7 @@ namespace Whiteboard.App
 
         // ==================== Follow-Along Practice ====================
 
-        private async Task<bool> ProcessPracticeAsync(string recognizedText, AudioClip audio,
-            AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest)
-        {
-            Guid sessionId = _sessionId;
-            FollowAlongMatchResult matchResult = TutorK12Helpers.EvaluateFollowAlong(referenceText, recognizedText);
-            RenderPracticeWordTiles(matchResult.Words);
-            bool passed = matchResult.TotalCount > 0 && matchResult.MatchRatio >= 0.80;
-            PracticeMatchSummaryText.Text = passed
-                ? $"🎉 太棒了！识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（+2 能量星）"
-                : $"· 识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（点击黄色词可听发音再试）";
-
-            MessageCard card = AddMessageCard(ClassroomRole.Student, recognizedText, editable: false, rawTranscript: null);
-            card.TurnId = speechRequest.TurnId;
-            card.StatusText.Text = passed
-                ? $"🎯 跟读通关 {matchResult.MatchedCount}/{matchResult.TotalCount} ✓"
-                : $"🎯 跟读对照 {matchResult.MatchedCount}/{matchResult.TotalCount}";
-
-            var box = new Border
-            {
-                Background = passed ? SuccessBgBrush : TutorBubbleBg,
-                BorderBrush = passed ? SuccessBorderBrush : TutorBubbleBorder,
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(11, 8, 11, 8),
-                Margin = new Thickness(0, 6, 0, 0)
-            };
-            var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
-            {
-                Text = "🎯 目标句：" + referenceText,
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = passed ? SuccessTextBrush : TranslationTextBrush
-            });
-            stack.Children.Add(new TextBlock
-            {
-                Text = $"识别匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（仅供跟读对照参考，不代表发音评分）。",
-                FontSize = 11.5,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = SecondaryTextBrush,
-                Margin = new Thickness(0, 3, 0, 0)
-            });
-            box.Child = stack;
-            card.FeedbackPanel.Children.Add(box);
-
-            if (passed)
-            {
-                TutorAvatar.TriggerCelebration(2200);
-                AwardEnergyStars(2, "🎉 跟读小挑战成功！奖励 +2 颗能量星！");
-            }
-            else
-            {
-                TutorAvatar.SetState(TutorAvatarState.Encouraging);
-                SessionStatusText.Text = "很接近啦！点击顶部黄色词块听发音，再试一次吧！";
-            }
-
-            if (_services.PronunciationAssessment != null)
-            {
-                var request = new PronunciationAssessmentRequest(referenceText, audio, quality,
-                    sessionId, speechRequest.TurnId);
-                PronunciationAssessmentResult assessment = await _services.PronunciationAssessment.AssessAsync(
-                    request, _sessionCancellation.Token);
-                if (_closing || !IsCurrentSession(sessionId)) return passed;
-                if (!string.IsNullOrWhiteSpace(assessment.StatusMessage))
-                {
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = assessment.StatusMessage,
-                        FontSize = 11.5,
-                        TextWrapping = TextWrapping.Wrap,
-                        Foreground = SecondaryTextBrush,
-                        Margin = new Thickness(0, 4, 0, 0)
-                    });
-                }
-            }
-
-            if (quality.Status != AudioQualityStatus.Usable)
-            {
-                stack.Children.Add(new TextBlock
-                {
-                    Text = "本次录音未通过已校准收音门槛（可在右上角「⚙ 语音与设置」校准）。",
-                    FontSize = 11.5,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = GrammarTextBrush,
-                    Margin = new Thickness(0, 4, 0, 0)
-                });
-                return passed;
-            }
-
-            if (_services.ForcedAlignment == null) return passed;
-            ForcedAlignmentResult alignment = await _services.ForcedAlignment.AlignAsync(
-                new ForcedAlignmentRequest(referenceText, audio, sessionId, speechRequest.TurnId),
-                _sessionCancellation.Token);
-            if (_closing || !IsCurrentSession(sessionId)) return passed;
-            if (alignment.Status != ForcedAlignmentStatus.Completed)
-            {
-                stack.Children.Add(new TextBlock
-                {
-                    Text = "词音对齐未完成：" + alignment.Message,
-                    FontSize = 11.5,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = SecondaryTextBrush,
-                    Margin = new Thickness(0, 4, 0, 0)
-                });
-                return passed;
-            }
-
-            var wordsWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-            foreach (AlignedSpeechUnit word in alignment.Words)
-            {
-                wordsWrap.Children.Add(new Border
-                {
-                    Background = Brushes.White,
-                    BorderBrush = TutorBubbleBorder,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(8, 3, 8, 3),
-                    Margin = new Thickness(0, 0, 5, 5),
-                    Child = new TextBlock
-                    {
-                        Text = $"{word.Text} {word.Start.TotalSeconds:F1}s",
-                        FontSize = 11.5,
-                        Foreground = PrimaryTextBrush
-                    }
-                });
-            }
-            stack.Children.Add(wordsWrap);
-            ConversationScrollViewer.ScrollToEnd();
-            return passed;
-        }
+        // ProcessPracticeAsync and K12 pronunciation score card UI live in TutorWindow.Practice.cs
 
         // ==================== Manual Input & Bubble Actions ====================
 
