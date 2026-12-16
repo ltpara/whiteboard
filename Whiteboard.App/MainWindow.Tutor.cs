@@ -58,6 +58,25 @@ namespace Whiteboard.App
             var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
 
             TutorProcessService localTutor = GetSharedTutorService();
+            TranslationApiSettingsStore apiSettings = GetTranslationApiSettingsStore();
+
+            var onlineConversation = new OpenAiCompatibleConversationService(() => apiSettings.Load());
+            ILocalConversationService conversationService = new FallbackConversationService(
+                onlineConversation,
+                localTutor,
+                canUsePrimary: () => onlineConversation.IsAvailable,
+                onPrimaryFailure: error => ApplicationLog.Error("Online tutor API failed; falling back to local Qwen.", error),
+                ownsPrimary: true,
+                ownsFallback: false);
+
+            var onlineGrammar = new OpenAiCompatibleGrammarFeedbackService(() => apiSettings.Load());
+            IGrammarFeedbackService grammarService = new FallbackGrammarFeedbackService(
+                onlineGrammar,
+                localTutor,
+                canUsePrimary: () => onlineGrammar.IsAvailable,
+                onPrimaryFailure: error => ApplicationLog.Error("Online grammar API failed; falling back to local Qwen + rules.", error),
+                ownsPrimary: true,
+                ownsFallback: false);
 
             var senseVoice = new SenseVoiceSpeechRecognitionService(
                 new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
@@ -83,8 +102,8 @@ namespace Whiteboard.App
             return new TutorWindowServices(
                 GetTranslationService(),
                 recognizer,
-                localTutor,
-                localTutor,
+                conversationService,
+                grammarService,
                 speechSynthesis,
                 audioPlayback,
                 forcedAlignment,
@@ -95,12 +114,13 @@ namespace Whiteboard.App
                 _document?.Title ?? string.Empty,
                 modelRoot,
                 hasEnglishSpeechVoice,
-                ownsConversation: false,
+                ownsConversation: true,
                 openTranslationSettings: OpenTranslationApiSettings,
                 describeTranslationBackend: DescribeTranslationBackend,
                 hasNeuralSpeechModel: hasNeuralSpeechModel,
                 voiceSettings: voiceSettings,
-                hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel);
+                hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel,
+                isOnlineApiEnabled: IsOnlineTranslationEnabled);
         }
 
         private static ILocalSpeechSynthesisService CreateSpeechSynthesisService(

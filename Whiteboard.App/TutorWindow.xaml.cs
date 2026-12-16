@@ -53,6 +53,16 @@ namespace Whiteboard.App
         private static readonly Brush MicReadyGreen = Freeze(new SolidColorBrush(Color.FromRgb(34, 197, 94)));
         private static readonly Brush MicWarnAmber = Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
         private static readonly Brush MicErrorRed = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+        private static readonly Brush DiffWrongBrush = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
+        private static readonly Brush DiffFixBrush = Freeze(new SolidColorBrush(Color.FromRgb(21, 128, 61)));
+        private static readonly Brush BadgePluralBg = Freeze(new SolidColorBrush(Color.FromRgb(219, 234, 254)));
+        private static readonly Brush BadgePluralFg = Freeze(new SolidColorBrush(Color.FromRgb(29, 78, 216)));
+        private static readonly Brush BadgeTenseBg = Freeze(new SolidColorBrush(Color.FromRgb(237, 233, 254)));
+        private static readonly Brush BadgeTenseFg = Freeze(new SolidColorBrush(Color.FromRgb(109, 40, 217)));
+        private static readonly Brush BadgePrepBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 237, 213)));
+        private static readonly Brush BadgePrepFg = Freeze(new SolidColorBrush(Color.FromRgb(194, 65, 12)));
+        private static readonly Brush BadgeOtherBg = Freeze(new SolidColorBrush(Color.FromRgb(204, 251, 241)));
+        private static readonly Brush BadgeOtherFg = Freeze(new SolidColorBrush(Color.FromRgb(15, 118, 110)));
 
         private static readonly double[] WaveBarWeights = { 0.45, 0.72, 0.95, 0.65, 1.0, 0.78, 0.88, 0.60, 0.42 };
 
@@ -382,6 +392,7 @@ namespace Whiteboard.App
         private bool HasAnySpeechModel => _hasSenseVoiceModel || _hasChineseSpeechModel || _hasEnglishSpeechModel;
         private bool HasEnglishAsr => _hasSenseVoiceModel || _hasEnglishSpeechModel;
         private bool HasChineseAsr => _hasSenseVoiceModel || _hasChineseSpeechModel;
+        private bool HasTutorEngine => _hasTutorModel || (_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled());
 
         private string CurrentTopic =>
             (ScenarioSelector.SelectedItem as ScenarioOption)?.Topic ?? _services.ClassroomTopic;
@@ -413,7 +424,7 @@ namespace Whiteboard.App
                 ? translationDesc.Split('·')[0].Trim()
                 : translationDesc.Contains("Qwen") ? "本地 Qwen" : "离线 Marian";
             EngineBadgeText.Text = $"{asrShort} · {ttsShort} · {translationShort}";
-            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n翻译策略：{translationDesc}";
+            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n对话/纠错/翻译策略：{translationDesc}";
             DrawerTranslationBackendText.Text = "当前策略：" + translationDesc;
 
             var messages = new List<string>();
@@ -421,8 +432,8 @@ namespace Whiteboard.App
                 messages.Add("离线语音包未安装，可先用键盘输入");
             else if (!HasEnglishAsr)
                 messages.Add("英语语音包未安装");
-            if (!_hasTutorModel)
-                messages.Add("未检测到本地外教模型包");
+            if (!HasTutorEngine)
+                messages.Add("未检测到本地外教模型包且未配置在线 API");
             if (!_services.HasEnglishSpeechVoice)
                 messages.Add("无可用英语语音，回复将以字幕显示");
             if (!hasMicrophone)
@@ -1616,7 +1627,7 @@ namespace Whiteboard.App
                     if (text.Length == 0 || !IsCurrentSession(sessionId)) return;
                     card.StatusText.Text = "处理中…";
 
-                    bool deferStudentTranslation = card.Role == ClassroomRole.Student && _hasTutorModel;
+                    bool deferStudentTranslation = card.Role == ClassroomRole.Student && HasTutorEngine;
                     if (!deferStudentTranslation && ShowTranslationsCheckBox.IsChecked == true)
                     {
                         card.TranslationExpanded = true;
@@ -1629,7 +1640,7 @@ namespace Whiteboard.App
                         _grammarCancellation?.Cancel();
                         IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
                         AddHistoryEntry(card.TurnId, ClassroomRole.Student, text);
-                        if (!_hasTutorModel)
+                        if (!HasTutorEngine)
                         {
                             SessionStatusText.Text = "已保留发言，请安装本地外教模型包并重新打开窗口。";
                             StartOperation(() => ReviewGrammarAsync(card, sessionId, token));
@@ -1928,18 +1939,80 @@ namespace Whiteboard.App
                 FontSize = 12.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = GrammarTextBrush,
-                Margin = new Thickness(0, 0, 0, 4)
+                Margin = new Thickness(0, 0, 0, 5)
             });
+
+            // Inline diff preview: red strikethrough for mistake + green bold for fix
+            var diffBlock = new TextBlock
+            {
+                FontSize = 13.5,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = PrimaryTextBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            int cursor = 0;
             foreach (GrammarCorrection correction in valid)
             {
-                stack.Children.Add(new TextBlock
+                if (correction.StartIndex > cursor)
+                    diffBlock.Inlines.Add(new Run(source.Substring(cursor, correction.StartIndex - cursor)));
+
+                var wrongRun = new Run(correction.OriginalFragment)
                 {
-                    Text = $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」 · {correction.Explanation}",
-                    FontSize = 12.5,
+                    Foreground = DiffWrongBrush,
+                    TextDecorations = TextDecorations.Strikethrough
+                };
+                diffBlock.Inlines.Add(wrongRun);
+                diffBlock.Inlines.Add(new Run(" → ") { Foreground = SecondaryTextBrush });
+                diffBlock.Inlines.Add(new Run(correction.SuggestedFragment)
+                {
+                    Foreground = DiffFixBrush,
+                    FontWeight = FontWeights.Bold
+                });
+                cursor = correction.StartIndex + correction.Length;
+            }
+            if (cursor < source.Length)
+                diffBlock.Inlines.Add(new Run(source.Substring(cursor)));
+            stack.Children.Add(diffBlock);
+
+            foreach (GrammarCorrection correction in valid)
+            {
+                string cat = GrammarCorrectionValidator.NormalizeCategory(correction.Category);
+                Tuple<Brush, Brush> badgeColors = GetGrammarCategoryBadgeColors(cat);
+
+                var row = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 2, 0, 2)
+                };
+                var badge = new Border
+                {
+                    Background = badgeColors.Item1,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(0, 1, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Child = new TextBlock
+                    {
+                        Text = cat,
+                        FontSize = 11,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = badgeColors.Item2
+                    }
+                };
+                row.Children.Add(badge);
+
+                string detailText = string.IsNullOrWhiteSpace(correction.Explanation)
+                    ? $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」"
+                    : $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」：{correction.Explanation}";
+                row.Children.Add(new TextBlock
+                {
+                    Text = detailText,
+                    FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = GrammarTextBrush,
-                    Margin = new Thickness(0, 2, 0, 2)
+                    MaxWidth = 420
                 });
+                stack.Children.Add(row);
             }
 
             if (!string.IsNullOrWhiteSpace(polishedSentence))
@@ -1988,6 +2061,22 @@ namespace Whiteboard.App
             if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress)
                 TutorAvatar.SetState(TutorAvatarState.Encouraging);
             ConversationScrollViewer.ScrollToEnd();
+        }
+
+        private static Tuple<Brush, Brush> GetGrammarCategoryBadgeColors(string category)
+        {
+            switch (category)
+            {
+                case "单复数":
+                    return Tuple.Create(BadgePluralBg, BadgePluralFg);
+                case "时态":
+                case "主谓一致":
+                    return Tuple.Create(BadgeTenseBg, BadgeTenseFg);
+                case "介词":
+                    return Tuple.Create(BadgePrepBg, BadgePrepFg);
+                default:
+                    return Tuple.Create(BadgeOtherBg, BadgeOtherFg);
+            }
         }
 
         private static string BuildPolishedSentence(string source, IReadOnlyList<GrammarCorrection> corrections)

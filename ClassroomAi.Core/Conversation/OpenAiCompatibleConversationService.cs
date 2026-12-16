@@ -1,0 +1,337 @@
+using ClassroomAi.Core.Translation;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ClassroomAi.Core.Conversation
+{
+    /// <summary>
+    /// Online K12 English tutor conversation service backed by any OpenAI-compatible Chat Completions
+    /// endpoint with Server-Sent Events (SSE) streaming into <see cref="IProgress{T}"/> for low-latency
+    /// sentence-by-sentence TTS synthesis.
+    /// </summary>
+    public sealed class OpenAiCompatibleConversationService : ILocalConversationService
+    {
+        private readonly Func<OpenAiCompatibleTranslationOptions> _optionsProvider;
+        private readonly HttpClient _httpClient;
+        private readonly bool _ownsHttpClient;
+        private int _disposed;
+
+        static OpenAiCompatibleConversationService()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            }
+            catch
+            {
+            }
+        }
+
+        public OpenAiCompatibleConversationService(
+            Func<OpenAiCompatibleTranslationOptions> optionsProvider,
+            HttpClient httpClient = null)
+        {
+            _optionsProvider = optionsProvider ?? throw new ArgumentNullException(nameof(optionsProvider));
+            if (httpClient != null)
+            {
+                _httpClient = httpClient;
+                _ownsHttpClient = false;
+            }
+            else
+            {
+                _httpClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+                _ownsHttpClient = true;
+            }
+        }
+
+        public bool IsAvailable
+        {
+            get
+            {
+                if (Volatile.Read(ref _disposed) != 0) return false;
+                OpenAiCompatibleTranslationOptions options = _optionsProvider();
+                return options != null && options.IsConfigured;
+            }
+        }
+
+        public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken)
+        {
+            return ReplyAsync(request, null, cancellationToken);
+        }
+
+        public async Task<TutorReply> ReplyAsync(
+            TutorRequest request, IProgress<string> partialText, CancellationToken cancellationToken)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            ThrowIfDisposed();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string studentText = (request.StudentText ?? string.Empty).Trim();
+            if (studentText.Length == 0)
+                throw new ArgumentException("The student message is empty.", nameof(request));
+
+            OpenAiCompatibleTranslationOptions options = _optionsProvider();
+            if (options == null || !options.IsConfigured)
+                throw new InvalidOperationException("Online tutor API is not configured.");
+
+            var stopwatch = Stopwatch.StartNew();
+            Uri endpoint = options.ResolveChatCompletionsUri();
+
+            var messages = new List<object>
+            {
+                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty) }
+            };
+
+            int historyCount = request.History == null ? 0 : request.History.Count;
+            int start = Math.Max(0, historyCount - 10);
+            for (int i = start; i < historyCount; i++)
+            {
+                ConversationMessage item = request.History[i];
+                string role = item.Role == ClassroomRole.Tutor ? "assistant" : "user";
+                string prefix = item.Role == ClassroomRole.Teacher ? "Teacher: " : string.Empty;
+                string contentText = prefix + LimitText(item.Text);
+                if (!string.IsNullOrWhiteSpace(contentText))
+                    messages.Add(new { role, content = contentText });
+            }
+            messages.Add(new { role = "user", content = LimitText(studentText) });
+
+            bool useStreaming = partialText != null;
+            var payload = new
+            {
+                model = options.Model,
+                temperature = 0.45,
+                max_tokens = 220,
+                stream = useStreaming,
+                messages
+            };
+
+            string jsonBody = JsonSerializer.Serialize(payload);
+            using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                // Allow slightly more budget for streaming full responses.
+                TimeSpan effectiveTimeout = options.Timeout < TimeSpan.FromSeconds(20)
+                    ? TimeSpan.FromSeconds(20)
+                    : options.Timeout;
+                timeoutCts.CancelAfter(effectiveTimeout);
+
+                using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                {
+                    httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+                    httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(
+                        useStreaming ? "text/event-stream" : "application/json"));
+                    httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+                    HttpCompletionOption completion = useStreaming
+                        ? HttpCompletionOption.ResponseHeadersRead
+                        : HttpCompletionOption.ResponseContentRead;
+
+                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, completion, timeoutCts.Token)
+                        .ConfigureAwait(false);
+
+                    using (response)
+                    {
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            string errBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            throw new InvalidOperationException(
+                                $"Online tutor API returned HTTP {(int)response.StatusCode}: {Truncate(errBody, 160)}");
+                        }
+
+                        string fullText;
+                        if (useStreaming)
+                        {
+                            fullText = await ReadSseStreamAsync(response, partialText, timeoutCts.Token)
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            fullText = ExtractAssistantContent(body);
+                        }
+
+                        fullText = CleanReply(fullText);
+                        if (string.IsNullOrWhiteSpace(fullText))
+                            throw new InvalidOperationException("Online tutor API returned an empty reply.");
+
+                        stopwatch.Stop();
+                        return new TutorReply(request, fullText, stopwatch.Elapsed);
+                    }
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_ownsHttpClient) _httpClient.Dispose();
+        }
+
+        public Task DisposeAsync()
+        {
+            Dispose();
+            return Task.CompletedTask;
+        }
+
+        private static async Task<string> ReadSseStreamAsync(
+            HttpResponseMessage response, IProgress<string> partialText, CancellationToken token)
+        {
+            var sb = new StringBuilder();
+            using (Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (token.Register(() => { try { stream.Dispose(); } catch { } }))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                string line;
+                while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (line.Length == 0) continue;
+
+                    // Handle non-SSE JSON fallback if a gateway ignores stream=true.
+                    if (sb.Length == 0 && line.TrimStart().StartsWith("{", StringComparison.Ordinal))
+                    {
+                        string rest = await reader.ReadToEndAsync().ConfigureAwait(false);
+                        string single = ExtractAssistantContent(line + rest);
+                        if (!string.IsNullOrEmpty(single))
+                        {
+                            sb.Append(single);
+                            partialText?.Report(single);
+                        }
+                        break;
+                    }
+
+                    if (!line.StartsWith("data:", StringComparison.Ordinal))
+                        continue;
+
+                    string data = line.Substring(5).Trim();
+                    if (data.Length == 0) continue;
+                    if (string.Equals(data, "[DONE]", StringComparison.Ordinal)) break;
+
+                    string delta = TryExtractDeltaContent(data);
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        sb.Append(delta);
+                        partialText?.Report(delta);
+                    }
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static string TryExtractDeltaContent(string dataJson)
+        {
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(dataJson))
+                {
+                    if (doc.RootElement.TryGetProperty("choices", out JsonElement choices) &&
+                        choices.ValueKind == JsonValueKind.Array &&
+                        choices.GetArrayLength() > 0)
+                    {
+                        JsonElement first = choices[0];
+                        if (first.TryGetProperty("delta", out JsonElement delta) &&
+                            delta.ValueKind == JsonValueKind.Object &&
+                            delta.TryGetProperty("content", out JsonElement content) &&
+                            content.ValueKind == JsonValueKind.String)
+                        {
+                            return content.GetString();
+                        }
+                        if (first.TryGetProperty("message", out JsonElement message) &&
+                            message.ValueKind == JsonValueKind.Object &&
+                            message.TryGetProperty("content", out JsonElement msgContent) &&
+                            msgContent.ValueKind == JsonValueKind.String)
+                        {
+                            return msgContent.GetString();
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return null;
+        }
+
+        private static string ExtractAssistantContent(string responseBody)
+        {
+            using (JsonDocument doc = JsonDocument.Parse(responseBody))
+            {
+                if (doc.RootElement.TryGetProperty("choices", out JsonElement choices) &&
+                    choices.ValueKind == JsonValueKind.Array &&
+                    choices.GetArrayLength() > 0)
+                {
+                    JsonElement first = choices[0];
+                    if (first.TryGetProperty("message", out JsonElement message) &&
+                        message.ValueKind == JsonValueKind.Object &&
+                        message.TryGetProperty("content", out JsonElement content) &&
+                        content.ValueKind == JsonValueKind.String)
+                    {
+                        return content.GetString() ?? string.Empty;
+                    }
+                }
+            }
+
+            return string.Empty;
+        }
+
+        private static string CleanReply(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string cleaned = raw.Replace("\r\n", " ").Replace("\n", " ").Trim();
+            while (cleaned.Contains("  "))
+                cleaned = cleaned.Replace("  ", " ");
+            return cleaned;
+        }
+
+        private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty)
+        {
+            string subject = string.IsNullOrWhiteSpace(topic) ? "everyday English conversation" : topic.Trim();
+            string levelRule;
+            switch (difficulty)
+            {
+                case TutorDifficultyLevel.Beginner:
+                    levelRule = "Rule 1: The student is a young beginner (grades 1-3). Reply in ONE very short, warm sentence (6-12 simple elementary words) plus one tiny easy question. ";
+                    break;
+                case TutorDifficultyLevel.Advanced:
+                    levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary and one thoughtful follow-up question. ";
+                    break;
+                default:
+                    levelRule = "Rule 1: Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";
+                    break;
+            }
+            return "You are Emma, a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
+                levelRule +
+                "Rule 2: NEVER write any Chinese characters, markdown, emojis, or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
+                "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
+                "Remember: Plain natural spoken English ONLY, zero Chinese characters.";
+        }
+
+        private static string LimitText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            return text.Length <= 500 ? text : text.Substring(0, 500);
+        }
+
+        private static string Truncate(string text, int maxLen)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            return text.Length <= maxLen ? text : text.Substring(0, maxLen);
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(OpenAiCompatibleConversationService));
+        }
+    }
+}

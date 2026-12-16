@@ -1,18 +1,213 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ClassroomAi.Core.Feedback
 {
+    /// <summary>
+    /// Fast offline K12 grammar checker focused on the three most common student error types:
+    /// singular/plural (单复数), verb tense &amp; agreement (时态/主谓一致), and prepositions (介词).
+    /// Serves both as a reliable offline fallback and as a safety net merged with LLM grammar review.
+    /// </summary>
     public sealed class RuleBasedGrammarFeedbackService : IGrammarFeedbackService
     {
-        private readonly GrammarRule[] _rules =
+        private static readonly Dictionary<string, string> CountableNounPlurals =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["apple"] = "apples", ["banana"] = "bananas", ["orange"] = "oranges", ["pear"] = "pears",
+                ["egg"] = "eggs", ["cake"] = "cakes", ["cookie"] = "cookies", ["sandwich"] = "sandwiches",
+                ["hamburger"] = "hamburgers", ["tomato"] = "tomatoes", ["potato"] = "potatoes",
+                ["book"] = "books", ["pen"] = "pens", ["pencil"] = "pencils", ["eraser"] = "erasers",
+                ["ruler"] = "rulers", ["bag"] = "bags", ["box"] = "boxes", ["desk"] = "desks",
+                ["chair"] = "chairs", ["table"] = "tables", ["window"] = "windows", ["door"] = "doors",
+                ["room"] = "rooms", ["house"] = "houses", ["school"] = "schools", ["class"] = "classes",
+                ["student"] = "students", ["teacher"] = "teachers", ["friend"] = "friends",
+                ["boy"] = "boys", ["girl"] = "girls", ["kid"] = "kids", ["child"] = "children",
+                ["man"] = "men", ["woman"] = "women", ["person"] = "people", ["baby"] = "babies",
+                ["cat"] = "cats", ["dog"] = "dogs", ["bird"] = "birds", ["panda"] = "pandas",
+                ["animal"] = "animals", ["monkey"] = "monkeys", ["tiger"] = "tigers", ["lion"] = "lions",
+                ["elephant"] = "elephants", ["rabbit"] = "rabbits", ["duck"] = "ducks", ["horse"] = "horses",
+                ["bear"] = "bears", ["tree"] = "trees", ["flower"] = "flowers", ["leaf"] = "leaves",
+                ["car"] = "cars", ["bus"] = "buses", ["bike"] = "bikes", ["train"] = "trains",
+                ["plane"] = "planes", ["ship"] = "ships", ["day"] = "days", ["week"] = "weeks",
+                ["month"] = "months", ["year"] = "years", ["hour"] = "hours", ["minute"] = "minutes",
+                ["word"] = "words", ["sentence"] = "sentences", ["question"] = "questions",
+                ["answer"] = "answers", ["story"] = "stories", ["game"] = "games", ["sport"] = "sports",
+                ["song"] = "songs", ["movie"] = "movies", ["picture"] = "pictures", ["photo"] = "photos",
+                ["cup"] = "cups", ["glass"] = "glasses", ["plate"] = "plates", ["bowl"] = "bowls",
+                ["shoe"] = "shoes", ["sock"] = "socks", ["hand"] = "hands", ["foot"] = "feet",
+                ["tooth"] = "teeth", ["eye"] = "eyes", ["ear"] = "ears", ["subject"] = "subjects",
+                ["hobby"] = "hobbies", ["idea"] = "ideas", ["thing"] = "things", ["color"] = "colors",
+                ["season"] = "seasons", ["country"] = "countries", ["city"] = "cities",
+                ["park"] = "parks", ["zoo"] = "zoos", ["star"] = "stars", ["ball"] = "balls",
+                ["toy"] = "toys", ["gift"] = "gifts", ["present"] = "presents", ["card"] = "cards",
+                ["ticket"] = "tickets", ["phone"] = "phones", ["computer"] = "computers",
+                ["problem"] = "problems", ["mistake"] = "mistakes", ["example"] = "examples",
+                ["page"] = "pages", ["letter"] = "letters", ["number"] = "numbers", ["place"] = "places",
+                ["hat"] = "hats", ["shirt"] = "shirts", ["dress"] = "dresses", ["mouse"] = "mice"
+            };
+
+        private static readonly Dictionary<string, string> IrregularPluralTypos =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["childs"] = "children",
+                ["foots"] = "feet",
+                ["tooths"] = "teeth",
+                ["mouses"] = "mice",
+                ["mans"] = "men",
+                ["womans"] = "women",
+                ["sheeps"] = "sheep",
+                ["homeworks"] = "homework",
+                ["informations"] = "information",
+                ["advices"] = "advice"
+            };
+
+        private static readonly Dictionary<string, string> PastTenseVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["go"] = "went", ["eat"] = "ate", ["see"] = "saw", ["buy"] = "bought",
+                ["do"] = "did", ["have"] = "had", ["has"] = "had", ["come"] = "came",
+                ["take"] = "took", ["make"] = "made", ["get"] = "got", ["give"] = "gave",
+                ["find"] = "found", ["say"] = "said", ["tell"] = "told", ["run"] = "ran",
+                ["swim"] = "swam", ["write"] = "wrote", ["drink"] = "drank", ["sleep"] = "slept",
+                ["meet"] = "met", ["sing"] = "sang", ["draw"] = "drew", ["fly"] = "flew",
+                ["play"] = "played", ["watch"] = "watched", ["visit"] = "visited", ["study"] = "studied",
+                ["walk"] = "walked", ["talk"] = "talked", ["work"] = "worked", ["cook"] = "cooked",
+                ["clean"] = "cleaned", ["help"] = "helped", ["finish"] = "finished", ["stay"] = "stayed",
+                ["am"] = "was", ["is"] = "was", ["are"] = "were"
+            };
+
+        private static readonly Dictionary<string, string> PastToBaseVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["went"] = "go", ["ate"] = "eat", ["saw"] = "see", ["bought"] = "buy",
+                ["had"] = "have", ["came"] = "come", ["took"] = "take", ["made"] = "make",
+                ["got"] = "get", ["gave"] = "give", ["found"] = "find", ["said"] = "say",
+                ["told"] = "tell", ["ran"] = "run", ["swam"] = "swim", ["wrote"] = "write",
+                ["drank"] = "drink", ["slept"] = "sleep", ["met"] = "meet", ["played"] = "play",
+                ["watched"] = "watch", ["visited"] = "visit", ["studied"] = "study", ["liked"] = "like",
+                ["wanted"] = "want", ["worked"] = "work"
+            };
+
+        private static readonly Dictionary<string, string> ThirdPersonSingularVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["go"] = "goes", ["do"] = "does", ["have"] = "has", ["like"] = "likes",
+                ["love"] = "loves", ["want"] = "wants", ["need"] = "needs", ["play"] = "plays",
+                ["eat"] = "eats", ["drink"] = "drinks", ["live"] = "lives", ["work"] = "works",
+                ["study"] = "studies", ["watch"] = "watches", ["read"] = "reads", ["write"] = "writes",
+                ["speak"] = "speaks", ["listen"] = "listens", ["look"] = "looks", ["come"] = "comes",
+                ["run"] = "runs", ["swim"] = "swims", ["sing"] = "sings", ["walk"] = "walks",
+                ["teach"] = "teaches", ["wash"] = "washes", ["enjoy"] = "enjoys"
+            };
+
+        private static readonly Dictionary<string, string> ThirdPersonToBaseVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["goes"] = "go", ["does"] = "do", ["has"] = "have", ["likes"] = "like",
+                ["loves"] = "love", ["wants"] = "want", ["needs"] = "need", ["plays"] = "play",
+                ["eats"] = "eat", ["drinks"] = "drink", ["lives"] = "live", ["works"] = "work",
+                ["studies"] = "study", ["watches"] = "watch", ["reads"] = "read", ["writes"] = "write",
+                ["speaks"] = "speak", ["listens"] = "listen", ["comes"] = "come"
+            };
+
+        private static readonly Dictionary<string, string> ProgressiveIngVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["play"] = "playing", ["go"] = "going", ["eat"] = "eating", ["read"] = "reading",
+                ["write"] = "writing", ["run"] = "running", ["swim"] = "swimming", ["study"] = "studying",
+                ["watch"] = "watching", ["listen"] = "listening", ["do"] = "doing", ["cook"] = "cooking",
+                ["walk"] = "walking", ["talk"] = "talking", ["sleep"] = "sleeping", ["sing"] = "singing",
+                ["draw"] = "drawing", ["dance"] = "dancing"
+            };
+
+        private static readonly Regex PluralQuantifierRegex = new Regex(
+            @"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|few|these|those|both|[2-9]|[1-9]\d)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex IrregularTypoRegex = new Regex(
+            @"\b(childs|foots|tooths|mouses|mans|womans|sheeps|homeworks|informations|advices)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ArticleVowelRegex = new Regex(
+            @"\ba\s+(apple|orange|egg|elephant|umbrella|hour|eraser|animal|idea|English|interesting|exciting|old)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PastMarkerRegex = new Regex(
+            @"\b(yesterday|last\s+(night|week|month|year|weekend|summer|winter|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|just\s+now|\d+\s+(days?|weeks?|months?|years?)\s+ago)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SubjectVerbRegex = new Regex(
+            @"\b(I|we|you|they|he|she|it)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex DidPastVerbRegex = new Regex(
+            @"\b(did(?:\s+not|n't)?(?:\s+(?:I|you|he|she|it|we|they))?)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex DoesThirdPersonRegex = new Regex(
+            @"\b(does(?:\s+not|n't)?(?:\s+(?:he|she|it))?)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BeBaseVerbRegex = new Regex(
+            @"\b(I\s+am|I'm|he\s+is|he's|she\s+is|she's|it\s+is|we\s+are|we're|you\s+are|you're|they\s+are|they're)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex DayPrepositionRegex = new Regex(
+            @"\b(in|at)\s+((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)s?)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex MonthSeasonPrepositionRegex = new Regex(
+            @"\b(on|at)\s+(January|February|March|April|May|June|July|August|September|October|November|December|spring|summer|autumn|fall|winter)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PartOfDayPrepositionRegex = new Regex(
+            @"\b(on|at)\s+(the\s+(?:morning|afternoon|evening))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ClockPrepositionRegex = new Regex(
+            @"\b(in|on)\s+(\d{1,2}(?::\d{2})?\s*(?:o'clock|a\.m\.|p\.m\.|am|pm))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ListenMissingToRegex = new Regex(
+            @"\b(listen|listens|listening|listened)\s+(music|me|him|her|them|us|you|the\s+(?:teacher|radio|song|songs|story|music))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex GoToHomeRegex = new Regex(
+            @"\b(go|goes|went|going|come|comes|came|get|gets|got)\s+to\s+(home|here|there)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex WaitMissingForRegex = new Regex(
+            @"\b(wait|waits|waiting|waited)\s+(me|you|him|her|us|them|the\s+(?:bus|train|teacher|car))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PlaySportTheRegex = new Regex(
+            @"\b(play|plays|played|playing)\s+the\s+(basketball|football|soccer|tennis|badminton|volleyball|baseball|ping-pong|chess)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PlayInstrumentMissingTheRegex = new Regex(
+            @"\b(play|plays|played|playing)\s+(piano|violin|guitar|drum|drums|flute)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly PhraseRule[] PrepositionPhraseRules =
         {
-            new GrammarRule("two apple", "two apples", "单复数", "数量词 two 后面的可数名词通常使用复数。"),
-            new GrammarRule("I go there yesterday", "I went there yesterday", "一般过去时", "yesterday 表示过去时间，动词 go 通常改为 went。"),
-            new GrammarRule("good in English", "good at English", "介词搭配", "表示擅长某项活动或学科时通常使用 good at。")
+            new PhraseRule("good in", "good at", "介词", "表示“擅长某事”时固定搭配为 good at，不用 good in。"),
+            new PhraseRule("bad in", "bad at", "介词", "表示“不擅长某事”时固定搭配为 bad at。"),
+            new PhraseRule("interested on", "interested in", "介词", "表示“对……感兴趣”应使用 interested in。"),
+            new PhraseRule("interested at", "interested in", "介词", "表示“对……感兴趣”应使用 interested in。"),
+            new PhraseRule("arrive to", "arrive at", "介词", "表示到达某地点时用 arrive at（小地点）或 arrive in（大地点），不用 arrive to。"),
+            new PhraseRule("arrived to", "arrived at", "介词", "表示到达某地点时用 arrived at/in，不用 arrived to。"),
+            new PhraseRule("married with", "married to", "介词", "表示“与某人结婚”应使用 be married to。"),
+            new PhraseRule("afraid about", "afraid of", "介词", "表示“害怕……”固定搭配为 afraid of。"),
+            new PhraseRule("proud about", "proud of", "介词", "表示“为……感到自豪”固定搭配为 proud of。"),
+            new PhraseRule("different with", "different from", "介词", "表示“与……不同”常用 different from。"),
+            new PhraseRule("depend of", "depend on", "介词", "表示“取决于……”固定搭配为 depend on。"),
+            new PhraseRule("by foot", "on foot", "介词", "表示“步行”固定搭配为 on foot，不用 by foot。"),
+            new PhraseRule("look the blackboard", "look at the blackboard", "介词", "look 后接看的对象时需要加介词 at。"),
+            new PhraseRule("look the picture", "look at the picture", "介词", "look 后接看的对象时需要加介词 at。")
         };
 
         public Task<GrammarFeedbackResult> ReviewAsync(GrammarFeedbackRequest request,
@@ -21,30 +216,382 @@ namespace ClassroomAi.Core.Feedback
             if (request == null) throw new ArgumentNullException(nameof(request));
             cancellationToken.ThrowIfCancellationRequested();
             var stopwatch = Stopwatch.StartNew();
+            string text = request.OriginalText ?? string.Empty;
             var corrections = new List<GrammarCorrection>();
 
-            foreach (GrammarRule rule in _rules)
+            if (text.Trim().Length > 0)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int searchStart = 0;
-                while (searchStart < request.OriginalText.Length)
+                CheckSingularPlural(text, corrections);
+                CheckTenseAndAgreement(text, corrections);
+                CheckPrepositions(text, corrections);
+            }
+
+            IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(text, corrections);
+            string corrected = GrammarCorrectionValidator.Apply(text, valid);
+            stopwatch.Stop();
+            return Task.FromResult(new GrammarFeedbackResult(request, valid, corrected, stopwatch.Elapsed));
+        }
+
+        private static void CheckSingularPlural(string text, List<GrammarCorrection> corrections)
+        {
+            foreach (Match match in PluralQuantifierRegex.Matches(text))
+            {
+                string quantifier = match.Groups[1].Value;
+                string noun = match.Groups[2].Value;
+                if (CountableNounPlurals.TryGetValue(noun, out string plural))
                 {
-                    int index = request.OriginalText.IndexOf(rule.Source, searchStart, StringComparison.OrdinalIgnoreCase);
-                    if (index < 0) break;
-                    if (IsWholePhrase(request.OriginalText, index, rule.Source.Length))
+                    string suggested = quantifier + " " + PreserveCase(noun, plural);
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        suggested,
+                        "单复数",
+                        $"数量词「{quantifier}」后面的可数名词「{noun}」需用复数形式 {plural}。"));
+                }
+            }
+
+            foreach (Match match in IrregularTypoRegex.Matches(text))
+            {
+                if (IrregularPluralTypos.TryGetValue(match.Value, out string fixedWord))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        PreserveCase(match.Value, fixedWord),
+                        "单复数",
+                        $"「{match.Value}」是不规则或不可数名词，正确形式为 {fixedWord}。"));
+                }
+            }
+
+            foreach (Match match in ArticleVowelRegex.Matches(text))
+            {
+                string nextWord = match.Groups[1].Value;
+                string article = match.Value[0] == 'A' ? "An" : "an";
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    article + " " + nextWord,
+                    "冠词",
+                    $"「{nextWord}」以元音音素开头，前面的不定冠词应使用 an。"));
+            }
+        }
+
+        private static void CheckTenseAndAgreement(string text, List<GrammarCorrection> corrections)
+        {
+            foreach (Match match in DidPastVerbRegex.Matches(text))
+            {
+                string prefix = match.Groups[1].Value;
+                string verb = match.Groups[2].Value;
+                if (PastToBaseVerbs.TryGetValue(verb, out string baseVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        prefix + " " + baseVerb,
+                        "时态",
+                        $"助动词 did/didn't 后面的实义动词要还原为原形 {baseVerb}。"));
+                }
+            }
+
+            foreach (Match match in DoesThirdPersonRegex.Matches(text))
+            {
+                string prefix = match.Groups[1].Value;
+                string verb = match.Groups[2].Value;
+                if (ThirdPersonToBaseVerbs.TryGetValue(verb, out string baseVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        prefix + " " + baseVerb,
+                        "时态",
+                        $"助动词 does/doesn't 后面的动词要还原为原形 {baseVerb}。"));
+                }
+            }
+
+            foreach (Match match in BeBaseVerbRegex.Matches(text))
+            {
+                string prefix = match.Groups[1].Value;
+                string verb = match.Groups[2].Value;
+                if (ProgressiveIngVerbs.TryGetValue(verb, out string ingVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        prefix + " " + ingVerb,
+                        "时态",
+                        $"be 动词后表示正在进行的动作时，动词需用现在分词 {ingVerb}。"));
+                }
+            }
+
+            // Check subject-verb agreement & past tense per clause so a past marker in one
+            // sentence/clause (e.g. "I go to the park yesterday.") never bleeds into another
+            // ("She is good at English.").
+            foreach (Match match in SubjectVerbRegex.Matches(text))
+            {
+                string subject = match.Groups[1].Value;
+                string verb = match.Groups[2].Value;
+
+                // Avoid triggering after modal/auxiliary verbs like "will go", "can go", "to go", "did I go".
+                if (IsPrecededByAuxiliaryOrTo(text, match.Index))
+                    continue;
+
+                string clause = ExtractLocalClause(text, match.Index);
+                bool clauseHasPastMarker = PastMarkerRegex.IsMatch(clause);
+
+                if (clauseHasPastMarker)
+                {
+                    if (PastTenseVerbs.TryGetValue(verb, out string past))
                     {
-                        string source = request.OriginalText.Substring(index, rule.Source.Length);
-                        string suggested = PreserveInitialCase(source, rule.Suggestion);
-                        corrections.Add(new GrammarCorrection(index, source.Length, source, suggested,
-                            rule.Category, rule.Explanation));
+                        // "you/we/they" use "were", "I/he/she/it" use "was".
+                        if (verb.Equals("are", StringComparison.OrdinalIgnoreCase)) past = "were";
+                        else if (verb.Equals("am", StringComparison.OrdinalIgnoreCase) || verb.Equals("is", StringComparison.OrdinalIgnoreCase)) past = "was";
+
+                        corrections.Add(new GrammarCorrection(
+                            match.Index,
+                            match.Length,
+                            match.Value,
+                            subject + " " + past,
+                            "时态",
+                            $"句中含有过去时间标志，动词「{verb}」需改为一般过去式 {past}。"));
+                    }
+                }
+                else if (subject.Equals("he", StringComparison.OrdinalIgnoreCase) ||
+                         subject.Equals("she", StringComparison.OrdinalIgnoreCase) ||
+                         subject.Equals("it", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ThirdPersonSingularVerbs.TryGetValue(verb, out string thirdPerson))
+                    {
+                        corrections.Add(new GrammarCorrection(
+                            match.Index,
+                            match.Length,
+                            match.Value,
+                            subject + " " + thirdPerson,
+                            "时态",
+                            $"一般现在时中主语「{subject}」是第三人称单数，动词需用 {thirdPerson}。"));
+                    }
+                }
+            }
+        }
+
+        private static string ExtractLocalClause(string text, int index)
+        {
+            int start = index;
+            while (start > 0)
+            {
+                char ch = text[start - 1];
+                if (ch == '.' || ch == '!' || ch == '?' || ch == ';' || ch == '\n' || ch == ',')
+                    break;
+                start--;
+            }
+
+            int end = index;
+            while (end < text.Length)
+            {
+                char ch = text[end];
+                if (ch == '.' || ch == '!' || ch == '?' || ch == ';' || ch == '\n' || ch == ',')
+                    break;
+                end++;
+            }
+
+            // Also split on coordinating conjunctions (" and " / " but ") between independent clauses.
+            string span = text.Substring(start, end - start);
+            int rel = index - start;
+            int leftAnd = FindConjunctionBefore(span, rel);
+            if (leftAnd >= 0) start += leftAnd;
+            int rightAnd = FindConjunctionAfter(span, rel);
+            if (rightAnd >= 0) end = (start - (leftAnd >= 0 ? leftAnd : 0)) + rightAnd;
+
+            return text.Substring(start, Math.Max(0, end - start));
+        }
+
+        private static int FindConjunctionBefore(string span, int pos)
+        {
+            int best = -1;
+            foreach (string conj in new[] { " and ", " but " })
+            {
+                int idx = span.LastIndexOf(conj, pos, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0 && idx + conj.Length > best)
+                    best = idx + conj.Length;
+            }
+            return best;
+        }
+
+        private static int FindConjunctionAfter(string span, int pos)
+        {
+            int best = -1;
+            foreach (string conj in new[] { " and ", " but " })
+            {
+                int idx = span.IndexOf(conj, pos, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0 && (best < 0 || idx < best))
+                    best = idx;
+            }
+            return best;
+        }
+
+        private static void CheckPrepositions(string text, List<GrammarCorrection> corrections)
+        {
+            foreach (PhraseRule rule in PrepositionPhraseRules)
+            {
+                int searchStart = 0;
+                while (searchStart < text.Length)
+                {
+                    int index = text.IndexOf(rule.Source, searchStart, StringComparison.OrdinalIgnoreCase);
+                    if (index < 0) break;
+                    if (IsWholePhrase(text, index, rule.Source.Length))
+                    {
+                        string original = text.Substring(index, rule.Source.Length);
+                        corrections.Add(new GrammarCorrection(
+                            index,
+                            original.Length,
+                            original,
+                            PreserveInitialCase(original, rule.Suggestion),
+                            rule.Category,
+                            rule.Explanation));
                     }
                     searchStart = index + rule.Source.Length;
                 }
             }
 
-            string corrected = GrammarCorrectionValidator.Apply(request.OriginalText, corrections);
-            stopwatch.Stop();
-            return Task.FromResult(new GrammarFeedbackResult(request, corrections, corrected, stopwatch.Elapsed));
+            foreach (Match match in DayPrepositionRegex.Matches(text))
+            {
+                string day = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    PreserveInitialCase(match.Value, "on " + day),
+                    "介词",
+                    $"星期「{day}」前的时间介词应使用 on。"));
+            }
+
+            foreach (Match match in MonthSeasonPrepositionRegex.Matches(text))
+            {
+                string unit = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    PreserveInitialCase(match.Value, "in " + unit),
+                    "介词",
+                    $"月份或季节「{unit}」前的时间介词应使用 in。"));
+            }
+
+            foreach (Match match in PartOfDayPrepositionRegex.Matches(text))
+            {
+                string part = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    PreserveInitialCase(match.Value, "in " + part),
+                    "介词",
+                    $"泛指早/中/晚（{part}）时时间介词应使用 in。"));
+            }
+
+            foreach (Match match in ClockPrepositionRegex.Matches(text))
+            {
+                string clock = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    PreserveInitialCase(match.Value, "at " + clock),
+                    "介词",
+                    $"具体钟点「{clock}」前的时间介词应使用 at。"));
+            }
+
+            foreach (Match match in ListenMissingToRegex.Matches(text))
+            {
+                string verb = match.Groups[1].Value;
+                string obj = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    verb + " to " + obj,
+                    "介词",
+                    "动词 listen 后接宾语时必须加上介词 to（listen to）。"));
+            }
+
+            foreach (Match match in GoToHomeRegex.Matches(text))
+            {
+                string verb = match.Groups[1].Value;
+                string place = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    verb + " " + place,
+                    "介词",
+                    $"「{place}」在这里是地点副词，前面不加介词 to。"));
+            }
+
+            foreach (Match match in WaitMissingForRegex.Matches(text))
+            {
+                string verb = match.Groups[1].Value;
+                string obj = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    verb + " for " + obj,
+                    "介词",
+                    "表示“等待某人/某物”应使用固定搭配 wait for。"));
+            }
+
+            foreach (Match match in PlaySportTheRegex.Matches(text))
+            {
+                string verb = match.Groups[1].Value;
+                string sport = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    verb + " " + sport,
+                    "冠词",
+                    $"球类/棋类运动「{sport}」前面不加定冠词 the。"));
+            }
+
+            foreach (Match match in PlayInstrumentMissingTheRegex.Matches(text))
+            {
+                string verb = match.Groups[1].Value;
+                string instrument = match.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    verb + " the " + instrument,
+                    "冠词",
+                    $"演奏西洋乐器「{instrument}」前面通常要加定冠词 the。"));
+            }
+        }
+
+        private static bool IsPrecededByAuxiliaryOrTo(string text, int index)
+        {
+            if (index <= 0) return false;
+            int end = index - 1;
+            while (end >= 0 && char.IsWhiteSpace(text[end])) end--;
+            if (end < 0) return false;
+            int start = end;
+            while (start > 0 && (char.IsLetter(text[start - 1]) || text[start - 1] == '\'')) start--;
+            string prev = text.Substring(start, end - start + 1);
+            return prev.Equals("did", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("does", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("do", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("will", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("would", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("can", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("could", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("should", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("must", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("may", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("to", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsWholePhrase(string text, int start, int length)
@@ -57,18 +604,27 @@ namespace ClassroomAi.Core.Feedback
 
         private static string PreserveInitialCase(string source, string suggestion)
         {
-            if (source.Length == 0 || !char.IsUpper(source[0])) return suggestion;
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(suggestion)) return suggestion;
+            if (!char.IsUpper(source[0])) return suggestion;
             return char.ToUpperInvariant(suggestion[0]) + suggestion.Substring(1);
         }
 
-        private sealed class GrammarRule
+        private static string PreserveCase(string originalWord, string replacementWord)
+        {
+            if (string.IsNullOrEmpty(originalWord) || string.IsNullOrEmpty(replacementWord)) return replacementWord;
+            if (char.IsUpper(originalWord[0]))
+                return char.ToUpperInvariant(replacementWord[0]) + replacementWord.Substring(1);
+            return replacementWord;
+        }
+
+        private sealed class PhraseRule
         {
             public string Source { get; }
             public string Suggestion { get; }
             public string Category { get; }
             public string Explanation { get; }
 
-            public GrammarRule(string source, string suggestion, string category, string explanation)
+            public PhraseRule(string source, string suggestion, string category, string explanation)
             {
                 Source = source;
                 Suggestion = suggestion;

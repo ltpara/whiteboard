@@ -15,14 +15,14 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <TextBlock Text="翻译引擎设置" FontSize="20" FontWeight="SemiBold" Foreground="#172033" />
-            <TextBlock Text="支持配置 DeepSeek 或任意 OpenAI 兼容接口；未启用、断网或请求失败时自动回退到本地 Qwen / 离线 Marian 模型。"
+            <TextBlock Text="在线 AI 引擎设置" FontSize="20" FontWeight="SemiBold" Foreground="#172033" />
+            <TextBlock Text="支持配置任意 OpenAI 兼容接口，同时加速中英互译、语法纠错与外教对话；未启用或断网时自动回退到本地 Qwen / 规则引擎 / 离线 Marian。"
                        Margin="0,5,0,0" FontSize="12.5" Foreground="#667085" TextWrapping="Wrap" />
         </StackPanel>
 
         <CheckBox x:Name="EnableApiCheckBox" Grid.Row="1" Margin="0,0,0,14"
-                  Content="优先使用在线翻译 API（断网自动回退本地模型）"
-                  FontSize="14" FontWeight="SemiBold" Foreground="#172033"
+                  Content="优先使用在线 API（翻译 + 语法纠错 + 外教对话，断网自动回退本地）"
+                  FontSize="13.5" FontWeight="SemiBold" Foreground="#172033"
                   Checked="EnableApiCheckBox_Changed" Unchecked="EnableApiCheckBox_Changed" />
 
         <StackPanel x:Name="ApiFieldsPanel" Grid.Row="2">

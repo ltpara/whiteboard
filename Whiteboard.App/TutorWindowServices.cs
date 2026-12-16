@@ -31,6 +31,7 @@ namespace Whiteboard.App
         public TutorVoiceSettingsStore VoiceSettings { get; }
         public Action<System.Windows.Window> OpenTranslationSettings { get; }
         public Func<string> DescribeTranslationBackend { get; }
+        public Func<bool> IsOnlineApiEnabled { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -44,7 +45,8 @@ namespace Whiteboard.App
             Func<string> describeTranslationBackend = null,
             bool hasNeuralSpeechModel = false,
             TutorVoiceSettingsStore voiceSettings = null,
-            bool hasDedicatedChineseSpeechModel = false)
+            bool hasDedicatedChineseSpeechModel = false,
+            Func<bool> isOnlineApiEnabled = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -64,6 +66,7 @@ namespace Whiteboard.App
             _ownsConversation = ownsConversation;
             OpenTranslationSettings = openTranslationSettings;
             DescribeTranslationBackend = describeTranslationBackend;
+            IsOnlineApiEnabled = isOnlineApiEnabled;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);
@@ -91,6 +94,11 @@ namespace Whiteboard.App
             if (_ownsConversation)
                 await DisposeServiceAsync(Conversation, service => service.DisposeAsync(), error => firstError ??= error)
                     .ConfigureAwait(false);
+            if (GrammarFeedback is IDisposable disposableGrammar && !ReferenceEquals(GrammarFeedback, Conversation))
+            {
+                try { disposableGrammar.Dispose(); }
+                catch (Exception error) { firstError ??= error; }
+            }
             await DisposeServiceAsync(SpeechSynthesis, service => service.DisposeAsync(), error => firstError ??= error)
                 .ConfigureAwait(false);
             try { AudioPlayback.Dispose(); }

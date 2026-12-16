@@ -25,6 +25,7 @@ internal static class Program
             RunCoreTests();
             RunPlanBUpgradeTests();
             RunKokoroPhonemizerTests();
+            await RunGrammarAndOnlineFallbackTests();
             await RunHybridFallbackTests();
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
@@ -749,5 +750,119 @@ internal static class Program
 
         public void Dispose() => IsDisposed = true;
         public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
+    }
+
+    private static async Task RunGrammarAndOnlineFallbackTests()
+    {
+        var rules = new RuleBasedGrammarFeedbackService();
+
+        // Singular / plural + irregulars + article
+        GrammarFeedbackResult r1 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("I have three book and two childs.", ""), CancellationToken.None);
+        True(r1.CorrectedText == "I have three books and two children.",
+            "Expected plural rules to fix 'three book' and 'two childs', got: " + r1.CorrectedText);
+        True(r1.Corrections.Count == 2 && r1.Corrections[0].Category == "单复数",
+            "Expected 2 singular/plural corrections.");
+
+        // Tense: past marker + did + past + 3rd person singular + progressive
+        GrammarFeedbackResult r2 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("I go to the park yesterday. Did you went there? She is happy.", ""), CancellationToken.None);
+        True(r2.CorrectedText == "I went to the park yesterday. Did you go there? She is happy.",
+            "Expected tense rules to fix past tense without bleeding across sentences, got: " + r2.CorrectedText);
+
+        GrammarFeedbackResult r3 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("He like English and I am play basketball.", ""), CancellationToken.None);
+        True(r3.CorrectedText == "He likes English and I am playing basketball.",
+            "Expected 3rd-person singular and progressive rules, got: " + r3.CorrectedText);
+
+        // Prepositions: day/season/clock/collocations
+        GrammarFeedbackResult r4 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("She is good in English and listen music in Monday.", ""), CancellationToken.None);
+        True(r4.CorrectedText == "She is good at English and listen to music on Monday.",
+            "Expected preposition rules to fix good in / listen music / in Monday, got: " + r4.CorrectedText);
+
+        GrammarFeedbackResult r5 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("We go to home in 7 o'clock on summer.", ""), CancellationToken.None);
+        True(r5.CorrectedText == "We go home at 7 o'clock in summer.",
+            "Expected preposition rules to fix go to home / clock / season, got: " + r5.CorrectedText);
+
+        // Locator recovers when LLM omits or miscounts startIndex
+        string mixed = "I have three book and I go to the park yesterday.";
+        GrammarCorrection located = GrammarCorrectionValidator.LocateAndNormalize(
+            mixed, hintedStartIndex: 99, hintedLength: 3, "three book", "three books", "number", "复数错误");
+        True(located != null && located.StartIndex == 7 && located.Length == 10 && located.Category == "单复数",
+            "Expected LocateAndNormalize to recover miscounted index and normalize category.");
+
+        // OpenAI JSON parser handles markdown code fences & missing startIndex
+        string fencedJson = "```json\n{\"corrections\":[{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"preposition\",\"explanation\":\"固定搭配 good at\"}]}\n```";
+        IReadOnlyList<GrammarCorrection> parsed = OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "She is good in English.", fencedJson);
+        True(parsed.Count == 1 && parsed[0].StartIndex == 7 && parsed[0].Category == "介词",
+            "Expected OpenAI grammar parser to strip markdown fences and locate fragment.");
+
+        // FallbackGrammarFeedbackService falls back when primary throws
+        var failingGrammar = new StubGrammarService(error: new InvalidOperationException("offline"));
+        var grammarFallback = new FallbackGrammarFeedbackService(
+            failingGrammar, rules, () => true, ownsPrimary: false, ownsFallback: false);
+        GrammarFeedbackResult fbGrammar = await grammarFallback.ReviewAsync(
+            new GrammarFeedbackRequest("I have two apple.", ""), CancellationToken.None);
+        True(failingGrammar.CallCount == 1 && fbGrammar.CorrectedText == "I have two apples.",
+            "Expected grammar fallback to recover from primary failure.");
+
+        // FallbackConversationService falls back when primary throws before emitting chunks
+        var failingTutor = new StubConversationService(error: new InvalidOperationException("timeout"));
+        var localStubTutor = new StubConversationService(replyText: "Hello! How are you?");
+        var tutorFallback = new FallbackConversationService(
+            failingTutor, localStubTutor, () => true, ownsPrimary: false, ownsFallback: false);
+        var chunks = new List<string>();
+        TutorReply reply = await tutorFallback.ReplyAsync(
+            new TutorRequest("Hi", "Greetings", Array.Empty<ConversationMessage>()),
+            new SynchronousProgress<string>(c => chunks.Add(c)),
+            CancellationToken.None);
+        True(failingTutor.CallCount == 1 && localStubTutor.CallCount == 1 && reply.Text == "Hello! How are you?",
+            "Expected conversation fallback to recover from primary failure.");
+    }
+
+    private sealed class SynchronousProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _callback;
+        public SynchronousProgress(Action<T> callback) => _callback = callback;
+        public void Report(T value) => _callback(value);
+    }
+
+    private sealed class StubGrammarService : IGrammarFeedbackService
+    {
+        private readonly Exception _error;
+        public int CallCount { get; private set; }
+        public StubGrammarService(Exception error) => _error = error;
+        public Task<GrammarFeedbackResult> ReviewAsync(GrammarFeedbackRequest request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            if (_error != null) throw _error;
+            return Task.FromResult(new GrammarFeedbackResult(request, Array.Empty<GrammarCorrection>(), request.OriginalText, TimeSpan.Zero));
+        }
+    }
+
+    private sealed class StubConversationService : ILocalConversationService
+    {
+        private readonly string _replyText;
+        private readonly Exception _error;
+        public int CallCount { get; private set; }
+        public StubConversationService(string replyText = null, Exception error = null)
+        {
+            _replyText = replyText;
+            _error = error;
+        }
+        public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken) =>
+            ReplyAsync(request, null, cancellationToken);
+        public Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> partialText, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            if (_error != null) throw _error;
+            partialText?.Report(_replyText);
+            return Task.FromResult(new TutorReply(request, _replyText, TimeSpan.FromMilliseconds(5)));
+        }
+        public void Dispose() { }
+        public Task DisposeAsync() => Task.CompletedTask;
     }
 }
