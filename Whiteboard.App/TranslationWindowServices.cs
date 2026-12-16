@@ -1,0 +1,100 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
+using ClassroomAi.Core.Translation;
+using System;
+using System.Threading.Tasks;
+using System.Windows;
+
+namespace Whiteboard.App
+{
+    internal sealed class TranslationWindowServices
+    {
+        private readonly object _gate = new object();
+        private readonly bool _ownsVoiceServices;
+        private Task _disposeTask;
+
+        public ITranslationService Translation { get; }
+        public ITranslationService PreviewTranslation { get; }
+        public ISpeechRecognitionService SpeechRecognition { get; }
+        public ILocalSpeechSynthesisService SpeechSynthesis { get; }
+        public IAudioPlaybackService AudioPlayback { get; }
+        public Func<int, IAudioCaptureService> CreateAudioCapture { get; }
+        public Func<int?> ResolveCaptureDeviceNumber { get; }
+        public bool HasSpeechRecognitionModel { get; }
+        public bool HasSpeechSynthesis { get; }
+        public Action<Window> OpenSettings { get; }
+        public Func<string> DescribeBackend { get; }
+        public Func<bool> IsOnlineEnabled { get; }
+        public Action<string, string> InsertToWhiteboard { get; }
+
+        public TranslationWindowServices(
+            ITranslationService translation,
+            ITranslationService previewTranslation = null,
+            ISpeechRecognitionService speechRecognition = null,
+            ILocalSpeechSynthesisService speechSynthesis = null,
+            IAudioPlaybackService audioPlayback = null,
+            Func<int, IAudioCaptureService> createAudioCapture = null,
+            Func<int?> resolveCaptureDeviceNumber = null,
+            bool hasSpeechRecognitionModel = false,
+            bool hasSpeechSynthesis = false,
+            Action<Window> openSettings = null,
+            Func<string> describeBackend = null,
+            Func<bool> isOnlineEnabled = null,
+            Action<string, string> insertToWhiteboard = null,
+            bool ownsVoiceServices = true)
+        {
+            Translation = translation ?? throw new ArgumentNullException(nameof(translation));
+            PreviewTranslation = previewTranslation ?? translation;
+            SpeechRecognition = speechRecognition;
+            SpeechSynthesis = speechSynthesis;
+            AudioPlayback = audioPlayback;
+            CreateAudioCapture = createAudioCapture;
+            ResolveCaptureDeviceNumber = resolveCaptureDeviceNumber;
+            HasSpeechRecognitionModel = hasSpeechRecognitionModel;
+            HasSpeechSynthesis = hasSpeechSynthesis;
+            OpenSettings = openSettings;
+            DescribeBackend = describeBackend;
+            IsOnlineEnabled = isOnlineEnabled;
+            InsertToWhiteboard = insertToWhiteboard;
+            _ownsVoiceServices = ownsVoiceServices;
+        }
+
+        public bool CanUseVoiceInput =>
+            SpeechRecognition != null && CreateAudioCapture != null && HasSpeechRecognitionModel;
+
+        public bool CanSpeak =>
+            SpeechSynthesis != null && AudioPlayback != null && HasSpeechSynthesis;
+
+        public Task DisposeAsync()
+        {
+            lock (_gate)
+            {
+                if (_disposeTask != null) return _disposeTask;
+                _disposeTask = DisposeCoreAsync();
+                return _disposeTask;
+            }
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            if (!_ownsVoiceServices) return;
+            Exception firstError = null;
+            if (SpeechRecognition != null)
+            {
+                try { await SpeechRecognition.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception error) { firstError ??= error; }
+            }
+            if (SpeechSynthesis != null)
+            {
+                try { await SpeechSynthesis.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception error) { firstError ??= error; }
+            }
+            if (AudioPlayback != null)
+            {
+                try { AudioPlayback.Dispose(); }
+                catch (Exception error) { firstError ??= error; }
+            }
+            if (firstError != null) throw firstError;
+        }
+    }
+}

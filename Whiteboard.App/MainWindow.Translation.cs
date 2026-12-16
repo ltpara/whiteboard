@@ -1,18 +1,36 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 using ClassroomAi.Onnx;
+using ClassroomAi.Sherpa;
+using ClassroomAi.Windows;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using Whiteboard.Core.Commands;
+using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
     public partial class MainWindow
     {
         private ITranslationService _translationService;
+        private ITranslationService _marianPreviewService;
         private TranslationWindow _translationWindow;
         private TranslationApiSettingsStore _translationApiSettings;
         private TutorProcessService _sharedLocalTutor;
+        private ILocalSpeechSynthesisService _quickTranslateSpeech;
+        private IAudioPlaybackService _quickTranslatePlayback;
+        private CancellationTokenSource _quickTranslateCts;
+        private CancellationTokenSource _quickSpeakCts;
+        private string _quickTranslateElementId;
+        private BoardPage _quickTranslatePage;
+        private string _quickTranslatedText;
+        private int _bilingualInsertOffsetIndex;
 
         private void TeachingTranslation_Click(object sender, RoutedEventArgs e)
         {
@@ -28,11 +46,7 @@ namespace Whiteboard.App
                 return;
             }
 
-            var window = new TranslationWindow(
-                GetTranslationService(),
-                OpenTranslationApiSettings,
-                DescribeTranslationBackend,
-                IsOnlineTranslationEnabled)
+            var window = new TranslationWindow(CreateTranslationWindowServices())
             {
                 Owner = this
             };
@@ -44,6 +58,471 @@ namespace Whiteboard.App
             };
             window.Show();
         }
+
+        private TranslationWindowServices CreateTranslationWindowServices()
+        {
+            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string modelRoot = GetClassroomAiModelRoot();
+            string speechRoot = Path.Combine(modelRoot, "ASR");
+            string senseVoiceDirectory = Path.Combine(speechRoot, "sensevoice");
+            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
+
+            bool hasSenseVoice = SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory);
+            bool hasVoskZh = HasVoskModelAt(Path.Combine(speechRoot, "zh"));
+            bool hasVoskEn = HasVoskModelAt(Path.Combine(speechRoot, "en"));
+            bool hasAnyAsr = hasSenseVoice || hasVoskZh || hasVoskEn;
+
+            var senseVoice = new SenseVoiceSpeechRecognitionService(
+                new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
+            var vosk = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
+                Path.Combine(speechRoot, "zh"), Path.Combine(speechRoot, "en"), numberOfThreads: 2));
+            ISpeechRecognitionService recognizer = new FallbackSpeechRecognitionService(
+                senseVoice,
+                vosk,
+                canUsePrimary: () => SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory),
+                onPrimaryFailure: error => ApplicationLog.Error("Translation SenseVoice ASR failed; falling back to Vosk.", error));
+
+            bool hasEnglishSpeechVoice;
+            bool hasNeuralSpeechModel;
+            bool hasDedicatedChineseSpeechModel;
+            ILocalSpeechSynthesisService speechSynthesis = CreateSpeechSynthesisService(
+                modelRoot, voiceSettings, out hasEnglishSpeechVoice, out hasNeuralSpeechModel,
+                out hasDedicatedChineseSpeechModel);
+            var audioPlayback = new WindowsAudioPlaybackService();
+
+            ITranslationService primaryTranslation = GetTranslationService();
+            ITranslationService previewTranslation = _marianPreviewService ?? primaryTranslation;
+
+            return new TranslationWindowServices(
+                translation: primaryTranslation,
+                previewTranslation: previewTranslation,
+                speechRecognition: recognizer,
+                speechSynthesis: speechSynthesis,
+                audioPlayback: audioPlayback,
+                createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
+                    new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                resolveCaptureDeviceNumber: ResolveDefaultMicrophoneDeviceNumber,
+                hasSpeechRecognitionModel: hasAnyAsr,
+                hasSpeechSynthesis: hasEnglishSpeechVoice || hasNeuralSpeechModel || hasDedicatedChineseSpeechModel,
+                openSettings: OpenTranslationApiSettings,
+                describeBackend: DescribeTranslationBackend,
+                isOnlineEnabled: IsOnlineTranslationEnabled,
+                insertToWhiteboard: InsertBilingualCardToWhiteboard,
+                ownsVoiceServices: true);
+        }
+
+        private static bool HasVoskModelAt(string directory)
+        {
+            return File.Exists(Path.Combine(directory, "manifest.json")) &&
+                File.Exists(Path.Combine(directory, "am", "final.mdl")) &&
+                File.Exists(Path.Combine(directory, "conf", "model.conf"));
+        }
+
+        private static int? ResolveDefaultMicrophoneDeviceNumber()
+        {
+            try
+            {
+                IReadOnlyList<AudioInputDevice> devices = WindowsAudioCaptureService.GetInputDevices();
+                if (devices != null && devices.Count > 0)
+                    return devices[0].DeviceNumber;
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Unable to enumerate capture devices for live translation.", ex);
+            }
+            return null;
+        }
+
+        internal void InsertBilingualCardToWhiteboard(string sourceText, string translatedText)
+        {
+            if (ActivePage == null) return;
+            string source = (sourceText ?? string.Empty).Trim();
+            string translated = (translatedText ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(source) && string.IsNullOrEmpty(translated)) return;
+
+            EndCanvasTextEdit();
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+            int maxChars = Math.Max(source.Length, translated.Length);
+            double cardWidth = Math.Max(300, Math.Min(Math.Min(540, canvasW - 80), 220 + maxChars * 7.5));
+            int estimatedLines = Math.Max(1, (int)Math.Ceiling(source.Length / Math.Max(16.0, cardWidth / 15.0))) +
+                                 Math.Max(1, (int)Math.Ceiling(translated.Length / Math.Max(16.0, cardWidth / 15.0)));
+            double cardHeight = Math.Max(92, Math.Min(canvasH - 80, 34 + estimatedLines * 30));
+
+            int slot = _bilingualInsertOffsetIndex++ % 5;
+            double left = Math.Max(24, Math.Min(canvasW - cardWidth - 24, (canvasW - cardWidth) * 0.5 + (slot - 2) * 24));
+            double top = Math.Max(24, Math.Min(canvasH - cardHeight - 24, (canvasH - cardHeight) * 0.35 + slot * 22));
+
+            BoardElement card = BoardElement.CreateText(left, top);
+            card.Width = cardWidth;
+            card.Height = cardHeight;
+            card.Content = string.IsNullOrEmpty(source)
+                ? translated
+                : (string.IsNullOrEmpty(translated) ? source : source + "\n" + translated);
+            card.FontFamily = "Microsoft YaHei UI";
+            card.FontSize = 20;
+            card.TextColor = "#FF1E293B";
+            card.FillColor = "#FFF0F7FF";
+            card.TextVerticalAlignment = BoardTextVerticalAlignment.Center;
+            card.RichText = BuildBilingualRichText(source, translated);
+
+            page.Elements.Add(card);
+            string capacityError = DocumentCapacity.GetPageError(page);
+            page.Elements.Remove(card);
+            if (capacityError != null)
+            {
+                CapacityRejected(capacityError);
+                return;
+            }
+
+            string cardId = card.Id;
+            _history.Execute(new UndoableCommand("插入中英互译卡片",
+                () =>
+                {
+                    if (!page.Elements.Any(item => item.Id == cardId))
+                        page.Elements.Add(card);
+                },
+                () => page.Elements.RemoveAll(item => item.Id == cardId)));
+
+            if (!_isTeachingMode && !_isPreviewMode)
+                SelectOnly(cardId);
+            RenderAll();
+        }
+
+        private static BoardRichText BuildBilingualRichText(string source, string translated)
+        {
+            var paragraphs = new List<BoardTextParagraph>();
+            if (!string.IsNullOrEmpty(source))
+            {
+                paragraphs.Add(new BoardTextParagraph
+                {
+                    Alignment = BoardTextAlignment.Left,
+                    Runs = new List<BoardTextRun>
+                    {
+                        new BoardTextRun
+                        {
+                            Text = source,
+                            FontFamily = "Microsoft YaHei UI",
+                            FontSize = 20,
+                            Color = "#FF1E293B",
+                            Bold = true
+                        }
+                    }
+                });
+            }
+            if (!string.IsNullOrEmpty(translated))
+            {
+                paragraphs.Add(new BoardTextParagraph
+                {
+                    Alignment = BoardTextAlignment.Left,
+                    Runs = new List<BoardTextRun>
+                    {
+                        new BoardTextRun
+                        {
+                            Text = translated,
+                            FontFamily = "Microsoft YaHei UI",
+                            FontSize = 20,
+                            Color = "#FF1D4ED8",
+                            Bold = false
+                        }
+                    }
+                });
+            }
+            return new BoardRichText { Paragraphs = paragraphs };
+        }
+
+        // ==================== Canvas Selected-Text One-Click Translation ====================
+
+        private static bool CanTranslateElement(BoardElement element)
+        {
+            if (element == null) return false;
+            bool supportsText = element.Type == BoardElementType.Text || element.IsClosedShape;
+            return supportsText && !string.IsNullOrWhiteSpace(element.Content);
+        }
+
+        private void TranslateSelectedElement_Click(object sender, RoutedEventArgs e)
+        {
+            EndCanvasTextEdit();
+            CommitSelectedTextEdit();
+            BoardElement element = FindElement(_selectedElementId);
+            if (!CanTranslateElement(element)) return;
+            _ = TranslateCanvasElementAsync(element);
+        }
+
+        internal async Task TranslateCanvasElementAsync(BoardElement element)
+        {
+            if (element == null || !CanTranslateElement(element)) return;
+            string sourceText = element.Content.Trim();
+
+            _quickTranslateCts?.Cancel();
+            _quickTranslateCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _quickTranslateCts = cts;
+
+            _quickTranslateElementId = element.Id;
+            _quickTranslatePage = ActivePage;
+            _quickTranslatedText = null;
+
+            QuickTranslateSourceText.Text = sourceText.Length > 140 ? sourceText.Substring(0, 140) + "…" : sourceText;
+            QuickTranslateDirectionBadge.Text = "自动识别";
+            QuickTranslateResultText.Text = "正在翻译…";
+            QuickTranslateStatusText.Text = string.Empty;
+            QuickTranslateSpeakButton.IsEnabled = false;
+            QuickTranslateCopyButton.IsEnabled = false;
+            QuickTranslateAppendButton.IsEnabled = false;
+            QuickTranslateAppendButton.Visibility = element.IsLocked ? Visibility.Collapsed : Visibility.Visible;
+            QuickTranslateCard.Visibility = Visibility.Visible;
+
+            try
+            {
+                var request = new TranslationRequest(sourceText, TranslationDirection.Auto);
+                TranslationResult result = await GetTranslationService().TranslateAsync(request, cts.Token);
+                if (cts.IsCancellationRequested || QuickTranslateCard.Visibility != Visibility.Visible) return;
+
+                _quickTranslatedText = result.TranslatedText;
+                QuickTranslateResultText.Text = string.IsNullOrWhiteSpace(result.TranslatedText)
+                    ? "（未返回译文）"
+                    : result.TranslatedText;
+
+                QuickTranslateDirectionBadge.Text = result.Direction == TranslationDirection.ChineseToEnglish
+                    ? "中 → 英"
+                    : (result.Direction == TranslationDirection.EnglishToChinese ? "英 → 中" : "自动识别");
+
+                string provider = string.IsNullOrWhiteSpace(result.ProviderName) ? "离线翻译" : result.ProviderName;
+                QuickTranslateStatusText.Text = result.Status == TranslationStatus.DirectionRequired
+                    ? "请先打开完整翻译窗口手动选择方向"
+                    : $"{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
+
+                bool hasOutput = !string.IsNullOrWhiteSpace(_quickTranslatedText) &&
+                                 result.Status != TranslationStatus.DirectionRequired;
+                QuickTranslateSpeakButton.IsEnabled = hasOutput;
+                QuickTranslateCopyButton.IsEnabled = hasOutput;
+                QuickTranslateAppendButton.IsEnabled = hasOutput && !element.IsLocked;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (cts.IsCancellationRequested) return;
+                QuickTranslateResultText.Text = "翻译失败：" + ex.Message;
+                QuickTranslateStatusText.Text = "可检查在线 API 或离线翻译模型";
+                ApplicationLog.Error("Quick canvas text translation failed.", ex);
+            }
+            finally
+            {
+                if (ReferenceEquals(_quickTranslateCts, cts))
+                    _quickTranslateCts = null;
+                cts.Dispose();
+            }
+        }
+
+        private void QuickTranslateCopy_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_quickTranslatedText)) return;
+            try
+            {
+                Clipboard.SetText(_quickTranslatedText);
+                QuickTranslateStatusText.Text = "已复制译文到剪贴板";
+            }
+            catch
+            {
+            }
+        }
+
+        private void QuickTranslateAppend_Click(object sender, RoutedEventArgs e)
+        {
+            AppendQuickTranslationToElement();
+        }
+
+        internal bool AppendQuickTranslationToElement()
+        {
+            if (string.IsNullOrWhiteSpace(_quickTranslatedText) ||
+                _quickTranslatePage == null ||
+                string.IsNullOrWhiteSpace(_quickTranslateElementId))
+                return false;
+
+            BoardPage page = _quickTranslatePage;
+            string elementId = _quickTranslateElementId;
+            BoardElement element = page.Elements.FirstOrDefault(item => item.Id == elementId);
+            if (element == null || element.IsLocked) return false;
+
+            string oldContent = element.Content ?? string.Empty;
+            BoardRichText oldRich = element.RichText?.Clone();
+            double oldHeight = element.Height;
+            string appended = _quickTranslatedText.Trim();
+            string newContent = string.IsNullOrEmpty(oldContent) ? appended : oldContent.TrimEnd() + "\n" + appended;
+
+            BoardRichText newRich = null;
+            if (element.Type == BoardElementType.Text)
+            {
+                newRich = oldRich != null ? oldRich.Clone() : BuildSingleParagraphRichText(element);
+                double fontSize = element.FontSize > 4 ? element.FontSize : 20;
+                newRich.Paragraphs.Add(new BoardTextParagraph
+                {
+                    Alignment = BoardTextAlignment.Left,
+                    Runs = new List<BoardTextRun>
+                    {
+                        new BoardTextRun
+                        {
+                            Text = appended,
+                            FontFamily = string.IsNullOrWhiteSpace(element.FontFamily) ? "Microsoft YaHei UI" : element.FontFamily,
+                            FontSize = fontSize,
+                            Color = "#FF1D4ED8",
+                            Bold = false
+                        }
+                    }
+                });
+            }
+
+            double extraLines = Math.Max(1, Math.Ceiling(appended.Length / Math.Max(14.0, element.Width / Math.Max(10.0, element.FontSize * 0.72))));
+            double extraHeight = extraLines * Math.Max(26, element.FontSize * 1.45) + 12;
+            double maxHeight = Math.Max(oldHeight, (_document?.CanvasHeight ?? 540) - element.Top - 16);
+            double newHeight = Math.Min(maxHeight, oldHeight + extraHeight);
+
+            // Check document capacity before recording command
+            element.Content = newContent;
+            element.RichText = newRich?.Clone();
+            element.Height = newHeight;
+            string capacityError = DocumentCapacity.GetPageError(page);
+            element.Content = oldContent;
+            element.RichText = oldRich?.Clone();
+            element.Height = oldHeight;
+            if (capacityError != null)
+            {
+                CapacityRejected(capacityError);
+                return false;
+            }
+
+            _history.Execute(new UndoableCommand("追加中英互译译文",
+                () =>
+                {
+                    BoardElement target = page.Elements.FirstOrDefault(item => item.Id == elementId);
+                    if (target == null) return;
+                    target.Content = newContent;
+                    target.RichText = newRich?.Clone();
+                    target.Height = newHeight;
+                },
+                () =>
+                {
+                    BoardElement target = page.Elements.FirstOrDefault(item => item.Id == elementId);
+                    if (target == null) return;
+                    target.Content = oldContent;
+                    target.RichText = oldRich?.Clone();
+                    target.Height = oldHeight;
+                }));
+
+            _pagePreviewKeys.Remove(page.Id);
+            RenderAll();
+            QuickTranslateStatusText.Text = "已追加译文到文本下方（可 Ctrl+Z 撤销）";
+            QuickTranslateAppendButton.IsEnabled = false;
+            return true;
+        }
+
+        private static BoardRichText BuildSingleParagraphRichText(BoardElement element)
+        {
+            var paragraphs = new List<BoardTextParagraph>();
+            string[] lines = (element.Content ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+            foreach (string line in lines)
+            {
+                paragraphs.Add(new BoardTextParagraph
+                {
+                    Alignment = BoardTextAlignment.Left,
+                    Runs = new List<BoardTextRun>
+                    {
+                        new BoardTextRun
+                        {
+                            Text = line,
+                            FontFamily = string.IsNullOrWhiteSpace(element.FontFamily) ? "Microsoft YaHei UI" : element.FontFamily,
+                            FontSize = element.FontSize > 4 ? element.FontSize : 20,
+                            Color = string.IsNullOrWhiteSpace(element.TextColor) ? "#FF202733" : element.TextColor
+                        }
+                    }
+                });
+            }
+            return new BoardRichText { Paragraphs = paragraphs };
+        }
+
+        private async void QuickTranslateSpeak_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_quickTranslatedText)) return;
+
+            if (_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying)
+            {
+                _quickSpeakCts?.Cancel();
+                _quickTranslatePlayback.Stop();
+                QuickTranslateSpeakButton.Content = "🔊 朗读";
+                return;
+            }
+
+            EnsureQuickSpeechServices();
+            if (_quickTranslateSpeech == null || _quickTranslatePlayback == null) return;
+
+            _quickSpeakCts?.Cancel();
+            _quickSpeakCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _quickSpeakCts = cts;
+            QuickTranslateSpeakButton.Content = "⏹ 停止";
+
+            try
+            {
+                SpeechSynthesisResult speech = await _quickTranslateSpeech.SynthesizeAsync(_quickTranslatedText, cts.Token);
+                if (cts.IsCancellationRequested || speech?.Audio == null) return;
+                await _quickTranslatePlayback.PlayAsync(speech.Audio, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                QuickTranslateStatusText.Text = "语音朗读失败：" + ex.Message;
+                ApplicationLog.Error("Quick translation speech playback failed.", ex);
+            }
+            finally
+            {
+                QuickTranslateSpeakButton.Content = "🔊 朗读";
+                if (ReferenceEquals(_quickSpeakCts, cts))
+                    _quickSpeakCts = null;
+                cts.Dispose();
+            }
+        }
+
+        private void EnsureQuickSpeechServices()
+        {
+            if (_quickTranslateSpeech != null && _quickTranslatePlayback != null) return;
+            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
+            bool hasEn, hasNeural, hasZh;
+            _quickTranslateSpeech = CreateSpeechSynthesisService(
+                GetClassroomAiModelRoot(), voiceSettings, out hasEn, out hasNeural, out hasZh);
+            _quickTranslatePlayback = new WindowsAudioPlaybackService();
+        }
+
+        private void CloseQuickTranslate_Click(object sender, RoutedEventArgs e)
+        {
+            DismissQuickTranslateCard();
+        }
+
+        private void DismissQuickTranslateCard()
+        {
+            _quickTranslateCts?.Cancel();
+            _quickSpeakCts?.Cancel();
+            try { _quickTranslatePlayback?.Stop(); }
+            catch { }
+            _quickTranslatedText = null;
+            _quickTranslateElementId = null;
+            _quickTranslatePage = null;
+            if (QuickTranslateCard != null)
+                QuickTranslateCard.Visibility = Visibility.Collapsed;
+        }
+
+        // ==================== Shared Translation Services & Lifecycle ====================
 
         private string GetClassroomAiModelRoot()
         {
@@ -109,6 +588,7 @@ namespace Whiteboard.App
             var onlineService = new OpenAiCompatibleTranslationService(() => settingsStore.Load());
             TutorProcessService sharedQwen = GetSharedTutorService();
             var marianService = new MarianTranslationService(new MarianTranslationOptions(translationModelDirectory));
+            _marianPreviewService = marianService;
 
             ClassroomPhraseCatalog phraseCatalog = LoadPhraseCatalogSafely(
                 Path.Combine(translationModelDirectory, "classroom-phrases.json"));
@@ -157,15 +637,28 @@ namespace Whiteboard.App
 
         private void ResetTranslationTool()
         {
+            DismissQuickTranslateCard();
+
             TranslationWindow window = _translationWindow;
             _translationWindow = null;
             if (window != null && window.IsVisible)
                 window.Close();
 
+            _marianPreviewService = null;
             ITranslationService service = _translationService;
             _translationService = null;
             if (service != null)
                 _ = DisposeTranslationServiceAsync(service);
+
+            ILocalSpeechSynthesisService quickSpeech = _quickTranslateSpeech;
+            _quickTranslateSpeech = null;
+            if (quickSpeech != null)
+                _ = DisposeSpeechSynthesisAsync(quickSpeech);
+
+            IAudioPlaybackService quickPlayback = _quickTranslatePlayback;
+            _quickTranslatePlayback = null;
+            try { quickPlayback?.Dispose(); }
+            catch { }
 
             TutorProcessService tutor = _sharedLocalTutor;
             _sharedLocalTutor = null;
@@ -182,6 +675,18 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 ApplicationLog.Error("Failed to release the classroom translation session.", exception);
+            }
+        }
+
+        private async Task DisposeSpeechSynthesisAsync(ILocalSpeechSynthesisService speech)
+        {
+            try
+            {
+                await speech.DisposeAsync();
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to release quick translation speech synthesis.", exception);
             }
         }
 

@@ -11,21 +11,25 @@ namespace Whiteboard.App
 {
     public partial class TranslationWindow : Window
     {
+        private readonly TranslationWindowServices _services;
         private readonly ITranslationService _service;
         private readonly Action<Window> _openSettings;
         private readonly Func<string> _describeBackend;
         private readonly Func<bool> _isOnlineEnabled;
         private readonly Guid _sessionId = Guid.NewGuid();
         private readonly DispatcherTimer _debounceTimer;
+        private TranslationDirection _selectedDirection = TranslationDirection.Auto;
+        private TranslationDirection _lastAppliedDirection = TranslationDirection.Auto;
         private Guid _turnId;
         private long _revision;
         private CancellationTokenSource _activeCancellation;
         private bool _isImeComposing;
         private bool _suppressTextChanged;
+        private bool _suppressDirectionChanged;
         private bool _closing;
 
         public TranslationWindow(ITranslationService service)
-            : this(service, null, null, null)
+            : this(new TranslationWindowServices(service, ownsVoiceServices: false))
         {
         }
 
@@ -34,37 +38,47 @@ namespace Whiteboard.App
             Action<Window> openSettings,
             Func<string> describeBackend,
             Func<bool> isOnlineEnabled)
+            : this(new TranslationWindowServices(
+                service,
+                openSettings: openSettings,
+                describeBackend: describeBackend,
+                isOnlineEnabled: isOnlineEnabled,
+                ownsVoiceServices: false))
         {
-            _service = service ?? throw new ArgumentNullException(nameof(service));
-            _openSettings = openSettings;
-            _describeBackend = describeBackend;
-            _isOnlineEnabled = isOnlineEnabled;
+        }
+
+        internal TranslationWindow(TranslationWindowServices services)
+        {
+            _services = services ?? throw new ArgumentNullException(nameof(services));
+            _service = _services.Translation;
+            _openSettings = _services.OpenSettings;
+            _describeBackend = _services.DescribeBackend;
+            _isOnlineEnabled = _services.IsOnlineEnabled;
             InitializeComponent();
-            DirectionSelector.ItemsSource = new[]
-            {
-                new DirectionOption("自动识别", TranslationDirection.Auto),
-                new DirectionOption("中译英", TranslationDirection.ChineseToEnglish),
-                new DirectionOption("英译中", TranslationDirection.EnglishToChinese)
-            };
-            DirectionSelector.DisplayMemberPath = nameof(DirectionOption.Label);
-            DirectionSelector.SelectedValuePath = nameof(DirectionOption.Direction);
-            DirectionSelector.SelectedValue = TranslationDirection.Auto;
 
             if (_openSettings != null)
                 SettingsButton.Visibility = Visibility.Visible;
+            if (_services.InsertToWhiteboard != null)
+                InsertToBoardButton.Visibility = Visibility.Visible;
 
             _debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = GetDebounceInterval()
             };
             _debounceTimer.Tick += DebounceTimer_Tick;
+
+            InitializeVoiceFeatures();
+
             TextCompositionManager.AddPreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.AddPreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);
             TextCompositionManager.AddPreviewTextInputHandler(InputText, InputText_PreviewTextInput);
             RefreshBackendStatus();
+            UpdateActionButtonsState();
             Loaded += TranslationWindow_Loaded;
             Closed += TranslationWindow_Closed;
         }
+
+        internal TranslationDirection SelectedDirection => _selectedDirection;
 
         internal void RefreshBackendStatus()
         {
@@ -101,10 +115,95 @@ namespace Whiteboard.App
             _isImeComposing = false;
         }
 
-        private void DirectionSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void DirectionRadio_Checked(object sender, RoutedEventArgs e)
         {
-            if (_turnId == Guid.Empty || _closing) return;
-            ScheduleTranslation();
+            if (_suppressDirectionChanged || _closing) return;
+            if (sender is RadioButton radio && radio.Tag is string tag)
+            {
+                _selectedDirection = tag == "ZhToEn"
+                    ? TranslationDirection.ChineseToEnglish
+                    : (tag == "EnToZh" ? TranslationDirection.EnglishToChinese : TranslationDirection.Auto);
+                if (!string.IsNullOrWhiteSpace(InputText.Text) && !_isVoiceRecording)
+                {
+                    if (_turnId == Guid.Empty) _turnId = Guid.NewGuid();
+                    ScheduleTranslation();
+                }
+            }
+        }
+
+        private void SwapDirectionButton_Click(object sender, RoutedEventArgs e)
+        {
+            SwapDirectionAndReverseText();
+        }
+
+        internal void SwapDirectionAndReverseText()
+        {
+            if (_closing || _isVoiceRecording) return;
+
+            TranslationDirection nextDirection;
+            if (_selectedDirection == TranslationDirection.ChineseToEnglish)
+            {
+                nextDirection = TranslationDirection.EnglishToChinese;
+            }
+            else if (_selectedDirection == TranslationDirection.EnglishToChinese)
+            {
+                nextDirection = TranslationDirection.ChineseToEnglish;
+            }
+            else
+            {
+                nextDirection = _lastAppliedDirection == TranslationDirection.ChineseToEnglish
+                    ? TranslationDirection.EnglishToChinese
+                    : (_lastAppliedDirection == TranslationDirection.EnglishToChinese
+                        ? TranslationDirection.ChineseToEnglish
+                        : TranslationDirection.EnglishToChinese);
+            }
+
+            SetSelectedDirection(nextDirection);
+
+            string existingTranslation = (TranslationText.Text ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(existingTranslation))
+            {
+                _debounceTimer.Stop();
+                InvalidateCurrentTranslation();
+                _suppressTextChanged = true;
+                InputText.Text = existingTranslation;
+                InputText.CaretIndex = InputText.Text.Length;
+                _suppressTextChanged = false;
+                _turnId = Guid.NewGuid();
+                _ = TranslateCurrentAsync(triggerAutoSpeak: false);
+            }
+            else if (!string.IsNullOrWhiteSpace(InputText.Text))
+            {
+                _debounceTimer.Stop();
+                InvalidateCurrentTranslation();
+                _turnId = Guid.NewGuid();
+                _ = TranslateCurrentAsync(triggerAutoSpeak: false);
+            }
+            else
+            {
+                StatusText.Text = nextDirection == TranslationDirection.ChineseToEnglish
+                    ? "已切换为 中 → 英"
+                    : "已切换为 英 → 中";
+            }
+        }
+
+        internal void SetSelectedDirection(TranslationDirection direction)
+        {
+            _selectedDirection = direction;
+            _suppressDirectionChanged = true;
+            try
+            {
+                if (AutoDirectionButton != null)
+                    AutoDirectionButton.IsChecked = direction == TranslationDirection.Auto;
+                if (ZhToEnDirectionButton != null)
+                    ZhToEnDirectionButton.IsChecked = direction == TranslationDirection.ChineseToEnglish;
+                if (EnToZhDirectionButton != null)
+                    EnToZhDirectionButton.IsChecked = direction == TranslationDirection.EnglishToChinese;
+            }
+            finally
+            {
+                _suppressDirectionChanged = false;
+            }
         }
 
         private void InputText_PreviewTextInputStart(object sender, TextCompositionEventArgs e)
@@ -143,11 +242,12 @@ namespace Whiteboard.App
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
+            UpdateActionButtonsState();
 
             if (string.IsNullOrWhiteSpace(InputText.Text))
             {
                 _turnId = Guid.Empty;
-                StatusText.Text = "输入中文或英文";
+                StatusText.Text = "输入中文或英文，或点击下方麦克风实时翻译";
                 return;
             }
 
@@ -170,7 +270,7 @@ namespace Whiteboard.App
         private void DebounceTimer_Tick(object sender, EventArgs e)
         {
             _debounceTimer.Stop();
-            _ = TranslateCurrentAsync();
+            _ = TranslateCurrentAsync(triggerAutoSpeak: false);
         }
 
         private void TranslateButton_Click(object sender, RoutedEventArgs e)
@@ -179,7 +279,7 @@ namespace Whiteboard.App
             if (_turnId == Guid.Empty && !string.IsNullOrWhiteSpace(InputText.Text))
                 _turnId = Guid.NewGuid();
             InvalidateCurrentTranslation();
-            _ = TranslateCurrentAsync();
+            _ = TranslateCurrentAsync(triggerAutoSpeak: AutoSpeakCheckBox.IsChecked == true);
         }
 
         private void CopyButton_Click(object sender, RoutedEventArgs e)
@@ -195,7 +295,26 @@ namespace Whiteboard.App
             }
         }
 
-        private async Task TranslateCurrentAsync()
+        private void InsertToBoardButton_Click(object sender, RoutedEventArgs e)
+        {
+            InsertCurrentToWhiteboard();
+        }
+
+        internal bool InsertCurrentToWhiteboard()
+        {
+            if (_services.InsertToWhiteboard == null) return false;
+            string source = (InputText.Text ?? string.Empty).Trim();
+            string translated = (TranslationText.Text ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(translated)) return false;
+
+            _services.InsertToWhiteboard(source, translated);
+            StatusText.Text = "📌 已插入双语卡片到当前白板页";
+            return true;
+        }
+
+        internal Task TranslateCurrentAsync() => TranslateCurrentAsync(triggerAutoSpeak: false);
+
+        private async Task TranslateCurrentAsync(bool triggerAutoSpeak)
         {
             if (_closing || string.IsNullOrWhiteSpace(InputText.Text)) return;
             if (_isImeComposing)
@@ -207,9 +326,7 @@ namespace Whiteboard.App
             if (_turnId == Guid.Empty)
                 _turnId = Guid.NewGuid();
             string sourceText = InputText.Text;
-            TranslationDirection direction = DirectionSelector.SelectedValue is TranslationDirection selected
-                ? selected
-                : TranslationDirection.Auto;
+            TranslationDirection direction = _selectedDirection;
             long revision = _revision;
             Guid turnId = _turnId;
             var cancellation = new CancellationTokenSource();
@@ -218,13 +335,22 @@ namespace Whiteboard.App
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
+            UpdateActionButtonsState();
             StatusText.Text = _isOnlineEnabled != null && _isOnlineEnabled() ? "正在翻译…" : "正在本地翻译…";
 
             try
             {
                 TranslationResult result = await _service.TranslateAsync(request, cancellation.Token);
                 if (!IsCurrentResult(result, revision, turnId)) return;
+                _lastAppliedDirection = result.Direction;
                 TranslationText.Text = result.TranslatedText;
+                UpdateActionButtonsState();
+
+                string dirTag = result.Direction == TranslationDirection.ChineseToEnglish
+                    ? "中 → 英"
+                    : (result.Direction == TranslationDirection.EnglishToChinese ? "英 → 中" : "");
+                string dirPrefix = string.IsNullOrEmpty(dirTag) ? string.Empty : dirTag + " · ";
+
                 switch (result.Status)
                 {
                     case TranslationStatus.DirectionRequired:
@@ -237,15 +363,22 @@ namespace Whiteboard.App
                         break;
                     case TranslationStatus.PhraseMatched:
                         StatusText.Text = "翻译完成";
-                        TranslationStatusText.Text = "课堂审核短语";
+                        TranslationStatusText.Text = dirPrefix + "课堂审核短语";
                         break;
                     default:
                         StatusText.Text = "翻译完成";
                         string provider = string.IsNullOrWhiteSpace(result.ProviderName)
                             ? "本机离线翻译"
                             : result.ProviderName;
-                        TranslationStatusText.Text = $"{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
+                        TranslationStatusText.Text = $"{dirPrefix}{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
                         break;
+                }
+
+                if (triggerAutoSpeak &&
+                    !string.IsNullOrWhiteSpace(result.TranslatedText) &&
+                    result.Status != TranslationStatus.DirectionRequired)
+                {
+                    await SpeakCurrentTranslationAsync();
                 }
             }
             catch (OperationCanceledException)
@@ -276,7 +409,19 @@ namespace Whiteboard.App
                 if (ReferenceEquals(_activeCancellation, cancellation))
                     _activeCancellation = null;
                 cancellation.Dispose();
+                UpdateActionButtonsState();
             }
+        }
+
+        private void UpdateActionButtonsState()
+        {
+            bool hasTranslation = !string.IsNullOrWhiteSpace(TranslationText?.Text);
+            if (SpeakTranslationButton != null)
+                SpeakTranslationButton.IsEnabled = _isSpeakingTranslation || (hasTranslation && _services.CanSpeak);
+            if (InsertToBoardButton != null)
+                InsertToBoardButton.IsEnabled = hasTranslation && _services.InsertToWhiteboard != null;
+            if (CopyButton != null)
+                CopyButton.IsEnabled = hasTranslation;
         }
 
         private bool IsCurrentResult(TranslationResult result, long revision, Guid turnId)
@@ -292,6 +437,8 @@ namespace Whiteboard.App
 
         private void ClearButton_Click(object sender, RoutedEventArgs e)
         {
+            CancelVoiceIfActive();
+            StopTranslationPlayback();
             _isImeComposing = false;
             _debounceTimer.Stop();
             InvalidateCurrentTranslation();
@@ -299,10 +446,12 @@ namespace Whiteboard.App
             InputText.Clear();
             _suppressTextChanged = false;
             _turnId = Guid.Empty;
+            _lastAppliedDirection = TranslationDirection.Auto;
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
-            StatusText.Text = "输入中文或英文";
+            StatusText.Text = "输入中文或英文，或点击下方麦克风实时翻译";
+            UpdateActionButtonsState();
             InputText.Focus();
         }
 
@@ -315,9 +464,9 @@ namespace Whiteboard.App
         {
             if (e.Key == Key.Escape)
             {
-                if (DirectionSelector.IsDropDownOpen)
+                if (_isVoiceRecording)
                 {
-                    DirectionSelector.IsDropDownOpen = false;
+                    CancelVoiceIfActive();
                     e.Handled = true;
                     return;
                 }
@@ -339,21 +488,10 @@ namespace Whiteboard.App
             _debounceTimer.Stop();
             _debounceTimer.Tick -= DebounceTimer_Tick;
             InvalidateCurrentTranslation();
+            DisposeVoiceFeatures();
             TextCompositionManager.RemovePreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.RemovePreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);
             TextCompositionManager.RemovePreviewTextInputHandler(InputText, InputText_PreviewTextInput);
-        }
-
-        private sealed class DirectionOption
-        {
-            public string Label { get; }
-            public TranslationDirection Direction { get; }
-
-            public DirectionOption(string label, TranslationDirection direction)
-            {
-                Label = label;
-                Direction = direction;
-            }
         }
     }
 }

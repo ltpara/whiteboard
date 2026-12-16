@@ -554,6 +554,52 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Floating bilingual quick-translation card for selected canvas text -->
+                <Border x:Name="QuickTranslateCard" Visibility="Collapsed" Grid.Row="0" Panel.ZIndex="1015"
+                        VerticalAlignment="Top" HorizontalAlignment="Center" Width="520" MaxWidth="640"
+                        Margin="10,12,10,0" Background="White" BorderBrush="#BFDBFE" BorderThickness="1.5"
+                        CornerRadius="14" Padding="14,12" Effect="{StaticResource FloatShadow}">
+                    <StackPanel>
+                        <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                            <Button x:Name="CloseQuickTranslateButton" DockPanel.Dock="Right" Content="✕ 关闭"
+                                    Style="{StaticResource PanelButton}" Padding="8,3"
+                                    Click="CloseQuickTranslate_Click" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="🌐 一键中英互译" FontSize="13.5" FontWeight="Bold"
+                                           Foreground="#0F172A" VerticalAlignment="Center" />
+                                <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1"
+                                        CornerRadius="9" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="QuickTranslateDirectionBadge" Text="自动识别"
+                                               FontSize="11" FontWeight="SemiBold" Foreground="#1D4ED8" />
+                                </Border>
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock x:Name="QuickTranslateSourceText" FontSize="12.5" Foreground="#64748B"
+                                   TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis"
+                                   Margin="0,0,0,6" />
+                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+                            <TextBlock x:Name="QuickTranslateResultText" FontSize="16" FontWeight="SemiBold"
+                                       Foreground="#1E3A8A" TextWrapping="Wrap" MaxHeight="130" />
+                        </Border>
+                        <DockPanel LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="QuickTranslateSpeakButton" Content="🔊 朗读"
+                                        Style="{StaticResource PanelButton}" Padding="10,4" Margin="0,0,6,0"
+                                        Click="QuickTranslateSpeak_Click" />
+                                <Button x:Name="QuickTranslateCopyButton" Content="📋 复制"
+                                        Style="{StaticResource PanelButton}" Padding="10,4" Margin="0,0,6,0"
+                                        Click="QuickTranslateCopy_Click" />
+                                <Button x:Name="QuickTranslateAppendButton" Content="➕ 译文追加到下方"
+                                        Style="{StaticResource PrimaryButton}" Padding="10,4"
+                                        Click="QuickTranslateAppend_Click" />
+                            </StackPanel>
+                            <TextBlock x:Name="QuickTranslateStatusText" FontSize="11.5" Foreground="#64748B"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Floating zoom pill -->
                 <Border x:Name="ZoomControlsPanel" Grid.Row="0" Panel.ZIndex="900"
                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20"
@@ -1181,6 +1227,10 @@
                                     <Button x:Name="EditCanvasTextButton" Content="在画布中编辑" Margin="0,0,0,8"
                                             Style="{StaticResource PanelButton}" Click="EditCanvasText_Click"
                                             ToolTip="双击文本框或按 F2 也可编辑；Esc 或 Ctrl+Enter 完成编辑" />
+                                    <Button x:Name="TranslateSelectedTextButton" Content="🌐 一键中英互译" Margin="0,0,0,8"
+                                            Visibility="Collapsed" Style="{StaticResource PanelButton}"
+                                            Click="TranslateSelectedElement_Click"
+                                            ToolTip="自动识别中英文并弹出双语浮卡，支持朗读、复制或追加译文到下方" />
                                     <TextBox x:Name="SelectedTextBox" Style="{StaticResource FieldTextBox}" IsEnabled="False"
                                              AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                              MinHeight="88" MaxHeight="200" VerticalContentAlignment="Top"

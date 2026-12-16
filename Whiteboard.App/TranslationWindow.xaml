@@ -1,80 +1,242 @@
 <Window x:Class="Whiteboard.App.TranslationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="中英互译" Width="740" Height="700" MinWidth="560" MinHeight="500"
+        Title="中英实时互译" Width="780" Height="720" MinWidth="600" MinHeight="520"
         ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="#F5F7FB" PreviewKeyDown="Window_PreviewKeyDown">
-    <Grid Margin="24">
+    <Window.Resources>
+        <Style x:Key="DirectionPillRadio" TargetType="RadioButton">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#475569" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="16" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsChecked" Value="False" />
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#E2E8F0" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SoftActionButton" TargetType="Button">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="13,0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="White" />
+            <Setter Property="Foreground" Value="#1E293B" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F1F5F9" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.48" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="AccentActionButton" TargetType="Button" BasedOn="{StaticResource SoftActionButton}">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="#1D4ED8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.92" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="22">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="1.15*" />
+            <RowDefinition Height="1.05*" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="1*" />
+            <RowDefinition Height="1.1*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="0,0,0,18">
+        <!-- Row 0: Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel>
-                <TextBlock Text="中英互译" FontSize="25" FontWeight="SemiBold" Foreground="#172033" />
-                <TextBlock x:Name="EngineSubtitleText" Text="支持在线 DeepSeek / OpenAI 兼容 API 与本地 Qwen / Marian 自动回退。" Margin="0,5,0,0"
-                           FontSize="13" Foreground="#667085" TextWrapping="Wrap" />
+                <TextBlock Text="🌐 中英实时互译" FontSize="23" FontWeight="Bold" Foreground="#0F172A" />
+                <TextBlock x:Name="EngineSubtitleText"
+                           Text="支持语音实时互译、在线 DeepSeek / OpenAI 兼容 API 与本地 Qwen / Marian 自动回退。"
+                           Margin="0,4,0,0" FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" />
             </StackPanel>
             <TextBlock x:Name="StatusText" HorizontalAlignment="Right" VerticalAlignment="Center"
-                       Text="输入中文或英文" FontSize="13" Foreground="#526178" TextWrapping="Wrap"
-                       MaxWidth="240" TextAlignment="Right" />
+                       Text="输入中文或英文，或点击下方麦克风实时翻译" FontSize="12.5" Foreground="#475569"
+                       TextWrapping="Wrap" MaxWidth="260" TextAlignment="Right" />
         </Grid>
 
+        <!-- Row 1: Direction Segmented Pills + Swap + Settings -->
         <Grid Grid.Row="1" Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="翻译方向" VerticalAlignment="Center" Margin="0,0,12,0"
-                       FontSize="14" Foreground="#344054" />
-            <ComboBox x:Name="DirectionSelector" Grid.Column="1" Height="38" Padding="8,4"
-                      SelectionChanged="DirectionSelector_SelectionChanged" />
-            <Button x:Name="SettingsButton" Grid.Column="3" Content="翻译引擎设置…" Height="38" Padding="14,0"
-                    Background="White" BorderBrush="#D8DFEA" Foreground="#263246" FontSize="13"
+
+            <Border Grid.Column="0" Background="#E2E8F0" CornerRadius="18" Padding="3">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="AutoDirectionButton" Content="自动识别" GroupName="TranslateDir"
+                                 IsChecked="True" Style="{StaticResource DirectionPillRadio}"
+                                 Checked="DirectionRadio_Checked" Tag="Auto" />
+                    <RadioButton x:Name="ZhToEnDirectionButton" Content="中 → 英" GroupName="TranslateDir"
+                                 Style="{StaticResource DirectionPillRadio}"
+                                 Checked="DirectionRadio_Checked" Tag="ZhToEn" />
+                    <RadioButton x:Name="EnToZhDirectionButton" Content="英 → 中" GroupName="TranslateDir"
+                                 Style="{StaticResource DirectionPillRadio}"
+                                 Checked="DirectionRadio_Checked" Tag="EnToZh" />
+                </StackPanel>
+            </Border>
+
+            <Button x:Name="SwapDirectionButton" Grid.Column="1" Content="⇄ 互换方向"
+                    Style="{StaticResource SoftActionButton}" Margin="10,0,0,0"
+                    ToolTip="互换中英方向；若已有译文，会将译文回填为原文反向校对"
+                    Click="SwapDirectionButton_Click" />
+
+            <Button x:Name="SettingsButton" Grid.Column="3" Content="⚙ 翻译引擎设置…"
+                    Style="{StaticResource SoftActionButton}"
                     Visibility="Collapsed" Click="SettingsButton_Click" />
         </Grid>
 
-        <TextBlock Grid.Row="2" Text="原文" Margin="0,0,0,7" FontSize="14" FontWeight="SemiBold"
-                   Foreground="#344054" />
-        <TextBox x:Name="InputText" Grid.Row="3" AcceptsReturn="True" AcceptsTab="True"
-                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                 FontSize="20" Padding="14" BorderBrush="#D8DFEA" BorderThickness="1"
-                 Background="White" Foreground="#172033" TextChanged="InputText_TextChanged"
-                 LostKeyboardFocus="InputText_LostKeyboardFocus"
-                 AutomationProperties.Name="待翻译原文" />
-
-        <Grid Grid.Row="4" Margin="0,16,0,7">
-            <TextBlock Text="译文" FontSize="14" FontWeight="SemiBold" Foreground="#344054" />
-            <TextBlock x:Name="TranslationStatusText" HorizontalAlignment="Right" Text=""
-                       FontSize="12" Foreground="#667085" />
+        <!-- Row 2: Source Label & Live Voice Indicator -->
+        <Grid Grid.Row="2" Margin="0,0,0,6">
+            <TextBlock Text="原文" FontSize="14" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center" />
+            <Border x:Name="VoiceStatusPill" HorizontalAlignment="Right" Visibility="Collapsed"
+                    Background="#FFF1F2" BorderBrush="#FDA4AF" BorderThickness="1" CornerRadius="12" Padding="10,3">
+                <TextBlock x:Name="VoiceStatusText" Text="● 正在聆听实时转写… 00:00"
+                           FontSize="12" FontWeight="SemiBold" Foreground="#BE123C" />
+            </Border>
         </Grid>
-        <Border Grid.Row="5" Background="White" BorderBrush="#D8DFEA" BorderThickness="1"
-                CornerRadius="6" Padding="14">
+
+        <!-- Row 3: Source Input Box -->
+        <Border Grid.Row="3" Background="White" BorderBrush="#CBD5E1" BorderThickness="1.2" CornerRadius="12" Padding="2">
+            <TextBox x:Name="InputText" AcceptsReturn="True" AcceptsTab="True"
+                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                     FontSize="19" Padding="12" BorderThickness="0"
+                     Background="Transparent" Foreground="#0F172A" TextChanged="InputText_TextChanged"
+                     LostKeyboardFocus="InputText_LostKeyboardFocus"
+                     AutomationProperties.Name="待翻译原文" />
+        </Border>
+
+        <!-- Row 4: Translation Output Header + Speak + Auto-Speak Toggle -->
+        <Grid Grid.Row="4" Margin="0,14,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="译文" FontSize="14" FontWeight="SemiBold"
+                       Foreground="#334155" VerticalAlignment="Center" />
+            <TextBlock x:Name="TranslationStatusText" Grid.Column="1" Text=""
+                       FontSize="12" Foreground="#64748B" VerticalAlignment="Center"
+                       Margin="12,0,12,0" TextTrimming="CharacterEllipsis" />
+            <CheckBox x:Name="AutoSpeakCheckBox" Grid.Column="2" Content="译后自动朗读"
+                      FontSize="12.5" Foreground="#334155" VerticalAlignment="Center"
+                      VerticalContentAlignment="Center" Margin="0,0,10,0" />
+            <Button x:Name="SpeakTranslationButton" Grid.Column="3" Content="🔊 朗读译文"
+                    Style="{StaticResource SoftActionButton}" Height="32" Padding="11,0"
+                    IsEnabled="False" Click="SpeakTranslationButton_Click" />
+        </Grid>
+
+        <!-- Row 5: Translation Output Box -->
+        <Border Grid.Row="5" Background="#FFFFFF" BorderBrush="#BFDBFE" BorderThickness="1.4"
+                CornerRadius="12" Padding="14">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <TextBlock x:Name="TranslationText" FontSize="22" Foreground="#172033"
-                           TextWrapping="Wrap" AutomationProperties.Name="翻译结果" />
+                <TextBlock x:Name="TranslationText" FontSize="21" Foreground="#1E3A8A"
+                           TextWrapping="Wrap" LineHeight="30" AutomationProperties.Name="翻译结果" />
             </ScrollViewer>
         </Border>
 
-        <Grid Grid.Row="6" Margin="0,18,0,0">
-            <TextBlock Text="Ctrl+Enter 立即翻译　Esc 关闭" VerticalAlignment="Center" FontSize="12"
-                       Foreground="#667085" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="CopyButton" Content="复制译文" MinWidth="88" Height="40" Margin="0,0,8,0"
-                        Padding="14,0" Click="CopyButton_Click" />
-                <Button x:Name="TranslateButton" Content="翻译" MinWidth="96" Height="40" Margin="0,0,8,0"
-                        Padding="18,0" Click="TranslateButton_Click" />
-                <Button x:Name="ClearButton" Content="清空" MinWidth="76" Height="40" Margin="0,0,8,0"
-                        Padding="14,0" Click="ClearButton_Click" />
-                <Button Content="关闭" MinWidth="76" Height="40" Padding="14,0" Click="CloseButton_Click" />
+        <!-- Row 6: Bottom Voice & Action Bar -->
+        <Grid Grid.Row="6" Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="VoiceTranslateButton" Content="🎤 说话实时翻译"
+                        Style="{StaticResource AccentActionButton}" Height="40" Padding="16,0"
+                        Click="VoiceTranslateButton_Click" />
+                <TextBlock Text="Ctrl+Enter 翻译 · Esc 关闭" VerticalAlignment="Center"
+                           FontSize="11.5" Foreground="#94A3B8" Margin="10,0,0,0" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="InsertToBoardButton" Content="📌 插入白板"
+                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Visibility="Collapsed" IsEnabled="False"
+                        ToolTip="将当前原文与译文作为双语卡片插入当前白板页"
+                        Click="InsertToBoardButton_Click" />
+                <Button x:Name="CopyButton" Content="复制译文"
+                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Click="CopyButton_Click" />
+                <Button x:Name="TranslateButton" Content="翻译"
+                        Style="{StaticResource AccentActionButton}" Height="40" MinWidth="78" Margin="0,0,8,0"
+                        Click="TranslateButton_Click" />
+                <Button x:Name="ClearButton" Content="清空"
+                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Click="ClearButton_Click" />
+                <Button Content="关闭" Style="{StaticResource SoftActionButton}" Height="40"
+                        Click="CloseButton_Click" />
             </StackPanel>
         </Grid>
     </Grid>

@@ -3220,6 +3220,8 @@ namespace Whiteboard.App
         private ContextMenu CreateElementContextMenu()
         {
             var menu = new ContextMenu();
+            menu.Items.Add(CreateContextMenuItem("🌐 一键中英互译", "translate", TranslateSelectedElement_Click));
+            menu.Items.Add(new Separator());
             menu.Items.Add(CreateContextMenuItem("复制", "copy", (sender, args) => CopySelectedElement()));
             menu.Items.Add(CreateContextMenuItem("粘贴", "paste", (sender, args) => PasteSelectionOrPicture()));
             menu.Items.Add(CreateContextMenuItem("组合对象", "group", (sender, args) => ToggleGrouping_Click(sender, args)));
@@ -3269,7 +3271,13 @@ namespace Whiteboard.App
             foreach (MenuItem item in menu.Items.OfType<MenuItem>())
             {
                 string action = item.Tag as string;
-                if (action == "paste") item.IsEnabled = !_isTeachingMode;
+                if (action == "translate")
+                {
+                    bool canTranslate = GetSelectedElements().Count == 1 && CanTranslateElement(element);
+                    item.Visibility = canTranslate ? Visibility.Visible : Visibility.Collapsed;
+                    item.IsEnabled = canTranslate;
+                }
+                else if (action == "paste") item.IsEnabled = !_isTeachingMode;
                 else if (action == "group")
                 {
                     IList<BoardElement> selection = GetSelectedElements();
@@ -3324,6 +3332,12 @@ namespace Whiteboard.App
                 return;
             }
             if (HandleVideoKey(e)) return;
+            if (QuickTranslateCard.Visibility == Visibility.Visible && e.Key == Key.Escape)
+            {
+                DismissQuickTranslateCard();
+                e.Handled = true;
+                return;
+            }
             if (FocusTool.Visibility == Visibility.Visible && e.Key == Key.Escape)
             {
                 FocusTool.Dismiss();
@@ -5133,6 +5147,7 @@ namespace Whiteboard.App
             }
             _isDirty = true;
             _editRevision++;
+            TranslateSelectedTextButton.IsEnabled = CanTranslateElement(element);
             UpdateHeader();
         }
 
@@ -6270,6 +6285,7 @@ namespace Whiteboard.App
             ElementOpacityRow.Visibility = Visibility.Collapsed;
             ElementFontFamilyRow.Visibility = Visibility.Collapsed;
             EditCanvasTextButton.Visibility = Visibility.Collapsed;
+            TranslateSelectedTextButton.Visibility = Visibility.Collapsed;
             TextParagraphPanel.Visibility = Visibility.Collapsed;
             ElementLineWidthCombo.SelectedItem = null;
             ElementLineDashCombo.SelectedItem = null;
@@ -6320,6 +6336,7 @@ namespace Whiteboard.App
                 ElementFontSizeRow.Visibility = Visibility.Collapsed;
                 TextParagraphPanel.Visibility = Visibility.Collapsed;
                 EditCanvasTextButton.Visibility = Visibility.Collapsed;
+                TranslateSelectedTextButton.Visibility = Visibility.Collapsed;
                 string commonStrokeColor = GetCommonStrokeColor(selectedStrokes);
                 ElementFillColorCombo.SelectedItem = commonStrokeColor != null
                     ? ElementFillColorCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
@@ -6381,6 +6398,7 @@ namespace Whiteboard.App
                 ElementFontSizeRow.Visibility = Visibility.Collapsed;
                 TextParagraphPanel.Visibility = Visibility.Collapsed;
                 EditCanvasTextButton.Visibility = Visibility.Collapsed;
+                TranslateSelectedTextButton.Visibility = Visibility.Collapsed;
                 ElementOpacityRow.Visibility = supportsOpacitySelection ? Visibility.Visible : Visibility.Collapsed;
                 ElementOpacityTextBox.IsEnabled = !_isTeachingMode;
                 string[] commonFillColors = selectedElements.Select(item => item.FillColor)
@@ -6495,6 +6513,8 @@ namespace Whiteboard.App
                 bool isFunctionGraph = element.Type == BoardElementType.FunctionGraph;
                 ElementFontFamilyRow.Visibility = isText ? Visibility.Visible : Visibility.Collapsed;
                 EditCanvasTextButton.Visibility = isText || isFormula || isFunctionGraph ? Visibility.Visible : Visibility.Collapsed;
+                TranslateSelectedTextButton.Visibility = isText || element.IsClosedShape ? Visibility.Visible : Visibility.Collapsed;
+                TranslateSelectedTextButton.IsEnabled = CanTranslateElement(element);
                 EditCanvasTextButton.Content = isFormula ? "编辑公式" : isFunctionGraph ? "编辑函数图像" : "在画布中编辑";
                 EditCanvasTextButton.ToolTip = isFormula ? "打开公式编辑器修改分数、根式和上下标。" :
                     isFunctionGraph ? "修改函数表达式、坐标范围和刻度。" :

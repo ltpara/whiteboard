@@ -1,0 +1,488 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
+using ClassroomAi.Core.Translation;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Whiteboard.App
+{
+    public partial class TranslationWindow
+    {
+        private static readonly Brush VoiceIdleBg = CreateFrozenBrush(37, 99, 235);
+        private static readonly Brush VoiceIdleBorder = CreateFrozenBrush(29, 78, 216);
+        private static readonly Brush VoiceActiveBg = CreateFrozenBrush(225, 29, 72);
+        private static readonly Brush VoiceActiveBorder = CreateFrozenBrush(190, 18, 60);
+
+        private DispatcherTimer _voicePreviewTimer;
+        private DispatcherTimer _voiceClockTimer;
+        private DispatcherTimer _voiceLimitTimer;
+        private IAudioCaptureService _voiceCapture;
+        private CancellationTokenSource _voiceSessionCts;
+        private CancellationTokenSource _voicePreviewCts;
+        private CancellationTokenSource _speakCts;
+        private Task _activePreviewTask = Task.CompletedTask;
+        private DateTime _voiceStartedUtc;
+        private string _lastPreviewTranscript = string.Empty;
+        private bool _isVoiceRecording;
+        private bool _isFinishingVoice;
+        private bool _isSpeakingTranslation;
+
+        private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        private void InitializeVoiceFeatures()
+        {
+            _voicePreviewTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(1200)
+            };
+            _voicePreviewTimer.Tick += VoicePreviewTimer_Tick;
+
+            _voiceClockTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _voiceClockTimer.Tick += VoiceClockTimer_Tick;
+
+            _voiceLimitTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(45)
+            };
+            _voiceLimitTimer.Tick += VoiceLimitTimer_Tick;
+
+            bool canVoice = _services.CanUseVoiceInput;
+            VoiceTranslateButton.IsEnabled = canVoice;
+            if (!canVoice)
+            {
+                VoiceTranslateButton.ToolTip = "未检测到离线语音识别模型包（SenseVoice / Vosk），可继续使用键盘实时翻译。";
+            }
+            else
+            {
+                VoiceTranslateButton.ToolTip = "点击开始说话实时中英互译（每 1.2 秒实时预览，再点停止定稿）";
+            }
+
+            if (!_services.CanSpeak)
+            {
+                AutoSpeakCheckBox.IsEnabled = false;
+                AutoSpeakCheckBox.ToolTip = "当前环境无可用语音合成引擎";
+                SpeakTranslationButton.ToolTip = "当前环境无可用语音合成引擎";
+            }
+        }
+
+        private void VoiceTranslateButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing || _isFinishingVoice) return;
+            if (_isVoiceRecording)
+                _ = StopVoiceTranslationAsync();
+            else
+                StartVoiceTranslation();
+        }
+
+        internal bool StartVoiceTranslation()
+        {
+            if (_closing || _isVoiceRecording || _isFinishingVoice || !_services.CanUseVoiceInput)
+                return false;
+
+            int? deviceNumber = _services.ResolveCaptureDeviceNumber != null
+                ? _services.ResolveCaptureDeviceNumber()
+                : 0;
+            if (!deviceNumber.HasValue)
+            {
+                StatusText.Text = "未检测到可用麦克风设备";
+                return false;
+            }
+
+            StopTranslationPlayback();
+            _debounceTimer.Stop();
+            InvalidateCurrentTranslation();
+
+            IAudioCaptureService capture = null;
+            try
+            {
+                capture = _services.CreateAudioCapture(deviceNumber.Value);
+                capture.StartRecording();
+            }
+            catch (Exception ex)
+            {
+                capture?.Dispose();
+                StatusText.Text = "无法启动麦克风：" + ex.Message;
+                ApplicationLog.Error("Failed to start live translation voice capture.", ex);
+                return false;
+            }
+
+            _voiceCapture = capture;
+            _voiceSessionCts?.Dispose();
+            _voiceSessionCts = new CancellationTokenSource();
+            _isVoiceRecording = true;
+            _lastPreviewTranscript = string.Empty;
+            _voiceStartedUtc = DateTime.UtcNow;
+            _turnId = Guid.NewGuid();
+
+            _suppressTextChanged = true;
+            InputText.Text = string.Empty;
+            _suppressTextChanged = false;
+            TranslationText.Text = string.Empty;
+            TranslationStatusText.Text = "实时语音监听中…";
+            StatusText.Text = "正在聆听，请直接说中文或英文…";
+
+            ApplyVoiceButtonVisual(isRecording: true);
+            VoiceStatusText.Text = "● 正在聆听实时转写… 00:00";
+            VoiceStatusPill.Visibility = Visibility.Visible;
+            SwapDirectionButton.IsEnabled = false;
+            TranslateButton.IsEnabled = false;
+
+            _voicePreviewTimer.Start();
+            _voiceClockTimer.Start();
+            _voiceLimitTimer.Start();
+            UpdateActionButtonsState();
+            return true;
+        }
+
+        private void VoiceClockTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_isVoiceRecording || _closing) return;
+            TimeSpan elapsed = DateTime.UtcNow - _voiceStartedUtc;
+            VoiceStatusText.Text = $"● 正在聆听实时转写… {elapsed:mm\\:ss}";
+        }
+
+        private void VoiceLimitTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_isVoiceRecording || _closing) return;
+            _ = StopVoiceTranslationAsync();
+        }
+
+        private void VoicePreviewTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_isVoiceRecording || _closing || _voiceCapture == null || !_activePreviewTask.IsCompleted)
+                return;
+            _activePreviewTask = RunVoiceSnapshotPreviewAsync();
+        }
+
+        internal async Task RunVoiceSnapshotPreviewAsync()
+        {
+            IAudioCaptureService capture = _voiceCapture;
+            CancellationTokenSource sessionCts = _voiceSessionCts;
+            if (capture == null || sessionCts == null || sessionCts.IsCancellationRequested || !_isVoiceRecording)
+                return;
+
+            try
+            {
+                AudioClip snapshot = await capture.GetSnapshotAsync(sessionCts.Token);
+                if (snapshot == null || snapshot.Duration < TimeSpan.FromMilliseconds(350) ||
+                    !_isVoiceRecording || sessionCts.IsCancellationRequested)
+                    return;
+
+                SpeechLanguage lang = MapDirectionToSpeechLanguage(_selectedDirection);
+                var asrRequest = new SpeechRecognitionRequest(snapshot, lang, _sessionId, _turnId, _revision);
+                SpeechRecognitionResult asrResult = await _services.SpeechRecognition.TranscribeAsync(asrRequest, sessionCts.Token);
+                if (!_isVoiceRecording || sessionCts.IsCancellationRequested) return;
+
+                string text = (asrResult?.Text ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(text) || string.Equals(text, _lastPreviewTranscript, StringComparison.Ordinal))
+                    return;
+
+                _lastPreviewTranscript = text;
+                _suppressTextChanged = true;
+                InputText.Text = text;
+                InputText.CaretIndex = InputText.Text.Length;
+                _suppressTextChanged = false;
+
+                // Latest-Wins live preview translation using fast low-latency preview provider (offline Marian)
+                _voicePreviewCts?.Cancel();
+                _voicePreviewCts?.Dispose();
+                var previewCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+                _voicePreviewCts = previewCts;
+
+                long previewRev = ++_revision;
+                var previewReq = new TranslationRequest(text, _selectedDirection, _sessionId, _turnId, previewRev);
+                TranslationResult previewResult = await _services.PreviewTranslation.TranslateAsync(previewReq, previewCts.Token);
+                if (previewCts.IsCancellationRequested || !_isVoiceRecording || previewRev != _revision)
+                    return;
+
+                if (previewResult != null && !string.IsNullOrWhiteSpace(previewResult.TranslatedText))
+                {
+                    _lastAppliedDirection = previewResult.Direction;
+                    TranslationText.Text = previewResult.TranslatedText;
+                    TranslationStatusText.Text = "实时预览 · " + (string.IsNullOrWhiteSpace(previewResult.ProviderName)
+                        ? "离线快速预览"
+                        : previewResult.ProviderName);
+                    UpdateActionButtonsState();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Live translation voice preview tick failed.", ex);
+            }
+        }
+
+        internal async Task StopVoiceTranslationAsync()
+        {
+            if (!_isVoiceRecording || _isFinishingVoice) return;
+            _isFinishingVoice = true;
+            _isVoiceRecording = false;
+            _voicePreviewTimer.Stop();
+            _voiceClockTimer.Stop();
+            _voiceLimitTimer.Stop();
+
+            _voicePreviewCts?.Cancel();
+            IAudioCaptureService capture = _voiceCapture;
+            _voiceCapture = null;
+            CancellationTokenSource sessionCts = _voiceSessionCts;
+
+            ApplyVoiceButtonVisual(isRecording: false);
+            VoiceTranslateButton.IsEnabled = false;
+            VoiceStatusText.Text = "⏳ 正在识别并生成定稿译文…";
+            StatusText.Text = "正在生成最终译文…";
+
+            try
+            {
+                AudioClip finalClip = null;
+                if (capture != null)
+                {
+                    try
+                    {
+                        finalClip = await capture.StopRecordingAsync(sessionCts?.Token ?? CancellationToken.None);
+                    }
+                    finally
+                    {
+                        capture.Dispose();
+                    }
+                }
+
+                if (_closing) return;
+
+                string finalText = _lastPreviewTranscript;
+                if (finalClip != null && finalClip.Duration >= TimeSpan.FromMilliseconds(200))
+                {
+                    SpeechLanguage lang = MapDirectionToSpeechLanguage(_selectedDirection);
+                    var finalAsrReq = new SpeechRecognitionRequest(finalClip, lang, _sessionId, _turnId, ++_revision);
+                    SpeechRecognitionResult asrResult = await _services.SpeechRecognition.TranscribeAsync(
+                        finalAsrReq, sessionCts?.Token ?? CancellationToken.None);
+                    if (!string.IsNullOrWhiteSpace(asrResult?.Text))
+                        finalText = asrResult.Text.Trim();
+                }
+
+                if (_closing) return;
+                VoiceStatusPill.Visibility = Visibility.Collapsed;
+
+                if (string.IsNullOrWhiteSpace(finalText))
+                {
+                    StatusText.Text = "未识别到清晰语音，请靠近麦克风重试";
+                    TranslationStatusText.Text = string.Empty;
+                    return;
+                }
+
+                _suppressTextChanged = true;
+                InputText.Text = finalText;
+                InputText.CaretIndex = InputText.Text.Length;
+                _suppressTextChanged = false;
+
+                InvalidateCurrentTranslation();
+                await TranslateCurrentAsync(triggerAutoSpeak: AutoSpeakCheckBox.IsChecked == true);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!_closing)
+                {
+                    StatusText.Text = "语音翻译失败，可重试";
+                    TranslationStatusText.Text = ex.Message;
+                }
+                ApplicationLog.Error("Failed to finalize live voice translation.", ex);
+            }
+            finally
+            {
+                _isFinishingVoice = false;
+                if (!_closing)
+                {
+                    VoiceStatusPill.Visibility = Visibility.Collapsed;
+                    VoiceTranslateButton.IsEnabled = _services.CanUseVoiceInput;
+                    SwapDirectionButton.IsEnabled = true;
+                    TranslateButton.IsEnabled = true;
+                    UpdateActionButtonsState();
+                }
+            }
+        }
+
+        private void CancelVoiceIfActive()
+        {
+            if (!_isVoiceRecording && _voiceCapture == null) return;
+            _isVoiceRecording = false;
+            _voicePreviewTimer?.Stop();
+            _voiceClockTimer?.Stop();
+            _voiceLimitTimer?.Stop();
+            _voicePreviewCts?.Cancel();
+            _voiceSessionCts?.Cancel();
+
+            IAudioCaptureService capture = _voiceCapture;
+            _voiceCapture = null;
+            if (capture != null)
+            {
+                try { capture.CancelRecording(); }
+                catch { }
+                try { capture.Dispose(); }
+                catch { }
+            }
+
+            if (!_closing)
+            {
+                ApplyVoiceButtonVisual(isRecording: false);
+                VoiceStatusPill.Visibility = Visibility.Collapsed;
+                VoiceTranslateButton.IsEnabled = _services.CanUseVoiceInput;
+                SwapDirectionButton.IsEnabled = true;
+                TranslateButton.IsEnabled = true;
+                StatusText.Text = "已取消语音录音";
+                UpdateActionButtonsState();
+            }
+        }
+
+        private void ApplyVoiceButtonVisual(bool isRecording)
+        {
+            if (VoiceTranslateButton == null) return;
+            if (isRecording)
+            {
+                VoiceTranslateButton.Content = "⏹ 停止并定稿";
+                VoiceTranslateButton.Background = VoiceActiveBg;
+                VoiceTranslateButton.BorderBrush = VoiceActiveBorder;
+            }
+            else
+            {
+                VoiceTranslateButton.Content = "🎤 说话实时翻译";
+                VoiceTranslateButton.Background = VoiceIdleBg;
+                VoiceTranslateButton.BorderBrush = VoiceIdleBorder;
+            }
+        }
+
+        private static SpeechLanguage MapDirectionToSpeechLanguage(TranslationDirection direction)
+        {
+            switch (direction)
+            {
+                case TranslationDirection.ChineseToEnglish:
+                    return SpeechLanguage.Chinese;
+                case TranslationDirection.EnglishToChinese:
+                    return SpeechLanguage.English;
+                default:
+                    return SpeechLanguage.Auto;
+            }
+        }
+
+        private void SpeakTranslationButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isSpeakingTranslation)
+            {
+                StopTranslationPlayback();
+                return;
+            }
+            _ = SpeakCurrentTranslationAsync();
+        }
+
+        internal async Task SpeakCurrentTranslationAsync()
+        {
+            if (_closing || !_services.CanSpeak) return;
+            string text = (TranslationText.Text ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(text)) return;
+
+            StopTranslationPlayback();
+            var cts = new CancellationTokenSource();
+            _speakCts = cts;
+            _isSpeakingTranslation = true;
+            SpeakTranslationButton.Content = "⏹ 停止朗读";
+            UpdateActionButtonsState();
+
+            try
+            {
+                SpeechSynthesisResult speech = await _services.SpeechSynthesis.SynthesizeAsync(text, cts.Token);
+                if (_closing || cts.IsCancellationRequested || speech?.Audio == null) return;
+                await _services.AudioPlayback.PlayAsync(speech.Audio, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!_closing)
+                    StatusText.Text = "朗读失败：" + ex.Message;
+                ApplicationLog.Error("Translation speech playback failed.", ex);
+            }
+            finally
+            {
+                _isSpeakingTranslation = false;
+                if (ReferenceEquals(_speakCts, cts))
+                    _speakCts = null;
+                cts.Dispose();
+                if (!_closing)
+                {
+                    SpeakTranslationButton.Content = "🔊 朗读译文";
+                    UpdateActionButtonsState();
+                }
+            }
+        }
+
+        private void StopTranslationPlayback()
+        {
+            _speakCts?.Cancel();
+            try { _services.AudioPlayback?.Stop(); }
+            catch { }
+            _isSpeakingTranslation = false;
+            if (!_closing && SpeakTranslationButton != null)
+            {
+                SpeakTranslationButton.Content = "🔊 朗读译文";
+                UpdateActionButtonsState();
+            }
+        }
+
+        private void DisposeVoiceFeatures()
+        {
+            CancelVoiceIfActive();
+            StopTranslationPlayback();
+
+            if (_voicePreviewTimer != null)
+            {
+                _voicePreviewTimer.Stop();
+                _voicePreviewTimer.Tick -= VoicePreviewTimer_Tick;
+            }
+            if (_voiceClockTimer != null)
+            {
+                _voiceClockTimer.Stop();
+                _voiceClockTimer.Tick -= VoiceClockTimer_Tick;
+            }
+            if (_voiceLimitTimer != null)
+            {
+                _voiceLimitTimer.Stop();
+                _voiceLimitTimer.Tick -= VoiceLimitTimer_Tick;
+            }
+
+            _voicePreviewCts?.Dispose();
+            _voicePreviewCts = null;
+            _voiceSessionCts?.Dispose();
+            _voiceSessionCts = null;
+
+            _ = DisposeServicesSafelyAsync();
+        }
+
+        private async Task DisposeServicesSafelyAsync()
+        {
+            try
+            {
+                await _services.DisposeAsync();
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Failed to dispose TranslationWindow voice services.", ex);
+            }
+        }
+    }
+}

@@ -22,7 +22,7 @@
 | **1. 虚拟人互动与对话转写** | **基本完成 (90%)** | 授课模式「更多工具 → AI 英语外教」打开窗口（`MainWindow.Tutor.cs`）；3 套 K12 卡通外教形象与 6 态口型动画（`TutorAvatarControl`）；SenseVoiceSmall 中英自动识别 + Qwen2.5-1.5B 多轮对话 + 双引擎 Kokoro 24kHz 流式语音（`TutorWindow.xaml.cs`）；支持学生/教师角色切换、实时转写预览、撤回重说、改字重发与识别确认条 | ① 入口受 `CanUseTeachingTools` 限制，备课模式不能直接一键演示；② 缺少「师生对话转写记录导出 / 一键插入白板」功能，关闭窗口后记录不留存 |
 | **2. 发音准确性打分** | **已完成 (95%)** | 已完成 `PronunciationScoreSummary` / `WordPronunciationScore` / `PhonemePronunciationScore` / `PhonemeArticulationTips` 契约扩展、`FallbackPronunciationAssessmentService` 与可选 `AzurePronunciationAssessmentService`（`PronunciationApiSettingsStore` DPAPI 加密）；新增 `scripts/Get-PronunciationScorerModel.ps1` 拉取并校验 `wav2vec2-lv-60-espeak-cv-ft` INT8 ONNX 模型；实现 `LocalAcousticPronunciationService`（`EnglishPronunciationG2p` + `CtcGopScorer` CTC 强制对齐与 GOP 评分）；`MainWindow.Tutor.cs` 完成在线优先/离线兜底注入；`TutorWindow.Practice.cs` 升级跟读结果卡片为总分圆环徽章 + 三维进度条 + 红黄绿单词得分块 + 点击 0.78x 慢速示范与中文音素纠偏提示 + 动态能量星奖励 | 仅剩结合真机课堂录音持续微调口音宽容度 |
 | **3. 常见语法错误纠正** | **已完成 (95%)** | 已完成 `OpenAiCompatibleGrammarFeedbackService` + `FallbackGrammarFeedbackService`（在线 API 优先，断网无缝回退本地 Qwen + 规则库）；扩容 `RuleBasedGrammarFeedbackService` 覆盖 35+ 单复数/时态（按分句隔离）/介词/冠词高频规则；新增 `LocateAndNormalize` + `Merge` 自动纠偏定位；升级学生气泡「✨ 魔法润色」为红绿对比高亮 + 彩色 `[单复数]/[时态]/[介词]` 徽章 + 中文讲解 + 范读/跟读（`commit 04b8b7b`） | 仅剩结合真实课堂语料持续扩充规则边界与验收回归 |
-| **4. 一键实时中英互译** | **部分完成 (75%)** | 独立窗口 `TranslationWindow` 支持自动识别/中译英/英译中、边打字边防抖实时翻译（400ms）、三层翻译引擎（在线 DeepSeek/OpenAI API → 本地 Qwen → 离线 Marian）与课堂短语词库；外教窗口支持「双语字幕」一键切换 | ① 独立翻译窗口仅支持键盘输入，**缺少语音实时互译（边说中文实时翻英文、边说英文实时翻中文）与一键朗读译文**；② 缺少「⇄ 一键互换方向」与「📌 插入白板」；③ 主白板选中文本对象后不支持一键翻译 |
+| **4. 一键实时中英互译** | **已完成 (98%)** | 独立窗口 `TranslationWindow` 支持分段方向切换（自动识别/中→英/英→中）+「⇄ 一键互换方向」、边说边翻语音实时互译（SenseVoice/Vosk 1.2s 快照 + Latest-Wins 离线 Marian 快速预览 + 定稿三层高精度翻译）、「🔊 朗读译文」与「译后自动朗读」（双引擎 Kokoro 中英自动路由）、「📌 插入白板」（带撤销的双语富文本卡片）；主白板选中文本对象支持右键菜单与属性栏「🌐 一键中英互译」浮卡（朗读/复制/➕ 译文追加到下方，支持 Ctrl+Z 撤销）；外教窗口支持「双语字幕」一键切换 | 仅剩结合真机麦克风做端到端授课联调 |
 
 ---
 
@@ -218,10 +218,10 @@ public sealed class PhonemePronunciationScore
 - [x] 新增 `Whiteboard.App/TutorWindow.Practice.cs` 并更新 `TutorWindow.xaml` / `.xaml.cs`：升级跟读结果卡片为总分徽章 + 三维进度条 + 红黄绿单词得分块 + 点击 0.78x 慢速示范读与音素发音提示 + 动态能量星奖励。
 - [x] 补充合成测试 logits、Azure JSON 解析、回退容错及本机真实 ONNX 语音的自动化评分测试（区分标准读音、错读、漏读、静音四类输入）。
 
-### 阶段 3：一键实时中英互译（语音实时翻译 + 白板联动）— ⏳ 待开发（预计 1 天）
-- [ ] 修改 `Whiteboard.App/MainWindow.Translation.cs`：向 `TranslationWindow` 注入共享的 ASR、TTS、录音采集服务及“插入白板”回调。
-- [ ] 修改 `Whiteboard.App/TranslationWindow.xaml` & `.xaml.cs`：新增「🎤 语音实时互译」按钮（录音中每 1.2s 刷新原文与实时译文）、「⇄ 一键互换方向」「🔊 朗读译文」「📌 插入白板」与「译后自动朗读」开关。
-- [ ] 在 `MainWindow` 文本选中菜单/浮条增加「🌐 一键中英互译」快捷动作。
+### 阶段 3：一键实时中英互译（语音实时翻译 + 白板联动）— ✅ 已完成
+- [x] 修改 `Whiteboard.App/MainWindow.Translation.cs` 并新增 `TranslationWindowServices.cs`：向 `TranslationWindow` 注入共享的 ASR（SenseVoice/Vosk）、双引擎 TTS（Kokoro/SystemSpeech）、音频播放、录音采集、低延迟 Marian 预览服务及「插入白板」双语富文本卡片回调。
+- [x] 修改 `Whiteboard.App/TranslationWindow.xaml`、`.xaml.cs` 并新增 `TranslationWindow.Voice.cs`：新增「🎤 说话实时翻译」（录音中每 1.2s 快照识别 + Latest-Wins 离线快速预览 + 停止定稿高精度翻译）、「自动识别 / 中→英 / 英→中」分段切换、「⇄ 互换方向」、「🔊 朗读译文」、「📌 插入白板」与「译后自动朗读」开关。
+- [x] 在 `MainWindow.xaml` / `MainWindow.xaml.cs` / `MainWindow.Translation.cs` 为选中文本对象右键菜单及属性栏新增「🌐 一键中英互译」与双语浮卡（支持朗读、复制及可撤销的「➕ 译文追加到下方」）。
 
 ### 阶段 4：转写导出、全链路演示验收与打包 — ⏳ 待开发（预计 0.5 天）
 - [ ] 在 `TutorWindow` 增加「导出师生对话记录（TXT/MD）」与「重点对话插入白板」功能；评估开放备课模式直达入口。
