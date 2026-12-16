@@ -173,32 +173,39 @@ namespace ClassroomAi.Core.Feedback
             if (firstBrace < 0 || lastBrace <= firstBrace) return Array.Empty<GrammarCorrection>();
 
             string jsonSlice = content.Substring(firstBrace, lastBrace - firstBrace + 1);
-            using (JsonDocument document = JsonDocument.Parse(jsonSlice))
+            try
             {
-                if (!document.RootElement.TryGetProperty("corrections", out JsonElement array) ||
-                    array.ValueKind != JsonValueKind.Array)
-                    return Array.Empty<GrammarCorrection>();
-
-                var list = new List<GrammarCorrection>();
-                foreach (JsonElement item in array.EnumerateArray())
+                using (JsonDocument document = JsonDocument.Parse(jsonSlice))
                 {
-                    if (item.ValueKind != JsonValueKind.Object) continue;
-                    if (!TryGetString(item, "original", out string original) ||
-                        !TryGetString(item, "suggestion", out string suggestion))
-                        continue;
+                    if (!document.RootElement.TryGetProperty("corrections", out JsonElement array) ||
+                        array.ValueKind != JsonValueKind.Array)
+                        return Array.Empty<GrammarCorrection>();
 
-                    int hintedStart = TryGetInt(item, "startIndex", out int start) ? start : -1;
-                    int hintedLength = TryGetInt(item, "length", out int length) ? length : original.Length;
-                    string category = TryGetString(item, "category", out string cat) ? cat : "语法";
-                    string explanation = TryGetString(item, "explanation", out string exp) ? exp : string.Empty;
+                    var list = new List<GrammarCorrection>();
+                    foreach (JsonElement item in array.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        if (!TryGetString(item, "original", out string original) ||
+                            !TryGetString(item, "suggestion", out string suggestion))
+                            continue;
 
-                    GrammarCorrection located = GrammarCorrectionValidator.LocateAndNormalize(
-                        source, hintedStart, hintedLength, original, suggestion, category, explanation);
-                    if (located != null)
-                        list.Add(located);
+                        int hintedStart = TryGetInt(item, "startIndex", out int start) ? start : -1;
+                        int hintedLength = TryGetInt(item, "length", out int length) ? length : original.Length;
+                        string category = TryGetString(item, "category", out string cat) ? cat : "语法";
+                        string explanation = TryGetString(item, "explanation", out string exp) ? exp : string.Empty;
+
+                        GrammarCorrection located = GrammarCorrectionValidator.LocateAndNormalize(
+                            source, hintedStart, hintedLength, original, suggestion, category, explanation);
+                        if (located != null)
+                            list.Add(located);
+                    }
+
+                    return GrammarCorrectionValidator.KeepMatchingRanges(source, list);
                 }
-
-                return GrammarCorrectionValidator.KeepMatchingRanges(source, list);
+            }
+            catch (JsonException)
+            {
+                return Array.Empty<GrammarCorrection>();
             }
         }
 

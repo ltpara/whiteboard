@@ -58,13 +58,26 @@ namespace Whiteboard.App
 
         public async Task<GrammarFeedbackResult> ReviewAsync(GrammarFeedbackRequest request, CancellationToken token)
         {
-            if (!File.Exists(Path.Combine(_modelDirectory, "manifest.json")))
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (!IsModelAvailable)
                 return await _fallback.ReviewAsync(request, token).ConfigureAwait(false);
             var clock = Stopwatch.StartNew();
-            JsonElement response = await ExchangeAsync(request, null, token).ConfigureAwait(false);
-            var corrections = response.GetProperty("Corrections").Deserialize<GrammarCorrection[]>();
-            return new GrammarFeedbackResult(request, corrections,
-                GrammarCorrectionValidator.Apply(request.OriginalText, corrections), clock.Elapsed);
+            try
+            {
+                JsonElement response = await ExchangeAsync(request, null, token).ConfigureAwait(false);
+                var corrections = response.GetProperty("Corrections").Deserialize<GrammarCorrection[]>();
+                return new GrammarFeedbackResult(request, corrections,
+                    GrammarCorrectionValidator.Apply(request.OriginalText, corrections), clock.Elapsed);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                ApplicationLog.Error("Local Qwen grammar review failed; falling back to K12 rule engine.", error);
+                return await _fallback.ReviewAsync(request, token).ConfigureAwait(false);
+            }
         }
 
         private async Task<JsonElement> ExchangeAsync(object request, IProgress<string> progress, CancellationToken token)
@@ -150,8 +163,18 @@ namespace Whiteboard.App
             using (Process worker = _worker)
             {
                 _worker = null;
-                worker.StandardInput.Close();
-                if (!worker.WaitForExit(2000)) worker.Kill();
+                try { worker.StandardInput.Close(); }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+
+                try
+                {
+                    if (!worker.HasExited && !worker.WaitForExit(2000))
+                        worker.Kill();
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
         }
 

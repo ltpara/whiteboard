@@ -162,7 +162,8 @@ namespace Whiteboard.App.Tests
                     int optionIndex = Array.IndexOf(args, "--translation-model-smoke");
                     if (optionIndex + 1 >= args.Length)
                         throw new ArgumentException("--translation-model-smoke requires a model directory.");
-                    TranslationModelSmokeAsync(args[optionIndex + 1]).GetAwaiter().GetResult();
+                    // The STA dispatcher is not pumping messages while Main waits for this test.
+                    Task.Run(() => TranslationModelSmokeAsync(args[optionIndex + 1])).GetAwaiter().GetResult();
                     Console.WriteLine(".NET Framework x64 translation model checks passed.");
                     return 0;
                 }

@@ -84,8 +84,9 @@ public sealed class PhonemePronunciationScore
 
 ### 2.3 纯本地离线声学打分方案（Wav2Vec2-CTC + GOP）
 
-1. **模型选型与部署**
-   - 选用开源轻量级英文语音声学模型 **`wav2vec2-base-960h` (INT8 量化 ONNX，约 90 MB)** 或 **`wav2vec2-lv-60-espeak-cv-ft` (音素级 CTC ONNX)**。
+1. **模型选型与部署（明确锁定音素级 CTC 模型）**
+   - 锁定开源音素级英文语音声学模型 **`wav2vec2-lv-60-espeak-cv-ft` (INT8 量化 ONNX)**（或基于已引入 Sherpa-ONNX 英文 MFA 声学模型）；**避免选用字母级 `wav2vec2-base-960h`**（其输出词表为 26 个英文字母而非 IPA 音素，无法给出精准音素级 `/θ/`、`/æ/` 得分，且拼写与发音分离词如 `though / knight` 易导致字母 GOP 失真）。
+   - 建立显式的 **eSpeak 音素词表 ↔ `KokoroEnglishPhonemizer` 展示 IPA 映射表**，确保参考音素序列与模型输出维度严格一致。
    - 新增下载与校验脚本 `scripts/Get-PronunciationScorerModel.ps1`（UTF-8 with BOM），将 `model.int8.onnx`、`vocab.json`、`manifest.json`（含 SHA-256 校验值）安装到：
      `%LOCALAPPDATA%\ltpara\Whiteboard\Models\ClassroomAi\Pronunciation\`。
 2. **声学 GOP（Goodness of Pronunciation）打分算法**
@@ -101,6 +102,7 @@ public sealed class PhonemePronunciationScore
      - **准确度 (`AccuracyScore`)**：各有效词声学得分的加权均值（对重音实词加权，对漏读词记 0 分）。
      - **流利度 (`FluencyScore`)**：统计有效语速（音节/秒，K12 合理区间 2.0–4.5 音节/秒）与词间异常停顿时长（> 0.6s 扣分）。
      - **总分 (`OverallScore`)**：`0.55 * Accuracy + 0.25 * Completeness + 0.20 * Fluency`（若完全未匹配到目标词或录音能量过低，直接判为 `AudioRejected` 或低于 30 分）。
+   - **Step 6 校准标定闸门**：冻结 Sigmoid 映射参数与 `85 / 60` 三色阈值前，必须用不少于 20 条真机录音（覆盖标准朗读、故意错读、漏读、静音与不同麦克风距离）实测标定，确保标准朗读与错读/漏读之间存在稳定区分度。
 
 ### 2.4 在线专业口语评测扩展（可选增强）
 
@@ -175,7 +177,7 @@ public sealed class PhonemePronunciationScore
    - 在顶部方向栏新增快捷按钮：**`自动识别` / `中 → 英` / `英 → 中`** 分段切换 + **`⇄ 一键互换`** 按钮（点击后互换方向，并将当前译文快速置为原文反向校对）。
    - 在底部操作栏左侧新增 **`🎤 点击说话实时翻译`** 按钮（支持点击开始/结束与按住说话）：
      - 说话过程中每 **1.2 秒** 通过 SenseVoice 快照识别当前语音；
-     - 识别文本变化时立即通过防抖通道调用翻译引擎（自动识别中文 → 实时出英文，自动识别英文 → 实时出中文），在下方译文区实时刷新；
+     - 识别文本变化时通过 **Latest-Wins（取消前序未完成请求）防抖通道** 触发轻量预览翻译（避免在线 API 限流与本地 Qwen 队列积压：离线预览优先走低延迟 Marian，松手定稿后再用高精度在线 API / 本地 Qwen 产出最终译文），在下方译文区实时刷新；
      - 松手/停止后输出最终定稿译文，若开启「译后自动朗读」开关，自动调用 Kokoro 朗读目标语种（英文走 Kokoro v1.0，中文走 Kokoro v1.1-zh）。
 2. **译文一键朗读与上板**：
    - 译文区右上角新增 **`🔊 朗读译文`** 按钮（支持英文/中文双语自动路由朗读）。

@@ -149,6 +149,15 @@ namespace ClassroomAi.Core.Feedback
             if (string.Equals(exactOriginal, suggestion, StringComparison.Ordinal))
                 return null;
 
+            // Filter excessive whole-sentence rewrites on longer inputs (plan 3.2(1): >70% of source length).
+            string trimmedSource = source.Trim();
+            if (trimmedSource.Length >= 25 &&
+                resolvedLength > trimmedSource.Length * 0.70 &&
+                CountWords(exactOriginal) >= 6)
+            {
+                return null;
+            }
+
             // Preserve leading capitalization if the original fragment starts a sentence and model lowercased it.
             if (exactOriginal.Length > 0 && char.IsUpper(exactOriginal[0]) &&
                 suggestion.Length > 0 && char.IsLower(suggestion[0]) &&
@@ -272,6 +281,25 @@ namespace ClassroomAi.Core.Feedback
             bool leftOk = start == 0 || !char.IsLetterOrDigit(text[start - 1]);
             bool rightOk = end == text.Length || !char.IsLetterOrDigit(text[end]);
             return leftOk && rightOk;
+        }
+
+        private static int CountWords(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return 0;
+            int count = 0;
+            bool inWord = false;
+            foreach (char ch in text)
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '\'')
+                {
+                    if (!inWord) { count++; inWord = true; }
+                }
+                else
+                {
+                    inWord = false;
+                }
+            }
+            return count;
         }
 
         private static bool IsSentenceBoundaryBefore(string text, int index)

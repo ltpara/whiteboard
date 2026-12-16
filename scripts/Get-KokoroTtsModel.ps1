@@ -78,7 +78,7 @@ if (-not (Test-Path -LiteralPath $espeakDir -PathType Container)) {
         $env:GIT_LFS_SKIP_SMUDGE = "1"
         $gitArgs = @("clone", "--depth", "1")
         if (-not [string]::IsNullOrWhiteSpace($Proxy)) { $gitArgs += @("-c", "http.proxy=$Proxy") }
-        $gitArgs += @($MirrorRepoUrl.TrimEnd('/') + ".git", $tempClone)
+        $gitArgs += @(($MirrorRepoUrl.TrimEnd('/') + ".git"), $tempClone)
         & git @gitArgs
         if ($LASTEXITCODE -ne 0) { throw "克隆 Kokoro 仓库元数据失败，退出码 $LASTEXITCODE。" }
         Copy-Item -LiteralPath (Join-Path $tempClone "espeak-ng-data") -Destination $espeakDir -Recurse -Force

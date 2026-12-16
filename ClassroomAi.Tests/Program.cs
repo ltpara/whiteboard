@@ -800,6 +800,37 @@ internal static class Program
         True(parsed.Count == 1 && parsed[0].StartIndex == 7 && parsed[0].Category == "介词",
             "Expected OpenAI grammar parser to strip markdown fences and locate fragment.");
 
+        // False-positive & edge-case guards added during code review
+        GrammarFeedbackResult fp1 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("The weather is good in spring and it looks good in blue.", ""), CancellationToken.None);
+        Equal(0, fp1.Corrections.Count, "Should not miscorrect valid 'good in spring / blue', got: " + fp1.CorrectedText);
+
+        GrammarFeedbackResult fp2 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("We took three school buses, ate two apple pies, and had a 10 minute break both day and night.", ""), CancellationToken.None);
+        Equal(0, fp2.Corrections.Count, "Should not miscorrect compound noun modifiers or 'both ... and ...', got: " + fp2.CorrectedText);
+
+        GrammarFeedbackResult fp3 = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("It is play time.", ""), CancellationToken.None);
+        Equal(0, fp3.Corrections.Count, "Should not miscorrect 'It is play time.', got: " + fp3.CorrectedText);
+
+        // Sentence-initial comma past time adverbials must trigger past tense, without bleeding across coordinated clauses
+        GrammarFeedbackResult leadPast = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("Yesterday, I go to the park. Last week, she eat an apple. I played football yesterday, and she is happy now.", ""), CancellationToken.None);
+        True(leadPast.CorrectedText == "Yesterday, I went to the park. Last week, she ate an apple. I played football yesterday, and she is happy now.",
+            "Expected leading-comma past tense detection without bleeding across ', and', got: " + leadPast.CorrectedText);
+
+        // Excessive whole-sentence rewrite filter (>70% of long sentence with >=6 words)
+        string longSentence = "Yesterday I went to the big city park with my best friends.";
+        GrammarCorrection excessiveRewrite = GrammarCorrectionValidator.LocateAndNormalize(
+            longSentence, 0, longSentence.Length, longSentence,
+            "Yesterday I visited the large municipal park together with my closest friends.", "语法", "润色");
+        True(excessiveRewrite == null, "Expected LocateAndNormalize to reject excessive whole-sentence rewrite.");
+
+        // Malformed JSON from online model must degrade cleanly to empty list instead of throwing
+        IReadOnlyList<GrammarCorrection> malformed = OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "She is good in English.", "{\"corrections\":[{\"original\":\"good in\", invalid json");
+        Equal(0, malformed.Count, "Expected malformed JSON to return empty corrections safely.");
+
         // FallbackGrammarFeedbackService falls back when primary throws
         var failingGrammar = new StubGrammarService(error: new InvalidOperationException("offline"));
         var grammarFallback = new FallbackGrammarFeedbackService(

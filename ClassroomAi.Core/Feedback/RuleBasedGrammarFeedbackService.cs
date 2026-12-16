@@ -192,10 +192,31 @@ namespace ClassroomAi.Core.Feedback
             @"\b(play|plays|played|playing)\s+(piano|violin|guitar|drum|drums|flute)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly HashSet<string> CompoundHeadNouns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "break", "breaks", "drive", "drives", "trip", "trips", "walk", "walks", "run", "runs",
+            "flight", "flights", "meeting", "meetings", "lesson", "lessons", "class", "classes",
+            "time", "times", "day", "days", "shop", "shops", "store", "stores", "bag", "bags",
+            "bus", "buses", "car", "cars", "pie", "pies", "juice", "tree", "trees", "cake", "cakes",
+            "room", "rooms", "card", "cards", "game", "games", "team", "teams", "teacher", "teachers",
+            "student", "students", "school", "schools", "club", "clubs", "party", "parties",
+            "story", "stories", "movie", "movies", "song", "songs", "photo", "photos",
+            "picture", "pictures", "box", "boxes", "cup", "cups", "glass", "glasses",
+            "bowl", "bowls", "plate", "plates", "hotel", "hotels", "friend", "friends",
+            "book", "books", "ticket", "tickets", "shoe", "shoes", "clothes", "paper", "papers"
+        };
+
+        private static readonly HashSet<string> BeVerbNounFollowUps = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "time", "clothes", "room", "day", "days", "place", "area", "book", "books", "hour", "hours"
+        };
+
+        private static readonly Regex GoodBadInSkillRegex = new Regex(
+            @"\b(good|bad)\s+in\s+(English|math|maths|Chinese|music|art|science|history|geography|physics|chemistry|biology|PE|sports?|basketball|football|soccer|tennis|badminton|ping-pong|volleyball|baseball|chess|games|computers?|coding|programming|swimming|singing|dancing|drawing|painting|reading|writing|cooking|running|playing|speaking|listening|studying|jumping|skating|skiing|riding|driving|fishing|climbing|acting|making|solving|learning|teaching)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly PhraseRule[] PrepositionPhraseRules =
         {
-            new PhraseRule("good in", "good at", "介词", "表示“擅长某事”时固定搭配为 good at，不用 good in。"),
-            new PhraseRule("bad in", "bad at", "介词", "表示“不擅长某事”时固定搭配为 bad at。"),
             new PhraseRule("interested on", "interested in", "介词", "表示“对……感兴趣”应使用 interested in。"),
             new PhraseRule("interested at", "interested in", "介词", "表示“对……感兴趣”应使用 interested in。"),
             new PhraseRule("arrive to", "arrive at", "介词", "表示到达某地点时用 arrive at（小地点）或 arrive in（大地点），不用 arrive to。"),
@@ -238,6 +259,13 @@ namespace ClassroomAi.Core.Feedback
             {
                 string quantifier = match.Groups[1].Value;
                 string noun = match.Groups[2].Value;
+                string nextWord = ReadNextWordInSameClause(text, match.Index + match.Length);
+                if (quantifier.Equals("both", StringComparison.OrdinalIgnoreCase) &&
+                    nextWord.Equals("and", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (nextWord.Length > 0 && IsLikelyCompoundHeadNoun(nextWord))
+                    continue;
+
                 if (CountableNounPlurals.TryGetValue(noun, out string plural))
                 {
                     string suggested = quantifier + " " + PreserveCase(noun, plural);
@@ -317,6 +345,9 @@ namespace ClassroomAi.Core.Feedback
             {
                 string prefix = match.Groups[1].Value;
                 string verb = match.Groups[2].Value;
+                string nextWord = ReadNextWordInSameClause(text, match.Index + match.Length);
+                if (nextWord.Length > 0 && BeVerbNounFollowUps.Contains(nextWord))
+                    continue;
                 if (ProgressiveIngVerbs.TryGetValue(verb, out string ingVerb))
                 {
                     corrections.Add(new GrammarCorrection(
@@ -407,7 +438,40 @@ namespace ClassroomAi.Core.Feedback
             int rightAnd = FindConjunctionAfter(span, rel);
             if (rightAnd >= 0) end = (start - (leftAnd >= 0 ? leftAnd : 0)) + rightAnd;
 
-            return text.Substring(start, Math.Max(0, end - start));
+            string localClause = text.Substring(start, Math.Max(0, end - start));
+
+            // Include a leading sentence-initial time adverbial separated by a comma
+            // (e.g. "Yesterday, I go to the park." / "Last week, she eat an apple."),
+            // while avoiding bleed across coordinated clauses like "..., and she is happy."
+            if (leftAnd < 0 && start > 0 && text[start - 1] == ',')
+            {
+                string trimmedLocal = localClause.TrimStart();
+                bool startsWithCoord =
+                    trimmedLocal.StartsWith("and ", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedLocal.StartsWith("but ", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedLocal.StartsWith("so ", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedLocal.StartsWith("or ", StringComparison.OrdinalIgnoreCase);
+                if (!startsWithCoord)
+                {
+                    int leadStart = start - 1;
+                    while (leadStart > 0)
+                    {
+                        char ch = text[leadStart - 1];
+                        if (ch == '.' || ch == '!' || ch == '?' || ch == ';' || ch == '\n' || ch == ',')
+                            break;
+                        leadStart--;
+                    }
+                    string leadingSegment = text.Substring(leadStart, (start - 1) - leadStart).Trim();
+                    if (leadingSegment.Length > 0 && leadingSegment.Length <= 36 &&
+                        PastMarkerRegex.IsMatch(leadingSegment) &&
+                        !SubjectVerbRegex.IsMatch(leadingSegment))
+                    {
+                        return leadingSegment + ", " + localClause;
+                    }
+                }
+            }
+
+            return localClause;
         }
 
         private static int FindConjunctionBefore(string span, int pos)
@@ -436,6 +500,25 @@ namespace ClassroomAi.Core.Feedback
 
         private static void CheckPrepositions(string text, List<GrammarCorrection> corrections)
         {
+            foreach (Match match in GoodBadInSkillRegex.Matches(text))
+            {
+                string adj = match.Groups[1].Value;
+                int phraseLength = adj.Length + 3; // "<adj> in"
+                // Find exact end of "in" within match (supports variable whitespace)
+                int inIdx = match.Value.IndexOf("in", adj.Length, StringComparison.OrdinalIgnoreCase);
+                if (inIdx > 0) phraseLength = inIdx + 2;
+                string originalPhrase = text.Substring(match.Index, phraseLength);
+                string suggestedPhrase = adj + " at";
+                string meaning = adj.Equals("good", StringComparison.OrdinalIgnoreCase) ? "擅长某事" : "不擅长某事";
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    phraseLength,
+                    originalPhrase,
+                    suggestedPhrase,
+                    "介词",
+                    $"表示“{meaning}”时固定搭配为 {adj.ToLowerInvariant()} at，不用 {adj.ToLowerInvariant()} in。"));
+            }
+
             foreach (PhraseRule rule in PrepositionPhraseRules)
             {
                 int searchStart = 0;
@@ -570,6 +653,31 @@ namespace ClassroomAi.Core.Feedback
                     "冠词",
                     $"演奏西洋乐器「{instrument}」前面通常要加定冠词 the。"));
             }
+        }
+
+        private static string ReadNextWordInSameClause(string text, int startIndex)
+        {
+            int i = startIndex;
+            while (i < text.Length && char.IsWhiteSpace(text[i]))
+            {
+                if (text[i] == '\n' || text[i] == '\r') return string.Empty;
+                i++;
+            }
+            if (i >= text.Length || !char.IsLetter(text[i])) return string.Empty;
+            int wordStart = i;
+            while (i < text.Length && (char.IsLetter(text[i]) || text[i] == '-')) i++;
+            return text.Substring(wordStart, i - wordStart);
+        }
+
+        private static bool IsLikelyCompoundHeadNoun(string word)
+        {
+            if (CompoundHeadNouns.Contains(word)) return true;
+            foreach (string plural in CountableNounPlurals.Values)
+            {
+                if (plural.Equals(word, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         private static bool IsPrecededByAuxiliaryOrTo(string text, int index)
