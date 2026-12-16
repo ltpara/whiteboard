@@ -1,0 +1,106 @@
+﻿[CmdletBinding()]
+param(
+    [string]$Configuration = "Release",
+    [string]$OutputDirectory = "",
+    [switch]$CreateZip,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $OutputDirectory = Join-Path $repoRoot "dist\Whiteboard-$Configuration-x64"
+}
+
+if (-not $SkipBuild) {
+    Write-Host "正在编译 Whiteboard.sln ($Configuration, x64)..." -ForegroundColor Cyan
+    & dotnet build (Join-Path $repoRoot "Whiteboard.sln") -c $Configuration --nologo -v minimal
+    if ($LASTEXITCODE -ne 0) {
+        throw "Whiteboard.sln 编译失败（退出码 $LASTEXITCODE）。"
+    }
+}
+
+$binDir = Join-Path $repoRoot "Whiteboard.App\bin\$Configuration\net48"
+$exePath = Join-Path $binDir "Whiteboard.App.exe"
+if (-not (Test-Path $exePath)) {
+    throw "未找到编译输出：$exePath"
+}
+
+if (Test-Path $OutputDirectory) {
+    Remove-Item -Path $OutputDirectory -Recurse -Force
+}
+New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+
+Write-Host "正在整理发布文件到：$OutputDirectory" -ForegroundColor Cyan
+Copy-Item -Path (Join-Path $binDir "*") -Destination $OutputDirectory -Recurse -Force
+
+# Remove debug symbol/xml noise in Release package
+Get-ChildItem -Path $OutputDirectory -Include "*.pdb" -Recurse -File | Remove-Item -Force -ErrorAction SilentlyContinue
+
+# Bundle model download & integrity check scripts for classroom IT deployment
+$deployScriptsDir = Join-Path $OutputDirectory "ModelScripts"
+New-Item -ItemType Directory -Path $deployScriptsDir -Force | Out-Null
+$scriptFiles = @(
+    "Get-PronunciationScorerModel.ps1",
+    "Get-KokoroTtsModel.ps1",
+    "Get-SenseVoiceAsrModel.ps1",
+    "Get-VoskAsrModel.ps1",
+    "Get-QwenTutorModel.ps1"
+)
+foreach ($sf in $scriptFiles) {
+    $srcScript = Join-Path $PSScriptRoot $sf
+    if (Test-Path $srcScript) {
+        Copy-Item -Path $srcScript -Destination (Join-Path $deployScriptsDir $sf) -Force
+    }
+}
+
+$readmePath = Join-Path $OutputDirectory "部署说明.txt"
+$readmeContent = @"
+============================================================
+智慧白板与 AI 英语外教教学软件 — 教室部署包 ($Configuration x64)
+============================================================
+
+一、直接启动
+双击 Whiteboard.App.exe 即可运行（Windows 10/11 x64，内置 .NET Framework 4.8）。
+
+二、离线 AI 模型部署路径
+所有离线模型默认存放在：
+%LOCALAPPDATA%\ltpara\Whiteboard\Models\ClassroomAi\
+  ├── ASR\sensevoice\      （中英语音识别）
+  ├── TTS\en\ 与 TTS\zh\   （Kokoro 24kHz 自然语音）
+  ├── Tutor\               （Qwen2.5-1.5B 本地外教）
+  └── Pronunciation\       （Wav2Vec2-GOP 离线发音打分）
+
+可运行 ModelScripts 目录下的 PowerShell 脚本一键拉取并校验 SHA-256，
+或在软件内配置 DeepSeek / OpenAI 兼容 API（及可选 Azure Speech 发音评测）。
+
+三、核心校验文件检查
+- Whiteboard.App.exe
+- TutorHost\ClassroomAi.ConsoleHost.exe
+- onnxruntime.dll / sherpa-onnx-c-api.dll / libvosk.dll
+"@
+[System.IO.File]::WriteAllText($readmePath, $readmeContent, (New-Object System.Text.UTF8Encoding($true)))
+
+# Integrity check on packaged artifacts
+$requiredPaths = @(
+    (Join-Path $OutputDirectory "Whiteboard.App.exe"),
+    (Join-Path $OutputDirectory "TutorHost\ClassroomAi.ConsoleHost.exe"),
+    (Join-Path $OutputDirectory "onnxruntime.dll")
+)
+foreach ($req in $requiredPaths) {
+    if (-not (Test-Path $req)) {
+        throw "发布包缺少关键依赖：$req"
+    }
+}
+
+$fileCount = (Get-ChildItem -Path $OutputDirectory -Recurse -File).Count
+Write-Host "发布包构建完成！共 $fileCount 个文件：$OutputDirectory" -ForegroundColor Green
+
+if ($CreateZip) {
+    $zipPath = "$OutputDirectory.zip"
+    if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
+    Write-Host "正在打包 ZIP：$zipPath" -ForegroundColor Cyan
+    Compress-Archive -Path (Join-Path $OutputDirectory "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    Write-Host "ZIP 打包完成：$zipPath" -ForegroundColor Green
+}

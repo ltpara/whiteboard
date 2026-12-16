@@ -156,6 +156,10 @@ namespace Whiteboard.App
             importItem.Click += ImportTranscript_Click;
             menu.Items.Add(importItem);
 
+            var wavGradeItem = new MenuItem { Header = "🎵 导入学生 WAV 录音批量打分…" };
+            wavGradeItem.Click += ImportWavForAssessment_Click;
+            menu.Items.Add(wavGradeItem);
+
             if (_services.InsertSummaryToWhiteboard != null)
             {
                 menu.Items.Add(new Separator());
@@ -183,9 +187,11 @@ namespace Whiteboard.App
             }
 
             TutorTranscriptDocument doc = BuildTranscriptDocument();
-            string reviewText = BuildClassroomReviewSummaryText(doc);
-            MessageBox.Show(this, reviewText, $"📊 本课学情复盘 · {doc.ScenarioLabel}",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            var reviewWindow = new TutorClassroomReviewWindow(doc, _services.InsertSummaryToWhiteboard)
+            {
+                Owner = this
+            };
+            reviewWindow.ShowDialog();
         }
 
         internal static string BuildClassroomReviewSummaryText(TutorTranscriptDocument doc)

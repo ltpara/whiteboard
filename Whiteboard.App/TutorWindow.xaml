@@ -695,10 +695,40 @@
                                     <TextBlock x:Name="PracticeReferenceText" Visibility="Collapsed" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="TogglePkModeButton" Content="🏆 同句 PK" Style="{StaticResource BubbleActionButton}" Height="32"
+                                            Margin="0,0,5,0" ToolTip="开启多人同句口语 PK 挑战并生成颁奖台"
+                                            Click="TogglePkModeButton_Click" />
+                                    <Button x:Name="ImportWavPracticeButton" Content="🎵 导入WAV" Style="{StaticResource BubbleActionButton}" Height="32"
+                                            Margin="0,0,5,0" ToolTip="导入学生录制的 .wav 作业音频针对当前句打分"
+                                            Click="ImportWavForAssessment_Click" />
                                     <Button Content="🐢 慢速示范" Style="{StaticResource BubbleActionButton}" Height="32"
-                                            Margin="0,0,6,0" Click="PracticeSlowListen_Click" />
+                                            Margin="0,0,5,0" Click="PracticeSlowListen_Click" />
                                     <Button Content="退出跟读" Style="{StaticResource PillButton}" Height="32"
                                             Click="ExitPracticeButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Multi-Student Same-Sentence PK Live Scoreboard Strip -->
+                        <Border x:Name="PkChallengeStrip" Visibility="Collapsed"
+                                Background="#FFFBEB" BorderBrush="#F59E0B" BorderThickness="1.6"
+                                CornerRadius="14" Padding="12,8" Margin="0,-6,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="🏆 同句 PK 榜：" FontSize="12.5" FontWeight="Bold"
+                                           Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <WrapPanel x:Name="PkScoreboardPanel" Grid.Column="1" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                    <Button x:Name="PkNextChallengerButton" Content="🎲 下一位" Style="{StaticResource PillButton}"
+                                            Height="30" Padding="10,0" FontSize="12" Margin="0,0,5,0"
+                                            Click="PkNextChallengerButton_Click" />
+                                    <Button x:Name="PkFinishAndAwardButton" Content="🏆 结束并颁奖" Style="{StaticResource BubbleActionButton}"
+                                            Height="30" Padding="10,0" FontSize="12"
+                                            Click="PkFinishAndAwardButton_Click" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -1078,7 +1108,7 @@
                             <Button x:Name="DrawerPinSummaryButton" Content="📌 汇总重点对话到白板页"
                                     Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="36"
                                     Margin="0,0,0,8" Click="PinSummaryToBoard_Click" />
-                            <Grid>
+                            <Grid Margin="0,0,0,8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="8" />
@@ -1089,6 +1119,8 @@
                                 <Button Grid.Column="2" Content="📝 导出巩固练习单" Style="{StaticResource PillButton}" Height="36"
                                         Click="ExportWorksheet_Click" />
                             </Grid>
+                            <Button Content="🎵 导入学生 WAV 录音批量打分…" Style="{StaticResource PillButton}"
+                                    HorizontalAlignment="Stretch" Height="36" Click="ImportWavForAssessment_Click" />
                         </StackPanel>
                     </ScrollViewer>
 

@@ -362,6 +362,37 @@ namespace Whiteboard.App.Tests
                     "Printable worksheet .docx is missing expected exercises or answer key.");
             }
 
+            // Visual TutorClassroomReviewWindow instantiation & podium rendering verification
+            var reviewWindow = new TutorClassroomReviewWindow(fromDocx, customTitle: "🏆 同句 PK 颁奖台");
+            reviewWindow.Show();
+            reviewWindow.Hide();
+            try
+            {
+                Assert(reviewWindow.PodiumTopThreeGrid.Visibility == Visibility.Visible &&
+                    reviewWindow.PodiumTopThreeGrid.Children.Count == 2,
+                    "TutorClassroomReviewWindow did not render top podium cards for 2 students.");
+                Assert(reviewWindow.WeakWordsWrapPanel.Children.Count >= 1,
+                    "TutorClassroomReviewWindow did not render weak pronunciation word chips.");
+            }
+            finally
+            {
+                reviewWindow.Close();
+            }
+
+            // WavAudioClipLoader valid PCM16 WAV + invalid header rejection
+            string wavPath = Path.Combine(outDir, "王小明.wav");
+            byte[] validWav = BuildMinimalPcm16Wav(16000, 16000);
+            File.WriteAllBytes(wavPath, validWav);
+            AudioClip loadedWav = WavAudioClipLoader.LoadFromFile(wavPath);
+            Assert(loadedWav.SampleRate == 16000 && loadedWav.Channels == 1 &&
+                loadedWav.BitsPerSample == 16 && Math.Abs(loadedWav.Duration.TotalSeconds - 1.0) < 0.05,
+                "WavAudioClipLoader failed to parse valid 16kHz mono PCM16 WAV.");
+
+            bool rejectedBadWav = false;
+            try { WavAudioClipLoader.LoadFromBytes(Encoding.ASCII.GetBytes("NOT_A_WAV_FILE_DATA_012345678901234567890123456789")); }
+            catch (InvalidDataException) { rejectedBadWav = true; }
+            Assert(rejectedBadWav, "WavAudioClipLoader must reject non-RIFF audio payloads.");
+
             // 2. External Word (.docx) WITHOUT customXml/tutor-transcript.json (simulating teacher's own Word file)
             string externalDocxPath = Path.Combine(outDir, "external-teacher.docx");
             using (var srcZip = ZipFile.OpenRead(docxPath))
@@ -462,6 +493,31 @@ namespace Whiteboard.App.Tests
             history.Undo();
             Assert(document.Pages[0].Elements.Count == before,
                 "Undo did not remove the inserted tutor summary card.");
+        }
+
+        private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)
+        {
+            int dataBytes = sampleCount * 2;
+            using (var ms = new MemoryStream(44 + dataBytes))
+            using (var writer = new BinaryWriter(ms, Encoding.ASCII))
+            {
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + dataBytes);
+                writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+                writer.Write(Encoding.ASCII.GetBytes("fmt "));
+                writer.Write(16);
+                writer.Write((short)1);
+                writer.Write((short)1);
+                writer.Write(sampleRate);
+                writer.Write(sampleRate * 2);
+                writer.Write((short)2);
+                writer.Write((short)16);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write(dataBytes);
+                for (int i = 0; i < sampleCount; i++)
+                    writer.Write((short)(Math.Sin(i * 2.0 * Math.PI * 220.0 / sampleRate) * 4000));
+                return ms.ToArray();
+            }
         }
 
         private sealed class StubPhase3TranslationService : ITranslationService

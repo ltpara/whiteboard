@@ -183,8 +183,9 @@ namespace Whiteboard.App
                     SessionStatusText.Text = $"🔁 这次得了 {summary.OverallScore:F0} 分，点红/黄色单词听慢速示范，再练一遍一定更棒！";
                 }
 
+                bool keepOpenForPk = RecordPkAttempt(card.StudentName, summary);
                 ConversationScrollViewer.ScrollToEnd();
-                return passed;
+                return passed && !keepOpenForPk;
             }
 
             // Case 2: Audio rejected (silence / clipped / too short) — never fabricate a score or award stars

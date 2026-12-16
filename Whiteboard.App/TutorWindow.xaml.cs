@@ -1001,6 +1001,7 @@ namespace Whiteboard.App
 
         private void ExitPracticeMode()
         {
+            ExitPkMode();
             _practiceReference = null;
             PracticeReferenceText.Text = string.Empty;
             PracticeWordTilesPanel.Children.Clear();
