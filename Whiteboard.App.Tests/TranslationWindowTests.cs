@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Xml.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ClassroomAi.Core.Conversation;
@@ -213,6 +216,193 @@ namespace Whiteboard.App.Tests
             Assert(textElement.Content == "Hello class, open your books." &&
                 Math.Abs(textElement.Height - originalHeight) < 0.01,
                 "Undo did not restore original text content and height.");
+        }
+
+        private static void TutorTranscriptDocxTxtJsonRoundTripAndLessonImport()
+        {
+            var doc = new TutorTranscriptDocument
+            {
+                Title = "AI 英语外教课堂互动与评测记录",
+                ScenarioLabel = "校园日常",
+                Topic = "School Life",
+                TutorName = "Emma",
+                DifficultyLabel = "进阶（4-6年级）",
+                EnergyStars = 7,
+                ExportedAt = new DateTimeOffset(2026, 12, 16, 10, 30, 0, TimeSpan.FromHours(8))
+            };
+            doc.Turns.Add(new TutorTranscriptTurn
+            {
+                Role = "Tutor",
+                SpeakerLabel = "外教 Emma",
+                Timestamp = doc.ExportedAt,
+                Text = "Good morning! How many books do you have?",
+                Translation = "早上好！你有几本书？"
+            });
+            doc.Turns.Add(new TutorTranscriptTurn
+            {
+                Role = "Student",
+                SpeakerLabel = "学生",
+                Timestamp = doc.ExportedAt.AddSeconds(12),
+                Text = "I have three book.",
+                Translation = "我有三本书。",
+                GrammarCorrectedText = "I have three books.",
+                GrammarCorrections = new System.Collections.Generic.List<TutorTranscriptGrammarItem>
+                {
+                    new TutorTranscriptGrammarItem
+                    {
+                        Original = "three book",
+                        Suggestion = "three books",
+                        Category = "单复数",
+                        Explanation = "数量大于 1 时，可数名词 book 要用复数 books。"
+                    }
+                },
+                PracticeReference = "I have three books.",
+                PronunciationOverallScore = 86.5,
+                PronunciationAccuracyScore = 84.0,
+                PronunciationCompletenessScore = 100.0,
+                PronunciationFluencyScore = 92.0,
+                PronunciationEngineName = "本地声学评测 (Wav2Vec2-GOP)",
+                PronunciationWeakWords = new System.Collections.Generic.List<string> { "three(45)" }
+            });
+            doc.Turns.Add(new TutorTranscriptTurn
+            {
+                Role = "Teacher",
+                SpeakerLabel = "教师",
+                Timestamp = doc.ExportedAt.AddSeconds(25),
+                Text = "Please read the sentence together.",
+                Translation = "请大家一起朗读这个句子。"
+            });
+
+            string outDir = Path.Combine(_directory, "tutor-transcript-tests");
+            Directory.CreateDirectory(outDir);
+
+            // 1. Export & validate Word (.docx) structure + lossless re-import
+            string docxPath = Path.Combine(outDir, "classroom-report.docx");
+            TutorTranscriptCodec.ExportToFile(doc, docxPath);
+            Assert(File.Exists(docxPath), "Exported .docx file was not created.");
+
+            using (var zip = ZipFile.OpenRead(docxPath))
+            {
+                Assert(zip.GetEntry("[Content_Types].xml") != null, ".docx missing [Content_Types].xml");
+                Assert(zip.GetEntry("_rels/.rels") != null, ".docx missing _rels/.rels");
+                Assert(zip.GetEntry("word/styles.xml") != null, ".docx missing word/styles.xml");
+                ZipArchiveEntry wordXmlEntry = zip.GetEntry("word/document.xml");
+                Assert(wordXmlEntry != null, ".docx missing word/document.xml");
+                using (Stream s = wordXmlEntry.Open())
+                {
+                    XDocument parsedXml = XDocument.Load(s);
+                    string allText = parsedXml.Root.Value;
+                    Assert(allText.Contains("校园日常") && allText.Contains("I have three books.") && allText.Contains("three(45)"),
+                        ".docx word/document.xml is missing expected report content.");
+                }
+            }
+
+            TutorTranscriptDocument fromDocx = TutorTranscriptCodec.ImportFromFile(docxPath);
+            Assert(fromDocx.Turns.Count == 3 && fromDocx.EnergyStars == 7 &&
+                fromDocx.Turns[1].PronunciationOverallScore == 86.5 &&
+                fromDocx.Turns[1].GrammarCorrections.Count == 1,
+                "Lossless .docx re-import did not preserve full transcript metadata.");
+
+            // 2. External Word (.docx) WITHOUT customXml/tutor-transcript.json (simulating teacher's own Word file)
+            string externalDocxPath = Path.Combine(outDir, "external-teacher.docx");
+            using (var srcZip = ZipFile.OpenRead(docxPath))
+            using (var dstStream = File.Create(externalDocxPath))
+            using (var dstZip = new ZipArchive(dstStream, ZipArchiveMode.Create))
+            {
+                foreach (ZipArchiveEntry entry in srcZip.Entries)
+                {
+                    if (entry.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) continue;
+                    ZipArchiveEntry copy = dstZip.CreateEntry(entry.FullName);
+                    using (Stream inS = entry.Open())
+                    using (Stream outS = copy.Open())
+                        inS.CopyTo(outS);
+                }
+            }
+            TutorTranscriptDocument fromExternalDocx = TutorTranscriptCodec.ImportFromFile(externalDocxPath);
+            Assert(fromExternalDocx.Turns.Count >= 3 && !fromExternalDocx.ImportedAsLessonMaterial,
+                "External .docx dialogue parsing failed; got turns: " + fromExternalDocx.Turns.Count);
+
+            // 3. Export & re-import .txt, .json, .md
+            string txtPath = Path.Combine(outDir, "classroom-report.txt");
+            string jsonPath = Path.Combine(outDir, "classroom-report.json");
+            string mdPath = Path.Combine(outDir, "classroom-report.md");
+            TutorTranscriptCodec.ExportToFile(doc, txtPath);
+            TutorTranscriptCodec.ExportToFile(doc, jsonPath);
+            TutorTranscriptCodec.ExportToFile(doc, mdPath);
+
+            TutorTranscriptDocument fromTxt = TutorTranscriptCodec.ImportFromFile(txtPath);
+            TutorTranscriptDocument fromJson = TutorTranscriptCodec.ImportFromFile(jsonPath);
+            TutorTranscriptDocument fromMd = TutorTranscriptCodec.ImportFromFile(mdPath);
+            Assert(fromTxt.Turns.Count == 3 && fromTxt.Turns[0].Translation == "早上好！你有几本书？",
+                "TXT round-trip failed.");
+            Assert(fromJson.Turns.Count == 3 && fromJson.AveragePronunciationScore == 86.5,
+                "JSON round-trip failed.");
+            Assert(fromMd.Turns.Count == 3, "Markdown round-trip failed.");
+
+            // 4. Plain English lesson passage (.txt) -> auto-structured as interactive Tutor model cards
+            string lessonPath = Path.Combine(outDir, "unit3-reading.txt");
+            File.WriteAllText(lessonPath,
+                "Unit 3 My Favorite Season\n" +
+                "Spring is warm and sunny. I like flying kites in the park.\n" +
+                "Summer is hot, and we can go swimming after school.\n",
+                Encoding.UTF8);
+            TutorTranscriptDocument lessonDoc = TutorTranscriptCodec.ImportFromFile(lessonPath);
+            Assert(lessonDoc.ImportedAsLessonMaterial && lessonDoc.Turns.Count >= 3 &&
+                lessonDoc.Turns.All(t => t.ParseClassroomRole() == ClassroomRole.Tutor),
+                "Plain English lesson import should produce interactive Tutor model cards.");
+        }
+
+        private static void TutorSummaryInsertUndoAndPreparationModeAccess()
+        {
+            var document = BoardDocument.CreateNew();
+            var window = CreateWindow(document,
+                new RecoveryStore(Path.Combine(_directory, "tutor-summary-prep")),
+                () => MessageBoxResult.Cancel);
+            window.Show();
+            window.Hide();
+
+            // 1. Preparation-mode quick access opens TranslationWindow without entering teaching mode
+            var prepTransBtn = (Button)window.FindName("OpenTranslationToolButton");
+            Assert(prepTransBtn != null, "OpenTranslationToolButton missing from SubjectToolsPopup.");
+            ClickInspector(prepTransBtn);
+            TranslationWindow prepWindow = Get<TranslationWindow>(window, "_translationWindow");
+            Assert(prepWindow != null && prepWindow.IsVisible,
+                "Preparation-mode shortcut did not open TranslationWindow.");
+            prepWindow.Close();
+
+            // 2. InsertTutorSummaryToWhiteboard creates styled card + supports Undo
+            var doc = new TutorTranscriptDocument
+            {
+                ScenarioLabel = "点餐对话",
+                EnergyStars = 5
+            };
+            doc.Turns.Add(new TutorTranscriptTurn
+            {
+                Role = "Student",
+                SpeakerLabel = "学生",
+                Text = "I want two apple.",
+                Translation = "我想要两个苹果。",
+                GrammarCorrectedText = "I want two apples.",
+                GrammarCorrections = new System.Collections.Generic.List<TutorTranscriptGrammarItem>
+                {
+                    new TutorTranscriptGrammarItem { Original = "two apple", Suggestion = "two apples", Category = "单复数", Explanation = "复数" }
+                },
+                PronunciationOverallScore = 88.0,
+                PronunciationWeakWords = new System.Collections.Generic.List<string> { "apple(58)" }
+            });
+
+            int before = document.Pages[0].Elements.Count;
+            window.InsertTutorSummaryToWhiteboard(doc);
+            Assert(document.Pages[0].Elements.Count == before + 1,
+                "InsertTutorSummaryToWhiteboard did not add a summary card.");
+            BoardElement card = document.Pages[0].Elements.Last();
+            Assert(card.Content.Contains("点餐对话") && card.Content.Contains("I want two apples.") && card.Content.Contains("apple(58)"),
+                "Inserted tutor summary card is missing expected fields.");
+
+            CommandHistory history = Get<CommandHistory>(window, "_history");
+            history.Undo();
+            Assert(document.Pages[0].Elements.Count == before,
+                "Undo did not remove the inserted tutor summary card.");
         }
 
         private sealed class StubPhase3TranslationService : ITranslationService

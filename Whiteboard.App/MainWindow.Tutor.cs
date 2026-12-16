@@ -6,8 +6,12 @@ using ClassroomAi.Sherpa;
 using ClassroomAi.SystemSpeech;
 using ClassroomAi.Windows;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows;
+using Whiteboard.Core.Commands;
+using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
@@ -19,6 +23,18 @@ namespace Whiteboard.App
         {
             if (!CanUseTeachingTools) return;
             TeachingToolsPopup.IsOpen = false;
+            OpenTutorWindowCore();
+        }
+
+        private void OpenTutorTool_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isPreviewMode) return;
+            OpenTutorWindowCore();
+        }
+
+        private void OpenTutorWindowCore()
+        {
             FinishCanvasInteraction();
 
             if (_tutorWindow != null)
@@ -149,7 +165,129 @@ namespace Whiteboard.App
                 hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel,
                 isOnlineApiEnabled: IsOnlineTranslationEnabled,
                 pronunciationSettings: pronunciationSettings,
-                describePronunciationBackend: describePronunciationBackend);
+                describePronunciationBackend: describePronunciationBackend,
+                insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard);
+        }
+
+        internal void InsertTutorSummaryToWhiteboard(TutorTranscriptDocument doc)
+        {
+            if (ActivePage == null || doc == null || doc.Turns == null || doc.Turns.Count == 0) return;
+
+            EndCanvasTextEdit();
+            CommitSelectedTextEdit();
+            CommitSelectedElementGeometry();
+
+            BoardPage page = ActivePage;
+            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+            double cardWidth = Math.Min(620, Math.Max(420, canvasW - 100));
+
+            var plainLines = new List<string>();
+            var paragraphs = new List<BoardTextParagraph>();
+
+            string header = $"🤖 AI 英语外教课堂重点 · {doc.ScenarioLabel}";
+            plainLines.Add(header);
+            paragraphs.Add(MakeSummaryParagraph(header, 19, "#FF1E3A8A", bold: true));
+
+            string avgStr = doc.AveragePronunciationScore.HasValue
+                ? $"｜平均发音 {doc.AveragePronunciationScore.Value:F0} 分"
+                : string.Empty;
+            string meta = $"共 {doc.Turns.Count} 轮互动｜能量星 {doc.EnergyStars} ⭐{avgStr}｜语法润色 {doc.GrammarCorrectionCount} 处";
+            plainLines.Add(meta);
+            paragraphs.Add(MakeSummaryParagraph(meta, 13.5, "#FF64748B", bold: false));
+
+            // Pick up to the last 6 key turns so the card remains readable on a classroom slide
+            var keyTurns = doc.Turns.Skip(Math.Max(0, doc.Turns.Count - 6)).ToList();
+            foreach (TutorTranscriptTurn turn in keyTurns)
+            {
+                string line = $"[{turn.SpeakerLabel}] {turn.Text}";
+                if (line.Length > 92) line = line.Substring(0, 91) + "…";
+                plainLines.Add(line);
+                string color = turn.ParseClassroomRole() == ClassroomRole.Student
+                    ? "#FF1D4ED8"
+                    : (turn.ParseClassroomRole() == ClassroomRole.Teacher ? "#FFC2410C" : "#FF0F766E");
+                paragraphs.Add(MakeSummaryParagraph(line, 15, color, bold: true));
+
+                if (!string.IsNullOrWhiteSpace(turn.Translation))
+                {
+                    string transLine = "  译：" + turn.Translation;
+                    if (transLine.Length > 72) transLine = transLine.Substring(0, 71) + "…";
+                    plainLines.Add(transLine);
+                    paragraphs.Add(MakeSummaryParagraph(transLine, 13.5, "#FF475569", bold: false));
+                }
+
+                if (turn.GrammarCorrections != null && turn.GrammarCorrections.Count > 0)
+                {
+                    string fixLine = "  ✨ 地道建议：" + turn.GrammarCorrectedText;
+                    if (fixLine.Length > 84) fixLine = fixLine.Substring(0, 83) + "…";
+                    plainLines.Add(fixLine);
+                    paragraphs.Add(MakeSummaryParagraph(fixLine, 13.5, "#FFB45309", bold: false));
+                }
+            }
+
+            List<string> weakWords = doc.CollectAllWeakWords();
+            if (weakWords.Count > 0)
+            {
+                string weakLine = "🎯 重点跟读薄弱词：" + string.Join("、", weakWords.Take(8));
+                plainLines.Add(weakLine);
+                paragraphs.Add(MakeSummaryParagraph(weakLine, 14, "#FFBE123C", bold: true));
+            }
+
+            double cardHeight = Math.Min(canvasH - 64, Math.Max(180, 44 + paragraphs.Count * 24));
+            double left = Math.Max(24, (canvasW - cardWidth) * 0.5);
+            double top = Math.Max(24, (canvasH - cardHeight) * 0.5);
+
+            BoardElement card = BoardElement.CreateText(left, top);
+            card.Width = cardWidth;
+            card.Height = cardHeight;
+            card.Content = string.Join("\n", plainLines);
+            card.FontFamily = "Microsoft YaHei UI";
+            card.FontSize = 15;
+            card.TextColor = "#FF1E293B";
+            card.FillColor = "#FFF8FAFC";
+            card.TextVerticalAlignment = BoardTextVerticalAlignment.Top;
+            card.RichText = new BoardRichText { Paragraphs = paragraphs };
+
+            page.Elements.Add(card);
+            string capacityError = DocumentCapacity.GetPageError(page);
+            page.Elements.Remove(card);
+            if (capacityError != null)
+            {
+                CapacityRejected(capacityError);
+                return;
+            }
+
+            string cardId = card.Id;
+            _history.Execute(new UndoableCommand("汇总外教对话到白板",
+                () =>
+                {
+                    if (!page.Elements.Any(item => item.Id == cardId))
+                        page.Elements.Add(card);
+                },
+                () => page.Elements.RemoveAll(item => item.Id == cardId)));
+
+            if (!_isTeachingMode && !_isPreviewMode)
+                SelectOnly(cardId);
+            RenderAll();
+        }
+
+        private static BoardTextParagraph MakeSummaryParagraph(string text, double fontSize, string color, bool bold)
+        {
+            return new BoardTextParagraph
+            {
+                Alignment = BoardTextAlignment.Left,
+                Runs = new List<BoardTextRun>
+                {
+                    new BoardTextRun
+                    {
+                        Text = text,
+                        FontFamily = "Microsoft YaHei UI",
+                        FontSize = fontSize,
+                        Color = color,
+                        Bold = bold
+                    }
+                }
+            };
         }
 
         private static ILocalSpeechSynthesisService CreateSpeechSynthesisService(

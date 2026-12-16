@@ -19,7 +19,7 @@
 
 | 需求 | 当前状态 | 已实现能力与代码落点 | 现存缺口 / 待补齐项 |
 | :--- | :---: | :--- | :--- |
-| **1. 虚拟人互动与对话转写** | **基本完成 (90%)** | 授课模式「更多工具 → AI 英语外教」打开窗口（`MainWindow.Tutor.cs`）；3 套 K12 卡通外教形象与 6 态口型动画（`TutorAvatarControl`）；SenseVoiceSmall 中英自动识别 + Qwen2.5-1.5B 多轮对话 + 双引擎 Kokoro 24kHz 流式语音（`TutorWindow.xaml.cs`）；支持学生/教师角色切换、实时转写预览、撤回重说、改字重发与识别确认条 | ① 入口受 `CanUseTeachingTools` 限制，备课模式不能直接一键演示；② 缺少「师生对话转写记录导出 / 一键插入白板」功能，关闭窗口后记录不留存 |
+| **1. 虚拟人互动与对话转写** | **已完成 (98%)** | 授课模式「更多工具」与备课模式「学科工具」双入口直达 `AI 英语外教` 与 `中英实时互译`（`MainWindow.Tutor.cs` / `MainWindow.Translation.cs`）；3 套 K12 卡通外教形象与 6 态口型动画（`TutorAvatarControl`）；SenseVoiceSmall 中英自动识别 + Qwen2.5-1.5B 多轮对话 + 双引擎 Kokoro 24kHz 流式语音；支持对标科大讯飞的 Word `.docx`（默认，含学情概览表与内嵌无损归档）/ `.txt` / `.json` / `.md` 对话转写导出、导入往期档案或教师 Word/TXT 英语教案自动结构化生成跟读卡片，以及「📌 汇总重点对话到白板页」 | 仅剩结合真机麦克风做现场全链路演示复核 |
 | **2. 发音准确性打分** | **已完成 (95%)** | 已完成 `PronunciationScoreSummary` / `WordPronunciationScore` / `PhonemePronunciationScore` / `PhonemeArticulationTips` 契约扩展、`FallbackPronunciationAssessmentService` 与可选 `AzurePronunciationAssessmentService`（`PronunciationApiSettingsStore` DPAPI 加密）；新增 `scripts/Get-PronunciationScorerModel.ps1` 拉取并校验 `wav2vec2-lv-60-espeak-cv-ft` INT8 ONNX 模型；实现 `LocalAcousticPronunciationService`（`EnglishPronunciationG2p` + `CtcGopScorer` CTC 强制对齐与 GOP 评分）；`MainWindow.Tutor.cs` 完成在线优先/离线兜底注入；`TutorWindow.Practice.cs` 升级跟读结果卡片为总分圆环徽章 + 三维进度条 + 红黄绿单词得分块 + 点击 0.78x 慢速示范与中文音素纠偏提示 + 动态能量星奖励 | 仅剩结合真机课堂录音持续微调口音宽容度 |
 | **3. 常见语法错误纠正** | **已完成 (95%)** | 已完成 `OpenAiCompatibleGrammarFeedbackService` + `FallbackGrammarFeedbackService`（在线 API 优先，断网无缝回退本地 Qwen + 规则库）；扩容 `RuleBasedGrammarFeedbackService` 覆盖 35+ 单复数/时态（按分句隔离）/介词/冠词高频规则；新增 `LocateAndNormalize` + `Merge` 自动纠偏定位；升级学生气泡「✨ 魔法润色」为红绿对比高亮 + 彩色 `[单复数]/[时态]/[介词]` 徽章 + 中文讲解 + 范读/跟读（`commit 04b8b7b`） | 仅剩结合真实课堂语料持续扩充规则边界与验收回归 |
 | **4. 一键实时中英互译** | **已完成 (98%)** | 独立窗口 `TranslationWindow` 支持分段方向切换（自动识别/中→英/英→中）+「⇄ 一键互换方向」、边说边翻语音实时互译（SenseVoice/Vosk 1.2s 快照 + Latest-Wins 离线 Marian 快速预览 + 定稿三层高精度翻译）、「🔊 朗读译文」与「译后自动朗读」（双引擎 Kokoro 中英自动路由）、「📌 插入白板」（带撤销的双语富文本卡片）；主白板选中文本对象支持右键菜单与属性栏「🌐 一键中英互译」浮卡（朗读/复制/➕ 译文追加到下方，支持 Ctrl+Z 撤销）；外教窗口支持「双语字幕」一键切换 | 仅剩结合真机麦克风做端到端授课联调 |
@@ -223,10 +223,11 @@ public sealed class PhonemePronunciationScore
 - [x] 修改 `Whiteboard.App/TranslationWindow.xaml`、`.xaml.cs` 并新增 `TranslationWindow.Voice.cs`：新增「🎤 说话实时翻译」（录音中每 1.2s 快照识别 + Latest-Wins 离线快速预览 + 停止定稿高精度翻译）、「自动识别 / 中→英 / 英→中」分段切换、「⇄ 互换方向」、「🔊 朗读译文」、「📌 插入白板」与「译后自动朗读」开关。
 - [x] 在 `MainWindow.xaml` / `MainWindow.xaml.cs` / `MainWindow.Translation.cs` 为选中文本对象右键菜单及属性栏新增「🌐 一键中英互译」与双语浮卡（支持朗读、复制及可撤销的「➕ 译文追加到下方」）。
 
-### 阶段 4：转写导出、全链路演示验收与打包 — ⏳ 待开发（预计 0.5 天）
-- [ ] 在 `TutorWindow` 增加「导出师生对话记录（TXT/MD）」与「重点对话插入白板」功能；评估开放备课模式直达入口。
-- [ ] 执行 `Debug` + `Release` 全量编译，运行 `ClassroomAi.Tests`、`Whiteboard.Core.Tests`、`Whiteboard.App.Tests`。
-- [ ] 按第 7 节验收剧本进行真机麦克风端到端演练。
+### 阶段 4：转写导出/导入、白板汇总、双模式入口与全量编译验收 — ✅ 已完成
+- [x] 对标科大讯飞智慧黑板/畅言智慧课堂，新增 `TutorTranscriptDocument.cs` 与 `TutorWindow.Transcript.cs`：支持导出标准 Word（`.docx`，默认首选，含学情概览表、角色着色对话、语法/发音汇总及内嵌无损 JSON 归档）、纯文本（`.txt`）、结构化归档（`.json`）与 Markdown（`.md`）。
+- [x] 实现「📂 导入记录或英语教案素材（`.docx` / `.txt` / `.json` / `.md`）」：支持无损恢复导出存档，也支持导入外部 Word/TXT 英语教案自动结构化为可点读、可跟读打分的互动卡片。
+- [x] 在 `TutorWindow` 与 `MainWindow.Tutor.cs` 实现「📌 汇总重点对话到白板页」（带撤销富文本学情卡片），并在备课模式「学科工具」开放 `AI 英语外教` 与 `中英实时互译` 快捷入口。
+- [x] 执行 `Debug` + `Release` 全量编译（0 警告 0 错误），通过 `ClassroomAi.Tests`、`SolidGeometry.Core.Tests`、`Whiteboard.Core.Tests`、`Whiteboard.App.Tests` 全部自动化测试。
 
 ---
 

@@ -486,8 +486,11 @@
                         <ToggleButton x:Name="ShowTranslationsCheckBox" Style="{StaticResource PillToggleButton}"
                                       Content="双语" IsChecked="True" Margin="0,0,6,0"
                                       Checked="ShowTranslations_Checked" Unchecked="ShowTranslations_Unchecked" />
+                        <Button x:Name="TranscriptMenuButton" Style="{StaticResource PillButton}" Height="36"
+                                Content="📄 记录" Margin="0,0,6,0" Click="TranscriptMenuButton_Click"
+                                ToolTip="导出 Word(.docx)/TXT/JSON 课堂记录、导入英语教案素材或汇总重点到白板" />
                         <Button x:Name="SettingsDrawerButton" Style="{StaticResource PillButton}" Height="36"
-                                Content="⚙ 语音与设置" Margin="0,0,6,0" Click="SettingsDrawerButton_Click" />
+                                Content="⚙ 设置" Margin="0,0,6,0" Click="SettingsDrawerButton_Click" />
                         <Button x:Name="RestartButton" Style="{StaticResource PillButton}" Height="36"
                                 Content="新对话" Margin="0,0,6,0" Click="NewSession_Click" />
                         <Button Style="{StaticResource PillButton}" Height="36" Content="关闭" Click="CloseButton_Click" />
@@ -1004,6 +1007,26 @@
                                 <TextBlock x:Name="PronunciationSettingsHintText" FontSize="11.5" Foreground="#15803D"
                                            Margin="2,6,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
                             </StackPanel>
+
+                            <!-- Classroom Transcript Archive & Lesson Material Section -->
+                            <Border Height="1" Background="#E2E8F0" Margin="0,20,0,18" />
+                            <TextBlock Text="课堂记录归档与教案导入" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
+                            <TextBlock Text="支持导出标准 Word (.docx) 课堂学情报告、纯文本 (.txt) 与结构化归档 (.json)，也支持导入教师准备的 .docx / .txt 英语教案自动生成跟读卡片。"
+                                       FontSize="12" Foreground="#64748B" TextWrapping="Wrap" LineHeight="17" Margin="0,0,0,10" />
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Content="💾 导出记录…" Style="{StaticResource PillButton}" Height="36"
+                                        Click="ExportTranscript_Click" />
+                                <Button Grid.Column="2" Content="📂 导入素材…" Style="{StaticResource PillButton}" Height="36"
+                                        Click="ImportTranscript_Click" />
+                            </Grid>
+                            <Button x:Name="DrawerPinSummaryButton" Content="📌 汇总重点对话到白板页"
+                                    Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="36"
+                                    Click="PinSummaryToBoard_Click" />
                         </StackPanel>
                     </ScrollViewer>
 

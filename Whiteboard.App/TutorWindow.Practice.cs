@@ -143,6 +143,8 @@ namespace Whiteboard.App
                 assessment.ScoreSummary != null)
             {
                 PronunciationScoreSummary summary = assessment.ScoreSummary;
+                card.PronunciationSummary = summary;
+                card.PracticeReferenceText = referenceText;
                 bool passed = summary.OverallScore >= 75.0;
                 int stars = summary.RewardStars;
 

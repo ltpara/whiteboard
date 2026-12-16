@@ -36,6 +36,18 @@ namespace Whiteboard.App
         {
             if (!CanUseTeachingTools) return;
             TeachingToolsPopup.IsOpen = false;
+            OpenTranslationWindowCore();
+        }
+
+        private void OpenTranslationTool_Click(object sender, RoutedEventArgs e)
+        {
+            SubjectToolsPopup.IsOpen = false;
+            if (_isPreviewMode) return;
+            OpenTranslationWindowCore();
+        }
+
+        private void OpenTranslationWindowCore()
+        {
             FinishCanvasInteraction();
 
             if (_translationWindow != null)

@@ -1918,6 +1918,9 @@ namespace Whiteboard.App
 
             IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
+            card.GrammarResult = valid.Count > 0
+                ? new GrammarFeedbackResult(request, valid, BuildPolishedSentence(source, valid), result.Elapsed)
+                : null;
             card.FeedbackPanel.Children.Clear();
             if (valid.Count == 0)
             {
@@ -3611,6 +3614,10 @@ namespace Whiteboard.App
             public StackPanel FeedbackPanel { get; set; }
             public StackPanel NormalActionsPanel { get; set; }
             public StackPanel EditActionsPanel { get; set; }
+            public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.Now;
+            public GrammarFeedbackResult GrammarResult { get; set; }
+            public PronunciationScoreSummary PronunciationSummary { get; set; }
+            public string PracticeReferenceText { get; set; }
 
             public MessageCard(ClassroomRole role, Guid turnId, SpeechLanguage language)
             {

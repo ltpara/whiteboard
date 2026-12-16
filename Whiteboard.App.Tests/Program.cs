@@ -156,6 +156,8 @@ namespace Whiteboard.App.Tests
                     TranslationToolIsNonModalAndTeachingScoped();
                     TranslationWindowVoiceSwapAndInsertWorkTogether();
                     SelectedCanvasTextOneClickTranslationAndAppendUndo();
+                    TutorTranscriptDocxTxtJsonRoundTripAndLessonImport();
+                    TutorSummaryInsertUndoAndPreparationModeAccess();
                     Console.WriteLine("Classroom translation window checks passed.");
                     return 0;
                 }
@@ -219,6 +221,8 @@ namespace Whiteboard.App.Tests
                 TranslationToolIsNonModalAndTeachingScoped();
                 TranslationWindowVoiceSwapAndInsertWorkTogether();
                 SelectedCanvasTextOneClickTranslationAndAppendUndo();
+                TutorTranscriptDocxTxtJsonRoundTripAndLessonImport();
+                TutorSummaryInsertUndoAndPreparationModeAccess();
                 CaptureAndDesktopInkPreserveLesson();
                 if (args.Contains("--desktop-ink")) DesktopOverlayHitTesting();
                 AnimationInspectorEditsAndOrdersSteps();

@@ -34,6 +34,7 @@ namespace Whiteboard.App
         public Func<string> DescribeTranslationBackend { get; }
         public Func<string> DescribePronunciationBackend { get; }
         public Func<bool> IsOnlineApiEnabled { get; }
+        public Action<TutorTranscriptDocument> InsertSummaryToWhiteboard { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -50,7 +51,8 @@ namespace Whiteboard.App
             bool hasDedicatedChineseSpeechModel = false,
             Func<bool> isOnlineApiEnabled = null,
             PronunciationApiSettingsStore pronunciationSettings = null,
-            Func<string> describePronunciationBackend = null)
+            Func<string> describePronunciationBackend = null,
+            Action<TutorTranscriptDocument> insertSummaryToWhiteboard = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -73,6 +75,7 @@ namespace Whiteboard.App
             DescribeTranslationBackend = describeTranslationBackend;
             DescribePronunciationBackend = describePronunciationBackend;
             IsOnlineApiEnabled = isOnlineApiEnabled;
+            InsertSummaryToWhiteboard = insertSummaryToWhiteboard;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);
