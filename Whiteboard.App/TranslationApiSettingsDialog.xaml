@@ -1,0 +1,67 @@
+<Window x:Class="Whiteboard.App.TranslationApiSettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="翻译引擎设置" Width="560" Height="450" MinWidth="480" MinHeight="410"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="#F5F7FB">
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,14">
+            <TextBlock Text="翻译引擎设置" FontSize="20" FontWeight="SemiBold" Foreground="#172033" />
+            <TextBlock Text="支持配置 DeepSeek 或任意 OpenAI 兼容接口；未启用、断网或请求失败时自动回退到本地 Qwen / 离线 Marian 模型。"
+                       Margin="0,5,0,0" FontSize="12.5" Foreground="#667085" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <CheckBox x:Name="EnableApiCheckBox" Grid.Row="1" Margin="0,0,0,14"
+                  Content="优先使用在线翻译 API（断网自动回退本地模型）"
+                  FontSize="14" FontWeight="SemiBold" Foreground="#172033"
+                  Checked="EnableApiCheckBox_Changed" Unchecked="EnableApiCheckBox_Changed" />
+
+        <StackPanel x:Name="ApiFieldsPanel" Grid.Row="2">
+            <TextBlock Text="API 地址（Base URL）" FontSize="13" Foreground="#344054" Margin="0,0,0,4" />
+            <TextBox x:Name="BaseUrlTextBox" Height="36" VerticalContentAlignment="Center" Padding="10,4"
+                     FontSize="14" Background="White" BorderBrush="#D8DFEA" />
+            <TextBlock Text="例如：https://api.deepseek.com/v1（或第三方 OpenAI 兼容中转地址）"
+                       FontSize="11.5" Foreground="#667085" Margin="0,3,0,10" />
+
+            <TextBlock Text="模型名称（Model ID）" FontSize="13" Foreground="#344054" Margin="0,0,0,4" />
+            <TextBox x:Name="ModelTextBox" Height="36" VerticalContentAlignment="Center" Padding="10,4"
+                     FontSize="14" Background="White" BorderBrush="#D8DFEA" />
+            <TextBlock Text="例如：deepseek-chat、deepseek-v4.1 等你所用接口支持的模型名称"
+                       FontSize="11.5" Foreground="#667085" Margin="0,3,0,10" />
+
+            <TextBlock Text="API Key" FontSize="13" Foreground="#344054" Margin="0,0,0,4" />
+            <PasswordBox x:Name="ApiKeyPasswordBox" Height="36" VerticalContentAlignment="Center" Padding="10,4"
+                         FontSize="14" Background="White" BorderBrush="#D8DFEA" />
+            <TextBlock Text="密钥仅使用当前 Windows 用户的 DPAPI 加密存储在本地。"
+                       FontSize="11.5" Foreground="#667085" Margin="0,3,0,0" />
+        </StackPanel>
+
+        <Border Grid.Row="4" Background="White" BorderBrush="#E0E5ED" BorderThickness="1"
+                CornerRadius="6" Padding="10" Margin="0,12,0,14" VerticalAlignment="Stretch">
+            <TextBlock x:Name="TestStatusText" Text="点击“测试连接”可验证当前 API 配置。"
+                       FontSize="12.5" Foreground="#526178" TextWrapping="Wrap" />
+        </Border>
+
+        <Grid Grid.Row="5">
+            <Button x:Name="TestButton" Content="测试连接" HorizontalAlignment="Left"
+                    MinWidth="96" Height="38" Padding="14,0" Background="White" BorderBrush="#D8DFEA"
+                    Click="TestButton_Click" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SaveButton" Content="保存" MinWidth="88" Height="38" Margin="0,0,8,0"
+                        Padding="16,0" Background="#2458A6" BorderBrush="#2458A6" Foreground="White"
+                        FontWeight="SemiBold" Click="SaveButton_Click" />
+                <Button Content="取消" MinWidth="76" Height="38" Padding="14,0" Background="White"
+                        BorderBrush="#D8DFEA" Click="CancelButton_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

@@ -170,7 +170,7 @@ namespace ClassroomAi.Onnx
                     if (HasRepeatedLoop(generatedTokens))
                         throw new TranslationIncompleteException("The offline translation stopped because the model repeated a token sequence.");
 
-                    cache = CaptureDecoderCache(outputs);
+                    CaptureDecoderCache(outputs, cache);
                 }
             }
 
@@ -243,22 +243,21 @@ namespace ClassroomAi.Onnx
             return new DenseTensor<float>(Array.Empty<float>(), shape);
         }
 
-        private Dictionary<string, DenseTensor<float>> CaptureDecoderCache(
-            IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs)
+        private void CaptureDecoderCache(IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs,
+            Dictionary<string, DenseTensor<float>> cache)
         {
-            var cache = new Dictionary<string, DenseTensor<float>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, NodeMetadata> input in _decoder.InputMetadata)
             {
                 if (!input.Key.StartsWith("past_key_values.", StringComparison.Ordinal)) continue;
+                // The cached branch emits empty encoder tensors. Reuse the first step's cross-attention keys and values.
+                if (input.Key.Contains(".encoder.") && cache.ContainsKey(input.Key)) continue;
                 string outputName = "present." + input.Key.Substring("past_key_values.".Length);
                 DisposableNamedOnnxValue output = outputs.FirstOrDefault(item =>
                     string.Equals(item.Name, outputName, StringComparison.Ordinal));
                 if (output == null)
                     throw new TranslationEngineException("The translation decoder returned no cache tensor for " + input.Key + ".");
-                cache.Add(input.Key, CloneTensor(output.AsTensor<float>()));
+                cache[input.Key] = CloneTensor(output.AsTensor<float>());
             }
-
-            return cache;
         }
 
         private static DenseTensor<float> CloneTensor(Tensor<float> tensor)
@@ -347,23 +346,23 @@ namespace ClassroomAi.Onnx
         {
             int low = start + 1;
             int high = paragraph.Length;
-            int best = low;
+            int best = char.IsSurrogatePair(paragraph, start) ? Math.Min(paragraph.Length, start + 2) : low;
             while (low <= high)
             {
-                int middle = low + (high - low) / 2;
-                if (middle < paragraph.Length && char.IsHighSurrogate(paragraph[middle - 1]) && char.IsLowSurrogate(paragraph[middle]))
-                    middle--;
-                if (middle <= start) middle = start + 1;
+                int rawMiddle = low + (high - low) / 2;
+                int candidate = rawMiddle;
+                if (candidate < paragraph.Length && char.IsHighSurrogate(paragraph[candidate - 1]) && char.IsLowSurrogate(paragraph[candidate]))
+                    candidate = candidate - 1 > start ? candidate - 1 : Math.Min(paragraph.Length, candidate + 1);
 
-                int tokenCount = EncodeSource(paragraph.Substring(start, middle - start)).Length;
+                int tokenCount = EncodeSource(paragraph.Substring(start, candidate - start)).Length;
                 if (tokenCount <= MaximumInputTokenCount)
                 {
-                    best = middle;
-                    low = middle + 1;
+                    best = candidate;
+                    low = Math.Max(rawMiddle, candidate) + 1;
                 }
                 else
                 {
-                    high = middle - 1;
+                    high = Math.Min(rawMiddle, candidate) - 1;
                 }
             }
 
@@ -393,12 +392,12 @@ namespace ClassroomAi.Onnx
 
         private uint[] EncodeSource(string text)
         {
-            string modelInput = _direction == TranslationDirection.EnglishToChinese
-                ? ">>cmn_Hans<< " + text
-                : text;
             try
             {
-                return _tokenizer.Encode(modelInput);
+                uint[] tokens = _tokenizer.Encode(text);
+                // Marian expects the target language ID before the tokenized source.
+                return _direction == TranslationDirection.EnglishToChinese
+                    ? new uint[] { 5 }.Concat(tokens).ToArray() : tokens;
             }
             catch (Exception exception)
             {
@@ -409,8 +408,8 @@ namespace ClassroomAi.Onnx
         private void VerifyTokenizerContract()
         {
             if (_direction != TranslationDirection.EnglishToChinese) return;
-            uint[] targetPrefix = _tokenizer.Encode(">>cmn_Hans<<");
-            if (targetPrefix.Length < 2 || targetPrefix[0] != 5 || targetPrefix[targetPrefix.Length - 1] != (uint)_configuration.EosTokenId)
+            uint[] probe = EncodeSource("Hello");
+            if (_tokenizer.Decode(new uint[] { 5 }).Trim() != ">>cmn_Hans<<" || probe[probe.Length - 1] != (uint)_configuration.EosTokenId)
                 throw new TranslationResourceException("The English-to-Chinese tokenizer does not match the expected target-language prefix.");
         }
 
@@ -479,11 +478,14 @@ namespace ClassroomAi.Onnx
 
         private void DisposeResources()
         {
-            _decoder?.Dispose();
-            _encoder?.Dispose();
-            _tokenizer?.Dispose();
+            try { _decoder?.Dispose(); } catch { }
+            try { _encoder?.Dispose(); } catch { }
+            try { _tokenizer?.Dispose(); } catch { }
             if (!string.IsNullOrWhiteSpace(_temporaryTokenizerDirectory) && Directory.Exists(_temporaryTokenizerDirectory))
-                Directory.Delete(_temporaryTokenizerDirectory, true);
+            {
+                try { Directory.Delete(_temporaryTokenizerDirectory, true); }
+                catch { }
+            }
         }
     }
 

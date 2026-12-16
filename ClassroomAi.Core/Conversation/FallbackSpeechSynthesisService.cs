@@ -8,7 +8,7 @@ namespace ClassroomAi.Core.Conversation
     /// <summary>
     /// Tries a preferred local speech engine and falls back to a second local engine.
     /// </summary>
-    public sealed class FallbackSpeechSynthesisService : ILocalSpeechSynthesisService
+    public sealed class FallbackSpeechSynthesisService : ILocalSpeechSynthesisService, ISpeechSynthesisWarmup
     {
         private readonly ILocalSpeechSynthesisService _primary;
         private readonly ILocalSpeechSynthesisService _fallback;
@@ -24,6 +24,23 @@ namespace ClassroomAi.Core.Conversation
             _fallback = fallback ?? throw new ArgumentNullException(nameof(fallback));
             if (ReferenceEquals(primary, fallback))
                 throw new ArgumentException("The primary and fallback speech services must be different instances.");
+        }
+
+        public async Task WarmUpAsync(CancellationToken cancellationToken)
+        {
+            if (!(_primary is ISpeechSynthesisWarmup warmup)) return;
+            ThrowIfDisposing();
+            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ThrowIfDisposing();
+                cancellationToken.ThrowIfCancellationRequested();
+                await warmup.WarmUpAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _workQueue.Release();
+            }
         }
 
         public async Task<SpeechSynthesisResult> SynthesizeAsync(string text,

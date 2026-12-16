@@ -50,7 +50,15 @@ namespace ClassroomAi.Windows
                 _output = new WaveOutEvent();
                 _playbackStopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
                 _output.PlaybackStopped += Output_PlaybackStopped;
-                _output.Init(_reader);
+                try
+                {
+                    _output.Init(_reader);
+                }
+                catch
+                {
+                    CleanupPlayback(_output, null);
+                    throw;
+                }
                 _started = false;
                 _stopRequested = false;
                 output = _output;

@@ -77,7 +77,7 @@ namespace ClassroomAi.SystemSpeech
             using (var synthesizer = new SpeechSynthesizer())
             using (var output = new MemoryStream())
             {
-                SelectEnglishVoice(synthesizer);
+                SelectVoiceForText(synthesizer, text);
                 synthesizer.Rate = _options.Rate;
                 synthesizer.SetOutputToWaveStream(output);
                 var completed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -128,6 +128,41 @@ namespace ClassroomAi.SystemSpeech
                 stopwatch.Stop();
                 return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed);
             }
+        }
+
+        private void SelectVoiceForText(SpeechSynthesizer synthesizer, string text)
+        {
+            if (ContainsChineseCharacters(text))
+            {
+                InstalledVoice chineseVoice = null;
+                foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+                {
+                    if (!installedVoice.Enabled ||
+                        !installedVoice.VoiceInfo.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    chineseVoice = installedVoice;
+                    if (string.Equals(installedVoice.VoiceInfo.Culture.Name, "zh-CN", StringComparison.OrdinalIgnoreCase))
+                        break;
+                }
+                if (chineseVoice != null)
+                {
+                    synthesizer.SelectVoice(chineseVoice.VoiceInfo.Name);
+                    return;
+                }
+            }
+            SelectEnglishVoice(synthesizer);
+        }
+
+        private static bool ContainsChineseCharacters(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF'))
+                    return true;
+            }
+            return false;
         }
 
         private void SelectEnglishVoice(SpeechSynthesizer synthesizer)

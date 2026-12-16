@@ -10,6 +10,7 @@ namespace Whiteboard.App
     internal sealed class TutorWindowServices
     {
         private readonly object _gate = new object();
+        private readonly bool _ownsConversation;
         private Task _disposeTask;
 
         public ITranslationService Translation { get; }
@@ -25,6 +26,11 @@ namespace Whiteboard.App
         public string ClassroomTopic { get; }
         public string ModelDirectory { get; }
         public bool HasEnglishSpeechVoice { get; }
+        public bool HasNeuralSpeechModel { get; }
+        public bool HasDedicatedChineseSpeechModel { get; }
+        public TutorVoiceSettingsStore VoiceSettings { get; }
+        public Action<System.Windows.Window> OpenTranslationSettings { get; }
+        public Func<string> DescribeTranslationBackend { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -32,7 +38,13 @@ namespace Whiteboard.App
             IAudioPlaybackService audioPlayback, IForcedAlignmentService forcedAlignment,
             IPronunciationAssessmentService pronunciationAssessment,
             IAudioQualityProfileStore audioProfiles, Func<int, IAudioCaptureService> createAudioCapture,
-            string classroomTopic, string modelDirectory, bool hasEnglishSpeechVoice)
+            string classroomTopic, string modelDirectory, bool hasEnglishSpeechVoice,
+            bool ownsConversation = true,
+            Action<System.Windows.Window> openTranslationSettings = null,
+            Func<string> describeTranslationBackend = null,
+            bool hasNeuralSpeechModel = false,
+            TutorVoiceSettingsStore voiceSettings = null,
+            bool hasDedicatedChineseSpeechModel = false)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -46,6 +58,12 @@ namespace Whiteboard.App
             CreateAudioCapture = createAudioCapture ?? throw new ArgumentNullException(nameof(createAudioCapture));
             ClassroomTopic = classroomTopic ?? string.Empty;
             HasEnglishSpeechVoice = hasEnglishSpeechVoice;
+            HasNeuralSpeechModel = hasNeuralSpeechModel;
+            HasDedicatedChineseSpeechModel = hasDedicatedChineseSpeechModel;
+            VoiceSettings = voiceSettings;
+            _ownsConversation = ownsConversation;
+            OpenTranslationSettings = openTranslationSettings;
+            DescribeTranslationBackend = describeTranslationBackend;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);
@@ -70,11 +88,13 @@ namespace Whiteboard.App
                 .ConfigureAwait(false);
             await DisposeServiceAsync(SpeechRecognition, service => service.DisposeAsync(), error => firstError ??= error)
                 .ConfigureAwait(false);
-            await DisposeServiceAsync(Conversation, service => service.DisposeAsync(), error => firstError ??= error)
-                .ConfigureAwait(false);
+            if (_ownsConversation)
+                await DisposeServiceAsync(Conversation, service => service.DisposeAsync(), error => firstError ??= error)
+                    .ConfigureAwait(false);
             await DisposeServiceAsync(SpeechSynthesis, service => service.DisposeAsync(), error => firstError ??= error)
                 .ConfigureAwait(false);
-            AudioPlayback.Dispose();
+            try { AudioPlayback.Dispose(); }
+            catch (Exception error) { firstError ??= error; }
             if (firstError != null) throw firstError;
         }
 

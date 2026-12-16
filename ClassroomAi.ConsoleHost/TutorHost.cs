@@ -1,0 +1,84 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Translation;
+using ClassroomAi.Llm;
+using System;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ClassroomAi.ConsoleHost;
+
+internal sealed class TutorHost : IProgress<string>
+{
+    public static async Task<int> RunAsync(string modelDirectory)
+    {
+        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
+        var progress = new TutorHost();
+        string line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            using var cancellation = new CancellationTokenSource();
+            // Keep stdin responsive during model loading and prompt evaluation.
+            Task current = Task.Run(() => ProcessAsync(service, progress, line, cancellation.Token));
+            string command = Console.ReadLine();
+            if (command != "done") cancellation.Cancel();
+            await current;
+            if (command == null) break;
+        }
+        return 0;
+    }
+
+    private static async Task ProcessAsync(LocalEnglishTutorService service, TutorHost progress,
+        string line, CancellationToken token)
+    {
+        try
+        {
+            string cleanedLine = line.TrimStart('\uFEFF');
+            using var json = JsonDocument.Parse(cleanedLine);
+            var input = json.RootElement;
+            if (input.TryGetProperty("TranslateText", out var translateText))
+            {
+                TranslationDirection direction = input.TryGetProperty("Direction", out var dirProp)
+                    ? (TranslationDirection)dirProp.GetInt32()
+                    : TranslationDirection.Auto;
+                var request = new TranslationRequest(translateText.GetString(), direction);
+                var result = await service.TranslateAsync(request, token);
+                Send(new
+                {
+                    result.TranslatedText,
+                    Direction = (int)result.Direction,
+                    Status = (int)result.Status,
+                    result.ProviderName
+                });
+            }
+            else if (input.TryGetProperty("StudentText", out var text))
+            {
+                var history = input.GetProperty("History").Deserialize<ConversationMessage[]>();
+                string topic = input.GetProperty("ClassroomTopic").GetString();
+                TutorDifficultyLevel difficulty = input.TryGetProperty("Difficulty", out var diffProp)
+                    ? (TutorDifficultyLevel)diffProp.GetInt32()
+                    : TutorDifficultyLevel.Intermediate;
+                var request = new TutorRequest(text.GetString(), topic, history, difficulty: difficulty);
+                var reply = await service.ReplyAsync(request, progress, token);
+                Send(new { reply.Text });
+            }
+            else
+            {
+                var request = input.Deserialize<GrammarFeedbackRequest>();
+                var result = await service.ReviewAsync(request, token);
+                Send(new { result.Corrections });
+            }
+        }
+        catch (Exception error)
+        {
+            Send(new { Error = error.Message });
+        }
+    }
+
+    public void Report(string value) => Send(new { Chunk = value });
+
+    private static void Send(object message) => Console.WriteLine(JsonSerializer.Serialize(message));
+}

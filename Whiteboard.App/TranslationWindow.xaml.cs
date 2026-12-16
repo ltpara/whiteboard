@@ -12,6 +12,9 @@ namespace Whiteboard.App
     public partial class TranslationWindow : Window
     {
         private readonly ITranslationService _service;
+        private readonly Action<Window> _openSettings;
+        private readonly Func<string> _describeBackend;
+        private readonly Func<bool> _isOnlineEnabled;
         private readonly Guid _sessionId = Guid.NewGuid();
         private readonly DispatcherTimer _debounceTimer;
         private Guid _turnId;
@@ -22,8 +25,20 @@ namespace Whiteboard.App
         private bool _closing;
 
         public TranslationWindow(ITranslationService service)
+            : this(service, null, null, null)
+        {
+        }
+
+        internal TranslationWindow(
+            ITranslationService service,
+            Action<Window> openSettings,
+            Func<string> describeBackend,
+            Func<bool> isOnlineEnabled)
         {
             _service = service ?? throw new ArgumentNullException(nameof(service));
+            _openSettings = openSettings;
+            _describeBackend = describeBackend;
+            _isOnlineEnabled = isOnlineEnabled;
             InitializeComponent();
             DirectionSelector.ItemsSource = new[]
             {
@@ -35,16 +50,34 @@ namespace Whiteboard.App
             DirectionSelector.SelectedValuePath = nameof(DirectionOption.Direction);
             DirectionSelector.SelectedValue = TranslationDirection.Auto;
 
+            if (_openSettings != null)
+                SettingsButton.Visibility = Visibility.Visible;
+
             _debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromMilliseconds(400)
+                Interval = GetDebounceInterval()
             };
             _debounceTimer.Tick += DebounceTimer_Tick;
             TextCompositionManager.AddPreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.AddPreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);
             TextCompositionManager.AddPreviewTextInputHandler(InputText, InputText_PreviewTextInput);
+            RefreshBackendStatus();
             Loaded += TranslationWindow_Loaded;
             Closed += TranslationWindow_Closed;
+        }
+
+        internal void RefreshBackendStatus()
+        {
+            _debounceTimer.Interval = GetDebounceInterval();
+            if (_describeBackend != null)
+                EngineSubtitleText.Text = "当前引擎：" + _describeBackend();
+        }
+
+        private TimeSpan GetDebounceInterval()
+        {
+            return _isOnlineEnabled != null && _isOnlineEnabled()
+                ? TimeSpan.FromMilliseconds(850)
+                : TimeSpan.FromMilliseconds(400);
         }
 
         private void TranslationWindow_Loaded(object sender, RoutedEventArgs e)
@@ -52,10 +85,20 @@ namespace Whiteboard.App
             InputText.Focus();
         }
 
+        private void SettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            _openSettings?.Invoke(this);
+        }
+
         private void InputText_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppressTextChanged || _isImeComposing || _closing) return;
             ScheduleTranslation();
+        }
+
+        private void InputText_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _isImeComposing = false;
         }
 
         private void DirectionSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -74,6 +117,11 @@ namespace Whiteboard.App
 
         private void InputText_PreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
         {
+            if (string.IsNullOrEmpty(e.TextComposition?.CompositionText))
+            {
+                _isImeComposing = false;
+                return;
+            }
             _isImeComposing = true;
             _debounceTimer.Stop();
         }
@@ -94,6 +142,7 @@ namespace Whiteboard.App
             InvalidateCurrentTranslation();
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
+            TranslationStatusText.ToolTip = null;
 
             if (string.IsNullOrWhiteSpace(InputText.Text))
             {
@@ -105,6 +154,7 @@ namespace Whiteboard.App
             if (_turnId == Guid.Empty)
                 _turnId = Guid.NewGuid();
             StatusText.Text = "正在等待输入…";
+            _debounceTimer.Interval = GetDebounceInterval();
             _debounceTimer.Start();
         }
 
@@ -132,6 +182,19 @@ namespace Whiteboard.App
             _ = TranslateCurrentAsync();
         }
 
+        private void CopyButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(TranslationText.Text)) return;
+            try
+            {
+                Clipboard.SetText(TranslationText.Text);
+                StatusText.Text = "已复制译文";
+            }
+            catch
+            {
+            }
+        }
+
         private async Task TranslateCurrentAsync()
         {
             if (_closing || string.IsNullOrWhiteSpace(InputText.Text)) return;
@@ -144,7 +207,9 @@ namespace Whiteboard.App
             if (_turnId == Guid.Empty)
                 _turnId = Guid.NewGuid();
             string sourceText = InputText.Text;
-            TranslationDirection direction = (TranslationDirection)DirectionSelector.SelectedValue;
+            TranslationDirection direction = DirectionSelector.SelectedValue is TranslationDirection selected
+                ? selected
+                : TranslationDirection.Auto;
             long revision = _revision;
             Guid turnId = _turnId;
             var cancellation = new CancellationTokenSource();
@@ -152,7 +217,8 @@ namespace Whiteboard.App
             var request = new TranslationRequest(sourceText, direction, _sessionId, turnId, revision);
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
-            StatusText.Text = "正在准备离线翻译…";
+            TranslationStatusText.ToolTip = null;
+            StatusText.Text = _isOnlineEnabled != null && _isOnlineEnabled() ? "正在翻译…" : "正在本地翻译…";
 
             try
             {
@@ -175,7 +241,10 @@ namespace Whiteboard.App
                         break;
                     default:
                         StatusText.Text = "翻译完成";
-                        TranslationStatusText.Text = $"本机离线翻译 · {result.Elapsed.TotalMilliseconds:F0} ms";
+                        string provider = string.IsNullOrWhiteSpace(result.ProviderName)
+                            ? "本机离线翻译"
+                            : result.ProviderName;
+                        TranslationStatusText.Text = $"{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
                         break;
                 }
             }
@@ -223,6 +292,7 @@ namespace Whiteboard.App
 
         private void ClearButton_Click(object sender, RoutedEventArgs e)
         {
+            _isImeComposing = false;
             _debounceTimer.Stop();
             InvalidateCurrentTranslation();
             _suppressTextChanged = true;
@@ -245,6 +315,12 @@ namespace Whiteboard.App
         {
             if (e.Key == Key.Escape)
             {
+                if (DirectionSelector.IsDropDownOpen)
+                {
+                    DirectionSelector.IsDropDownOpen = false;
+                    e.Handled = true;
+                    return;
+                }
                 Close();
                 e.Handled = true;
                 return;
@@ -261,6 +337,7 @@ namespace Whiteboard.App
         {
             _closing = true;
             _debounceTimer.Stop();
+            _debounceTimer.Tick -= DebounceTimer_Tick;
             InvalidateCurrentTranslation();
             TextCompositionManager.RemovePreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.RemovePreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);

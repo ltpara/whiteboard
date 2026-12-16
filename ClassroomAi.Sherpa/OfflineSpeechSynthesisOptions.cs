@@ -3,6 +3,14 @@ using System.IO;
 
 namespace ClassroomAi.Sherpa
 {
+    public enum OfflineTtsModelKind
+    {
+        Auto = 0,
+        Vits = 1,
+        Kokoro = 2,
+        Kitten = 3
+    }
+
     public sealed class OfflineSpeechSynthesisOptions
     {
         public string ModelDirectory { get; }
@@ -10,15 +18,35 @@ namespace ClassroomAi.Sherpa
         public string TokensFileName { get; }
         public string DataDirectoryName { get; }
         public string LexiconFileName { get; }
+        public string VoicesFileName { get; }
+        public string DictDirectoryName { get; }
+        public string Language { get; }
+        public OfflineTtsModelKind ModelKind { get; }
         public int NumberOfThreads { get; }
         public int SpeakerId { get; }
         public float Speed { get; }
         public int MaximumCharacters { get; }
+        public Func<int> SpeakerIdProvider { get; }
+        public Func<int> ChineseSpeakerIdProvider { get; }
+        public Func<float> SpeedProvider { get; }
 
-        public OfflineSpeechSynthesisOptions(string modelDirectory, string modelFileName,
-            int numberOfThreads = 2, int speakerId = 0, float speed = 1.0f,
-            int maximumCharacters = 500, string tokensFileName = "tokens.txt",
-            string dataDirectoryName = "espeak-ng-data", string lexiconFileName = null)
+        public OfflineSpeechSynthesisOptions(
+            string modelDirectory,
+            string modelFileName,
+            int numberOfThreads = 4,
+            int speakerId = 0,
+            float speed = 1.0f,
+            int maximumCharacters = 800,
+            string tokensFileName = "tokens.txt",
+            string dataDirectoryName = "espeak-ng-data",
+            string lexiconFileName = null,
+            string voicesFileName = null,
+            string dictDirectoryName = null,
+            string language = "en",
+            OfflineTtsModelKind modelKind = OfflineTtsModelKind.Auto,
+            Func<int> speakerIdProvider = null,
+            Func<float> speedProvider = null,
+            Func<int> chineseSpeakerIdProvider = null)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit speech synthesis model directory is required.", nameof(modelDirectory));
@@ -38,10 +66,46 @@ namespace ClassroomAi.Sherpa
             TokensFileName = tokensFileName;
             DataDirectoryName = dataDirectoryName;
             LexiconFileName = lexiconFileName;
+            VoicesFileName = voicesFileName;
+            DictDirectoryName = dictDirectoryName;
+            Language = language ?? string.Empty;
+            ModelKind = modelKind;
             NumberOfThreads = numberOfThreads;
             SpeakerId = speakerId;
             Speed = speed;
             MaximumCharacters = maximumCharacters;
+            SpeakerIdProvider = speakerIdProvider;
+            ChineseSpeakerIdProvider = chineseSpeakerIdProvider;
+            SpeedProvider = speedProvider;
+        }
+
+        public static string ResolveModelFileName(string modelDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(modelDirectory) || !Directory.Exists(modelDirectory))
+                return null;
+            if (File.Exists(Path.Combine(modelDirectory, "model.int8.onnx")))
+                return "model.int8.onnx";
+            if (File.Exists(Path.Combine(modelDirectory, "model.onnx")))
+                return "model.onnx";
+            return null;
+        }
+
+        public static OfflineTtsModelKind DetectModelKind(string modelDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(modelDirectory) || !Directory.Exists(modelDirectory))
+                return OfflineTtsModelKind.Vits;
+            if (File.Exists(Path.Combine(modelDirectory, "voices.bin")))
+                return OfflineTtsModelKind.Kokoro;
+            return OfflineTtsModelKind.Vits;
+        }
+
+        public static bool IsModelAvailable(string modelDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(modelDirectory) || !Directory.Exists(modelDirectory))
+                return false;
+            return File.Exists(Path.Combine(modelDirectory, "manifest.json")) &&
+                   File.Exists(Path.Combine(modelDirectory, "tokens.txt")) &&
+                   ResolveModelFileName(modelDirectory) != null;
         }
     }
 }

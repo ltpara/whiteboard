@@ -73,16 +73,19 @@ namespace ClassroomAi.Onnx
                 ClassroomPhraseCatalog phraseCatalog = GetPhraseCatalog();
                 if (phraseCatalog.TryTranslate(request.Text, direction, out string phraseTranslation))
                     return new TranslationResult(request, phraseTranslation, direction, TranslationStatus.PhraseMatched,
-                        stopwatch.Elapsed);
+                        stopwatch.Elapsed, "课堂审核短语");
 
                 cancellationToken.ThrowIfCancellationRequested();
+                string normalizedSource = TranslationTextCleaner.NormalizeSourceForDirection(request.Text, direction);
                 MarianDirectionModel model = GetOrCreateModel(direction);
-                string translated = model.Translate(request.Text, cancellationToken);
+                string rawTranslated = model.Translate(normalizedSource, cancellationToken);
+                string translated = TranslationTextCleaner.CleanModelOutput(normalizedSource, rawTranslated, direction);
                 if (string.IsNullOrWhiteSpace(translated))
                     throw new TranslationEngineException("The offline translation model returned an empty translation.");
 
                 stopwatch.Stop();
-                return new TranslationResult(request, translated, direction, TranslationStatus.Translated, stopwatch.Elapsed);
+                return new TranslationResult(request, translated, direction, TranslationStatus.Translated,
+                    stopwatch.Elapsed, "离线 Marian");
             }
             finally
             {

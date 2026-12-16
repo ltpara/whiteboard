@@ -23,6 +23,9 @@ internal static class Program
         try
         {
             RunCoreTests();
+            RunPlanBUpgradeTests();
+            RunKokoroPhonemizerTests();
+            await RunHybridFallbackTests();
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
             await RunCancellationTest();
@@ -201,6 +204,85 @@ internal static class Program
         Equal(sessionId, result.SessionId, "Session correlation");
         Equal(turnId, result.TurnId, "Turn correlation");
         Equal(12L, result.Revision, "Revision correlation");
+    }
+
+    private static void RunPlanBUpgradeTests()
+    {
+        // 1. Unsorted grammar corrections must apply cleanly without corrupting text.
+        const string sentence = "I go there yesterday and ate two apple.";
+        var unsorted = new[]
+        {
+            new GrammarCorrection(29, 9, "two apple", "two apples", "number", "Plural noun after two."),
+            new GrammarCorrection(0, 20, "I go there yesterday", "I went there yesterday", "tense", "Past tense with yesterday.")
+        };
+        string applied = GrammarCorrectionValidator.Apply(sentence, unsorted);
+        Equal("I went there yesterday and ate two apples.", applied, "Unsorted grammar corrections applied in order");
+
+        // 2. TranslationTextCleaner cleans Vosk Chinese spacing, PUA mojibake, and stray subtitle dashes.
+        Equal("我喜欢吃苹果",
+            TranslationTextCleaner.NormalizeSourceForDirection("我 喜欢 吃 苹果", TranslationDirection.ChineseToEnglish),
+            "Collapse CJK inter-word spaces");
+        Equal("我在学习 English grammar",
+            TranslationTextCleaner.NormalizeSourceForDirection("我 在 学习 English grammar", TranslationDirection.ChineseToEnglish),
+            "Preserve English spaces when collapsing CJK spaces");
+        Equal("你好！",
+            TranslationTextCleaner.CleanModelOutput("Hi!", "\"你好\uE4CF！\"", TranslationDirection.EnglishToChinese),
+            "Clean PUA mojibake and wrapping quotes");
+        Equal("Hello, teacher.",
+            TranslationTextCleaner.CleanModelOutput("老师好", "- Hello, teacher.", TranslationDirection.ChineseToEnglish),
+            "Clean stray OpenSubtitles leading dash");
+
+        // 3. Unpaired surrogate must not crash ClassroomPhraseCatalog.
+        True(!ClassroomPhraseCatalog.Empty.TryTranslate("Hello \uD800 world", TranslationDirection.EnglishToChinese, out _),
+            "Unpaired surrogate safe in phrase catalog");
+
+        // 4. OpenAI-compatible DeepSeek endpoint resolution.
+        var ds1 = new OpenAiCompatibleTranslationOptions(true, "https://api.deepseek.com", "sk-test", "deepseek-v4.1");
+        Equal("https://api.deepseek.com/v1/chat/completions", ds1.ResolveChatCompletionsUri().AbsoluteUri,
+            "Resolve DeepSeek root base URL");
+        var ds2 = new OpenAiCompatibleTranslationOptions(true, "https://api.deepseek.com/v1/", "sk-test", "deepseek-chat");
+        Equal("https://api.deepseek.com/v1/chat/completions", ds2.ResolveChatCompletionsUri().AbsoluteUri,
+            "Resolve DeepSeek /v1 base URL");
+        var ds3 = new OpenAiCompatibleTranslationOptions(true, "https://proxy.example.com/v1/chat/completions", "sk-test", "deepseek-v4.1");
+        Equal("https://proxy.example.com/v1/chat/completions", ds3.ResolveChatCompletionsUri().AbsoluteUri,
+            "Resolve full chat completions URL");
+    }
+
+    private static async Task RunHybridFallbackTests()
+    {
+        // Translation fallback chain: Online fails -> Local Qwen succeeds -> Marian untouched.
+        var failingOnline = new StubTranslationService(error: new TranslationEngineException("Network down"));
+        var workingQwen = new StubTranslationService(translation: "你好，世界！", providerName: "本地 Qwen");
+        var unusedMarian = new StubTranslationService(translation: "哈啰世界", providerName: "离线 Marian");
+
+        var hybrid = new FallbackTranslationService(new[]
+        {
+            new TranslationProviderStage("在线 API", failingOnline, isEnabled: () => true),
+            new TranslationProviderStage("本地 Qwen", workingQwen, isEnabled: () => true),
+            new TranslationProviderStage("离线 Marian", unusedMarian, isEnabled: () => true)
+        });
+
+        TranslationResult result = await hybrid.TranslateAsync(
+            new TranslationRequest("Hello, world!", TranslationDirection.Auto), CancellationToken.None);
+        Equal("你好，世界！", result.TranslatedText, "Hybrid translation fallback output");
+        Equal(1, failingOnline.CallCount, "Online provider attempted first");
+        Equal(1, workingQwen.CallCount, "Local Qwen provider used on fallback");
+        Equal(0, unusedMarian.CallCount, "Marian not invoked after Qwen succeeds");
+        True(result.ProviderName.Contains("已回退"), "Fallback provider name annotated");
+        await hybrid.DisposeAsync();
+
+        // Speech recognition fallback: SenseVoice skipped when unavailable -> Vosk runs.
+        var unusedSenseVoice = new StubSpeechRecognitionService(text: "sensevoice");
+        var workingVosk = new StubSpeechRecognitionService(text: "vosk fallback");
+        var asrFallback = new FallbackSpeechRecognitionService(
+            unusedSenseVoice, workingVosk, canUsePrimary: () => false);
+        AudioClip sample = CreatePcm16Clip(16000, 1, i => (short)(Math.Sin(i * 0.1) * 2000));
+        SpeechRecognitionResult asrResult = await asrFallback.TranscribeAsync(
+            new SpeechRecognitionRequest(sample, SpeechLanguage.English), CancellationToken.None);
+        Equal("vosk fallback", asrResult.Text, "ASR fallback used when SenseVoice unavailable");
+        Equal(0, unusedSenseVoice.CallCount, "Unavailable primary ASR not called");
+        Equal(1, workingVosk.CallCount, "Fallback ASR invoked");
+        await asrFallback.DisposeAsync();
     }
 
     private static async Task RunCancellationTest()
@@ -454,5 +536,218 @@ internal static class Program
             Dispose();
             return Task.CompletedTask;
         }
+    }
+
+    private static void RunKokoroPhonemizerTests()
+    {
+        True(!KokoroEnglishPhonemizer.IsBritishSpeaker(3), "af_heart is US speaker");
+        True(!KokoroEnglishPhonemizer.IsBritishSpeaker(16), "am_michael is US speaker");
+        True(KokoroEnglishPhonemizer.IsBritishSpeaker(21), "bf_emma is UK speaker");
+        True(KokoroEnglishPhonemizer.IsBritishSpeaker(26), "bm_george is UK speaker");
+
+        string dir = CreateTemporaryDirectory();
+        try
+        {
+            string tokensPath = Path.Combine(dir, "tokens.txt");
+            string usPath = Path.Combine(dir, "lexicon-us-en.txt");
+            string gbPath = Path.Combine(dir, "lexicon-gb-en.txt");
+
+            var tokenLines = new List<string>
+            {
+                ", 3", ". 4", "! 5", "? 6", "  16",
+                "A 24", "I 25", "O 31", "Q 33", "W 39", "Y 41", "ᵊ 42",
+                "a 43", "b 44", "d 46", "e 47", "f 48", "h 50", "i 51", "j 52", "k 53", "l 54",
+                "m 55", "n 56", "o 57", "p 58", "s 61", "t 62", "u 63", "v 64", "w 65", "z 68",
+                "ɑ 69", "ɐ 70", "ɒ 71", "æ 72", "ɔ 76", "ð 81", "ʤ 82", "ə 83", "ɛ 86", "ɜ 87",
+                "ɡ 92", "ɪ 102", "ŋ 112", "θ 119", "ɹ 123", "ɾ 125", "ʃ 131", "ʧ 133", "ʊ 135", "ʌ 138",
+                "ˈ 156", "ˌ 157", "ː 158", "ᵻ 177"
+            };
+            File.WriteAllLines(tokensPath, tokenLines, Encoding.UTF8);
+
+            File.WriteAllLines(usPath, new[]
+            {
+                "water w ˈ ɔ ɾ ə ɹ",
+                "student s t ˈ u d ᵊ n t",
+                "sentence s ˈ ɛ n t ᵊ n s",
+                "worry w ˈ ɜ ɹ i",
+                "watch w ˈ ɑ ʧ",
+                "need n ˈ i d",
+                "emma ˈ ɛ m ə",
+                "twenty t w ˈ ɛ n t i",
+                "six s ˈ ɪ k s",
+                "first f ˈ ɜ ɹ s t",
+                "hello h ə l ˈ O",
+                "no n ˈ O"
+            }, Encoding.UTF8);
+
+            File.WriteAllLines(gbPath, new[]
+            {
+                "water w ˈ ɔ ː t ə",
+                "student s t j ˈ u ː d n t",
+                "sentence s ˈ ɛ n t ᵊ n s",
+                "worry w ˈ ʌ ɹ i"
+            }, Encoding.UTF8);
+
+            var phonemizer = new KokoroEnglishPhonemizer(tokensPath, usPath, gbPath);
+
+            // Dialect selection
+            Equal("wˈɔɾəɹ", phonemizer.PhonemizeText("water", isBritish: false), "US dialect pronunciation");
+            Equal("wˈɔːtə", phonemizer.PhonemizeText("water", isBritish: true), "UK dialect pronunciation");
+
+            // Morphological inflections (never skipped!)
+            Equal("stˈudᵊnts", phonemizer.PhonemizeText("students", isBritish: false), "Regular voiceless plural -s");
+            Equal("sˈɛntᵊnsᵻz", phonemizer.PhonemizeText("sentences", isBritish: false), "US sibilant plural -es");
+            Equal("sˈɛntᵊnsɪz", phonemizer.PhonemizeText("sentences", isBritish: true), "UK sibilant plural -es");
+            Equal("wˈɜɹiz", phonemizer.PhonemizeText("worries", isBritish: false), "Regular -ies plural");
+            Equal("wˈɑʧt", phonemizer.PhonemizeText("watched", isBritish: false), "Voiceless past -ed");
+            Equal("nˈidᵻd", phonemizer.PhonemizeText("needed", isBritish: false), "US /d/ past -ed");
+            Equal("ˈɛməz", phonemizer.PhonemizeText("Emma's", isBritish: false), "Possessive 's");
+
+            // Numbers & ordinals
+            True(phonemizer.PhonemizeText("2026 1st", isBritish: false).Contains("fˈɜɹst"), "Year and ordinal expansion");
+
+            // Unknown word fallback never drops word
+            string unknown = phonemizer.PhonemizeText("Zylophix", isBritish: false);
+            True(unknown.Length >= 4, "Rule-based fallback phonemizes unseen word");
+
+            // Multi-sentence chunking
+            int[][] chunks = phonemizer.PhonemizeToCodepoints("Hello students! No worries.", isBritish: false);
+            Equal(2, chunks.Length, "Splits into two sentence phoneme chunks");
+
+            // Chinese & mixed Chinese-English Kokoro phonemizer (including Mandarin tone sandhi)
+            string zhPath = Path.Combine(dir, "lexicon-zh.txt");
+            File.WriteAllLines(zhPath, new[]
+            {
+                "你好 n i ↓ x a u ↓",
+                "早饭 ʦ a u ↓ f a ↘ n",
+                "吃 ꭧ ʰ ɨ →",
+                "了 l ə",
+                "吗 m a",
+                "不错 p u ↘ ʦ ʰ w o ↘",
+                "一 i →",
+                "样 j a ↘ ŋ",
+                "只 ꭧ ɨ →",
+                "第 t i ↘"
+            }, Encoding.UTF8);
+            var zhTokens = new List<string>(tokenLines) { "→ 171", "↗ 172", "↘ 173", "↓ 169", "ʦ 20", "ꭧ 23", "ʰ 162", "ɨ 101", "x 66" };
+            File.WriteAllLines(tokensPath, zhTokens, Encoding.UTF8);
+            var bilingualPhonemizer = new KokoroEnglishPhonemizer(tokensPath, usPath, gbPath, zhPath);
+            True(bilingualPhonemizer.HasChineseLexicon, "Loads Chinese lexicon");
+            True(KokoroEnglishPhonemizer.ContainsChineseCharacters("你好！"), "Detects Chinese characters");
+            True(!KokoroEnglishPhonemizer.ContainsChineseCharacters("Hello!"), "Does not flag pure English as Chinese");
+            string zhIpa = bilingualPhonemizer.PhonemizeText("你好！吃早饭了吗？", isBritish: false);
+            True(zhIpa.Contains("ni↗xau↓"), "Applies 3rd-tone sandhi to 你好 (↓ ↓ -> ↗ ↓)");
+            True(zhIpa.Contains("ʦau↓fa↘n"), "Matches multi-character word via FMM");
+            Equal("pu↗ʦʰwo↘", bilingualPhonemizer.PhonemizeText("不错", isBritish: false), "Applies 不 tone sandhi before 4th tone");
+            Equal("i↗ja↘ŋ", bilingualPhonemizer.PhonemizeText("一样", isBritish: false), "Applies 一 tone sandhi before 4th tone");
+            Equal("i↘ꭧɨ→", bilingualPhonemizer.PhonemizeText("一只", isBritish: false), "Applies 一 tone sandhi before 1st tone");
+            Equal("ti↘i→", bilingualPhonemizer.PhonemizeText("第一", isBritish: false), "Preserves ordinal 一 tone after 第");
+            int[][] zhChunks = bilingualPhonemizer.PhonemizeToCodepoints("你好！吃早饭了吗？", isBritish: false);
+            Equal(2, zhChunks.Length, "Splits Chinese punctuation into two chunks");
+
+            // Kokoro v1.1-zh numeric tone sandhi (1 2 3 4 5)
+            string zhV11Path = Path.Combine(dir, "lexicon-zh-v11.txt");
+            File.WriteAllLines(zhV11Path, new[]
+            {
+                "很 ㄏ ㄣ 3",
+                "好 ㄏ ㄠ 3",
+                "一 ㄧ 1",
+                "样 阳 4",
+                "不 ㄅ ㄨ 4",
+                "对 ㄉ ㄨ ㄟ 4"
+            }, Encoding.UTF8);
+            var zhV11Tokens = new List<string>(tokenLines)
+            {
+                "ㄏ 88", "ㄣ 121", "ㄠ 108", "ㄧ 127", "阳 149", "ㄅ 30", "ㄨ 134", "ㄉ 40", "ㄟ 107",
+                "1 171", "2 172", "3 169", "4 173", "5 170"
+            };
+            string v11TokensPath = Path.Combine(dir, "tokens-v11.txt");
+            File.WriteAllLines(v11TokensPath, zhV11Tokens, Encoding.UTF8);
+            var v11Phonemizer = new KokoroEnglishPhonemizer(v11TokensPath, usPath, gbPath, zhV11Path);
+            Equal("ㄏㄣ2ㄏㄠ3", v11Phonemizer.PhonemizeText("很好", isBritish: false), "Applies v1.1-zh 3+3 -> 2+3 tone sandhi");
+            Equal("ㄧ2阳4", v11Phonemizer.PhonemizeText("一样", isBritish: false), "Applies v1.1-zh 一+4 -> 2+4 tone sandhi");
+            Equal("ㄅㄨ2ㄉㄨㄟ4", v11Phonemizer.PhonemizeText("不对", isBritish: false), "Applies v1.1-zh 不+4 -> 2+4 tone sandhi");
+
+            // SpeechSentenceSplitter streaming & abbreviation checks
+            IReadOnlyList<string> split = SpeechSentenceSplitter.SplitIntoSentences(
+                "Hi! I'm Mr. Smith from the U.S. It costs $3.50 today. Would you like to practice together?");
+            Equal(3, split.Count, "Splits into 3 natural spoken sentences without breaking Mr., U.S., or $3.50");
+            Equal("Hi! I'm Mr. Smith from the U.S.", split[0], "Keeps short greeting merged with first sentence and preserves abbreviations");
+            Equal("It costs $3.50 today.", split[1], "Preserves decimal number inside sentence");
+            Equal("Would you like to practice together?", split[2], "Emits final question");
+
+            var inc = new SpeechSentenceSplitter.IncrementalSentenceBuffer();
+            var emitted = new List<string>();
+            foreach (string piece in new[] { "Great job, ", "Emma! ", "You spoke very ", "clearly today. ", "What shall we ", "try next?" })
+                emitted.AddRange(inc.Append(piece));
+            string tail = inc.Flush();
+            if (!string.IsNullOrEmpty(tail)) emitted.Add(tail);
+            Equal(2, emitted.Count, "Incremental streaming emits first sentence before stream ends");
+            Equal("Great job, Emma! You spoke very clearly today.", emitted[0], "First streamed sentence");
+            Equal("What shall we try next?", emitted[1], "Flushed second sentence");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private sealed class StubTranslationService : ITranslationService
+    {
+        private readonly string _translation;
+        private readonly string _providerName;
+        private readonly Exception _error;
+
+        public int CallCount { get; private set; }
+        public bool IsDisposed { get; private set; }
+
+        public StubTranslationService(string translation = null, string providerName = null, Exception error = null)
+        {
+            _translation = translation;
+            _providerName = providerName;
+            _error = error;
+        }
+
+        public Task<TranslationResult> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CallCount++;
+            if (_error != null) throw _error;
+            TranslationDirection dir = request.Direction == TranslationDirection.Auto
+                ? LanguageDirectionDetector.Detect(request.Text)
+                : request.Direction;
+            return Task.FromResult(new TranslationResult(
+                request, _translation ?? request.Text, dir, TranslationStatus.Translated, TimeSpan.FromMilliseconds(5), _providerName));
+        }
+
+        public void Dispose() => IsDisposed = true;
+        public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
+    }
+
+    private sealed class StubSpeechRecognitionService : ISpeechRecognitionService
+    {
+        private readonly string _text;
+        private readonly Exception _error;
+
+        public int CallCount { get; private set; }
+        public bool IsDisposed { get; private set; }
+
+        public StubSpeechRecognitionService(string text = null, Exception error = null)
+        {
+            _text = text;
+            _error = error;
+        }
+
+        public Task<SpeechRecognitionResult> TranscribeAsync(SpeechRecognitionRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CallCount++;
+            if (_error != null) throw _error;
+            return Task.FromResult(new SpeechRecognitionResult(
+                request, _text ?? string.Empty, request.Language, Array.Empty<SpeechSegment>(), TimeSpan.FromMilliseconds(5)));
+        }
+
+        public void Dispose() => IsDisposed = true;
+        public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
     }
 }

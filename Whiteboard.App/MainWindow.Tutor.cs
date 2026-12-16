@@ -1,14 +1,11 @@
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Conversation;
-using ClassroomAi.Core.Resources;
 using ClassroomAi.Core.Speech;
-using ClassroomAi.Llm;
 using ClassroomAi.Sherpa;
 using ClassroomAi.SystemSpeech;
 using ClassroomAi.Windows;
 using System;
 using System.IO;
-using System.Threading.Tasks;
 using System.Windows;
 
 namespace Whiteboard.App
@@ -52,34 +49,67 @@ namespace Whiteboard.App
         private TutorWindowServices CreateTutorWindowServices()
         {
             string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string modelRoot = Path.Combine(localData, "ltpara", "Whiteboard", "Models", "ClassroomAi");
-            string applicationModelRoot = modelRoot;
-            string speechRoot = Path.Combine(applicationModelRoot, "ASR");
-            string alignmentDirectory = Path.Combine(applicationModelRoot, "Alignment");
-            string tutorDirectory = Path.Combine(applicationModelRoot, "Tutor");
-            string profilePath = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom", "audio-profiles.json");
+            string modelRoot = GetClassroomAiModelRoot();
+            string speechRoot = Path.Combine(modelRoot, "ASR");
+            string senseVoiceDirectory = Path.Combine(speechRoot, "sensevoice");
+            string alignmentDirectory = Path.Combine(modelRoot, "Alignment");
+            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+            string profilePath = Path.Combine(aiClassroomDir, "audio-profiles.json");
+            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
 
-            var localTutor = new LocalEnglishTutorService(new LocalTutorOptions(
-                tutorDirectory, numberOfThreads: 4, contextSize: 3072));
-            var recognizer = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
+            TutorProcessService localTutor = GetSharedTutorService();
+
+            var senseVoice = new SenseVoiceSpeechRecognitionService(
+                new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
+            var vosk = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
                 Path.Combine(speechRoot, "zh"), Path.Combine(speechRoot, "en"), numberOfThreads: 2));
+            ISpeechRecognitionService recognizer = new FallbackSpeechRecognitionService(
+                senseVoice,
+                vosk,
+                canUsePrimary: () => SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory),
+                onPrimaryFailure: error => ApplicationLog.Error("SenseVoice ASR failed; falling back to Vosk.", error));
+
             bool hasEnglishSpeechVoice;
+            bool hasNeuralSpeechModel;
+            bool hasDedicatedChineseSpeechModel;
             ILocalSpeechSynthesisService speechSynthesis = CreateSpeechSynthesisService(
-                applicationModelRoot, out hasEnglishSpeechVoice);
+                modelRoot, voiceSettings, out hasEnglishSpeechVoice, out hasNeuralSpeechModel,
+                out hasDedicatedChineseSpeechModel);
             var audioPlayback = new WindowsAudioPlaybackService();
             var forcedAlignment = new SherpaForcedAlignmentService(
                 new ForcedAlignmentOptions(alignmentDirectory, expectedSampleRate: 16000));
             var pronunciationAssessment = new UnavailablePronunciationAssessmentService();
             var profiles = new FileAudioQualityProfileStore(profilePath);
-            return new TutorWindowServices(GetTranslationService(), recognizer, localTutor, localTutor,
-                speechSynthesis, audioPlayback, forcedAlignment, pronunciationAssessment, profiles,
-                deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber)),
-                _document?.Title ?? string.Empty, applicationModelRoot, hasEnglishSpeechVoice);
+            return new TutorWindowServices(
+                GetTranslationService(),
+                recognizer,
+                localTutor,
+                localTutor,
+                speechSynthesis,
+                audioPlayback,
+                forcedAlignment,
+                pronunciationAssessment,
+                profiles,
+                // The UI submits the recording at 45 seconds. Leave time for its dispatcher tick.
+                deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                _document?.Title ?? string.Empty,
+                modelRoot,
+                hasEnglishSpeechVoice,
+                ownsConversation: false,
+                openTranslationSettings: OpenTranslationApiSettings,
+                describeTranslationBackend: DescribeTranslationBackend,
+                hasNeuralSpeechModel: hasNeuralSpeechModel,
+                voiceSettings: voiceSettings,
+                hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel);
         }
 
         private static ILocalSpeechSynthesisService CreateSpeechSynthesisService(
-            string modelRoot, out bool hasEnglishSpeechVoice)
+            string modelRoot, TutorVoiceSettingsStore voiceSettings,
+            out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+            out bool hasDedicatedChineseSpeechModel)
         {
+            hasNeuralSpeechModel = false;
+            hasDedicatedChineseSpeechModel = false;
             var systemSpeech = new SystemSpeechSynthesisService();
             try
             {
@@ -92,21 +122,78 @@ namespace Whiteboard.App
             }
 
             string ttsDirectory = Path.Combine(modelRoot, "TTS", "en");
-            if (Directory.Exists(ttsDirectory) && File.Exists(Path.Combine(ttsDirectory, "manifest.json")))
+            if (OfflineSpeechSynthesisOptions.IsModelAvailable(ttsDirectory))
             {
                 try
                 {
-                    ModelFileManifestValidator.ValidateDirectory(ttsDirectory);
+                    string modelFile = OfflineSpeechSynthesisOptions.ResolveModelFileName(ttsDirectory);
+                    OfflineTtsModelKind kind = OfflineSpeechSynthesisOptions.DetectModelKind(ttsDirectory);
+                    string lexicon = kind == OfflineTtsModelKind.Kokoro
+                        ? "lexicon-us-en.txt,lexicon-gb-en.txt"
+                        : null;
+                    string voicesFile = kind == OfflineTtsModelKind.Kokoro ? "voices.bin" : null;
+
+                    // Manifest SHA-256 validation happens off the UI thread during warm-up or first synthesis.
+                    int ttsThreads = Math.Max(4, Math.Min(6, Environment.ProcessorCount / 2));
                     var offlineSpeech = new OfflineSpeechSynthesisService(
-                        new OfflineSpeechSynthesisOptions(ttsDirectory, "model.onnx",
-                            numberOfThreads: 2, tokensFileName: "tokens.txt",
-                            dataDirectoryName: "espeak-ng-data"));
+                        new OfflineSpeechSynthesisOptions(
+                            ttsDirectory,
+                            modelFile,
+                            numberOfThreads: ttsThreads,
+                            speakerId: voiceSettings.Load().SpeakerId,
+                            speed: voiceSettings.Load().Speed,
+                            maximumCharacters: 800,
+                            tokensFileName: "tokens.txt",
+                            dataDirectoryName: "espeak-ng-data",
+                            lexiconFileName: lexicon,
+                            voicesFileName: voicesFile,
+                            language: "en",
+                            modelKind: kind,
+                            speakerIdProvider: () => voiceSettings.Load().SpeakerId,
+                            speedProvider: () => voiceSettings.GetEffectiveSpeed(),
+                            chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId));
                     hasEnglishSpeechVoice = true;
-                    return new FallbackSpeechSynthesisService(offlineSpeech, systemSpeech);
+                    hasNeuralSpeechModel = true;
+
+                    ILocalSpeechSynthesisService primarySpeech = offlineSpeech;
+                    string zhTtsDirectory = Path.Combine(modelRoot, "TTS", "zh");
+                    if (OfflineSpeechSynthesisOptions.IsModelAvailable(zhTtsDirectory))
+                    {
+                        try
+                        {
+                            string zhModelFile = OfflineSpeechSynthesisOptions.ResolveModelFileName(zhTtsDirectory);
+                            OfflineTtsModelKind zhKind = OfflineSpeechSynthesisOptions.DetectModelKind(zhTtsDirectory);
+                            var offlineChineseSpeech = new OfflineSpeechSynthesisService(
+                                new OfflineSpeechSynthesisOptions(
+                                    zhTtsDirectory,
+                                    zhModelFile,
+                                    numberOfThreads: ttsThreads,
+                                    speakerId: voiceSettings.Load().ChineseSpeakerId,
+                                    speed: voiceSettings.Load().Speed,
+                                    maximumCharacters: 800,
+                                    tokensFileName: "tokens.txt",
+                                    dataDirectoryName: null,
+                                    lexiconFileName: "lexicon-us-en.txt,lexicon-zh.txt",
+                                    voicesFileName: "voices.bin",
+                                    language: "zh",
+                                    modelKind: zhKind,
+                                    speakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId,
+                                    speedProvider: () => voiceSettings.GetEffectiveSpeed(),
+                                    chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId));
+                            primarySpeech = new LanguageRoutingSpeechSynthesisService(offlineSpeech, offlineChineseSpeech);
+                            hasDedicatedChineseSpeechModel = true;
+                        }
+                        catch (Exception zhException)
+                        {
+                            ApplicationLog.Error("The optional dedicated Chinese speech model could not be configured.", zhException);
+                        }
+                    }
+
+                    return new FallbackSpeechSynthesisService(primarySpeech, systemSpeech);
                 }
                 catch (Exception exception)
                 {
-                    ApplicationLog.Error("The optional offline English speech model could not be loaded.", exception);
+                    ApplicationLog.Error("The optional offline English speech model could not be configured.", exception);
                 }
             }
 
@@ -120,6 +207,5 @@ namespace Whiteboard.App
             if (window != null && window.IsVisible)
                 window.Close();
         }
-
     }
 }

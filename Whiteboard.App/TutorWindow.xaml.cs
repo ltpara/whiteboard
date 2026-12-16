@@ -2,6 +2,7 @@ using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
+using ClassroomAi.Sherpa;
 using ClassroomAi.SystemSpeech;
 using ClassroomAi.Windows;
 using System;
@@ -11,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -19,86 +21,261 @@ namespace Whiteboard.App
 {
     public partial class TutorWindow : Window
     {
+        private static readonly Brush MicIdleBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+        private static readonly Brush MicRecordingBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+        private static readonly Brush MicSpeakingBrush = Freeze(new SolidColorBrush(Color.FromRgb(249, 115, 22)));
+        private static readonly Brush MicBusyBrush = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
+        private static readonly Brush PulseBlueBrush = Freeze(new SolidColorBrush(Color.FromArgb(48, 59, 130, 246)));
+        private static readonly Brush PulseRedBrush = Freeze(new SolidColorBrush(Color.FromArgb(62, 244, 63, 94)));
+        private static readonly Brush WaveNormalBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+        private static readonly Brush WaveClipBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+
+        private static readonly Brush TutorBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
+        private static readonly Brush TutorBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(191, 219, 254)));
+        private static readonly Brush StudentBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(239, 246, 255)));
+        private static readonly Brush StudentBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(147, 197, 253)));
+        private static readonly Brush TeacherBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 247, 237)));
+        private static readonly Brush TeacherBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(253, 215, 170)));
+        private static readonly Brush GrammarCardBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 251, 235)));
+        private static readonly Brush GrammarCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(252, 211, 77)));
+        private static readonly Brush GrammarTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(146, 64, 14)));
+        private static readonly Brush SuccessBgBrush = Freeze(new SolidColorBrush(Color.FromRgb(240, 253, 244)));
+        private static readonly Brush SuccessBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(134, 239, 172)));
+        private static readonly Brush SuccessTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(21, 128, 61)));
+        private static readonly Brush MissBgBrush = Freeze(new SolidColorBrush(Color.FromRgb(255, 251, 235)));
+        private static readonly Brush MissBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(251, 191, 36)));
+        private static readonly Brush MissTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(180, 83, 9)));
+        private static readonly Brush PrimaryTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(30, 41, 59)));
+        private static readonly Brush SecondaryTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
+        private static readonly Brush TranslationTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(29, 78, 216)));
+        private static readonly Brush EditBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(147, 197, 253)));
+        private static readonly Brush DividerBrush = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
+        private static readonly Brush MicReadyGreen = Freeze(new SolidColorBrush(Color.FromRgb(34, 197, 94)));
+        private static readonly Brush MicWarnAmber = Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
+        private static readonly Brush MicErrorRed = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+
+        private static readonly double[] WaveBarWeights = { 0.45, 0.72, 0.95, 0.65, 1.0, 0.78, 0.88, 0.60, 0.42 };
+
         private readonly TutorWindowServices _services;
         private readonly List<ConversationHistoryEntry> _history = new List<ConversationHistoryEntry>();
         private readonly List<MessageCard> _cards = new List<MessageCard>();
         private readonly List<Task> _backgroundTasks = new List<Task>();
-        private readonly SemaphoreSlim _turnQueue = new SemaphoreSlim(1, 1);
+        private readonly Border[] _waveBars;
         private readonly DispatcherTimer _previewTimer;
         private readonly DispatcherTimer _playbackTimer;
         private readonly DispatcherTimer _recordingLimitTimer;
+        private readonly DispatcherTimer _recordingClockTimer;
+        private readonly ScenarioOption[] _scenarios;
+
+        private IReadOnlyList<double> _speechLevels;
+        private bool _processingTurn;
+        private bool _isRestarting;
+        private readonly CancellationTokenSource _windowCancellation = new CancellationTokenSource();
         private CancellationTokenSource _sessionCancellation = new CancellationTokenSource();
+        private CancellationTokenSource _turnCancellation;
+        private CancellationTokenSource _activeSpeechCancellation;
         private CancellationTokenSource _previewCancellation;
+        private CancellationTokenSource _grammarCancellation;
+        private CancellationTokenSource _translationToggleCancellation;
+        private MessageCard _activeTurnStudentCard;
+        private PendingVoiceReview _pendingVoiceReview;
+        private bool _turnCancelledByUser;
         private IAudioCaptureService _audioCapture;
         private Task _previewTask = Task.CompletedTask;
-        private Task _restartTask;
         private Guid _sessionId = Guid.NewGuid();
+        private DateTime _recordingStartedUtc;
         private string _practiceReference;
         private ClassroomRole _recordingRole;
         private SpeechLanguage _recordingLanguage;
+        private SpeechLanguage _selectedLanguage = SpeechLanguage.English;
+        private ClassroomRole _selectedRole = ClassroomRole.Student;
+        private TutorDifficultyLevel _difficulty = TutorDifficultyLevel.Intermediate;
+        private int _energyStars;
+        private bool _largeTextMode;
+        private bool _hintsExpanded = true;
+        private string[] _latestHints = Array.Empty<string>();
+        private string _activeTutorName = "Emma";
+        private RecordButtonVisualState _recordButtonState = RecordButtonVisualState.Idle;
         private int _activeDeviceNumber = -1;
+        private int _wavePhase;
         private bool _closing;
         private bool _isCalibrating;
+        private bool _hasSenseVoiceModel;
         private bool _hasChineseSpeechModel;
         private bool _hasEnglishSpeechModel;
         private bool _hasTutorModel;
-        private bool _hasAlignmentModel;
         private bool _tutorReplyInProgress;
         private bool _holdPointerActive;
+        private int? _capturedTouchDeviceId;
         private bool _ignoreNextRecordClick;
         private bool _suppressDeviceChanged;
+        private bool _isInitializing = true;
 
         internal TutorWindow(TutorWindowServices services)
         {
             _services = services ?? throw new ArgumentNullException(nameof(services));
             InitializeComponent();
+            WindowSizing.FitOnFirstShow(this);
+
+            _waveBars = new[]
+            {
+                WaveBar0, WaveBar1, WaveBar2, WaveBar3, WaveBar4,
+                WaveBar5, WaveBar6, WaveBar7, WaveBar8
+            };
+            _scenarios = BuildScenarios(_services.ClassroomTopic);
+
             CheckOptionalModels();
             InitializeSelectors();
             RefreshMicrophones();
-            SetConversationPlaceholder();
-            UpdateAudioQualityStatus();
+            if (_services.OpenTranslationSettings != null)
+                TranslationSettingsButton.Visibility = Visibility.Visible;
 
             _previewTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromMilliseconds(2400)
+                Interval = TimeSpan.FromMilliseconds(1300)
             };
             _previewTimer.Tick += PreviewTimer_Tick;
+
             _recordingLimitTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromSeconds(45)
             };
             _recordingLimitTimer.Tick += RecordingLimitTimer_Tick;
+
+            _recordingClockTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(250)
+            };
+            _recordingClockTimer.Tick += RecordingClockTimer_Tick;
+
             _playbackTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromMilliseconds(80)
             };
             _playbackTimer.Tick += PlaybackTimer_Tick;
+
+            _isInitializing = false;
+            ApplyCharacterForCurrentVoice();
+            UpdateSceneDecoration();
+            UpdateEnergyStarDisplay();
+            SetWelcomeState();
+            UpdateAudioQualityStatus();
+            UpdateFeatureReadiness();
+            ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
+            StartSpeechWarmupInBackground();
+        }
+
+        private void StartSpeechWarmupInBackground()
+        {
+            if (!(_services.SpeechSynthesis is ISpeechSynthesisWarmup warmup)) return;
+            CancellationToken token = _windowCancellation.Token;
+            Task warmupTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await warmup.WarmUpAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (Exception exception)
+                {
+                    ApplicationLog.Error("Background neural speech warm-up failed.", exception);
+                }
+            });
+            _backgroundTasks.Add(warmupTask);
+        }
+
+        private static ScenarioOption[] BuildScenarios(string courseTitle)
+        {
+            string freeTopic = string.IsNullOrWhiteSpace(courseTitle)
+                ? "everyday English conversation"
+                : courseTitle.Trim();
+            string freeLabel = string.IsNullOrWhiteSpace(courseTitle)
+                ? "自由对话"
+                : "当前课件 · " + (courseTitle.Length > 10 ? courseTitle.Substring(0, 10) + "…" : courseTitle);
+            return new[]
+            {
+                new ScenarioOption(freeLabel, freeTopic, new[]
+                {
+                    "Hello! Nice to meet you.",
+                    "Can you ask me a simple English question?",
+                    "Let's practice everyday conversation.",
+                    "What's the weather like today?"
+                }),
+                new ScenarioOption("日常问候与介绍", "greetings and self-introduction", new[]
+                {
+                    "Hi! My name is Tom. What is your name?",
+                    "Good morning! How are you today?",
+                    "I am a student. I like learning English.",
+                    "Nice to meet you! Where are you from?"
+                }),
+                new ScenarioOption("校园与课堂生活", "school life and favorite subjects", new[]
+                {
+                    "My favorite subject is English.",
+                    "What classes do we have today?",
+                    "I like reading books in the library.",
+                    "Can we talk about school life?"
+                }),
+                new ScenarioOption("兴趣爱好与周末", "hobbies and weekend activities", new[]
+                {
+                    "I like playing basketball after school.",
+                    "What do you like to do on weekends?",
+                    "My favorite animal is the panda.",
+                    "I went to the park yesterday."
+                }),
+                new ScenarioOption("点餐与购物情景", "ordering food at a restaurant or shopping", new[]
+                {
+                    "I would like an apple and some juice, please.",
+                    "How much is this pencil?",
+                    "What is your favorite food?",
+                    "Can I see the menu, please?"
+                }),
+                new ScenarioOption("旅行与问路", "traveling and asking for directions", new[]
+                {
+                    "Excuse me, where is the nearest subway station?",
+                    "I want to visit London one day.",
+                    "How do I get to the museum?",
+                    "Have you ever traveled by train?"
+                })
+            };
         }
 
         private void InitializeSelectors()
         {
-            RoleSelector.ItemsSource = new[]
-            {
-                new RoleOption("学生", ClassroomRole.Student),
-                new RoleOption("教师", ClassroomRole.Teacher)
-            };
-            RoleSelector.DisplayMemberPath = nameof(RoleOption.Label);
-            RoleSelector.SelectedValuePath = nameof(RoleOption.Role);
-            RoleSelector.SelectedValue = ClassroomRole.Student;
+            ScenarioSelector.ItemsSource = _scenarios;
+            ScenarioSelector.DisplayMemberPath = nameof(ScenarioOption.Label);
+            ScenarioSelector.SelectedIndex = 0;
 
-            var availableLanguages = new List<LanguageOption>();
-            if (_hasChineseSpeechModel && _hasEnglishSpeechModel)
-                availableLanguages.Add(new LanguageOption("自动识别", SpeechLanguage.Auto));
-            if (_hasChineseSpeechModel)
-                availableLanguages.Add(new LanguageOption("中文", SpeechLanguage.Chinese));
-            if (_hasEnglishSpeechModel)
-                availableLanguages.Add(new LanguageOption("英语", SpeechLanguage.English));
-            LanguageSelector.ItemsSource = availableLanguages;
-            LanguageSelector.DisplayMemberPath = nameof(LanguageOption.Label);
-            LanguageSelector.SelectedValuePath = nameof(LanguageOption.Language);
-            LanguageSelector.SelectedValue = _hasEnglishSpeechModel
-                ? SpeechLanguage.English
-                : _hasChineseSpeechModel ? SpeechLanguage.Chinese : (SpeechLanguage?)null;
+            StudentRoleRadio.IsChecked = true;
+            _selectedRole = ClassroomRole.Student;
+
+            bool supportsAuto = _hasSenseVoiceModel || (_hasChineseSpeechModel && _hasEnglishSpeechModel);
+            bool supportsChinese = _hasSenseVoiceModel || _hasChineseSpeechModel;
+            bool supportsEnglish = _hasSenseVoiceModel || _hasEnglishSpeechModel;
+
+            LangAutoRadio.Visibility = supportsAuto ? Visibility.Visible : Visibility.Collapsed;
+            LangEnglishRadio.Visibility = supportsEnglish ? Visibility.Visible : Visibility.Collapsed;
+            LangChineseRadio.Visibility = supportsChinese ? Visibility.Visible : Visibility.Collapsed;
+
+            if (supportsEnglish)
+            {
+                _selectedLanguage = SpeechLanguage.English;
+                LangEnglishRadio.IsChecked = true;
+            }
+            else if (supportsChinese)
+            {
+                _selectedLanguage = SpeechLanguage.Chinese;
+                LangChineseRadio.IsChecked = true;
+            }
+            else
+            {
+                _selectedLanguage = SpeechLanguage.Auto;
+                LangAutoRadio.IsChecked = true;
+            }
 
             PlacementSelector.ItemsSource = new[]
             {
@@ -109,6 +286,48 @@ namespace Whiteboard.App
             PlacementSelector.DisplayMemberPath = nameof(PlacementOption.Label);
             PlacementSelector.SelectedValuePath = nameof(PlacementOption.Value);
             PlacementSelector.SelectedIndex = 0;
+
+            TutorVoicePreset[] chinesePresets = _services.HasDedicatedChineseSpeechModel
+                ? TutorVoiceSettingsStore.KokoroV11ChinesePresets
+                : TutorVoiceSettingsStore.KokoroChinesePresets;
+            VoicePresetSelector.ItemsSource = TutorVoiceSettingsStore.KokoroPresets;
+            ChineseVoicePresetSelector.ItemsSource = chinesePresets;
+            if (_services.VoiceSettings != null)
+            {
+                TutorVoiceSettings currentVoice = _services.VoiceSettings.Load();
+                TutorVoicePreset matchEn = TutorVoiceSettingsStore.KokoroPresets
+                    .FirstOrDefault(p => p.SpeakerId == currentVoice.SpeakerId)
+                    ?? TutorVoiceSettingsStore.KokoroPresets[0];
+                TutorVoicePreset matchZh = chinesePresets
+                    .FirstOrDefault(p => p.SpeakerId == currentVoice.ChineseSpeakerId);
+                if (matchZh == null)
+                {
+                    matchZh = chinesePresets[0];
+                    // Migrate saved Chinese speaker ID cleanly when switching between v1.0 and v1.1-zh.
+                    try
+                    {
+                        _services.VoiceSettings.Save(new TutorVoiceSettings(matchEn.SpeakerId, currentVoice.Speed, matchZh.SpeakerId));
+                    }
+                    catch { }
+                }
+                VoicePresetSelector.SelectedItem = matchEn;
+                ChineseVoicePresetSelector.SelectedItem = matchZh;
+                VoiceSpeedSlider.Value = Math.Max(VoiceSpeedSlider.Minimum, Math.Min(VoiceSpeedSlider.Maximum, currentVoice.Speed));
+                VoiceSpeedValueText.Text = $"{VoiceSpeedSlider.Value:0.00}x";
+            }
+            else
+            {
+                VoicePresetSelector.SelectedIndex = 0;
+                ChineseVoicePresetSelector.SelectedIndex = 0;
+                VoiceSpeedSlider.Value = 0.95;
+                VoiceSpeedValueText.Text = "0.95x";
+            }
+            NeuralVoiceControlsPanel.Visibility = _services.HasNeuralSpeechModel ? Visibility.Visible : Visibility.Collapsed;
+            DrawerVoiceEngineText.Text = _services.HasNeuralSpeechModel
+                ? (_services.HasDedicatedChineseSpeechModel
+                    ? "英文：Kokoro v1.0（24 kHz）· 中文：Kokoro v1.1-zh 专精普通话"
+                    : "Kokoro 神经网络中英双语语音（24 kHz 自然流畅朗读）")
+                : "Windows 系统语音（未检测到本地 Kokoro 神经网络语音包）";
         }
 
         private void RefreshMicrophones()
@@ -116,9 +335,16 @@ namespace Whiteboard.App
             _suppressDeviceChanged = true;
             try
             {
-                MicrophoneSelector.ItemsSource = WindowsAudioCaptureService.GetInputDevices();
-                if (MicrophoneSelector.Items.Count > 0)
-                    MicrophoneSelector.SelectedIndex = 0;
+                int? previousNumber = (MicrophoneSelector.SelectedItem as AudioInputDevice)?.DeviceNumber;
+                IReadOnlyList<AudioInputDevice> devices = WindowsAudioCaptureService.GetInputDevices();
+                MicrophoneSelector.ItemsSource = devices;
+                if (devices.Count > 0)
+                {
+                    AudioInputDevice match = previousNumber.HasValue
+                        ? devices.FirstOrDefault(d => d.DeviceNumber == previousNumber.Value)
+                        : null;
+                    MicrophoneSelector.SelectedItem = match ?? devices[0];
+                }
             }
             catch (Exception exception)
             {
@@ -130,24 +356,20 @@ namespace Whiteboard.App
                 _suppressDeviceChanged = false;
             }
             UpdateFeatureReadiness();
+            UpdateAudioQualityStatus();
         }
 
         private void CheckOptionalModels()
         {
             string asrDirectory = System.IO.Path.Combine(_services.ModelDirectory, "ASR");
+            _hasSenseVoiceModel = SenseVoiceSpeechRecognitionOptions.IsModelAvailable(
+                System.IO.Path.Combine(asrDirectory, "sensevoice"));
             _hasChineseSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "zh"));
             _hasEnglishSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "en"));
             string tutorDirectory = System.IO.Path.Combine(_services.ModelDirectory, "Tutor");
-            _hasTutorModel = System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory,
+            _hasTutorModel = System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory, "manifest.json")) &&
+                System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory,
                 "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
-            string alignmentDirectory = System.IO.Path.Combine(_services.ModelDirectory, "Alignment");
-            _hasAlignmentModel = System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "manifest.json")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "final.alimdl")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "tree")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "lda.mat")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "phones.txt")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "meta.json")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(alignmentDirectory, "lexicon.txt"));
         }
 
         private static bool HasVoskModel(string directory)
@@ -157,39 +379,391 @@ namespace Whiteboard.App
                 System.IO.File.Exists(System.IO.Path.Combine(directory, "conf", "model.conf"));
         }
 
+        private bool HasAnySpeechModel => _hasSenseVoiceModel || _hasChineseSpeechModel || _hasEnglishSpeechModel;
+        private bool HasEnglishAsr => _hasSenseVoiceModel || _hasEnglishSpeechModel;
+        private bool HasChineseAsr => _hasSenseVoiceModel || _hasChineseSpeechModel;
+
+        private string CurrentTopic =>
+            (ScenarioSelector.SelectedItem as ScenarioOption)?.Topic ?? _services.ClassroomTopic;
+
+        internal void RefreshTranslationBackendStatus()
+        {
+            if (_closing) return;
+            UpdateFeatureReadiness();
+        }
+
         private void UpdateFeatureReadiness()
         {
             bool hasMicrophone = MicrophoneSelector.Items.Count > 0;
-            RecordButton.IsEnabled = hasMicrophone && (_hasChineseSpeechModel || _hasEnglishSpeechModel);
-            CalibrateButton.IsEnabled = hasMicrophone;
+            bool canRecord = hasMicrophone && HasAnySpeechModel;
+
+            if (!_processingTurn && !_tutorReplyInProgress && !_isCalibrating && !_isRestarting &&
+                (_audioCapture == null || !_audioCapture.IsRecording))
+            {
+                RecordButton.IsEnabled = canRecord;
+                CalibrateButton.IsEnabled = hasMicrophone;
+            }
+
+            string asrShort = _hasSenseVoiceModel ? "SenseVoice" : (HasAnySpeechModel ? "Vosk" : "无语音包");
+            string ttsShort = _services.HasNeuralSpeechModel ? "Kokoro" : "系统语音";
+            string translationDesc = _services.DescribeTranslationBackend != null
+                ? _services.DescribeTranslationBackend()
+                : "本机离线翻译";
+            string translationShort = translationDesc.Contains("在线 API")
+                ? translationDesc.Split('·')[0].Trim()
+                : translationDesc.Contains("Qwen") ? "本地 Qwen" : "离线 Marian";
+            EngineBadgeText.Text = $"{asrShort} · {ttsShort} · {translationShort}";
+            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n翻译策略：{translationDesc}";
+            DrawerTranslationBackendText.Text = "当前策略：" + translationDesc;
+
             var messages = new List<string>();
-            if (!_hasChineseSpeechModel && !_hasEnglishSpeechModel)
-                messages.Add("离线中英语音包未安装，录音识别不可用");
-            else if (!_hasChineseSpeechModel)
-                messages.Add("中文离线语音包未安装");
-            else if (!_hasEnglishSpeechModel)
-                messages.Add("英语离线语音包未安装");
+            if (!HasAnySpeechModel)
+                messages.Add("离线语音包未安装，可先用键盘输入");
+            else if (!HasEnglishAsr)
+                messages.Add("英语语音包未安装");
             if (!_hasTutorModel)
-                messages.Add("本地外教模型包未安装，文字转写仍可使用");
-            if (!_hasAlignmentModel)
-                messages.Add("跟读对齐模型未安装，词音时间提示不可用；本版本不提供发音准确率分数");
+                messages.Add("未检测到本地外教模型包");
             if (!_services.HasEnglishSpeechVoice)
-                messages.Add("没有可用的本地英语语音模型或系统英语语音，外教回复将保留字幕");
-            messages.Add("发音准确率评测引擎尚未通过验证；跟读只提供识别稿和可选词音时间");
+                messages.Add("无可用英语语音，回复将以字幕显示");
             if (!hasMicrophone)
-                messages.Add("没有可用麦克风，可使用文字输入");
+                messages.Add("未检测到麦克风，可使用键盘输入");
+
             if (messages.Count > 0)
+            {
                 SessionStatusText.Text = string.Join("；", messages) + "。";
+                MicReadyDot.Fill = !hasMicrophone ? MicErrorRed : MicWarnAmber;
+            }
             else
-                SessionStatusText.Text = "本地语音、外教和跟读对齐资源已就绪。";
+            {
+                SessionStatusText.Text = _selectedRole == ClassroomRole.Student
+                    ? "点击下方蓝色麦克风，直接开口与 Emma 对话吧！"
+                    : "当前为教师记录模式，发言将作为后续对话的课堂上下文。";
+                MicReadyDot.Fill = MicReadyGreen;
+            }
+
+            if (MicrophoneSelector.SelectedItem is AudioInputDevice device)
+                MicQuickStatusText.Text = device.Name;
+            else
+                MicQuickStatusText.Text = "未检测到麦克风";
         }
 
-        private void RoleSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        // ==================== Top Bar, Scenario & Drawer Handlers ====================
+
+        private void ScenarioSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (RoleSelector.SelectedItem is RoleOption role && !_closing)
-                SessionStatusText.Text = role.Role == ClassroomRole.Student
-                    ? "学生发言会收到外教回复和语法建议。"
-                    : "教师发言会保留双语字幕。";
+            if (_isInitializing || _closing) return;
+            UpdateSceneDecoration();
+            if (_cards.Count == 0)
+                SetWelcomeState();
+            if (ScenarioSelector.SelectedItem is ScenarioOption scenario)
+                SessionStatusText.Text = $"已切换场景「{scenario.Label}」，点击麦克风即可开始对话。";
+        }
+
+        private void DifficultyRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _closing) return;
+            if (DifficultyBeginnerRadio.IsChecked == true)
+            {
+                _difficulty = TutorDifficultyLevel.Beginner;
+                _hintsExpanded = true;
+                if (ShowTranslationsCheckBox.IsChecked != true)
+                    ShowTranslationsCheckBox.IsChecked = true;
+                SessionStatusText.Text = "🌱 已切换「启蒙难度」：超短句回复 + 双语字幕 + 开口提示。";
+            }
+            else if (DifficultyAdvancedRadio.IsChecked == true)
+            {
+                _difficulty = TutorDifficultyLevel.Advanced;
+                _hintsExpanded = false;
+                SessionStatusText.Text = "🚀 已切换「初中难度」：丰富地道表达，默认隐藏提示锻炼独立口语。";
+            }
+            else
+            {
+                _difficulty = TutorDifficultyLevel.Intermediate;
+                _hintsExpanded = true;
+                SessionStatusText.Text = "📘 已切换「进阶难度」：日常口语互动 + 智能开口提示。";
+            }
+            RefreshHintChipsVisibility();
+        }
+
+        private void LargeText_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _closing) return;
+            _largeTextMode = LargeTextCheckBox.IsChecked == true;
+            double tutorSize = _largeTextMode ? 21.0 : 17.0;
+            double studentSize = _largeTextMode ? 19.5 : 15.5;
+            double transSize = _largeTextMode ? 17.5 : 14.5;
+            foreach (MessageCard card in _cards)
+            {
+                double mainSize = card.Role == ClassroomRole.Tutor ? tutorSize : studentSize;
+                if (card.SourceTextBox != null) card.SourceTextBox.FontSize = mainSize;
+                if (card.InteractiveEnglishBlock != null) card.InteractiveEnglishBlock.FontSize = mainSize;
+                if (card.TranslationText != null) card.TranslationText.FontSize = transSize;
+            }
+            SessionStatusText.Text = _largeTextMode
+                ? "🔍 已开启大字课堂模式，后排同学也能看清每句英文。"
+                : "已恢复标准字号。";
+        }
+
+        private void ToggleHintsVisibility_Click(object sender, RoutedEventArgs e)
+        {
+            _hintsExpanded = !_hintsExpanded;
+            RefreshHintChipsVisibility();
+        }
+
+        private void ApplyCharacterForCurrentVoice()
+        {
+            int speakerId = (VoicePresetSelector.SelectedItem as TutorVoicePreset)?.SpeakerId
+                ?? _services.VoiceSettings?.Load().SpeakerId ?? 3;
+            TutorCharacterKind kind = TutorK12Helpers.ResolveCharacterForSpeaker(speakerId, out string name, out string subtitle);
+            _activeTutorName = name;
+            TutorAvatar.SetCharacter(kind);
+            if (TutorNameText != null) TutorNameText.Text = name;
+            if (TutorSubtitleText != null) TutorSubtitleText.Text = subtitle;
+        }
+
+        private void UpdateSceneDecoration()
+        {
+            if (SceneDecorationText == null) return;
+            ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption;
+            string label = scenario?.Label ?? "自由对话";
+            string icon = label.Contains("校园") ? "🏫"
+                : label.Contains("点餐") ? "🍔"
+                : label.Contains("旅行") ? "✈️"
+                : label.Contains("兴趣") ? "⚽"
+                : label.Contains("问候") ? "👋"
+                : "🌈";
+            SceneDecorationText.Text = $"{icon} {label}";
+        }
+
+        private void AwardEnergyStars(int delta, string reason)
+        {
+            if (delta <= 0) return;
+            int previousMilestone = _energyStars / 5;
+            _energyStars += delta;
+            UpdateEnergyStarDisplay();
+            int currentMilestone = _energyStars / 5;
+            if (currentMilestone > previousMilestone)
+            {
+                MilestoneText.Text = $"🎉 太棒啦！已累计获得 {_energyStars} 颗能量星！";
+                MilestoneBanner.Visibility = Visibility.Visible;
+                TutorAvatar.TriggerCelebration(2400);
+            }
+            else if (!string.IsNullOrWhiteSpace(reason))
+            {
+                SessionStatusText.Text = reason;
+            }
+        }
+
+        private void UpdateEnergyStarDisplay()
+        {
+            if (EnergyStarText == null) return;
+            int nextGoal = ((_energyStars / 5) + 1) * 5;
+            EnergyStarText.Text = $"{_energyStars} / {nextGoal}";
+        }
+
+        private void UpdateReplyHintChips(string tutorReply)
+        {
+            ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption;
+            string[] fallbacks = scenario?.Starters?.ToArray() ?? Array.Empty<string>();
+            _latestHints = TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty);
+            HintChipsPanel.Children.Clear();
+
+            foreach (string hint in _latestHints)
+            {
+                var chipBorder = new Border
+                {
+                    Background = Brushes.White,
+                    BorderBrush = GrammarCardBorder,
+                    BorderThickness = new Thickness(1.5, 1.5, 1.5, 3),
+                    CornerRadius = new CornerRadius(16),
+                    Padding = new Thickness(4, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 8, 6)
+                };
+                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                var listenBtn = new Button
+                {
+                    Content = "🔊",
+                    Style = (Style)FindResource("BubbleActionButton"),
+                    Height = 24,
+                    Padding = new Thickness(6, 0, 6, 0),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    BorderThickness = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    ToolTip = "先听这句话怎么读",
+                    Tag = hint
+                };
+                listenBtn.Click += HintPreviewSpeak_Click;
+
+                var sendBtn = new Button
+                {
+                    Content = hint,
+                    Style = (Style)FindResource("BubbleActionButton"),
+                    Height = 26,
+                    Padding = new Thickness(6, 0, 6, 0),
+                    BorderThickness = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    Foreground = PrimaryTextBrush,
+                    FontSize = 12.5,
+                    ToolTip = "点击直接发送这句话",
+                    Tag = hint
+                };
+                sendBtn.Click += (s, args) =>
+                {
+                    if (s is Button b && b.Tag is string text)
+                    {
+                        _selectedRole = ClassroomRole.Student;
+                        StudentRoleRadio.IsChecked = true;
+                        SendTextMessage(text, ClassroomRole.Student);
+                    }
+                };
+
+                row.Children.Add(listenBtn);
+                row.Children.Add(sendBtn);
+                chipBorder.Child = row;
+                HintChipsPanel.Children.Add(chipBorder);
+            }
+
+            RefreshHintChipsVisibility();
+        }
+
+        private void RefreshHintChipsVisibility()
+        {
+            if (HintChipsBar == null || ShowHintsPillButton == null) return;
+            bool hasHints = _latestHints != null && _latestHints.Length > 0 && _practiceReference == null;
+            HintChipsBar.Visibility = hasHints && _hintsExpanded ? Visibility.Visible : Visibility.Collapsed;
+            ShowHintsPillButton.Visibility = hasHints && !_hintsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void HintPreviewSpeak_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is string text) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            StartOperation(() => SpeakReplyAsync(text, _sessionId, _sessionCancellation.Token));
+        }
+
+        private void RoleRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _closing) return;
+            _selectedRole = TeacherRoleRadio.IsChecked == true ? ClassroomRole.Teacher : ClassroomRole.Student;
+            SessionStatusText.Text = _selectedRole == ClassroomRole.Student
+                ? "学生模式：发言后 Emma 会给出英文回复与语法建议。"
+                : "教师模式：发言会保留为课堂上下文，不触发外教回复。";
+        }
+
+        private void LangRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _closing) return;
+            if (LangEnglishRadio.IsChecked == true) _selectedLanguage = SpeechLanguage.English;
+            else if (LangChineseRadio.IsChecked == true) _selectedLanguage = SpeechLanguage.Chinese;
+            else _selectedLanguage = SpeechLanguage.Auto;
+        }
+
+        private void SettingsDrawerButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            UpdateFeatureReadiness();
+            UpdateAudioQualityStatus();
+            SettingsOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void CloseSettingsDrawer_Click(object sender, RoutedEventArgs e)
+        {
+            SettingsOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void SettingsBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            SettingsOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void RefreshMicButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing || _isCalibrating || (_audioCapture != null && _audioCapture.IsRecording)) return;
+            RefreshMicrophones();
+        }
+
+        private void TranslationSettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            _services.OpenTranslationSettings?.Invoke(this);
+            UpdateFeatureReadiness();
+        }
+
+        private void VoicePresetSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializing || _closing || _services.VoiceSettings == null) return;
+            SaveVoiceSettingsFromDrawer();
+            ApplyCharacterForCurrentVoice();
+        }
+
+        private void ChineseVoicePresetSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializing || _closing || _services.VoiceSettings == null) return;
+            SaveVoiceSettingsFromDrawer();
+        }
+
+        private void VoiceSpeedSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (VoiceSpeedValueText != null)
+                VoiceSpeedValueText.Text = $"{e.NewValue:0.00}x";
+            if (_isInitializing || _closing || _services.VoiceSettings == null) return;
+            SaveVoiceSettingsFromDrawer();
+        }
+
+        private void SaveVoiceSettingsFromDrawer()
+        {
+            if (_services.VoiceSettings == null) return;
+            int defaultZh = _services.HasDedicatedChineseSpeechModel ? 4 : 47;
+            int speakerId = (VoicePresetSelector.SelectedItem as TutorVoicePreset)?.SpeakerId ?? 3;
+            int chineseSpeakerId = (ChineseVoicePresetSelector.SelectedItem as TutorVoicePreset)?.SpeakerId ?? defaultZh;
+            float speed = (float)Math.Round(VoiceSpeedSlider.Value, 2);
+            try
+            {
+                _services.VoiceSettings.Save(new TutorVoiceSettings(speakerId, speed, chineseSpeakerId));
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Failed to save tutor voice settings.", ex);
+            }
+        }
+
+        private void AuditionVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing || _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            Guid session = _sessionId;
+            CancellationToken token = _sessionCancellation.Token;
+            string sample = "Hi! I'm Emma, your English tutor. Let's practice speaking together today!";
+            StartOperation(() => SpeakReplyAsync(sample, session, token));
+        }
+
+        private void AuditionChineseVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing || _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            Guid session = _sessionId;
+            CancellationToken token = _sessionCancellation.Token;
+            string sample = "你好！这是中文译文点读声音，听起来自然清晰吗？";
+            StartOperation(() => SpeakReplyAsync(sample, session, token));
         }
 
         private void MicrophoneSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -205,6 +779,7 @@ namespace Whiteboard.App
                 return;
             }
             UpdateAudioQualityStatus();
+            UpdateFeatureReadiness();
         }
 
         private void PlacementSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -212,22 +787,245 @@ namespace Whiteboard.App
             if (!_closing) UpdateAudioQualityStatus();
         }
 
+        private void HoldToTalk_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing || _closing) return;
+            if (_recordButtonState == RecordButtonVisualState.Idle)
+                ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
+        }
+
+        private void SwitchToKeyboardButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            if (_audioCapture != null && _audioCapture.IsRecording)
+            {
+                SessionStatusText.Text = "请先停止当前录音，再切换键盘输入。";
+                return;
+            }
+            VoiceDockPanel.Visibility = Visibility.Collapsed;
+            KeyboardDockPanel.Visibility = Visibility.Visible;
+            ManualInputText.Focus();
+        }
+
+        private void SwitchToVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            KeyboardDockPanel.Visibility = Visibility.Collapsed;
+            VoiceDockPanel.Visibility = Visibility.Visible;
+        }
+
+        private void ManualInputText_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            ManualInputPlaceholder.Visibility = string.IsNullOrEmpty(ManualInputText.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void StageStopSpeakButton_Click(object sender, RoutedEventArgs e)
+        {
+            StopTutorPlayback();
+        }
+
+        private void ExitPracticeButton_Click(object sender, RoutedEventArgs e)
+        {
+            ExitPracticeMode();
+        }
+
+        private void ExitPracticeMode()
+        {
+            _practiceReference = null;
+            PracticeReferenceText.Text = string.Empty;
+            PracticeWordTilesPanel.Children.Clear();
+            PracticeBanner.Visibility = Visibility.Collapsed;
+            if (_recordButtonState == RecordButtonVisualState.Idle)
+                ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
+            RefreshHintChipsVisibility();
+            SessionStatusText.Text = "已退出跟读模式，可继续自由对话。";
+        }
+
+        private void PracticeSlowListen_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_practiceReference) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            StartOperation(() => SpeakReplyAsync(_practiceReference, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
+        }
+
+        private void EnterPracticeMode(string reference)
+        {
+            if (string.IsNullOrWhiteSpace(reference) || _closing) return;
+            _practiceReference = reference.Trim();
+            PracticeReferenceText.Text = _practiceReference;
+            PracticeMatchSummaryText.Text = "· 点击任意单词可听发音，按下方麦克风跟读整句";
+            RenderPracticeWordTiles(TutorK12Helpers.BuildInitialWordTiles(_practiceReference));
+            PracticeBanner.Visibility = Visibility.Visible;
+            RefreshHintChipsVisibility();
+
+            if (HasEnglishAsr)
+            {
+                _selectedLanguage = SpeechLanguage.English;
+                LangEnglishRadio.IsChecked = true;
+            }
+            _selectedRole = ClassroomRole.Student;
+            StudentRoleRadio.IsChecked = true;
+            KeyboardDockPanel.Visibility = Visibility.Collapsed;
+            VoiceDockPanel.Visibility = Visibility.Visible;
+            ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
+            SessionStatusText.Text = "🎯 已进入跟读小挑战！点任意单词听读音，按麦克风跟读整句。";
+        }
+
+        private void RenderPracticeWordTiles(IReadOnlyList<FollowAlongWordItem> items)
+        {
+            PracticeWordTilesPanel.Children.Clear();
+            if (items == null) return;
+            var chipStyle = (Style)FindResource("BubbleActionButton");
+            foreach (FollowAlongWordItem item in items)
+            {
+                string label = item.IsMatched == true ? item.Display + " ✓" : item.Display;
+                var tile = new Button
+                {
+                    Content = label,
+                    Style = chipStyle,
+                    Height = 32,
+                    FontSize = _largeTextMode ? 16 : 14,
+                    Padding = new Thickness(11, 0, 11, 0),
+                    Margin = new Thickness(0, 0, 6, 6),
+                    Tag = string.IsNullOrEmpty(item.CleanWord) ? item.Display : item.CleanWord,
+                    ToolTip = "点击单独听这个单词的发音"
+                };
+                if (item.IsMatched == true)
+                {
+                    tile.Background = SuccessBgBrush;
+                    tile.BorderBrush = SuccessBorderBrush;
+                    tile.Foreground = SuccessTextBrush;
+                }
+                else if (item.IsMatched == false)
+                {
+                    tile.Background = MissBgBrush;
+                    tile.BorderBrush = MissBorderBrush;
+                    tile.Foreground = MissTextBrush;
+                }
+                else
+                {
+                    tile.Background = Brushes.White;
+                    tile.BorderBrush = TutorBubbleBorder;
+                    tile.Foreground = PrimaryTextBrush;
+                }
+
+                tile.Click += ClickableWord_Click;
+                PracticeWordTilesPanel.Children.Add(tile);
+            }
+        }
+
+        // ==================== Bilingual Subtitle Toggle ====================
+
         private void ShowTranslations_Checked(object sender, RoutedEventArgs e)
         {
-            if (_closing || _cards.Count == 0) return;
+            if (_isInitializing || _closing || _cards.Count == 0) return;
+            _translationToggleCancellation?.Cancel();
+            _translationToggleCancellation?.Dispose();
+            var toggleCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+            _translationToggleCancellation = toggleCts;
+            Guid session = _sessionId;
+            CancellationToken token = toggleCts.Token;
+
             StartOperation(async () =>
             {
                 foreach (MessageCard card in _cards.ToArray())
-                    await TranslateCardSafelyAsync(card, _sessionId, _sessionCancellation.Token);
+                {
+                    if (token.IsCancellationRequested || !IsCurrentSession(session) ||
+                        ShowTranslationsCheckBox.IsChecked != true)
+                        break;
+                    if (!_cards.Contains(card) || card.IsGenerating) continue;
+                    card.TranslationExpanded = true;
+                    if (!string.IsNullOrWhiteSpace(card.TranslationText.Text))
+                    {
+                        card.TranslationPanel.Visibility = Visibility.Visible;
+                        continue;
+                    }
+                    await TranslateCardSafelyAsync(card, session, token, card.Language);
+                }
             });
         }
 
         private void ShowTranslations_Unchecked(object sender, RoutedEventArgs e)
         {
+            if (_isInitializing) return;
+            _translationToggleCancellation?.Cancel();
             foreach (MessageCard card in _cards)
             {
+                card.TranslationExpanded = false;
                 card.TranslationCancellation?.Cancel();
                 card.TranslationPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        // ==================== Recording & Hold-to-Talk ====================
+
+        private void ApplyRecordButtonVisual(RecordButtonVisualState state)
+        {
+            _recordButtonState = state;
+            switch (state)
+            {
+                case RecordButtonVisualState.Recording:
+                    RecordButton.Background = MicRecordingBrush;
+                    MicIconPath.Visibility = Visibility.Collapsed;
+                    StopSquareIcon.Visibility = Visibility.Visible;
+                    MicPulseRing.Fill = PulseRedBrush;
+                    MicPulseRing.Opacity = 0.65;
+                    RecordButtonHintText.Text = HoldToTalkCheckBox.IsChecked == true
+                        ? "松开结束并识别…"
+                        : "正在聆听，点击结束";
+                    StageStopSpeakButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                case RecordButtonVisualState.TutorSpeaking:
+                    RecordButton.Background = MicSpeakingBrush;
+                    MicIconPath.Visibility = Visibility.Collapsed;
+                    StopSquareIcon.Visibility = Visibility.Visible;
+                    MicPulseRing.Opacity = 0;
+                    RecordButtonHintText.Text = "外教朗读中 · 点击打断";
+                    StageStopSpeakButton.Visibility = Visibility.Visible;
+                    break;
+
+                case RecordButtonVisualState.Busy:
+                    RecordButton.Background = MicBusyBrush;
+                    MicIconPath.Visibility = Visibility.Visible;
+                    StopSquareIcon.Visibility = Visibility.Collapsed;
+                    MicPulseRing.Opacity = 0;
+                    RecordButtonHintText.Text = "处理中…";
+                    StageStopSpeakButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                case RecordButtonVisualState.EchoGuard:
+                    RecordButton.Background = MicBusyBrush;
+                    MicIconPath.Visibility = Visibility.Visible;
+                    StopSquareIcon.Visibility = Visibility.Collapsed;
+                    MicPulseRing.Opacity = 0;
+                    RecordButtonHintText.Text = "回声保护中…";
+                    StageStopSpeakButton.Visibility = Visibility.Collapsed;
+                    break;
+
+                default:
+                    RecordButton.Background = MicIdleBrush;
+                    MicIconPath.Visibility = Visibility.Visible;
+                    StopSquareIcon.Visibility = Visibility.Collapsed;
+                    MicPulseRing.Fill = PulseBlueBrush;
+                    MicPulseRing.Opacity = 0;
+                    MicPulseScale.ScaleX = 0.95;
+                    MicPulseScale.ScaleY = 0.95;
+                    if (_practiceReference != null)
+                        RecordButtonHintText.Text = HoldToTalkCheckBox.IsChecked == true ? "按住开始跟读" : "点击开始跟读";
+                    else
+                        RecordButtonHintText.Text = HoldToTalkCheckBox.IsChecked == true ? "按住说话" : "点击开始说话";
+                    StageStopSpeakButton.Visibility = Visibility.Collapsed;
+                    break;
             }
         }
 
@@ -238,14 +1036,18 @@ namespace Whiteboard.App
                 _ignoreNextRecordClick = false;
                 return;
             }
-            if (_isCalibrating || _closing) return;
+            if (_isCalibrating || _closing || _isRestarting) return;
+            if (HoldToTalkCheckBox.IsChecked == true && !_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress)
+                return;
             StartOperation(ToggleRecordingAsync);
         }
 
         private void RecordButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (_closing || _isCalibrating || _services.AudioPlayback.IsPlaying ||
-                HoldToTalkCheckBox.IsChecked != true) return;
+            if (_closing || _isCalibrating || _isRestarting || _processingTurn ||
+                _services.AudioPlayback.IsPlaying || _tutorReplyInProgress ||
+                HoldToTalkCheckBox.IsChecked != true)
+                return;
             if (_audioCapture != null && _audioCapture.IsRecording) return;
             if (!Mouse.Capture(RecordButton)) return;
             _holdPointerActive = true;
@@ -275,11 +1077,14 @@ namespace Whiteboard.App
 
         private void RecordButton_PreviewTouchDown(object sender, TouchEventArgs e)
         {
-            if (_closing || _isCalibrating || HoldToTalkCheckBox.IsChecked != true ||
-                _audioCapture != null && _audioCapture.IsRecording)
+            if (_closing || _isCalibrating || _isRestarting || _processingTurn ||
+                _services.AudioPlayback.IsPlaying || _tutorReplyInProgress ||
+                HoldToTalkCheckBox.IsChecked != true ||
+                (_audioCapture != null && _audioCapture.IsRecording))
                 return;
             if (!e.TouchDevice.Capture(RecordButton)) return;
             _holdPointerActive = true;
+            _capturedTouchDeviceId = e.TouchDevice.Id;
             SuppressPromotedRecordClick();
             e.Handled = true;
             StartOperation(StartRecordingAsync);
@@ -287,18 +1092,23 @@ namespace Whiteboard.App
 
         private void RecordButton_PreviewTouchUp(object sender, TouchEventArgs e)
         {
-            if (!_holdPointerActive) return;
+            if (!_holdPointerActive || (_capturedTouchDeviceId.HasValue && e.TouchDevice.Id != _capturedTouchDeviceId.Value))
+                return;
             _holdPointerActive = false;
+            _capturedTouchDeviceId = null;
             SuppressPromotedRecordClick();
             e.Handled = true;
+            RecordButton.ReleaseTouchCapture(e.TouchDevice);
             if (_audioCapture != null && _audioCapture.IsRecording)
                 StartOperation(FinishRecordingAsync);
         }
 
         private void RecordButton_LostTouchCapture(object sender, TouchEventArgs e)
         {
-            if (!_holdPointerActive) return;
+            if (!_holdPointerActive || (_capturedTouchDeviceId.HasValue && e.TouchDevice.Id != _capturedTouchDeviceId.Value))
+                return;
             _holdPointerActive = false;
+            _capturedTouchDeviceId = null;
             SuppressPromotedRecordClick();
             StartOperation(CancelRecordingAfterCaptureLossAsync);
         }
@@ -309,69 +1119,183 @@ namespace Whiteboard.App
             Dispatcher.BeginInvoke(new Action(() => _ignoreNextRecordClick = false), DispatcherPriority.ContextIdle);
         }
 
-        private async Task CancelRecordingAfterCaptureLossAsync()
+        private void ReleaseHoldPointerCapture()
+        {
+            _holdPointerActive = false;
+            _capturedTouchDeviceId = null;
+            if (Mouse.Captured == RecordButton) Mouse.Capture(null);
+            RecordButton.ReleaseAllTouchCaptures();
+        }
+
+        private void CancelRecordingButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            if (_audioCapture != null && _audioCapture.IsRecording)
+            {
+                ReleaseHoldPointerCapture();
+                StartOperation(() => CancelRecordingWithMessageAsync("已取消本次录音，点击麦克风重新开始。"));
+            }
+        }
+
+        private Task CancelRecordingAfterCaptureLossAsync()
+        {
+            return CancelRecordingWithMessageAsync("录音被中断，请重新开始说话。");
+        }
+
+        private async Task CancelRecordingWithMessageAsync(string statusMessage)
         {
             _previewTimer.Stop();
             _recordingLimitTimer.Stop();
+            _recordingClockTimer.Stop();
             _previewCancellation?.Cancel();
             _audioCapture?.CancelRecording();
             await StopCaptureAndDiscardAsync();
+            if (_previewTask != null)
+            {
+                try { await _previewTask; }
+                catch (OperationCanceledException) { }
+                catch (ObjectDisposedException) { }
+            }
             if (_closing) return;
+            ResetWaveformBars();
+            LiveVoiceStrip.Visibility = Visibility.Collapsed;
             RestoreRecordControls();
-            RecordButton.Content = "重试录音";
-            AudioLevelBar.Width = 0;
-            TranscriptPreviewText.Text = "录音中断，录音内容已丢弃，请重试。";
-            SessionStatusText.Text = "录音中断，请再次开始。";
+            SessionStatusText.Text = statusMessage;
             TutorAvatar.SetState(TutorAvatarState.Idle);
+        }
+
+        private void CancelTurnButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing || !_processingTurn) return;
+            _turnCancelledByUser = true;
+            _turnCancellation?.Cancel();
+            _activeSpeechCancellation?.Cancel();
+            _services.AudioPlayback.Stop();
+            _playbackTimer.Stop();
+            CancelTurnButton.Visibility = Visibility.Collapsed;
+            SessionStatusText.Text = "正在取消本次识别并撤回…";
+        }
+
+        private void SendReviewedVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            CommitPendingVoiceReview();
+        }
+
+        private void RecognitionReviewTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && Keyboard.Modifiers != ModifierKeys.Shift)
+            {
+                e.Handled = true;
+                CommitPendingVoiceReview();
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                DismissPendingVoiceReview("已取消刚才的识别结果，点击麦克风重新说吧。");
+            }
+        }
+
+        private void RetryReviewedVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            DismissPendingVoiceReview("请重新说话…");
+            StartOperation(StartRecordingAsync);
+        }
+
+        private void CancelReviewedVoiceButton_Click(object sender, RoutedEventArgs e)
+        {
+            DismissPendingVoiceReview("已取消刚才的识别结果，点击麦克风重新说吧。");
+        }
+
+        private void DismissPendingVoiceReview(string message)
+        {
+            _pendingVoiceReview = null;
+            RecognitionReviewTextBox.Text = string.Empty;
+            RecognitionReviewStrip.Visibility = Visibility.Collapsed;
+            if (!string.IsNullOrEmpty(message))
+                SessionStatusText.Text = message;
+        }
+
+        private void CommitPendingVoiceReview()
+        {
+            if (_closing || _pendingVoiceReview == null || _processingTurn || _tutorReplyInProgress) return;
+            string edited = RecognitionReviewTextBox.Text.Trim();
+            PendingVoiceReview review = _pendingVoiceReview;
+            _pendingVoiceReview = null;
+            RecognitionReviewTextBox.Text = string.Empty;
+            RecognitionReviewStrip.Visibility = Visibility.Collapsed;
+
+            if (edited.Length == 0)
+            {
+                SessionStatusText.Text = "识别内容为空，已取消发送。";
+                return;
+            }
+            if (!IsCurrentSession(review.SessionId)) return;
+
+            MessageCard card = AddMessageCard(review.Role, edited, editable: true, rawTranscript: review.RawTranscript, review.Language);
+            card.TurnId = review.TurnId;
+            StartOperation(() => ProcessIncomingAsync(card, review.Language, review.SessionId));
+        }
+
+        private void StopTutorPlayback()
+        {
+            if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress) return;
+            _activeSpeechCancellation?.Cancel();
+            _services.AudioPlayback.Stop();
+            _playbackTimer.Stop();
+            TutorAvatar.SetState(TutorAvatarState.Idle);
+            ApplyRecordButtonVisual(RecordButtonVisualState.EchoGuard);
+            RecordButton.IsEnabled = false;
+            SessionStatusText.Text = "外教语音已停止，等待教室回声消退…";
         }
 
         private Task ToggleRecordingAsync()
         {
             if (_services.AudioPlayback.IsPlaying)
             {
-                _services.AudioPlayback.Stop();
-                _playbackTimer.Stop();
-                TutorAvatar.SetState(TutorAvatarState.Idle);
-                RecordButton.Content = "回声保护中…";
-                RecordButton.IsEnabled = false;
-                SessionStatusText.Text = "外教语音已停止，正在等待教室回声消退。";
+                StopTutorPlayback();
                 return Task.CompletedTask;
             }
-            if (_tutorReplyInProgress)
+            if (_tutorReplyInProgress || _processingTurn)
             {
-                SessionStatusText.Text = "外教语音处理完成前，录音暂不可用。";
+                SessionStatusText.Text = "当前回复处理完成后即可继续说话。";
                 return Task.CompletedTask;
             }
-            if (_audioCapture != null && (_audioCapture.IsRecording ||
-                string.Equals(RecordButton.Content as string, "停止并识别", StringComparison.Ordinal)))
+            if (_audioCapture != null && (_audioCapture.IsRecording || _recordButtonState == RecordButtonVisualState.Recording))
                 return FinishRecordingAsync();
             return StartRecordingAsync();
         }
 
         private async Task StartRecordingAsync()
         {
-            if (_closing || _isCalibrating) return;
-            if (_tutorReplyInProgress)
+            if (_closing || _isCalibrating || _isRestarting)
             {
-                SessionStatusText.Text = "外教语音处理完成前，录音暂不可用。";
+                ReleaseHoldPointerCapture();
                 return;
             }
-            if (SelectedLanguage == SpeechLanguage.Auto &&
-                (!_hasChineseSpeechModel || !_hasEnglishSpeechModel) ||
-                SelectedLanguage == SpeechLanguage.Chinese && !_hasChineseSpeechModel ||
-                SelectedLanguage == SpeechLanguage.English && !_hasEnglishSpeechModel)
+            if (_tutorReplyInProgress || _processingTurn)
             {
+                ReleaseHoldPointerCapture();
+                SessionStatusText.Text = "外教语音或思考完成前，暂不可录音。";
+                return;
+            }
+            if (SelectedLanguage == SpeechLanguage.Auto && (!HasChineseAsr || !HasEnglishAsr) ||
+                SelectedLanguage == SpeechLanguage.Chinese && !HasChineseAsr ||
+                SelectedLanguage == SpeechLanguage.English && !HasEnglishAsr)
+            {
+                ReleaseHoldPointerCapture();
                 SessionStatusText.Text = "当前选择的语言识别模型未安装。";
                 return;
             }
             if (_services.AudioPlayback.IsPlaying)
             {
-                SessionStatusText.Text = "外教语音播放期间请先等待播放结束。";
+                ReleaseHoldPointerCapture();
+                SessionStatusText.Text = "外教语音播放期间请先停止播放。";
                 return;
             }
             if (!(MicrophoneSelector.SelectedItem is AudioInputDevice device))
             {
-                SessionStatusText.Text = "没有可用麦克风，请连接设备后重试。";
+                ReleaseHoldPointerCapture();
+                SessionStatusText.Text = "没有可用麦克风，请在右上角「⚙ 收音与翻译」检查设备或切换键盘输入。";
                 return;
             }
 
@@ -380,32 +1304,38 @@ namespace Whiteboard.App
                 EnsureCaptureDevice(device);
                 _previewCancellation?.Dispose();
                 _previewCancellation = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+                DismissPendingVoiceReview(null);
                 _recordingRole = SelectedRole;
                 _recordingLanguage = SelectedLanguage;
-                _practiceReference = PracticeReferenceText.Visibility == Visibility.Visible
-                    ? _practiceReference
-                    : null;
+                _practiceReference = PracticeBanner.Visibility == Visibility.Visible ? _practiceReference : null;
+
                 _audioCapture.StartRecording();
+                _recordingStartedUtc = DateTime.UtcNow;
                 SetCaptureControlsEnabled(false);
                 _previewTimer.Start();
                 _recordingLimitTimer.Stop();
                 _recordingLimitTimer.Start();
-                RecordButton.Content = "停止并识别";
+                _recordingClockTimer.Start();
+
+                ApplyRecordButtonVisual(RecordButtonVisualState.Recording);
                 RecordButton.IsEnabled = true;
                 CalibrateButton.IsEnabled = false;
-                TranscriptPreviewText.Text = "正在录音，转写预览会间歇更新。";
-                SessionStatusText.Text = _practiceReference == null ? "正在收音…" : "跟读目标句，然后停止录音。";
+                LiveVoiceStrip.Visibility = Visibility.Visible;
+                TranscriptPreviewText.Text = "正在聆听，请直接说话…";
+                RecordingTimerText.Text = "00:00 / 00:45";
+                SessionStatusText.Text = _practiceReference == null
+                    ? "正在收音，说完点击红色按钮即可识别。"
+                    : "请朗读上方跟读目标句，读完点击停止。";
                 TutorAvatar.SetState(TutorAvatarState.Listening);
-                AudioQualityStatusText.Text = _practiceReference == null
-                    ? "录音中，当前话语会用于转写和课堂反馈。"
-                    : "跟读录音中，评测将检查录音质量和可用引擎状态。";
             }
             catch (Exception exception)
             {
+                ReleaseHoldPointerCapture();
                 SessionStatusText.Text = "无法开始录音，请检查麦克风权限和连接。";
                 AudioQualityStatusText.Text = exception.Message;
                 ApplicationLog.Error("Unable to start classroom microphone capture.", exception);
                 await StopCaptureAndDiscardAsync();
+                LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 RestoreRecordControls();
             }
         }
@@ -427,22 +1357,64 @@ namespace Whiteboard.App
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_closing || !IsVisible) return;
-                double width = Math.Max(0, AudioLevelBar.Parent is FrameworkElement parent ? parent.ActualWidth : 0);
-                AudioLevelBar.Width = Math.Min(width, e.RootMeanSquare * width * 5.0);
-                AudioLevelBar.Background = e.Peak > 0.985 ? Brushes.IndianRed : Brushes.SeaGreen;
+                if (_closing || !IsVisible || _audioCapture == null || !_audioCapture.IsRecording) return;
+                // Gentle logarithmic/boosted mapping so quiet USB microphones still animate clearly.
+                double visualLevel = Math.Min(1.0, Math.Pow(Math.Max(0, e.RootMeanSquare * 14.0), 0.72));
+                bool clipped = e.Peak > 0.985;
+                _wavePhase++;
+                Brush barBrush = clipped ? WaveClipBrush : WaveNormalBrush;
+                for (int i = 0; i < _waveBars.Length; i++)
+                {
+                    double ripple = 0.65 + 0.35 * Math.Sin(_wavePhase * 0.65 + i * 0.85);
+                    double height = 5.0 + visualLevel * 20.0 * WaveBarWeights[i] * ripple;
+                    _waveBars[i].Height = Math.Max(4.0, Math.Min(26.0, height));
+                    _waveBars[i].Background = barBrush;
+                }
+
+                MicPulseScale.ScaleX = 0.96 + visualLevel * 0.24;
+                MicPulseScale.ScaleY = 0.96 + visualLevel * 0.24;
+                MicPulseRing.Opacity = 0.35 + visualLevel * 0.55;
+                TutorAvatar.SetListeningLevel(visualLevel);
             }), DispatcherPriority.Background);
+        }
+
+        private void ResetWaveformBars()
+        {
+            for (int i = 0; i < _waveBars.Length; i++)
+            {
+                _waveBars[i].Height = 6;
+                _waveBars[i].Background = WaveNormalBrush;
+            }
+            RecordingTimerText.Text = string.Empty;
+        }
+
+        private void RecordingClockTimer_Tick(object sender, EventArgs e)
+        {
+            if (_closing || _audioCapture == null || !_audioCapture.IsRecording)
+            {
+                _recordingClockTimer.Stop();
+                return;
+            }
+            TimeSpan elapsed = DateTime.UtcNow - _recordingStartedUtc;
+            int seconds = Math.Min(45, Math.Max(0, (int)elapsed.TotalSeconds));
+            RecordingTimerText.Text = $"00:{seconds:00} / 00:45";
         }
 
         private async Task FinishRecordingAsync()
         {
+            ReleaseHoldPointerCapture();
             _previewTimer.Stop();
             _recordingLimitTimer.Stop();
+            _recordingClockTimer.Stop();
             _previewCancellation?.Cancel();
-            RecordButton.Content = "处理中…";
+
+            ApplyRecordButtonVisual(RecordButtonVisualState.Busy);
+            SessionStatusText.Text = "正在识别语音…";
             RecordButton.IsEnabled = false;
             CalibrateButton.IsEnabled = false;
+            ResetWaveformBars();
             TutorAvatar.SetState(TutorAvatarState.Thinking);
+
             AudioClip audio;
             try
             {
@@ -461,12 +1433,16 @@ namespace Whiteboard.App
                     SessionStatusText.Text = "录音未能正常结束，请重试。";
                     AudioQualityStatusText.Text = exception.Message;
                     ApplicationLog.Error("Classroom microphone capture failed while stopping.", exception);
+                    LiveVoiceStrip.Visibility = Visibility.Collapsed;
+                    TutorAvatar.SetState(TutorAvatarState.Idle);
+                    RestoreRecordControls();
                 }
-                RestoreRecordControls();
                 return;
             }
 
-            if (_closing) return;
+            if (!IsCurrentSession(_sessionId)) return;
+
+            bool keepPracticeMode = false;
             try
             {
                 AudioQualityProfile profile = null;
@@ -479,30 +1455,46 @@ namespace Whiteboard.App
                     AudioQualityStatusText.Text = "收音配置无法读取，本次跟读不生成发音分数。";
                     ApplicationLog.Error("Unable to load an audio profile for the current recording.", exception);
                 }
+
                 AudioQualityReport quality = AudioQualityAnalyzer.Analyze(audio, profile);
                 UpdateQualityAfterRecording(quality);
                 var request = new SpeechRecognitionRequest(audio, _recordingLanguage, _sessionId, Guid.NewGuid(), 1);
                 SpeechRecognitionResult result = await _services.SpeechRecognition.TranscribeAsync(
                     request, _sessionCancellation.Token);
-                if (_closing) return;
+                if (!IsCurrentSession(request.SessionId)) return;
+
                 if (string.IsNullOrWhiteSpace(result.Text))
                 {
-                    TranscriptPreviewText.Text = "没有识别到可用语音，请调整麦克风后重试。";
-                    SessionStatusText.Text = "没有识别到语音。";
-                    RestoreRecordControls();
+                    keepPracticeMode = _practiceReference != null;
+                    TranscriptPreviewText.Text = "未识别到清晰语音，请靠近麦克风重试。";
+                    SessionStatusText.Text = "未识别到语音，请再试一次。";
                     return;
                 }
 
+                LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 if (_practiceReference != null)
-                    await ProcessPracticeAsync(result.Text, audio, quality, _practiceReference, request);
+                {
+                    bool passed = await ProcessPracticeAsync(result.Text, audio, quality, _practiceReference, request);
+                    keepPracticeMode = !passed;
+                }
+                else if (ConfirmBeforeSendCheckBox.IsChecked == true)
+                {
+                    _pendingVoiceReview = new PendingVoiceReview(
+                        _recordingRole, result.DetectedLanguage, request.TurnId, _sessionId, result.Text);
+                    RecognitionReviewTextBox.Text = result.Text;
+                    RecognitionReviewStrip.Visibility = Visibility.Visible;
+                    RecognitionReviewTextBox.Focus();
+                    RecognitionReviewTextBox.CaretIndex = RecognitionReviewTextBox.Text.Length;
+                    SessionStatusText.Text = "识别完成：请核对文字后点击「✓ 发送」，或点「🎤 重录 / ✕ 取消」。";
+                }
                 else
                 {
                     ClassroomRole role = _recordingRole;
-                    SpeechLanguage detectedLanguage = _recordingLanguage;
+                    SpeechLanguage detectedLanguage = result.DetectedLanguage;
                     Guid turnId = request.TurnId;
                     audio = null;
                     request = null;
-                    MessageCard card = AddMessageCard(role, result.Text, editable: true, rawTranscript: result.Text);
+                    MessageCard card = AddMessageCard(role, result.Text, editable: true, rawTranscript: result.Text, detectedLanguage);
                     card.TurnId = turnId;
                     await ProcessIncomingAsync(card, detectedLanguage, _sessionId);
                 }
@@ -513,8 +1505,9 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 if (_closing) return;
-                TranscriptPreviewText.Text = "语音识别不可用。";
-                SessionStatusText.Text = "语音识别失败，可重新录音或输入文字。";
+                keepPracticeMode = _practiceReference != null;
+                LiveVoiceStrip.Visibility = Visibility.Collapsed;
+                SessionStatusText.Text = "语音识别失败，可重新录音或切换键盘输入。";
                 AudioQualityStatusText.Text = exception.Message;
                 ApplicationLog.Error("Classroom speech recognition failed.", exception);
             }
@@ -522,9 +1515,8 @@ namespace Whiteboard.App
             {
                 if (!_closing)
                 {
-                    _practiceReference = null;
-                    PracticeReferenceText.Text = string.Empty;
-                    PracticeReferenceText.Visibility = Visibility.Collapsed;
+                    if (!keepPracticeMode && _practiceReference != null)
+                        ExitPracticeMode();
                     RestoreRecordControls();
                     TutorAvatar.SetState(TutorAvatarState.Idle);
                 }
@@ -534,26 +1526,31 @@ namespace Whiteboard.App
         private void RestoreRecordControls()
         {
             SetCaptureControlsEnabled(true);
-            RecordButton.IsEnabled = MicrophoneSelector.Items.Count > 0 &&
-                (_hasChineseSpeechModel || _hasEnglishSpeechModel);
-            RecordButton.Content = _practiceReference == null ? "开始说话" : "开始跟读";
+            RecordButton.IsEnabled = MicrophoneSelector.Items.Count > 0 && HasAnySpeechModel;
             CalibrateButton.IsEnabled = MicrophoneSelector.Items.Count > 0 && !_isCalibrating;
-            AudioLevelBar.Width = 0;
+            ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
         }
 
         private void SetCaptureControlsEnabled(bool enabled)
         {
-            RoleSelector.IsEnabled = enabled;
-            LanguageSelector.IsEnabled = enabled;
+            StudentRoleRadio.IsEnabled = enabled;
+            TeacherRoleRadio.IsEnabled = enabled;
+            LangAutoRadio.IsEnabled = enabled;
+            LangEnglishRadio.IsEnabled = enabled;
+            LangChineseRadio.IsEnabled = enabled;
+            ScenarioSelector.IsEnabled = enabled;
             MicrophoneSelector.IsEnabled = enabled;
             PlacementSelector.IsEnabled = enabled;
             HoldToTalkCheckBox.IsEnabled = enabled;
+            SendTextButton.IsEnabled = enabled;
+            SwitchToKeyboardButton.IsEnabled = enabled;
+            SwitchToVoiceButton.IsEnabled = enabled;
         }
 
         private void PreviewTimer_Tick(object sender, EventArgs e)
         {
             if (_closing || _audioCapture == null || !_audioCapture.IsRecording ||
-                _previewTask != null && !_previewTask.IsCompleted)
+                (_previewTask != null && !_previewTask.IsCompleted))
                 return;
             Guid sessionId = _sessionId;
             _previewTask = UpdateTranscriptPreviewAsync(sessionId, _previewCancellation?.Token ?? CancellationToken.None);
@@ -563,9 +1560,8 @@ namespace Whiteboard.App
         private void RecordingLimitTimer_Tick(object sender, EventArgs e)
         {
             _recordingLimitTimer.Stop();
-            if (_audioCapture == null ||
-                !string.Equals(RecordButton.Content as string, "停止并识别", StringComparison.Ordinal)) return;
-            SessionStatusText.Text = "单次录音已达到 45 秒上限，正在处理。";
+            if (_audioCapture == null || _recordButtonState != RecordButtonVisualState.Recording) return;
+            SessionStatusText.Text = "单次录音已达 45 秒上限，正在自动识别…";
             StartOperation(FinishRecordingAsync);
         }
 
@@ -575,10 +1571,13 @@ namespace Whiteboard.App
             {
                 AudioClip snapshot = await _audioCapture.GetSnapshotAsync(cancellationToken);
                 if (snapshot.Duration < TimeSpan.FromSeconds(1)) return;
-                var request = new SpeechRecognitionRequest(snapshot, SelectedLanguage, sessionId,
+                var request = new SpeechRecognitionRequest(snapshot, _recordingLanguage, sessionId,
                     Guid.NewGuid(), revision: 0);
                 SpeechRecognitionResult result = await _services.SpeechRecognition.TranscribeAsync(request, cancellationToken);
-                if (!IsCurrentSession(sessionId) || string.IsNullOrWhiteSpace(result.Text)) return;
+                if (cancellationToken.IsCancellationRequested || !IsCurrentSession(sessionId) ||
+                    _audioCapture == null || !_audioCapture.IsRecording ||
+                    string.IsNullOrWhiteSpace(result.Text))
+                    return;
                 TranscriptPreviewText.Text = result.Text;
             }
             catch (OperationCanceledException)
@@ -586,87 +1585,227 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
-                if (!IsCurrentSession(sessionId)) return;
+                if (!IsCurrentSession(sessionId) || _audioCapture == null || !_audioCapture.IsRecording) return;
                 _previewTimer.Stop();
-                TranscriptPreviewText.Text = "实时预览暂不可用，停止录音后仍会尝试识别。";
+                TranscriptPreviewText.Text = "实时预览暂不可用，停止录音后仍会完整识别。";
                 ApplicationLog.Error("Classroom speech preview failed.", exception);
             }
         }
 
+        // ==================== Conversation & AI Pipeline ====================
+
         private async Task ProcessIncomingAsync(MessageCard card, SpeechLanguage language, Guid sessionId)
         {
-            CancellationToken token = _sessionCancellation.Token;
-            await _turnQueue.WaitAsync(token);
-            card.IsProcessing = true;
-            bool recordButtonWasEnabled = RecordButton.IsEnabled;
-            RecordButton.IsEnabled = false;
-            CalibrateButton.IsEnabled = false;
-            try
+            using (var turnCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token))
             {
-                string text = card.SourceTextBox.Text.Trim();
-                if (text.Length == 0 || !IsCurrentSession(sessionId)) return;
-                card.StatusText.Text = "正在处理…";
+                _turnCancellation = turnCts;
+                _activeTurnStudentCard = card;
+                _turnCancelledByUser = false;
+                CancellationToken token = turnCts.Token;
+                _processingTurn = true;
+                SetCaptureControlsEnabled(false);
+                ExitCardEditMode(card, restoreText: false);
+                RecordButton.IsEnabled = false;
+                ApplyRecordButtonVisual(RecordButtonVisualState.Busy);
+                CalibrateButton.IsEnabled = false;
+                CancelTurnButton.Visibility = Visibility.Visible;
 
-                if (ShowTranslationsCheckBox.IsChecked == true)
-                    await TranslateCardSafelyAsync(card, sessionId, token, language);
-                if (!IsCurrentSession(sessionId)) return;
-
-                if (card.Role == ClassroomRole.Student)
-                    await ReviewGrammarAsync(card, sessionId, token);
-                if (!IsCurrentSession(sessionId)) return;
-
-                if (card.Role == ClassroomRole.Student)
+                try
                 {
-                    IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
-                    _history.Add(new ConversationHistoryEntry(card.TurnId, ClassroomRole.Student, text, DateTimeOffset.UtcNow));
-                    var request = new TutorRequest(text, _services.ClassroomTopic, previousMessages, sessionId, card.TurnId);
-                    TutorReply reply;
-                    try
+                    string text = card.SourceTextBox.Text.Trim();
+                    if (text.Length == 0 || !IsCurrentSession(sessionId)) return;
+                    card.StatusText.Text = "处理中…";
+
+                    bool deferStudentTranslation = card.Role == ClassroomRole.Student && _hasTutorModel;
+                    if (!deferStudentTranslation && ShowTranslationsCheckBox.IsChecked == true)
                     {
-                        reply = await _services.Conversation.ReplyAsync(request, token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception exception)
-                    {
-                        card.StatusText.Text = "外教模型暂不可用，原文和译文仍已保留。";
-                        SessionStatusText.Text = "无法生成外教回复，请检查本地模型包。";
-                        AudioQualityStatusText.Text = exception.Message;
-                        ApplicationLog.Error("The local English tutor could not generate a reply.", exception);
-                        return;
+                        card.TranslationExpanded = true;
+                        StartOperation(() => TranslateCardSafelyAsync(card, sessionId, token, language));
                     }
                     if (!IsCurrentSession(sessionId)) return;
-                    AddHistoryEntry(reply.TurnId, ClassroomRole.Tutor, reply.Text);
-                    MessageCard tutorCard = AddMessageCard(ClassroomRole.Tutor, reply.Text, editable: false, rawTranscript: null);
-                    tutorCard.TurnId = reply.TurnId;
-                    tutorCard.StatusText.Text = $"本机外教 · {reply.Elapsed.TotalMilliseconds:F0} ms";
-                    if (ShowTranslationsCheckBox.IsChecked == true)
-                        await TranslateCardSafelyAsync(tutorCard, sessionId, token, SpeechLanguage.English);
-                    if (!IsCurrentSession(sessionId)) return;
-                    await SpeakReplyAsync(reply.Text, sessionId, token);
-                }
-                else
-                {
-                    AddHistoryEntry(card.TurnId, ClassroomRole.Teacher, text);
-                    card.StatusText.Text = "教师发言已保留。";
-                }
 
-                if (IsCurrentSession(sessionId))
-                    SessionStatusText.Text = card.Role == ClassroomRole.Student
-                        ? "学生发言已处理，可以继续对话或进入跟读练习。"
-                        : "教师发言已加入本次课堂对话。";
+                    if (card.Role == ClassroomRole.Student)
+                    {
+                        _grammarCancellation?.Cancel();
+                        IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
+                        AddHistoryEntry(card.TurnId, ClassroomRole.Student, text);
+                        if (!_hasTutorModel)
+                        {
+                            SessionStatusText.Text = "已保留发言，请安装本地外教模型包并重新打开窗口。";
+                            StartOperation(() => ReviewGrammarAsync(card, sessionId, token));
+                            return;
+                        }
+
+                        TutorAvatar.SetState(TutorAvatarState.Thinking);
+                        SessionStatusText.Text = $"{_activeTutorName} 正在思考回复…（识别有误可点左下「✕ 取消重说」）";
+                        card.StatusText.Text = "已发送";
+
+                        var request = new TutorRequest(text, CurrentTopic, previousMessages, sessionId, card.TurnId, _difficulty);
+                        MessageCard tutorCard = AddMessageCard(ClassroomRole.Tutor, string.Empty, editable: false, rawTranscript: null, SpeechLanguage.English);
+                        tutorCard.TurnId = card.TurnId;
+                        tutorCard.IsGenerating = true;
+                        tutorCard.StatusText.Text = "正在生成回复…";
+
+                        var sentenceBuffer = new SpeechSentenceSplitter.IncrementalSentenceBuffer();
+                        bool streamedAnySentence = false;
+                        int postTasksTriggered = 0;
+                        bool replyFinished = false;
+                        bool synthesisFinished = false;
+                        void TryStartPostReplyBackgroundTasks()
+                        {
+                            if (!replyFinished || !synthesisFinished || token.IsCancellationRequested) return;
+                            if (Interlocked.Exchange(ref postTasksTriggered, 1) != 0) return;
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                if (ShowTranslationsCheckBox.IsChecked == true)
+                                {
+                                    tutorCard.TranslationExpanded = true;
+                                    StartOperation(() => TranslateCardSafelyAsync(tutorCard, sessionId, _sessionCancellation.Token, SpeechLanguage.English));
+                                    card.TranslationExpanded = true;
+                                    StartOperation(() => TranslateCardSafelyAsync(card, sessionId, _sessionCancellation.Token, language));
+                                }
+                                StartOperation(() => ReviewInBackgroundAsync(card, sessionId, _sessionCancellation.Token));
+                            }));
+                        }
+
+                        using (var speechCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                        using (var speechStream = new SpeechStreamSession(_services.SpeechSynthesis, speechCts.Token, () =>
+                        {
+                            synthesisFinished = true;
+                            TryStartPostReplyBackgroundTasks();
+                        }))
+                        {
+                            _activeSpeechCancellation = speechCts;
+                            Task playbackTask = PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token, isStreamingWithLlm: true);
+                            try
+                            {
+                                var progress = new Progress<string>(chunk =>
+                                {
+                                    if (!IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested) return;
+                                    tutorCard.SourceTextBox.AppendText(chunk);
+                                    ConversationScrollViewer.ScrollToEnd();
+                                    foreach (string readySentence in sentenceBuffer.Append(chunk))
+                                    {
+                                        streamedAnySentence = true;
+                                        speechStream.EnqueueSentence(readySentence);
+                                    }
+                                });
+
+                                TutorReply reply;
+                                try
+                                {
+                                    reply = await _services.Conversation.ReplyAsync(request, progress, token);
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    speechCts.Cancel();
+                                    speechStream.CompleteInput();
+                                    await playbackTask;
+                                    throw;
+                                }
+                                catch (Exception exception)
+                                {
+                                    speechCts.Cancel();
+                                    speechStream.CompleteInput();
+                                    await playbackTask;
+                                    _cards.Remove(tutorCard);
+                                    ConversationPanel.Children.Remove(tutorCard.Container);
+                                    card.StatusText.Text = "回复失败，可点「订正」或「撤回重说」";
+                                    SessionStatusText.Text = "无法生成外教回复，请检查本地模型包。";
+                                    AudioQualityStatusText.Text = exception.Message;
+                                    ApplicationLog.Error("The local English tutor could not generate a reply.", exception);
+                                    return;
+                                }
+                                finally
+                                {
+                                    tutorCard.IsGenerating = false;
+                                }
+
+                                if (!IsCurrentSession(sessionId) || token.IsCancellationRequested)
+                                {
+                                    speechCts.Cancel();
+                                    speechStream.CompleteInput();
+                                    await playbackTask;
+                                    return;
+                                }
+
+                                AddHistoryEntry(reply.TurnId, ClassroomRole.Tutor, reply.Text);
+                                tutorCard.SourceTextBox.Text = reply.Text;
+                                PopulateClickableEnglishWords(tutorCard, reply.Text);
+                                tutorCard.StatusText.Text = $"{reply.Elapsed.TotalMilliseconds:F0} ms";
+                                UpdateReplyHintChips(reply.Text);
+                                AwardEnergyStars(1, null);
+
+                                if (streamedAnySentence)
+                                {
+                                    string tail = sentenceBuffer.Flush();
+                                    if (!string.IsNullOrEmpty(tail))
+                                        speechStream.EnqueueSentence(tail);
+                                }
+                                else
+                                {
+                                    foreach (string sentence in SpeechSentenceSplitter.SplitIntoSentences(reply.Text))
+                                        speechStream.EnqueueSentence(sentence);
+                                }
+
+                                replyFinished = true;
+                                speechStream.CompleteInput();
+                                TryStartPostReplyBackgroundTasks();
+                                await playbackTask;
+                            }
+                            finally
+                            {
+                                if (ReferenceEquals(_activeSpeechCancellation, speechCts))
+                                    _activeSpeechCancellation = null;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        AddHistoryEntry(card.TurnId, ClassroomRole.Teacher, text);
+                        card.StatusText.Text = "已记入上下文";
+                        SessionStatusText.Text = $"教师发言已记录，切换「学生对话」即可与 {_activeTutorName} 交流。";
+                    }
+                }
+                catch (OperationCanceledException) when (_turnCancelledByUser && IsCurrentSession(sessionId))
+                {
+                    RemoveTurnCompletely(card.TurnId);
+                    SessionStatusText.Text = "已取消刚才的识别发言，点击蓝色麦克风重新说吧！";
+                }
+                finally
+                {
+                    _processingTurn = false;
+                    CancelTurnButton.Visibility = Visibility.Collapsed;
+                    if (ReferenceEquals(_turnCancellation, turnCts))
+                        _turnCancellation = null;
+                    if (ReferenceEquals(_activeTurnStudentCard, card))
+                        _activeTurnStudentCard = null;
+                    if (_turnCancelledByUser && IsCurrentSession(sessionId))
+                    {
+                        RemoveTurnCompletely(card.TurnId);
+                        SessionStatusText.Text = "已取消刚才的识别发言，点击蓝色麦克风重新说吧！";
+                    }
+                    _turnCancelledByUser = false;
+                    if (IsCurrentSession(sessionId))
+                    {
+                        RestoreRecordControls();
+                        TutorAvatar.SetState(TutorAvatarState.Idle);
+                    }
+                }
             }
-            finally
+        }
+
+        private async Task ReviewInBackgroundAsync(MessageCard card, Guid sessionId, CancellationToken token)
+        {
+            using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                card.IsProcessing = false;
-                if (!_closing)
+                _grammarCancellation = cancellation;
+                try { await ReviewGrammarAsync(card, sessionId, cancellation.Token); }
+                finally
                 {
-                    RecordButton.IsEnabled = recordButtonWasEnabled;
-                    CalibrateButton.IsEnabled = !_isCalibrating;
+                    if (ReferenceEquals(_grammarCancellation, cancellation)) _grammarCancellation = null;
                 }
-                _turnQueue.Release();
             }
         }
 
@@ -682,7 +1821,10 @@ namespace Whiteboard.App
             previousCancellation?.Cancel();
             var translationCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
             card.TranslationCancellation = translationCancellation;
+
             card.TranslationStatusText.Text = "正在翻译…";
+            if (card.ReadTranslationButton != null)
+                card.ReadTranslationButton.Visibility = Visibility.Collapsed;
             card.TranslationPanel.Visibility = Visibility.Visible;
             try
             {
@@ -690,16 +1832,28 @@ namespace Whiteboard.App
                 if (_closing || !IsCurrentSession(sessionId) || result.TurnId != card.TurnId || result.Revision != revision)
                     return;
                 card.TranslationText.Text = result.TranslatedText;
+                if (card.ReadTranslationButton != null)
+                {
+                    bool hasText = !string.IsNullOrWhiteSpace(result.TranslatedText);
+                    card.ReadTranslationButton.Content = ContainsChineseCharacters(result.TranslatedText)
+                        ? "🔊 读中文"
+                        : "🔊 读英文";
+                    card.ReadTranslationButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+                }
+                string providerLabel = string.IsNullOrWhiteSpace(result.ProviderName)
+                    ? "离线翻译"
+                    : result.ProviderName;
                 card.TranslationStatusText.Text = result.Status == TranslationStatus.PhraseMatched
-                    ? "课堂审核短语"
+                    ? "课堂短语"
                     : result.Status == TranslationStatus.DirectionRequired
-                        ? "请选择明确方向"
+                        ? "方向不明确"
                         : result.Status == TranslationStatus.Unchanged
                             ? "原样保留"
-                            : $"离线翻译 · {result.Elapsed.TotalMilliseconds:F0} ms";
-                card.TranslationPanel.Visibility = ShowTranslationsCheckBox.IsChecked == true
+                            : $"{providerLabel} · {result.Elapsed.TotalMilliseconds:F0} ms";
+                card.TranslationPanel.Visibility = card.TranslationExpanded
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+                ConversationScrollViewer.ScrollToEnd();
             }
             finally
             {
@@ -721,6 +1875,12 @@ namespace Whiteboard.App
         private async Task ReviewGrammarAsync(MessageCard card, Guid sessionId, CancellationToken token)
         {
             string source = card.SourceTextBox.Text.Trim();
+            if (!ContainsEnglishWord(source))
+            {
+                card.FeedbackPanel.Children.Clear();
+                card.StatusText.Text = "中文提问";
+                return;
+            }
             var request = new GrammarFeedbackRequest(source, BuildContextString(), sessionId, card.TurnId);
             GrammarFeedbackResult result;
             try
@@ -733,86 +1893,404 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
-                card.StatusText.Text = "语法建议暂不可用，原始识别稿仍保留。";
+                card.StatusText.Text = "语法分析暂不可用";
                 ApplicationLog.Error("Local grammar feedback failed.", exception);
                 return;
             }
-            if (_closing || !IsCurrentSession(sessionId)) return;
+
+            if (token.IsCancellationRequested || !IsCurrentSession(sessionId) || card.TurnId != request.TurnId ||
+                source != card.SourceTextBox.Text.Trim())
+                return;
+
             IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
             card.FeedbackPanel.Children.Clear();
             if (valid.Count == 0)
             {
-                card.StatusText.Text = "语法检查未发现可复核的修改建议。";
+                card.StatusText.Text = "🌟 表达很棒！";
                 return;
             }
 
-            card.FeedbackPanel.Children.Add(new TextBlock
+            string polishedSentence = BuildPolishedSentence(source, valid);
+            var feedbackCard = new Border
             {
-                Text = "语法建议 · 请人工确认",
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(102, 69, 26)),
-                Margin = new Thickness(0, 4, 0, 3)
+                Background = GrammarCardBg,
+                BorderBrush = GrammarCardBorder,
+                BorderThickness = new Thickness(1.5, 1.5, 1.5, 3),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = "✨ 魔法润色 · 这样说更地道",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = GrammarTextBrush,
+                Margin = new Thickness(0, 0, 0, 4)
             });
             foreach (GrammarCorrection correction in valid)
             {
-                card.FeedbackPanel.Children.Add(new TextBlock
+                stack.Children.Add(new TextBlock
                 {
-                    Text = $"{correction.OriginalFragment} → {correction.SuggestedFragment}  ·  {correction.Explanation}",
+                    Text = $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」 · {correction.Explanation}",
+                    FontSize = 12.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(Color.FromRgb(102, 69, 26)),
+                    Foreground = GrammarTextBrush,
                     Margin = new Thickness(0, 2, 0, 2)
                 });
             }
-            card.StatusText.Text = "语法建议基于识别稿生成，可订正后重新处理。";
+
+            if (!string.IsNullOrWhiteSpace(polishedSentence))
+            {
+                var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+                var chipStyle = (Style)FindResource("BubbleActionButton");
+                var listenBetterBtn = new Button
+                {
+                    Content = "🔊 听地道说法",
+                    Style = chipStyle,
+                    Height = 26,
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Background = Brushes.White,
+                    BorderBrush = GrammarCardBorder,
+                    Foreground = GrammarTextBrush,
+                    Tag = polishedSentence
+                };
+                listenBetterBtn.Click += HintPreviewSpeak_Click;
+
+                var practiceBetterBtn = new Button
+                {
+                    Content = "🎤 照着说一遍",
+                    Style = chipStyle,
+                    Height = 26,
+                    FontSize = 11.5,
+                    Background = Brushes.White,
+                    BorderBrush = GrammarCardBorder,
+                    Foreground = GrammarTextBrush,
+                    Tag = polishedSentence
+                };
+                practiceBetterBtn.Click += (s, args) =>
+                {
+                    if (s is Button b && b.Tag is string sentence)
+                        EnterPracticeMode(sentence);
+                };
+
+                actionRow.Children.Add(listenBetterBtn);
+                actionRow.Children.Add(practiceBetterBtn);
+                stack.Children.Add(actionRow);
+            }
+
+            feedbackCard.Child = stack;
+            card.FeedbackPanel.Children.Add(feedbackCard);
+            card.StatusText.Text = $"✨ {valid.Count} 条魔法润色";
+            if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress)
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
+            ConversationScrollViewer.ScrollToEnd();
         }
 
-        private async Task SpeakReplyAsync(string text, Guid sessionId, CancellationToken token)
+        private static string BuildPolishedSentence(string source, IReadOnlyList<GrammarCorrection> corrections)
         {
-            _tutorReplyInProgress = true;
-            SetCaptureControlsEnabled(false);
-            RecordButton.Content = "外教正在准备语音…";
-            RecordButton.IsEnabled = false;
+            if (string.IsNullOrWhiteSpace(source) || corrections == null || corrections.Count == 0)
+                return source;
             try
             {
-                SpeechSynthesisResult speech = await _services.SpeechSynthesis.SynthesizeAsync(text, token);
-                if (_closing || !IsCurrentSession(sessionId)) return;
-                TutorAvatar.SetState(TutorAvatarState.Speaking);
-                RecordButton.Content = "停止外教语音";
-                RecordButton.IsEnabled = true;
-                SessionStatusText.Text = "外教正在播放，播放结束后会等待回声消退。";
-                _playbackTimer.Start();
-                using (token.Register(_services.AudioPlayback.Stop))
+                var ordered = corrections.OrderByDescending(c => c.StartIndex).ToList();
+                string result = source;
+                foreach (GrammarCorrection c in ordered)
+                {
+                    if (c.StartIndex >= 0 && c.Length >= 0 && c.StartIndex + c.Length <= result.Length)
+                        result = result.Substring(0, c.StartIndex) + c.SuggestedFragment + result.Substring(c.StartIndex + c.Length);
+                }
+                return result.Trim();
+            }
+            catch
+            {
+                return source;
+            }
+        }
+
+        private static bool ContainsChineseCharacters(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF'))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool ContainsEnglishWord(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            int asciiLetters = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+                {
+                    asciiLetters++;
+                    if (asciiLetters >= 2) return true;
+                }
+            }
+            return false;
+        }
+
+        private async Task SpeakReplyAsync(string text, Guid sessionId, CancellationToken token, float? speedOverride = null)
+        {
+            IReadOnlyList<string> sentences = SpeechSentenceSplitter.SplitIntoSentences(text);
+            if (sentences.Count == 0) return;
+
+            if (speedOverride.HasValue)
+                _services.VoiceSettings?.SetTemporarySpeedOverride(speedOverride);
+
+            using (var speechCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (var speechStream = new SpeechStreamSession(_services.SpeechSynthesis, speechCts.Token, null))
+            {
+                _activeSpeechCancellation = speechCts;
+                try
+                {
+                    foreach (string sentence in sentences)
+                        speechStream.EnqueueSentence(sentence);
+                    speechStream.CompleteInput();
+                    await PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token, isStreamingWithLlm: false);
+                }
+                finally
+                {
+                    if (speedOverride.HasValue)
+                        _services.VoiceSettings?.SetTemporarySpeedOverride(null);
+                    if (ReferenceEquals(_activeSpeechCancellation, speechCts))
+                        _activeSpeechCancellation = null;
+                }
+            }
+        }
+
+        private async Task PlaySpeechStreamAsync(SpeechStreamSession speechStream, Guid sessionId,
+            CancellationToken token, bool isStreamingWithLlm)
+        {
+            _tutorReplyInProgress = true;
+            if (!isStreamingWithLlm)
+            {
+                SetCaptureControlsEnabled(false);
+                ApplyRecordButtonVisual(RecordButtonVisualState.Busy);
+                RecordButton.IsEnabled = false;
+                SessionStatusText.Text = "正在合成语音…";
+            }
+
+            bool spokeAnyClip = false;
+            try
+            {
+                while (true)
+                {
+                    SpeechSynthesisResult speech = await speechStream.DequeueAudioAsync(token);
+                    if (speech == null) break;
+                    if (_closing || !IsCurrentSession(sessionId)) return;
+
+                    _speechLevels = speech.Audio.BitsPerSample == 16
+                        ? AudioWaveform.GetRmsEnvelope(speech.Audio, speech.Audio.SampleRate * speech.Audio.Channels / 25)
+                        : null;
+
+                    if (!spokeAnyClip)
+                    {
+                        spokeAnyClip = true;
+                        TutorAvatar.SetState(TutorAvatarState.Speaking);
+                        ApplyRecordButtonVisual(RecordButtonVisualState.TutorSpeaking);
+                        RecordButton.IsEnabled = true;
+                        SessionStatusText.Text = "Emma 正在朗读，点击按钮可随时打断。";
+                        _playbackTimer.Start();
+                    }
+
                     await _services.AudioPlayback.PlayAsync(speech.Audio, token);
-                if (_closing || !IsCurrentSession(sessionId)) return;
-                await Task.Delay(TimeSpan.FromMilliseconds(700), token);
-                SessionStatusText.Text = "外教语音已播放，按住说话或点击开始继续对话。";
+                    if (_closing || !IsCurrentSession(sessionId)) return;
+                }
+
+                if (spokeAnyClip && !_closing && IsCurrentSession(sessionId))
+                {
+                    ApplyRecordButtonVisual(RecordButtonVisualState.EchoGuard);
+                    RecordButton.IsEnabled = false;
+                    TutorAvatar.SetState(TutorAvatarState.Idle);
+                    await Task.Delay(TimeSpan.FromMilliseconds(650), token);
+                    SessionStatusText.Text = "轮到你啦！点击下方蓝色麦克风继续对话。";
+                }
             }
             catch (OperationCanceledException)
             {
+                if (spokeAnyClip && !_closing && IsCurrentSession(sessionId))
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(450), _sessionCancellation.Token);
+                    }
+                    catch (OperationCanceledException) { }
+                }
             }
             catch (SpeechSynthesisUnavailableException exception)
             {
                 if (_closing) return;
-                SessionStatusText.Text = "外教回复已有字幕，本机没有可用的英语语音。";
+                SessionStatusText.Text = "外教回复已显示字幕（本机暂无可用英语语音）。";
                 AudioQualityStatusText.Text = exception.Message;
             }
             catch (Exception exception)
             {
                 if (_closing) return;
-                SessionStatusText.Text = "外教回复已有字幕，本地语音播放暂不可用。";
+                SessionStatusText.Text = "外教回复已显示字幕（语音播放暂不可用）。";
                 AudioQualityStatusText.Text = exception.Message;
                 ApplicationLog.Error("Local English tutor speech output failed.", exception);
             }
             finally
             {
                 _playbackTimer.Stop();
+                _speechLevels = null;
                 _tutorReplyInProgress = false;
                 if (!_closing)
                 {
                     TutorAvatar.SetState(TutorAvatarState.Idle);
-                    RestoreRecordControls();
+                    if (!_processingTurn)
+                        RestoreRecordControls();
                 }
+            }
+        }
+
+        private sealed class SpeechStreamSession : IDisposable
+        {
+            private readonly ILocalSpeechSynthesisService _speechService;
+            private readonly CancellationToken _token;
+            private readonly Action _onAllSynthesized;
+            private readonly object _gate = new object();
+            private readonly Queue<string> _pendingSentences = new Queue<string>();
+            private readonly Queue<SpeechSynthesisResult> _readyClips = new Queue<SpeechSynthesisResult>();
+            private readonly SemaphoreSlim _sentenceSignal = new SemaphoreSlim(0);
+            private readonly SemaphoreSlim _clipSignal = new SemaphoreSlim(0);
+            private readonly Task _workerTask;
+            private bool _inputCompleted;
+            private bool _synthesisCompleted;
+            private Exception _synthesisError;
+            private bool _disposed;
+
+            public SpeechStreamSession(ILocalSpeechSynthesisService speechService, CancellationToken token,
+                Action onAllSynthesized)
+            {
+                _speechService = speechService;
+                _token = token;
+                _onAllSynthesized = onAllSynthesized;
+                _workerTask = Task.Run(RunSynthesisLoopAsync);
+            }
+
+            public void EnqueueSentence(string sentence)
+            {
+                if (string.IsNullOrWhiteSpace(sentence)) return;
+                lock (_gate)
+                {
+                    if (_inputCompleted || _disposed) return;
+                    _pendingSentences.Enqueue(sentence.Trim());
+                }
+                _sentenceSignal.Release();
+            }
+
+            public void CompleteInput()
+            {
+                lock (_gate)
+                {
+                    if (_inputCompleted) return;
+                    _inputCompleted = true;
+                }
+                _sentenceSignal.Release();
+            }
+
+            public async Task<SpeechSynthesisResult> DequeueAudioAsync(CancellationToken cancellationToken)
+            {
+                while (true)
+                {
+                    lock (_gate)
+                    {
+                        if (_readyClips.Count > 0)
+                            return _readyClips.Dequeue();
+                        if (_synthesisCompleted)
+                        {
+                            if (_synthesisError != null)
+                                throw _synthesisError;
+                            return null;
+                        }
+                    }
+
+                    await _clipSignal.WaitAsync(cancellationToken);
+                }
+            }
+
+            private async Task RunSynthesisLoopAsync()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        string nextSentence = null;
+                        bool done = false;
+                        lock (_gate)
+                        {
+                            if (_pendingSentences.Count > 0)
+                                nextSentence = _pendingSentences.Dequeue();
+                            else if (_inputCompleted)
+                                done = true;
+                        }
+
+                        if (done) break;
+                        if (nextSentence == null)
+                        {
+                            await _sentenceSignal.WaitAsync(_token).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        SpeechSynthesisResult result = await _speechService
+                            .SynthesizeAsync(nextSentence, _token)
+                            .ConfigureAwait(false);
+
+                        lock (_gate)
+                        {
+                            _readyClips.Enqueue(result);
+                        }
+                        _clipSignal.Release();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    lock (_gate)
+                    {
+                        _synthesisError = ex;
+                    }
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _synthesisCompleted = true;
+                    }
+                    _clipSignal.Release();
+                    try { _onAllSynthesized?.Invoke(); }
+                    catch { }
+                }
+            }
+
+            public void Dispose()
+            {
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    _disposed = true;
+                    _inputCompleted = true;
+                }
+                try { _sentenceSignal.Release(); } catch { }
+                // Wait briefly only if already done; never block UI thread.
+                _ = _workerTask.ContinueWith(_ =>
+                {
+                    _sentenceSignal.Dispose();
+                    _clipSignal.Dispose();
+                }, TaskScheduler.Default);
             }
         }
 
@@ -823,35 +2301,70 @@ namespace Whiteboard.App
                 TutorAvatar.SetSpeakingLevel(0);
                 return;
             }
-            TimeSpan duration = _services.AudioPlayback.PlaybackDuration;
             TimeSpan position = _services.AudioPlayback.PlaybackPosition;
-            double progress = duration <= TimeSpan.Zero ? 0 : position.TotalSeconds / duration.TotalSeconds;
-            double pulse = 0.18 + 0.72 * Math.Abs(Math.Sin(position.TotalSeconds * 12.0));
-            double envelope = progress < 0.04 || progress > 0.96 ? 0.18 : pulse;
-            TutorAvatar.SetSpeakingLevel(envelope);
+            int index = (int)(position.TotalSeconds * 25);
+            TutorAvatar.SetSpeakingLevel(_speechLevels != null && index >= 0 && index < _speechLevels.Count
+                ? _speechLevels[index] * 8 : 0);
         }
 
-        private async Task ProcessPracticeAsync(string recognizedText, AudioClip audio,
+        // ==================== Follow-Along Practice ====================
+
+        private async Task<bool> ProcessPracticeAsync(string recognizedText, AudioClip audio,
             AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest)
         {
             Guid sessionId = _sessionId;
+            FollowAlongMatchResult matchResult = TutorK12Helpers.EvaluateFollowAlong(referenceText, recognizedText);
+            RenderPracticeWordTiles(matchResult.Words);
+            bool passed = matchResult.TotalCount > 0 && matchResult.MatchRatio >= 0.80;
+            PracticeMatchSummaryText.Text = passed
+                ? $"🎉 太棒了！识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（+2 能量星）"
+                : $"· 识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（点击黄色词可听发音再试）";
+
             MessageCard card = AddMessageCard(ClassroomRole.Student, recognizedText, editable: false, rawTranscript: null);
             card.TurnId = speechRequest.TurnId;
-            card.StatusText.Text = "跟读识别稿 · 仅作文本对照";
-            card.FeedbackPanel.Children.Add(new TextBlock
+            card.StatusText.Text = passed
+                ? $"🎯 跟读通关 {matchResult.MatchedCount}/{matchResult.TotalCount} ✓"
+                : $"🎯 跟读对照 {matchResult.MatchedCount}/{matchResult.TotalCount}";
+
+            var box = new Border
             {
-                Text = "目标句：" + referenceText,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromRgb(36, 88, 166)),
-                Margin = new Thickness(0, 3, 0, 2)
-            });
-            card.FeedbackPanel.Children.Add(new TextBlock
+                Background = passed ? SuccessBgBrush : TutorBubbleBg,
+                BorderBrush = passed ? SuccessBorderBrush : TutorBubbleBorder,
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
             {
-                Text = "语音识别稿与目标句的对照不等于发音评分。",
+                Text = "🎯 目标句：" + referenceText,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                Margin = new Thickness(0, 2, 0, 3)
+                Foreground = passed ? SuccessTextBrush : TranslationTextBrush
             });
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"识别匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（仅供跟读对照参考，不代表发音评分）。",
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = SecondaryTextBrush,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            box.Child = stack;
+            card.FeedbackPanel.Children.Add(box);
+
+            if (passed)
+            {
+                TutorAvatar.TriggerCelebration(2200);
+                AwardEnergyStars(2, "🎉 跟读小挑战成功！奖励 +2 颗能量星！");
+            }
+            else
+            {
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                SessionStatusText.Text = "很接近啦！点击顶部黄色词块听发音，再试一次吧！";
+            }
 
             if (_services.PronunciationAssessment != null)
             {
@@ -859,77 +2372,76 @@ namespace Whiteboard.App
                     sessionId, speechRequest.TurnId);
                 PronunciationAssessmentResult assessment = await _services.PronunciationAssessment.AssessAsync(
                     request, _sessionCancellation.Token);
-                if (_closing || !IsCurrentSession(sessionId)) return;
-                card.FeedbackPanel.Children.Add(new TextBlock
+                if (_closing || !IsCurrentSession(sessionId)) return passed;
+                if (!string.IsNullOrWhiteSpace(assessment.StatusMessage))
                 {
-                    Text = assessment.StatusMessage,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                    Margin = new Thickness(0, 2, 0, 3)
-                });
-                foreach (PronunciationFeedback feedback in assessment.Feedback)
-                {
-                    string label = feedback.Category == PronunciationFeedbackCategory.Acceptable
-                        ? "可接受"
-                        : feedback.Category == PronunciationFeedbackCategory.NeedsPractice
-                            ? "需练习"
-                            : "无法判定";
-                    card.FeedbackPanel.Children.Add(new TextBlock
+                    stack.Children.Add(new TextBlock
                     {
-                        Text = $"{label}：{feedback.ReferenceFragment} · {feedback.Explanation}",
+                        Text = assessment.StatusMessage,
+                        FontSize = 11.5,
                         TextWrapping = TextWrapping.Wrap,
-                        Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                        Margin = new Thickness(0, 2, 0, 2)
+                        Foreground = SecondaryTextBrush,
+                        Margin = new Thickness(0, 4, 0, 0)
                     });
                 }
             }
 
             if (quality.Status != AudioQualityStatus.Usable)
             {
-                card.FeedbackPanel.Children.Add(new TextBlock
+                stack.Children.Add(new TextBlock
                 {
-                    Text = "本次录音未通过已校准的收音质量门槛，因此没有发音分数。",
+                    Text = "本次录音未通过已校准收音门槛（可在右上角「⚙ 语音与设置」校准）。",
+                    FontSize = 11.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = Brushes.DarkRed,
-                    Margin = new Thickness(0, 3, 0, 2)
+                    Foreground = GrammarTextBrush,
+                    Margin = new Thickness(0, 4, 0, 0)
                 });
-                return;
+                return passed;
             }
 
-            if (_services.ForcedAlignment == null) return;
+            if (_services.ForcedAlignment == null) return passed;
             ForcedAlignmentResult alignment = await _services.ForcedAlignment.AlignAsync(
                 new ForcedAlignmentRequest(referenceText, audio, sessionId, speechRequest.TurnId),
                 _sessionCancellation.Token);
-            if (_closing || !IsCurrentSession(sessionId)) return;
+            if (_closing || !IsCurrentSession(sessionId)) return passed;
             if (alignment.Status != ForcedAlignmentStatus.Completed)
             {
-                card.FeedbackPanel.Children.Add(new TextBlock
+                stack.Children.Add(new TextBlock
                 {
                     Text = "词音对齐未完成：" + alignment.Message,
+                    FontSize = 11.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                    Margin = new Thickness(0, 2, 0, 3)
+                    Foreground = SecondaryTextBrush,
+                    Margin = new Thickness(0, 4, 0, 0)
                 });
-                return;
+                return passed;
             }
 
-            card.FeedbackPanel.Children.Add(new TextBlock
-            {
-                Text = "词音时间对齐 · 不代表发音准确率",
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(36, 88, 166)),
-                Margin = new Thickness(0, 4, 0, 3)
-            });
+            var wordsWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             foreach (AlignedSpeechUnit word in alignment.Words)
             {
-                card.FeedbackPanel.Children.Add(new TextBlock
+                wordsWrap.Children.Add(new Border
                 {
-                    Text = $"{word.Text}  {word.Start.TotalSeconds:F2}–{word.End.TotalSeconds:F2}s",
-                    Foreground = new SolidColorBrush(Color.FromRgb(52, 64, 84)),
-                    Margin = new Thickness(0, 1, 0, 1)
+                    Background = Brushes.White,
+                    BorderBrush = TutorBubbleBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    Margin = new Thickness(0, 0, 5, 5),
+                    Child = new TextBlock
+                    {
+                        Text = $"{word.Text} {word.Start.TotalSeconds:F1}s",
+                        FontSize = 11.5,
+                        Foreground = PrimaryTextBrush
+                    }
                 });
             }
+            stack.Children.Add(wordsWrap);
+            ConversationScrollViewer.ScrollToEnd();
+            return passed;
         }
+
+        // ==================== Manual Input & Bubble Actions ====================
 
         private void SendTextButton_Click(object sender, RoutedEventArgs e)
         {
@@ -947,7 +2459,9 @@ namespace Whiteboard.App
 
         private void SendManualText()
         {
-            if (_closing || string.IsNullOrWhiteSpace(ManualInputText.Text)) return;
+            if (_closing || _processingTurn || _tutorReplyInProgress || _isRestarting ||
+                !SendTextButton.IsEnabled || string.IsNullOrWhiteSpace(ManualInputText.Text))
+                return;
             if (_isCalibrating)
             {
                 SessionStatusText.Text = "收音校准期间请等待完成后再发送文字。";
@@ -960,47 +2474,251 @@ namespace Whiteboard.App
             }
             string text = ManualInputText.Text.Trim();
             ManualInputText.Clear();
-            MessageCard card = AddMessageCard(SelectedRole, text, editable: true, rawTranscript: null);
+            SendTextMessage(text, SelectedRole);
+        }
+
+        private void SendTextMessage(string text, ClassroomRole role)
+        {
+            if (string.IsNullOrWhiteSpace(text) || _closing || _processingTurn || _tutorReplyInProgress || _isRestarting)
+                return;
+            MessageCard card = AddMessageCard(role, text, editable: true, rawTranscript: null, SpeechLanguage.Auto);
             StartOperation(() => ProcessIncomingAsync(card, SpeechLanguage.Auto, _sessionId));
+        }
+
+        private void EditCard_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _tutorReplyInProgress || (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            card.OriginalTextBeforeEdit = card.SourceTextBox.Text;
+            card.SourceTextBox.IsReadOnly = false;
+            card.SourceTextBox.Background = Brushes.White;
+            card.SourceTextBox.BorderBrush = EditBorderBrush;
+            card.SourceTextBox.BorderThickness = new Thickness(1);
+            card.SourceTextBox.Padding = new Thickness(8, 5, 8, 5);
+            card.NormalActionsPanel.Visibility = Visibility.Collapsed;
+            card.EditActionsPanel.Visibility = Visibility.Visible;
+            card.SourceTextBox.Focus();
+            card.SourceTextBox.CaretIndex = card.SourceTextBox.Text.Length;
+        }
+
+        private void CancelEditCard_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card)) return;
+            ExitCardEditMode(card, restoreText: true);
+        }
+
+        private void ExitCardEditMode(MessageCard card, bool restoreText)
+        {
+            if (card == null) return;
+            if (restoreText && card.OriginalTextBeforeEdit != null)
+                card.SourceTextBox.Text = card.OriginalTextBeforeEdit;
+            card.SourceTextBox.IsReadOnly = true;
+            card.SourceTextBox.Background = Brushes.Transparent;
+            card.SourceTextBox.BorderBrush = Brushes.Transparent;
+            card.SourceTextBox.BorderThickness = new Thickness(0);
+            card.SourceTextBox.Padding = new Thickness(0);
+            if (card.NormalActionsPanel != null) card.NormalActionsPanel.Visibility = Visibility.Visible;
+            if (card.EditActionsPanel != null) card.EditActionsPanel.Visibility = Visibility.Collapsed;
         }
 
         private void ApplyCorrection_Click(object sender, RoutedEventArgs e)
         {
-            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing || card.IsProcessing) return;
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _tutorReplyInProgress || _isCalibrating ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
             if (string.IsNullOrWhiteSpace(card.SourceTextBox.Text)) return;
+
+            ExitCardEditMode(card, restoreText: false);
             RemoveHistoryFromTurn(card.TurnId, card);
             card.TurnId = Guid.NewGuid();
             card.TranslationCancellation?.Cancel();
             card.FeedbackPanel.Children.Clear();
             card.TranslationText.Text = string.Empty;
-            card.StatusText.Text = "已采用修订文本，正在重新处理…";
+            card.StatusText.Text = "已修订，重新处理…";
             StartOperation(() => ProcessIncomingAsync(card, card.Language, _sessionId));
+        }
+
+        private void ReadTranslation_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            string text = card.TranslationText?.Text?.Trim();
+            if (string.IsNullOrEmpty(text)) return;
+
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            Guid session = _sessionId;
+            CancellationToken token = _sessionCancellation.Token;
+            StartOperation(() => SpeakReplyAsync(text, session, token));
+        }
+
+        private void ReplayTutor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            string text = card.SourceTextBox.Text.Trim();
+            if (text.Length == 0) return;
+
+            if (_services.AudioPlayback.IsPlaying)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            if (_tutorReplyInProgress) return;
+            Guid session = _sessionId;
+            CancellationToken token = _sessionCancellation.Token;
+            StartOperation(() => SpeakReplyAsync(text, session, token));
+        }
+
+        private void ToggleCardTranslation_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing || card.IsGenerating)
+                return;
+
+            if (card.TranslationPanel.Visibility == Visibility.Visible)
+            {
+                card.TranslationExpanded = false;
+                card.TranslationCancellation?.Cancel();
+                card.TranslationPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            card.TranslationExpanded = true;
+            if (!string.IsNullOrWhiteSpace(card.TranslationText.Text))
+            {
+                card.TranslationPanel.Visibility = Visibility.Visible;
+                return;
+            }
+
+            Guid session = _sessionId;
+            CancellationToken token = _sessionCancellation.Token;
+            StartOperation(() => TranslateCardSafelyAsync(card, session, token, card.Language));
+        }
+
+        private void CopyCardText_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card)) return;
+            string text = card.SourceTextBox.Text.Trim();
+            if (text.Length == 0) return;
+            try
+            {
+                Clipboard.SetText(text);
+                SessionStatusText.Text = "已复制到剪贴板。";
+            }
+            catch
+            {
+            }
+        }
+
+        private void SlowReplayTutor_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            string text = card.SourceTextBox.Text.Trim();
+            if (text.Length == 0) return;
+
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            StartOperation(() => SpeakReplyAsync(text, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
+        }
+
+        private void ClickableWord_Click(object sender, RoutedEventArgs e)
+        {
+            string word = null;
+            if (sender is Button btn && btn.Tag is string btnWord) word = btnWord;
+            else if (sender is Hyperlink link && link.Tag is string linkWord) word = linkWord;
+            if (string.IsNullOrWhiteSpace(word) || _closing ||
+                _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            SessionStatusText.Text = $"🔊 单词点读：{word}";
+            StartOperation(() => SpeakReplyAsync(word, _sessionId, _sessionCancellation.Token, speedOverride: 0.85f));
+        }
+
+        private void PopulateClickableEnglishWords(MessageCard card, string text)
+        {
+            if (card == null || card.InteractiveEnglishBlock == null || card.Role != ClassroomRole.Tutor)
+                return;
+            card.InteractiveEnglishBlock.Inlines.Clear();
+            foreach (var part in TutorK12Helpers.SplitForClickableWords(text))
+            {
+                if (!part.IsWord)
+                {
+                    card.InteractiveEnglishBlock.Inlines.Add(new Run(part.Text));
+                    continue;
+                }
+                var link = new Hyperlink(new Run(part.Text))
+                {
+                    Foreground = PrimaryTextBrush,
+                    TextDecorations = null,
+                    Tag = part.Text,
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"点击朗读单词 \"{part.Text}\""
+                };
+                link.MouseEnter += (s, args) =>
+                {
+                    if (s is Hyperlink h)
+                    {
+                        h.Foreground = TranslationTextBrush;
+                        h.TextDecorations = TextDecorations.Underline;
+                    }
+                };
+                link.MouseLeave += (s, args) =>
+                {
+                    if (s is Hyperlink h)
+                    {
+                        h.Foreground = PrimaryTextBrush;
+                        h.TextDecorations = null;
+                    }
+                };
+                link.Click += ClickableWord_Click;
+                card.InteractiveEnglishBlock.Inlines.Add(link);
+            }
+            card.SourceTextBox.Visibility = Visibility.Collapsed;
+            card.InteractiveEnglishBlock.Visibility = Visibility.Visible;
         }
 
         private void FollowAlong_Click(object sender, RoutedEventArgs e)
         {
             if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing) return;
-            if (_isCalibrating || _audioCapture != null && _audioCapture.IsRecording)
+            if (_processingTurn || _tutorReplyInProgress || _isCalibrating ||
+                (_audioCapture != null && _audioCapture.IsRecording))
             {
-                SessionStatusText.Text = "当前录音结束后才能开始新的跟读练习。";
+                SessionStatusText.Text = "请等当前对话或语音播报结束后再开始跟读。";
                 return;
             }
             string reference = card.SourceTextBox.Text.Trim();
             if (reference.Length == 0) return;
-            _practiceReference = reference;
-            PracticeReferenceText.Text = "跟读目标句  ·  " + reference;
-            PracticeReferenceText.Visibility = Visibility.Visible;
-            LanguageSelector.SelectedValue = SpeechLanguage.English;
-            RoleSelector.SelectedValue = ClassroomRole.Student;
-            TranscriptPreviewText.Text = "完成收音校准后，跟读练习可检查录音条件并展示词音对齐。";
-            SessionStatusText.Text = "请按住说话，或点击开始跟读。";
-            RecordButton.Content = "开始跟读";
-            RecordButton.Focus();
+
+            EnterPracticeMode(reference);
         }
+
+        // ==================== Microphone Calibration ====================
 
         private void CalibrateButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_closing || _isCalibrating) return;
+            if (_closing || _isCalibrating || _processingTurn || _tutorReplyInProgress ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
             StartOperation(CalibrateMicrophoneAsync);
         }
 
@@ -1012,6 +2730,7 @@ namespace Whiteboard.App
                 return;
             }
             if (PlacementSelector.SelectedValue == null) return;
+
             var answer = MessageBox.Show(this,
                 "请将麦克风放在准备使用的位置，保持教室环境原样。点击“确定”后会录制 2 秒环境底噪。",
                 "校准环境噪声", MessageBoxButton.OKCancel, MessageBoxImage.Information);
@@ -1024,17 +2743,26 @@ namespace Whiteboard.App
             try
             {
                 EnsureCaptureDevice(device);
-                SessionStatusText.Text = "正在记录环境底噪…";
+                SessionStatusText.Text = "正在记录 2 秒环境底噪…";
+                AudioQualityStatusText.Text = "正在记录 2 秒环境底噪…";
                 TutorAvatar.SetState(TutorAvatarState.Listening);
                 AudioClip ambience = await CaptureCalibrationSampleAsync(TimeSpan.FromSeconds(2));
+                TutorAvatar.SetState(TutorAvatarState.Idle);
                 if (_closing || ambience == null) return;
 
                 answer = MessageBox.Show(this,
                     "现在请用课堂中正常的音量清楚读出：\n\nThe quick brown fox jumps over the lazy dog.\n\n点击“确定”后开始录制 5 秒。",
                     "校准说话音量", MessageBoxButton.OKCancel, MessageBoxImage.Information);
-                if (answer != MessageBoxResult.OK) return;
+                if (answer != MessageBoxResult.OK)
+                {
+                    UpdateAudioQualityStatus();
+                    SessionStatusText.Text = "已取消收音校准。";
+                    return;
+                }
 
-                SessionStatusText.Text = "请以准备使用的音量读出校准句…";
+                SessionStatusText.Text = "请用正常音量读出校准句（5 秒）…";
+                AudioQualityStatusText.Text = "正在录制 5 秒说话样本…";
+                TutorAvatar.SetState(TutorAvatarState.Listening);
                 AudioClip spokenPhrase = await CaptureCalibrationSampleAsync(TimeSpan.FromSeconds(5));
                 if (_closing || spokenPhrase == null) return;
 
@@ -1042,13 +2770,16 @@ namespace Whiteboard.App
                     (string)PlacementSelector.SelectedValue, ambience, spokenPhrase);
                 _services.AudioProfiles.SaveProfile(profile);
                 UpdateAudioQualityStatus();
-                SessionStatusText.Text = "收音校准已保存。环境、设备或摆放距离改变后请重新校准。";
+                SessionStatusText.Text = "收音校准已保存！";
+            }
+            catch (OperationCanceledException)
+            {
             }
             catch (Exception exception)
             {
                 if (!_closing)
                 {
-                    SessionStatusText.Text = "收音校准未完成，请检查设备和摆放位置后重试。";
+                    SessionStatusText.Text = "收音校准未完成，请检查设备和音量后重试。";
                     AudioQualityStatusText.Text = exception.Message;
                     ApplicationLog.Error("Classroom microphone calibration failed.", exception);
                 }
@@ -1074,7 +2805,7 @@ namespace Whiteboard.App
             }
             catch
             {
-                _audioCapture.CancelRecording();
+                _audioCapture?.CancelRecording();
                 await StopCaptureAndDiscardAsync();
                 throw;
             }
@@ -1097,29 +2828,32 @@ namespace Whiteboard.App
             {
                 AudioQualityProfile profile = FindCurrentProfile();
                 AudioQualityStatusText.Text = profile == null
-                    ? "该麦克风和摆放方式尚未校准。语音可转写，发音评测不会给出分数。"
-                    : $"收音配置已校准 · {profile.DeviceName} · {profile.Placement} · {profile.CalibratedAt.LocalDateTime:g}";
+                    ? "当前设备未校准（可直接进行对话；若需跟读对齐建议校准）。"
+                    : $"已校准 · {profile.DeviceName} · {profile.Placement}（{profile.CalibratedAt.LocalDateTime:g}）";
             }
             catch (Exception exception)
             {
-                AudioQualityStatusText.Text = "收音配置无法读取，发音评测不可用。";
+                AudioQualityStatusText.Text = "收音配置无法读取。";
                 ApplicationLog.Error("Unable to load a microphone quality profile.", exception);
             }
         }
 
         private void UpdateQualityAfterRecording(AudioQualityReport quality)
         {
+            string lowLevelHint = quality.OverallRms > 0 && quality.OverallRms < 0.008
+                ? "（输入音量偏低，已自动增益；建议调高系统麦克风音量）"
+                : string.Empty;
             if (quality.Status == AudioQualityStatus.Usable)
             {
-                AudioQualityStatusText.Text = $"录音质量通过当前校准门槛 · 电平 {quality.OverallRms:P1} · 削波 {quality.ClippedSampleRatio:P2}";
+                AudioQualityStatusText.Text = $"收音正常 · 电平 {quality.OverallRms:P1} · 削波 {quality.ClippedSampleRatio:P2}{lowLevelHint}";
                 return;
             }
             if (quality.Status == AudioQualityStatus.Uncalibrated)
             {
-                AudioQualityStatusText.Text = "当前录音可用于转写。麦克风摆放方式尚未校准，跟读发音评测不可用。";
+                AudioQualityStatusText.Text = "本次录音用于当前对话。" + lowLevelHint;
                 return;
             }
-            AudioQualityStatusText.Text = "录音质量检查未通过：" + DescribeQualityIssues(quality.Issues);
+            AudioQualityStatusText.Text = "录音质量提示：" + DescribeQualityIssues(quality.Issues) + lowLevelHint;
         }
 
         private static string DescribeQualityIssues(IReadOnlyList<AudioQualityIssue> issues)
@@ -1128,10 +2862,10 @@ namespace Whiteboard.App
             {
                 AudioQualityIssue.EmptyRecording => "录音为空",
                 AudioQualityIssue.TooShort => "录音过短",
-                AudioQualityIssue.NoSpeechDetected => "没有检测到足够语音",
+                AudioQualityIssue.NoSpeechDetected => "未检测到足够语音",
                 AudioQualityIssue.LowInputLevel => "输入音量过低",
                 AudioQualityIssue.Clipping => "录音削波",
-                AudioQualityIssue.ExcessNoise => "噪声超出校准范围",
+                AudioQualityIssue.ExcessNoise => "背景噪声偏高",
                 AudioQualityIssue.OverlappingSpeakers => "检测到多人重叠",
                 AudioQualityIssue.UnsupportedAudioFormat => "音频格式不支持",
                 AudioQualityIssue.ProfileNotCalibrated => "未校准",
@@ -1154,59 +2888,94 @@ namespace Whiteboard.App
             }
         }
 
+        // ==================== Session Restart & Shutdown ====================
+
         private void NewSession_Click(object sender, RoutedEventArgs e)
         {
-            if (_closing) return;
-            Task task = RunGuardedAsync(RestartSessionAsync);
-            _restartTask = task;
-            TrackBackgroundTask(task);
+            if (_closing || _isRestarting) return;
+            _isRestarting = true;
+            Task selfTask = null;
+            selfTask = RunGuardedAsync(() => RestartSessionAsync(selfTask));
+            TrackBackgroundTask(selfTask);
         }
 
-        private async Task RestartSessionAsync()
+        private async Task RestartSessionAsync(Task selfTask)
         {
-            CancellationTokenSource previousCancellation = _sessionCancellation;
-            previousCancellation.Cancel();
-            _previewTimer.Stop();
-            _previewCancellation?.Cancel();
-            _services.AudioPlayback.Stop();
-            if (_audioCapture != null)
+            try
             {
-                _audioCapture.CancelRecording();
-                await StopCaptureAndDiscardAsync();
-            }
-            Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted &&
-                !ReferenceEquals(task, _restartTask)).ToArray();
-            if (pending.Length > 0)
-            {
-                try { await Task.WhenAll(pending); }
-                catch (OperationCanceledException) { }
-                catch (Exception exception) { ApplicationLog.Error("A classroom AI operation stopped during session reset.", exception); }
-            }
-            if (_closing) return;
+                CancellationTokenSource previousCancellation = _sessionCancellation;
+                RestartButton.IsEnabled = false;
+                SessionStatusText.Text = "正在开启新对话…";
+                SetCaptureControlsEnabled(false);
+                RecordButton.IsEnabled = false;
+                CalibrateButton.IsEnabled = false;
+                ReleaseHoldPointerCapture();
 
-            _sessionCancellation = new CancellationTokenSource();
-            previousCancellation.Dispose();
-            _previewCancellation?.Dispose();
-            _previewCancellation = null;
-            _sessionId = Guid.NewGuid();
-            _previewTask = Task.CompletedTask;
-            _history.Clear();
-            _cards.Clear();
-            ConversationPanel.Children.Clear();
-            _practiceReference = null;
-            PracticeReferenceText.Text = string.Empty;
-            PracticeReferenceText.Visibility = Visibility.Collapsed;
-            TranscriptPreviewText.Text = "实时转写预览会显示在这里。";
-            SetConversationPlaceholder();
-            RestoreRecordControls();
-            TutorAvatar.SetState(TutorAvatarState.Idle);
-            SessionStatusText.Text = "新课堂对话已开始。";
-            UpdateAudioQualityStatus();
+                previousCancellation.Cancel();
+                _turnCancellation?.Cancel();
+                _previewTimer.Stop();
+                _recordingLimitTimer.Stop();
+                _recordingClockTimer.Stop();
+                _playbackTimer.Stop();
+                _previewCancellation?.Cancel();
+                _translationToggleCancellation?.Cancel();
+                _services.AudioPlayback.Stop();
+
+                if (_audioCapture != null)
+                {
+                    _audioCapture.CancelRecording();
+                    await StopCaptureAndDiscardAsync();
+                }
+
+                Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted &&
+                    !ReferenceEquals(task, selfTask)).ToArray();
+                if (pending.Length > 0)
+                {
+                    try { await Task.WhenAll(pending); }
+                    catch (OperationCanceledException) { }
+                    catch (Exception exception) { ApplicationLog.Error("A classroom AI operation stopped during session reset.", exception); }
+                }
+                if (_closing) return;
+
+                _sessionCancellation = new CancellationTokenSource();
+                previousCancellation.Dispose();
+                _previewCancellation?.Dispose();
+                _previewCancellation = null;
+                _translationToggleCancellation?.Dispose();
+                _translationToggleCancellation = null;
+                _sessionId = Guid.NewGuid();
+                _previewTask = Task.CompletedTask;
+                _history.Clear();
+                _cards.Clear();
+                ConversationPanel.Children.Clear();
+                _practiceReference = null;
+                PracticeReferenceText.Text = string.Empty;
+                PracticeBanner.Visibility = Visibility.Collapsed;
+                PracticeWordTilesPanel.Children.Clear();
+                HintChipsBar.Visibility = Visibility.Collapsed;
+                ShowHintsPillButton.Visibility = Visibility.Collapsed;
+                _latestHints = Array.Empty<string>();
+                LiveVoiceStrip.Visibility = Visibility.Collapsed;
+                CancelTurnButton.Visibility = Visibility.Collapsed;
+                DismissPendingVoiceReview(null);
+                ResetWaveformBars();
+                SetWelcomeState();
+                RestoreRecordControls();
+                RestartButton.IsEnabled = true;
+                TutorAvatar.SetState(TutorAvatarState.Idle);
+                SessionStatusText.Text = "新对话已就绪，点击麦克风开始交流吧！";
+                UpdateAudioQualityStatus();
+            }
+            finally
+            {
+                _isRestarting = false;
+                if (!_closing) RestartButton.IsEnabled = true;
+            }
         }
 
         private void StartOperation(Func<Task> operation)
         {
-            if (_closing) return;
+            if (_closing || _sessionCancellation.IsCancellationRequested) return;
             Task task = RunGuardedAsync(operation);
             TrackBackgroundTask(task);
         }
@@ -1223,7 +2992,7 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 if (_closing) return;
-                SessionStatusText.Text = "AI 教室操作失败，可重试。";
+                SessionStatusText.Text = "操作出现异常，可重试。";
                 AudioQualityStatusText.Text = exception.Message;
                 ApplicationLog.Error("A classroom AI operation failed.", exception);
             }
@@ -1239,6 +3008,37 @@ namespace Whiteboard.App
         {
             if (e.Key == Key.Escape)
             {
+                if (SettingsOverlay.Visibility == Visibility.Visible)
+                {
+                    SettingsOverlay.Visibility = Visibility.Collapsed;
+                    e.Handled = true;
+                    return;
+                }
+                if (_audioCapture != null && _audioCapture.IsRecording)
+                {
+                    ReleaseHoldPointerCapture();
+                    StartOperation(() => CancelRecordingWithMessageAsync("已按 Esc 取消本次录音，点击麦克风重新开始。"));
+                    e.Handled = true;
+                    return;
+                }
+                if (RecognitionReviewStrip.Visibility == Visibility.Visible)
+                {
+                    DismissPendingVoiceReview("已取消刚才的识别结果，点击麦克风重新说吧。");
+                    e.Handled = true;
+                    return;
+                }
+                if (_processingTurn)
+                {
+                    CancelTurnButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (ScenarioSelector.IsDropDownOpen)
+                {
+                    ScenarioSelector.IsDropDownOpen = false;
+                    e.Handled = true;
+                    return;
+                }
                 Close();
                 e.Handled = true;
             }
@@ -1249,8 +3049,12 @@ namespace Whiteboard.App
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             _closing = true;
+            _windowCancellation.Cancel();
+            _activeSpeechCancellation?.Cancel();
+            _turnCancellation?.Cancel();
             _sessionCancellation.Cancel();
             _previewCancellation?.Cancel();
+            _translationToggleCancellation?.Cancel();
             _services.AudioPlayback.Stop();
             base.OnClosing(e);
         }
@@ -1262,76 +3066,177 @@ namespace Whiteboard.App
 
         private async Task CleanupAsync()
         {
-            _previewTimer.Stop();
-            _playbackTimer.Stop();
-            _recordingLimitTimer.Stop();
-            _sessionCancellation.Cancel();
-            _previewCancellation?.Cancel();
-            foreach (MessageCard card in _cards)
-                card.TranslationCancellation?.Cancel();
-            _services.AudioPlayback.Stop();
-            if (_audioCapture != null)
-            {
-                _audioCapture.CancelRecording();
-                await StopCaptureAndDiscardAsync();
-                _audioCapture.LevelChanged -= AudioCapture_LevelChanged;
-                _audioCapture.Dispose();
-                _audioCapture = null;
-            }
-
-            Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted).ToArray();
-            if (pending.Length > 0)
-            {
-                try { await Task.WhenAll(pending); }
-                catch (OperationCanceledException) { }
-                catch (Exception exception) { ApplicationLog.Error("A classroom AI task failed during shutdown.", exception); }
-            }
             try
             {
-                await _services.DisposeAsync();
+                _previewTimer.Stop();
+                _previewTimer.Tick -= PreviewTimer_Tick;
+                _playbackTimer.Stop();
+                _playbackTimer.Tick -= PlaybackTimer_Tick;
+                _recordingLimitTimer.Stop();
+                _recordingLimitTimer.Tick -= RecordingLimitTimer_Tick;
+                _recordingClockTimer.Stop();
+                _recordingClockTimer.Tick -= RecordingClockTimer_Tick;
+
+                _windowCancellation.Cancel();
+                _activeSpeechCancellation?.Cancel();
+                _turnCancellation?.Cancel();
+                _sessionCancellation.Cancel();
+                _previewCancellation?.Cancel();
+                _translationToggleCancellation?.Cancel();
+                foreach (MessageCard card in _cards)
+                    card.TranslationCancellation?.Cancel();
+                _services.AudioPlayback.Stop();
+                _audioCapture?.CancelRecording();
+
+                Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted).ToArray();
+                if (pending.Length > 0)
+                {
+                    try { await Task.WhenAll(pending); }
+                    catch (OperationCanceledException) { }
+                    catch (Exception exception) { ApplicationLog.Error("A classroom AI task failed during shutdown.", exception); }
+                }
+
+                if (_audioCapture != null)
+                {
+                    await StopCaptureAndDiscardAsync();
+                    _audioCapture.LevelChanged -= AudioCapture_LevelChanged;
+                    _audioCapture.Dispose();
+                    _audioCapture = null;
+                }
+
+                try { await _services.DisposeAsync(); }
+                catch (Exception exception) { ApplicationLog.Error("Unable to release the classroom AI session.", exception); }
             }
             catch (Exception exception)
             {
-                ApplicationLog.Error("Unable to release the classroom AI session.", exception);
+                ApplicationLog.Error("Classroom tutor window cleanup encountered an error.", exception);
             }
-            _previewCancellation?.Dispose();
-            _sessionCancellation.Dispose();
+            finally
+            {
+                _previewCancellation?.Dispose();
+                _translationToggleCancellation?.Dispose();
+                _sessionCancellation.Dispose();
+                _windowCancellation.Dispose();
+            }
         }
 
-        private MessageCard AddMessageCard(ClassroomRole role, string text, bool editable, string rawTranscript)
+        // ==================== Welcome State & Bubble Construction ====================
+
+        private void SetWelcomeState()
         {
-            if (ConversationPanel.Children.Count == 1 && ConversationPanel.Children[0] is TextBlock placeholder &&
-                placeholder.Text.StartsWith("本次对话只保存在当前窗口内", StringComparison.Ordinal))
-                ConversationPanel.Children.RemoveAt(0);
-            var card = new MessageCard(role, Guid.NewGuid(), SelectedLanguage);
-            var border = new Border
+            ConversationPanel.Children.Clear();
+            ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption ?? _scenarios[0];
+
+            var welcomeCard = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(220, 226, 235)),
+                Background = TutorBubbleBg,
+                BorderBrush = TutorBubbleBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
-                Margin = new Thickness(0, 0, 0, 9)
+                CornerRadius = new CornerRadius(4, 18, 18, 18),
+                Padding = new Thickness(18, 16, 18, 14),
+                Margin = new Thickness(0, 6, 48, 14),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Tag = "WelcomePlaceholder"
             };
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Emma · AI 英语外教",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TranslationTextBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Hi! I'm Emma, your AI English tutor. Ready to practice speaking together?",
+                FontSize = 16.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = PrimaryTextBrush,
+                TextWrapping = TextWrapping.Wrap
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = "嗨！我是你的 AI 英语外教 Emma。点击下方麦克风直接开口，或者点击下面的推荐开场白开始：",
+                FontSize = 13.5,
+                Foreground = SecondaryTextBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 12)
+            });
+
+            var chipsWrap = new WrapPanel();
+            foreach (string starter in scenario.Starters)
+            {
+                var chip = new Button
+                {
+                    Content = "💬 " + starter,
+                    Style = (Style)FindResource("StarterChipButton"),
+                    Tag = starter
+                };
+                chip.Click += (s, args) =>
+                {
+                    if (s is Button b && b.Tag is string prompt)
+                    {
+                        _selectedRole = ClassroomRole.Student;
+                        StudentRoleRadio.IsChecked = true;
+                        SendTextMessage(prompt, ClassroomRole.Student);
+                    }
+                };
+                chipsWrap.Children.Add(chip);
+            }
+            stack.Children.Add(chipsWrap);
+            welcomeCard.Child = stack;
+            ConversationPanel.Children.Add(welcomeCard);
+        }
+
+        private MessageCard AddMessageCard(ClassroomRole role, string text, bool editable, string rawTranscript,
+            SpeechLanguage language = SpeechLanguage.Auto)
+        {
+            if (ConversationPanel.Children.Count == 1 &&
+                ConversationPanel.Children[0] is FrameworkElement first &&
+                string.Equals(first.Tag as string, "WelcomePlaceholder", StringComparison.Ordinal))
+            {
+                ConversationPanel.Children.RemoveAt(0);
+            }
+
+            bool isTutor = role == ClassroomRole.Tutor;
+            var card = new MessageCard(role, Guid.NewGuid(), language);
+
+            var bubble = new Border
+            {
+                Background = isTutor ? TutorBubbleBg : role == ClassroomRole.Student ? StudentBubbleBg : TeacherBubbleBg,
+                BorderBrush = isTutor ? TutorBubbleBorder : role == ClassroomRole.Student ? StudentBubbleBorder : TeacherBubbleBorder,
+                BorderThickness = new Thickness(1.5, 1.5, 1.5, 3.5),
+                CornerRadius = isTutor ? new CornerRadius(6, 20, 20, 20) : new CornerRadius(20, 6, 20, 20),
+                Padding = new Thickness(16, 12, 16, 12),
+                Margin = isTutor ? new Thickness(0, 0, 68, 12) : new Thickness(68, 0, 0, 12),
+                HorizontalAlignment = isTutor ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                MinWidth = 240
+            };
+
             var content = new StackPanel();
-            var header = new Grid { Margin = new Thickness(0, 0, 0, 7) };
+
+            // Bubble Header
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var roleText = new TextBlock
             {
                 Text = RoleLabel(role),
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = RoleBrush(role)
             };
             Grid.SetColumn(roleText, 0);
             header.Children.Add(roleText);
+
             card.StatusText = new TextBlock
             {
-                Text = "",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
+                Text = string.Empty,
+                FontSize = 11.5,
+                Foreground = SecondaryTextBrush,
                 HorizontalAlignment = HorizontalAlignment.Right,
-                TextWrapping = TextWrapping.Wrap
+                Margin = new Thickness(12, 0, 0, 0)
             };
             Grid.SetColumn(card.StatusText, 1);
             header.Children.Add(card.StatusText);
@@ -1341,88 +3246,216 @@ namespace Whiteboard.App
             {
                 card.RawTranscriptText = new TextBlock
                 {
-                    Text = "识别稿：" + rawTranscript,
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
+                    Text = "原识别稿：" + rawTranscript,
+                    Visibility = Visibility.Collapsed,
+                    FontSize = 11.5,
+                    Foreground = SecondaryTextBrush,
                     TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, 5)
+                    Margin = new Thickness(0, 0, 0, 4)
                 };
                 content.Children.Add(card.RawTranscriptText);
             }
 
+            // Message Text (always clean read-only look until user clicks "订正")
+            double mainFontSize = isTutor ? (_largeTextMode ? 21.0 : 17.0) : (_largeTextMode ? 19.5 : 15.5);
             card.SourceTextBox = new TextBox
             {
                 Text = text ?? string.Empty,
-                IsReadOnly = !editable,
+                IsReadOnly = true,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap,
-                MinHeight = 28,
-                MaxHeight = 110,
-                FontSize = role == ClassroomRole.Tutor ? 17 : 16,
-                Foreground = new SolidColorBrush(Color.FromRgb(23, 32, 51)),
-                Background = editable ? Brushes.White : Brushes.Transparent,
-                BorderBrush = editable ? new SolidColorBrush(Color.FromRgb(216, 223, 234)) : Brushes.Transparent,
-                BorderThickness = editable ? new Thickness(1) : new Thickness(0),
-                Padding = editable ? new Thickness(7, 4, 7, 4) : new Thickness(0),
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                FontSize = mainFontSize,
+                Foreground = PrimaryTextBrush,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 160
             };
             content.Children.Add(card.SourceTextBox);
 
-            card.TranslationPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-            card.TranslationStatusText = new TextBlock
+            if (isTutor)
             {
-                Text = "",
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                Margin = new Thickness(0, 0, 0, 2)
+                card.InteractiveEnglishBlock = new TextBlock
+                {
+                    FontSize = mainFontSize,
+                    Foreground = PrimaryTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = mainFontSize * 1.48,
+                    Visibility = Visibility.Collapsed
+                };
+                content.Children.Add(card.InteractiveEnglishBlock);
+                if (!string.IsNullOrWhiteSpace(text))
+                    PopulateClickableEnglishWords(card, text);
+            }
+
+            if (card.RawTranscriptText != null)
+            {
+                card.SourceTextBox.TextChanged += (sender, args) => card.RawTranscriptText.Visibility =
+                    card.SourceTextBox.Text == rawTranscript ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            // Bilingual Translation Section
+            card.TranslationPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 8, 0, 0),
+                Visibility = Visibility.Collapsed
             };
+            card.TranslationPanel.Children.Add(new Border
+            {
+                Height = 1,
+                Background = DividerBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
             card.TranslationText = new TextBlock
             {
-                Text = "",
-                FontSize = 15,
-                Foreground = new SolidColorBrush(Color.FromRgb(36, 88, 166)),
+                Text = string.Empty,
+                FontSize = _largeTextMode ? 17.5 : 14.5,
+                Foreground = TranslationTextBrush,
                 TextWrapping = TextWrapping.Wrap
             };
-            card.TranslationPanel.Children.Add(card.TranslationStatusText);
+            var chipStyle = (Style)FindResource("BubbleActionButton");
+            card.TranslationStatusText = new TextBlock
+            {
+                Text = string.Empty,
+                FontSize = 11,
+                Foreground = SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            card.ReadTranslationButton = new Button
+            {
+                Content = "🔊 读中文",
+                Style = chipStyle,
+                Tag = card,
+                Height = 24,
+                FontSize = 11.5,
+                Padding = new Thickness(8, 0, 8, 0),
+                Visibility = Visibility.Collapsed,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            card.ReadTranslationButton.Click += ReadTranslation_Click;
+
+            var translationFooter = new Grid { Margin = new Thickness(0, 5, 0, 0) };
+            translationFooter.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            translationFooter.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(card.TranslationStatusText, 0);
+            Grid.SetColumn(card.ReadTranslationButton, 1);
+            translationFooter.Children.Add(card.TranslationStatusText);
+            translationFooter.Children.Add(card.ReadTranslationButton);
+
             card.TranslationPanel.Children.Add(card.TranslationText);
-            card.TranslationPanel.Visibility = Visibility.Collapsed;
+            card.TranslationPanel.Children.Add(translationFooter);
             content.Children.Add(card.TranslationPanel);
 
-            card.FeedbackPanel = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
+            // Grammar / Practice Feedback Area
+            card.FeedbackPanel = new StackPanel();
             content.Children.Add(card.FeedbackPanel);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
+
+            // Compact Action Chip Bar
+            card.NormalActionsPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 8, 0, 0),
+                HorizontalAlignment = isTutor ? HorizontalAlignment.Left : HorizontalAlignment.Right
+            };
+
+            if (isTutor)
+            {
+                var replayBtn = new Button { Content = "🔊 朗读", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                replayBtn.Click += ReplayTutor_Click;
+                card.NormalActionsPanel.Children.Add(replayBtn);
+
+                var slowReplayBtn = new Button
+                {
+                    Content = "🐢 慢速",
+                    Style = chipStyle,
+                    Tag = card,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    ToolTip = "0.78x 清晰慢速朗读，方便听清每个音节"
+                };
+                slowReplayBtn.Click += SlowReplayTutor_Click;
+                card.NormalActionsPanel.Children.Add(slowReplayBtn);
+
+                var transBtn = new Button { Content = "译文", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                transBtn.Click += ToggleCardTranslation_Click;
+                card.NormalActionsPanel.Children.Add(transBtn);
+
+                if (HasEnglishAsr && MicrophoneSelector.Items.Count > 0)
+                {
+                    var practiceBtn = new Button { Content = "🎤 跟读", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                    practiceBtn.Click += FollowAlong_Click;
+                    card.NormalActionsPanel.Children.Add(practiceBtn);
+                }
+
+                var copyBtn = new Button { Content = "复制", Style = chipStyle, Tag = card };
+                copyBtn.Click += CopyCardText_Click;
+                card.NormalActionsPanel.Children.Add(copyBtn);
+            }
+            else
+            {
+                if (editable)
+                {
+                    var editBtn = new Button { Content = "✏ 订正", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0), ToolTip = "手动修改识别文字并重新发送" };
+                    editBtn.Click += EditCard_Click;
+                    card.NormalActionsPanel.Children.Add(editBtn);
+
+                    var redoBtn = new Button
+                    {
+                        Content = "↺ 撤回重说",
+                        Style = chipStyle,
+                        Tag = card,
+                        Margin = new Thickness(0, 0, 6, 0),
+                        Foreground = MicErrorRed,
+                        BorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(253, 164, 175))),
+                        ToolTip = "删除本次识别错误的发言及对应回复，重新录音"
+                    };
+                    redoBtn.Click += RedoStudentTurn_Click;
+                    card.NormalActionsPanel.Children.Add(redoBtn);
+                }
+                var transBtn = new Button { Content = "译文", Style = chipStyle, Tag = card };
+                transBtn.Click += ToggleCardTranslation_Click;
+                card.NormalActionsPanel.Children.Add(transBtn);
+            }
+            content.Children.Add(card.NormalActionsPanel);
+
+            // Inline Edit Confirmation Bar (hidden until "订正" clicked)
             if (editable)
             {
-                var applyButton = new Button
+                card.EditActionsPanel = new StackPanel
                 {
-                    Content = "采用修订并重新处理",
-                    Style = (Style)FindResource("ActionButton"),
-                    Height = 32,
-                    Padding = new Thickness(11, 0, 11, 0),
-                    Tag = card,
-                    Margin = new Thickness(0, 0, 7, 0)
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 8, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Visibility = Visibility.Collapsed
                 };
-                applyButton.Click += ApplyCorrection_Click;
-                actions.Children.Add(applyButton);
-            }
-            if (role == ClassroomRole.Tutor)
-            {
-                var practiceButton = new Button
+                var applyBtn = new Button
                 {
-                    Content = "跟读练习",
-                    Style = (Style)FindResource("ActionButton"),
-                    Height = 32,
-                    Padding = new Thickness(11, 0, 11, 0),
+                    Content = "重新发送",
+                    Style = (Style)FindResource("PrimaryPillButton"),
+                    Height = 30,
+                    Padding = new Thickness(12, 0, 12, 0),
+                    FontSize = 12,
+                    Tag = card,
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
+                applyBtn.Click += ApplyCorrection_Click;
+                var cancelBtn = new Button
+                {
+                    Content = "取消",
+                    Style = chipStyle,
+                    Height = 30,
                     Tag = card
                 };
-                practiceButton.Click += FollowAlong_Click;
-                actions.Children.Add(practiceButton);
+                cancelBtn.Click += CancelEditCard_Click;
+                card.EditActionsPanel.Children.Add(applyBtn);
+                card.EditActionsPanel.Children.Add(cancelBtn);
+                content.Children.Add(card.EditActionsPanel);
             }
-            content.Children.Add(actions);
 
-            border.Child = content;
-            card.Container = border;
-            ConversationPanel.Children.Add(border);
+            bubble.Child = content;
+            card.Container = bubble;
+            ConversationPanel.Children.Add(bubble);
             _cards.Add(card);
             ConversationScrollViewer.ScrollToEnd();
             return card;
@@ -1435,8 +3468,9 @@ namespace Whiteboard.App
             catch (OperationCanceledException) { }
             catch (Exception exception)
             {
-                card.TranslationStatusText.Text = "翻译失败，可重试：" + exception.Message;
-                card.TranslationPanel.Visibility = ShowTranslationsCheckBox.IsChecked == true
+                if (!IsCurrentSession(sessionId)) return;
+                card.TranslationStatusText.Text = "翻译失败：" + exception.Message;
+                card.TranslationPanel.Visibility = card.TranslationExpanded
                     ? Visibility.Visible : Visibility.Collapsed;
             }
         }
@@ -1457,6 +3491,37 @@ namespace Whiteboard.App
             _history.Add(new ConversationHistoryEntry(turnId, role, text, DateTimeOffset.UtcNow));
         }
 
+        private void RedoStudentTurn_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button button) || !(button.Tag is MessageCard card) || _closing ||
+                _processingTurn || _tutorReplyInProgress || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+
+            RemoveTurnCompletely(card.TurnId);
+            SessionStatusText.Text = "已撤回该轮发言，点击蓝色麦克风重新说吧！";
+        }
+
+        private void RemoveTurnCompletely(Guid turnId)
+        {
+            RemoveHistoryFromTurn(turnId, retainedCard: null);
+            for (int index = _cards.Count - 1; index >= 0; index--)
+            {
+                MessageCard item = _cards[index];
+                if (item.TurnId != turnId) continue;
+                item.TranslationCancellation?.Cancel();
+                if (item.Container != null) ConversationPanel.Children.Remove(item.Container);
+                _cards.RemoveAt(index);
+            }
+            if (_cards.Count == 0)
+            {
+                HintChipsBar.Visibility = Visibility.Collapsed;
+                ShowHintsPillButton.Visibility = Visibility.Collapsed;
+                _latestHints = Array.Empty<string>();
+                SetWelcomeState();
+            }
+        }
+
         private void RemoveHistoryFromTurn(Guid turnId, MessageCard retainedCard)
         {
             int firstEntry = _history.FindIndex(entry => entry.TurnId == turnId);
@@ -1470,64 +3535,55 @@ namespace Whiteboard.App
             {
                 MessageCard card = _cards[index];
                 if (ReferenceEquals(card, retainedCard) || !removedTurnIds.Contains(card.TurnId)) continue;
+                card.TranslationCancellation?.Cancel();
                 if (card.Container != null) ConversationPanel.Children.Remove(card.Container);
                 _cards.RemoveAt(index);
             }
         }
 
-        private SpeechLanguage SelectedLanguage => LanguageSelector.SelectedValue is SpeechLanguage language
-            ? language
-            : SpeechLanguage.Auto;
+        private SpeechLanguage SelectedLanguage => _selectedLanguage;
+        private ClassroomRole SelectedRole => _selectedRole;
+        private bool IsCurrentSession(Guid sessionId) => !_closing && !_sessionCancellation.IsCancellationRequested && sessionId == _sessionId;
 
-        private ClassroomRole SelectedRole => RoleSelector.SelectedValue is ClassroomRole role
-            ? role
-            : ClassroomRole.Student;
+        private static string CreateDeviceId(AudioInputDevice device) => "winmm:" + device.StableId;
 
-        private bool IsCurrentSession(Guid sessionId) => !_closing && sessionId == _sessionId;
+        private string RoleLabel(ClassroomRole role) =>
+            role == ClassroomRole.Student ? "🙋 我（学生）" : role == ClassroomRole.Teacher ? "👩‍🏫 教师记录" : $"🎓 {_activeTutorName} · AI 外教";
 
-        private static string CreateDeviceId(AudioInputDevice device)
-        {
-            return "winmm:" + device.StableId;
-        }
-
-        private static string RoleLabel(ClassroomRole role)
-        {
-            return role == ClassroomRole.Student ? "学生" : role == ClassroomRole.Teacher ? "教师" : "AI 外教";
-        }
-
-        private static Brush RoleBrush(ClassroomRole role)
-        {
-            return role == ClassroomRole.Tutor
-                ? new SolidColorBrush(Color.FromRgb(36, 88, 166))
+        private static Brush RoleBrush(ClassroomRole role) =>
+            role == ClassroomRole.Tutor
+                ? TranslationTextBrush
                 : role == ClassroomRole.Student
-                    ? new SolidColorBrush(Color.FromRgb(54, 118, 88))
-                    : new SolidColorBrush(Color.FromRgb(135, 89, 43));
+                    ? Freeze(new SolidColorBrush(Color.FromRgb(15, 118, 110)))
+                    : GrammarTextBrush;
+
+        private static Brush Freeze(SolidColorBrush brush)
+        {
+            brush.Freeze();
+            return brush;
         }
 
-        private void SetConversationPlaceholder()
+        private enum RecordButtonVisualState
         {
-            if (ConversationPanel.Children.Count != 0) return;
-            ConversationPanel.Children.Add(new TextBlock
+            Idle,
+            Recording,
+            Busy,
+            TutorSpeaking,
+            EchoGuard
+        }
+
+        private sealed class ScenarioOption
+        {
+            public string Label { get; }
+            public string Topic { get; }
+            public IReadOnlyList<string> Starters { get; }
+            public ScenarioOption(string label, string topic, IReadOnlyList<string> starters)
             {
-                Text = "本次对话只保存在当前窗口内。使用麦克风或输入框开始交流。",
-                Margin = new Thickness(4),
-                Foreground = new SolidColorBrush(Color.FromRgb(102, 112, 133)),
-                TextWrapping = TextWrapping.Wrap
-            });
-        }
-
-        private sealed class RoleOption
-        {
-            public string Label { get; }
-            public ClassroomRole Role { get; }
-            public RoleOption(string label, ClassroomRole role) { Label = label; Role = role; }
-        }
-
-        private sealed class LanguageOption
-        {
-            public string Label { get; }
-            public SpeechLanguage Language { get; }
-            public LanguageOption(string label, SpeechLanguage language) { Label = label; Language = language; }
+                Label = label;
+                Topic = topic;
+                Starters = starters;
+            }
+            public override string ToString() => Label;
         }
 
         private sealed class PlacementOption
@@ -1535,6 +3591,7 @@ namespace Whiteboard.App
             public string Label { get; }
             public string Value { get; }
             public PlacementOption(string label, string value) { Label = label; Value = value; }
+            public override string ToString() => Label;
         }
 
         private sealed class ConversationHistoryEntry
@@ -1552,22 +3609,47 @@ namespace Whiteboard.App
             }
         }
 
+        private sealed class PendingVoiceReview
+        {
+            public ClassroomRole Role { get; }
+            public SpeechLanguage Language { get; }
+            public Guid TurnId { get; }
+            public Guid SessionId { get; }
+            public string RawTranscript { get; }
+
+            public PendingVoiceReview(ClassroomRole role, SpeechLanguage language, Guid turnId, Guid sessionId, string rawTranscript)
+            {
+                Role = role;
+                Language = language;
+                TurnId = turnId;
+                SessionId = sessionId;
+                RawTranscript = rawTranscript ?? string.Empty;
+            }
+        }
+
         private sealed class MessageCard
         {
             public ClassroomRole Role { get; }
             public Guid TurnId { get; set; }
             public long Revision { get; set; }
-            public bool IsProcessing { get; set; }
+            public bool IsGenerating { get; set; }
+            public bool TranslationExpanded { get; set; }
+            public string OriginalTextBeforeEdit { get; set; }
             public CancellationTokenSource TranslationCancellation { get; set; }
             public SpeechLanguage Language { get; }
             public Border Container { get; set; }
             public TextBox SourceTextBox { get; set; }
+            public TextBlock InteractiveEnglishBlock { get; set; }
             public TextBlock RawTranscriptText { get; set; }
             public TextBlock StatusText { get; set; }
             public StackPanel TranslationPanel { get; set; }
             public TextBlock TranslationStatusText { get; set; }
             public TextBlock TranslationText { get; set; }
+            public Button ReadTranslationButton { get; set; }
             public StackPanel FeedbackPanel { get; set; }
+            public StackPanel NormalActionsPanel { get; set; }
+            public StackPanel EditActionsPanel { get; set; }
+
             public MessageCard(ClassroomRole role, Guid turnId, SpeechLanguage language)
             {
                 Role = role;

@@ -68,7 +68,10 @@ namespace ClassroomAi.Sherpa
             SpeechRecognitionRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            byte[] samples = WaveFileCodec.ReadMonoPcm16Bytes(request.Audio);
+            float[] rawSamples = WaveFileCodec.ReadMonoPcm16(request.Audio);
+            cancellationToken.ThrowIfCancellationRequested();
+            float[] conditioned = AudioSignalPreprocessor.NormalizeForRecognition(rawSamples, request.Audio.SampleRate);
+            byte[] samples = AudioSignalPreprocessor.FloatToPcm16Bytes(conditioned);
             cancellationToken.ThrowIfCancellationRequested();
             var stopwatch = Stopwatch.StartNew();
             string text;
@@ -76,7 +79,8 @@ namespace ClassroomAi.Sherpa
 
             if (request.Language == SpeechLanguage.Chinese)
             {
-                text = Decode(GetOrCreateChineseRecognizer(), request.Audio.SampleRate, samples, cancellationToken);
+                text = AudioSignalPreprocessor.CleanChineseSpacing(
+                    Decode(GetOrCreateChineseRecognizer(), request.Audio.SampleRate, samples, cancellationToken));
                 detectedLanguage = SpeechLanguage.Chinese;
             }
             else if (request.Language == SpeechLanguage.English)
@@ -86,7 +90,8 @@ namespace ClassroomAi.Sherpa
             }
             else
             {
-                string chineseText = Decode(GetOrCreateChineseRecognizer(), request.Audio.SampleRate, samples, cancellationToken);
+                string chineseText = AudioSignalPreprocessor.CleanChineseSpacing(
+                    Decode(GetOrCreateChineseRecognizer(), request.Audio.SampleRate, samples, cancellationToken));
                 cancellationToken.ThrowIfCancellationRequested();
                 string englishText = Decode(GetOrCreateEnglishRecognizer(), request.Audio.SampleRate, samples, cancellationToken);
                 (text, detectedLanguage) = SelectAutomaticResult(chineseText, englishText);
@@ -105,18 +110,20 @@ namespace ClassroomAi.Sherpa
             cancellationToken.ThrowIfCancellationRequested();
             using (var recognizer = new VoskRecognizer(model, sampleRate))
             {
-                recognizer.SetWords(true);
-                recognizer.AcceptWaveform(samples, samples.Length);
-                cancellationToken.ThrowIfCancellationRequested();
-                string finalResult = recognizer.FinalResult();
-                string resultText = ParseVoskText(finalResult);
-                if (string.IsNullOrWhiteSpace(resultText))
+                // Drain each endpoint so a pause doesn't lose the preceding sentence.
+                var parts = new List<string>();
+                var block = new byte[sampleRate / 5 * sizeof(short)];
+                for (int offset = 0; offset < samples.Length; offset += block.Length)
                 {
-                    string fallbackResult = recognizer.Result();
-                    Console.Error.WriteLine("Vosk final=" + finalResult + " result=" + fallbackResult);
-                    resultText = ParseVoskText(fallbackResult);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int length = Math.Min(block.Length, samples.Length - offset);
+                    Buffer.BlockCopy(samples, offset, block, 0, length);
+                    if (recognizer.AcceptWaveform(block, length))
+                        parts.Add(ParseVoskText(recognizer.Result()));
                 }
-                return resultText;
+                cancellationToken.ThrowIfCancellationRequested();
+                parts.Add(ParseVoskText(recognizer.FinalResult()));
+                return string.Join(" ", parts.Where(part => part.Length > 0));
             }
         }
 
@@ -175,9 +182,9 @@ namespace ClassroomAi.Sherpa
             if (string.IsNullOrWhiteSpace(chineseText)) return (englishText, SpeechLanguage.English);
             if (string.IsNullOrWhiteSpace(englishText)) return (chineseText, SpeechLanguage.Chinese);
 
-            int chineseLetterCount = CountChineseLetters(chineseText);
+            int chineseWeightedScore = CountChineseLetters(chineseText) * 4;
             int englishLetterCount = CountLatinLetters(englishText);
-            return chineseLetterCount >= englishLetterCount
+            return chineseWeightedScore >= englishLetterCount
                 ? (chineseText, SpeechLanguage.Chinese)
                 : (englishText, SpeechLanguage.English);
         }

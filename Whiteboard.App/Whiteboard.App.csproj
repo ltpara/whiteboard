@@ -24,6 +24,8 @@
     <ProjectReference Include="..\ClassroomAi.Onnx\ClassroomAi.Onnx.csproj" />
     <ProjectReference Include="..\ClassroomAi.Sherpa\ClassroomAi.Sherpa.csproj" />
     <ProjectReference Include="..\ClassroomAi.Llm\ClassroomAi.Llm.csproj" />
+    <ProjectReference Include="..\ClassroomAi.ConsoleHost\ClassroomAi.ConsoleHost.csproj"
+                      ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\ClassroomAi.Windows\ClassroomAi.Windows.csproj" />
     <ProjectReference Include="..\ClassroomAi.SystemSpeech\ClassroomAi.SystemSpeech.csproj" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
@@ -33,10 +35,22 @@
     <EmbeddedResource Include="Data\GeographySources.zip" />
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Speech" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
   </ItemGroup>
+  <Target Name="CopyTutorHost" AfterTargets="Build">
+    <PropertyGroup>
+      <TutorHostDir>../ClassroomAi.ConsoleHost/bin/$(Configuration)/net10.0-windows/win-x64</TutorHostDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/ClassroomAi.ConsoleHost.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TutorHostFiles)" DestinationFolder="$(TargetDir)TutorHost/%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Error Condition="!Exists('$(TargetDir)TutorHost/ClassroomAi.ConsoleHost.exe')" Text="Missing local tutor host." />
+  </Target>
   <Target Name="CopyClassroomAiTranslationModels" AfterTargets="Build"
           Condition="Exists('$(ClassroomAiTranslationModelsDirectory)')">
     <ItemGroup>
@@ -51,7 +65,7 @@
     <ItemGroup>
       <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime/1.32.0/runtimes/win-x64/native/*.dll" />
       <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)tokenizers.dotnet.runtime.win-x64/1.4.1/runtimes/win-x64/native/*.dll" />
-      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/runtimes/win-x64/native/sherpa-onnx-c-api.dll" />
       <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)vosk/0.3.38/build/lib/win-x64/*.dll" />
       <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.cpu/0.30.0/LLamaSharpRuntimes/win-x64/native/**/*.dll">
         <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>

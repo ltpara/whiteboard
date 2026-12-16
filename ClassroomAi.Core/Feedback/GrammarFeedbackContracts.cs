@@ -108,6 +108,11 @@ namespace ClassroomAi.Core.Feedback
                 if (!overlaps) valid.Add(correction);
             }
 
+            valid.Sort((left, right) =>
+            {
+                int cmp = left.StartIndex.CompareTo(right.StartIndex);
+                return cmp != 0 ? cmp : left.Length.CompareTo(right.Length);
+            });
             return valid.AsReadOnly();
         }
 

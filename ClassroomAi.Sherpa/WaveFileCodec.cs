@@ -8,27 +8,41 @@ namespace ClassroomAi.Sherpa
     {
         public static byte[] ReadMonoPcm16Bytes(AudioClip clip)
         {
-            if (clip.Channels != 1 || clip.BitsPerSample != 16)
-                throw new InvalidDataException("Only mono 16-bit PCM WAV audio is supported by the offline speech models.");
-            byte[] data = clip.CopyWaveData();
-            int samplesOffset = FindDataOffset(data, out int samplesLength);
-            if (samplesOffset < 0 || samplesLength < 2)
-                throw new InvalidDataException("The WAV file is missing audio data.");
-            var samples = new byte[samplesLength];
-            Buffer.BlockCopy(data, samplesOffset, samples, 0, samplesLength);
+            byte[] data = ReadAndValidateHeader(clip, out int samplesOffset, out int samplesLength);
+            int alignedLength = samplesLength & ~1;
+            var samples = new byte[alignedLength];
+            Buffer.BlockCopy(data, samplesOffset, samples, 0, alignedLength);
             return samples;
         }
 
         public static float[] ReadMonoPcm16(AudioClip clip)
         {
+            byte[] data = ReadAndValidateHeader(clip, out int samplesOffset, out int samplesLength);
+            int sampleCount = samplesLength / 2;
+            var samples = new float[sampleCount];
+            for (int sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++)
+            {
+                int sampleOffset = samplesOffset + sampleIndex * 2;
+                short pcm = unchecked((short)(data[sampleOffset] | (data[sampleOffset + 1] << 8)));
+                samples[sampleIndex] = pcm / 32768.0f;
+            }
+            return samples;
+        }
+
+        private static byte[] ReadAndValidateHeader(AudioClip clip, out int samplesOffset, out int samplesLength)
+        {
+            if (clip == null) throw new ArgumentNullException(nameof(clip));
             if (clip.Channels != 1 || clip.BitsPerSample != 16)
                 throw new InvalidDataException("Only mono 16-bit PCM WAV audio is supported by the offline speech models.");
 
             byte[] data = clip.CopyWaveData();
+            if (data.Length < 12 || !IsChunk(data, 0, "RIFF") || !IsChunk(data, 8, "WAVE"))
+                throw new InvalidDataException("The WAV file is missing a valid RIFF/WAVE header.");
+
             int formatOffset = -1;
             int formatLength = 0;
-            int samplesOffset = -1;
-            int samplesLength = 0;
+            samplesOffset = -1;
+            samplesLength = 0;
             int offset = 12;
             while (offset + 8 <= data.Length)
             {
@@ -44,13 +58,12 @@ namespace ClassroomAi.Sherpa
                 {
                     samplesOffset = offset + 8;
                     samplesLength = chunkLength;
-                    break;
                 }
+                if (formatOffset >= 0 && samplesOffset >= 0) break;
                 offset += 8 + chunkLength + (chunkLength & 1);
             }
 
-            if (data.Length < 12 || !IsChunk(data, 0, "RIFF") || !IsChunk(data, 8, "WAVE") ||
-                formatOffset < 0 || formatLength < 16 || samplesOffset < 0 || samplesLength < 2)
+            if (formatOffset < 0 || formatLength < 16 || samplesOffset < 0 || samplesLength < 2)
                 throw new InvalidDataException("The WAV file is missing a valid PCM format or audio data chunk.");
 
             int encoding = ReadUInt16(data, formatOffset);
@@ -60,34 +73,7 @@ namespace ClassroomAi.Sherpa
             if (encoding != 1 || channels != 1 || sampleRate != clip.SampleRate || bitsPerSample != 16)
                 throw new InvalidDataException("The WAV audio format does not match the declared mono PCM16 clip format.");
 
-            int sampleCount = samplesLength / 2;
-            var samples = new float[sampleCount];
-            for (int sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++)
-            {
-                int sampleOffset = samplesOffset + sampleIndex * 2;
-                short pcm = unchecked((short)(data[sampleOffset] | (data[sampleOffset + 1] << 8)));
-                samples[sampleIndex] = pcm / 32768.0f;
-            }
-            return samples;
-        }
-
-        private static int FindDataOffset(byte[] data, out int samplesLength)
-        {
-            samplesLength = 0;
-            if (data.Length < 12 || !IsChunk(data, 0, "RIFF") || !IsChunk(data, 8, "WAVE")) return -1;
-            int offset = 12;
-            while (offset + 8 <= data.Length)
-            {
-                int chunkLength = ReadInt32(data, offset + 4);
-                if (chunkLength < 0 || offset + 8L + chunkLength > data.Length) return -1;
-                if (IsChunk(data, offset, "data"))
-                {
-                    samplesLength = chunkLength;
-                    return offset + 8;
-                }
-                offset += 8 + chunkLength + (chunkLength & 1);
-            }
-            return -1;
+            return data;
         }
 
         public static byte[] WriteMonoPcm16(float[] samples, int sampleRate)
@@ -114,8 +100,9 @@ namespace ClassroomAi.Sherpa
 
                 foreach (float sample in samples)
                 {
-                    float clamped = Math.Max(-1.0f, Math.Min(1.0f, sample));
-                    int scaled = (int)Math.Round(clamped * (clamped < 0 ? 32768 : 32767));
+                    float finite = float.IsNaN(sample) ? 0f : sample;
+                    float clamped = Math.Max(-1.0f, Math.Min(1.0f, finite));
+                    int scaled = (int)Math.Round(clamped * 32767.0f);
                     writer.Write((short)Math.Max(short.MinValue, Math.Min(short.MaxValue, scaled)));
                 }
                 writer.Flush();

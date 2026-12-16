@@ -53,6 +53,7 @@ namespace ClassroomAi.Core.Translation
         public Guid TurnId { get; }
         public long Revision { get; }
         public TimeSpan Elapsed { get; }
+        public string ProviderName { get; }
 
         public TranslationResult(
             TranslationRequest request,
@@ -60,6 +61,17 @@ namespace ClassroomAi.Core.Translation
             TranslationDirection direction,
             TranslationStatus status,
             TimeSpan elapsed)
+            : this(request, translatedText, direction, status, elapsed, null)
+        {
+        }
+
+        public TranslationResult(
+            TranslationRequest request,
+            string translatedText,
+            TranslationDirection direction,
+            TranslationStatus status,
+            TimeSpan elapsed,
+            string providerName)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             SourceText = request.Text;
@@ -70,6 +82,7 @@ namespace ClassroomAi.Core.Translation
             TurnId = request.TurnId;
             Revision = request.Revision;
             Elapsed = elapsed;
+            ProviderName = providerName ?? string.Empty;
         }
     }
 

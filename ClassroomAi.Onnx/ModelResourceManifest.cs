@@ -65,7 +65,7 @@ namespace ClassroomAi.Onnx
         public static ModelAsset FindAsset(string directionKey, string fileName)
         {
             return Embedded.Value.Assets.Single(asset =>
-                asset.Direction == directionKey && asset.Path.EndsWith(fileName, StringComparison.OrdinalIgnoreCase));
+                asset.Direction == directionKey && string.Equals(Path.GetFileName(asset.Path), fileName, StringComparison.OrdinalIgnoreCase));
         }
 
         private static ModelResourceManifest LoadEmbedded()

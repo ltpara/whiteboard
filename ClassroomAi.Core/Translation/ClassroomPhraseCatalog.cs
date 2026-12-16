@@ -50,7 +50,15 @@ namespace ClassroomAi.Core.Translation
         {
             if (direction != TranslationDirection.ChineseToEnglish && direction != TranslationDirection.EnglishToChinese)
                 throw new ArgumentOutOfRangeException(nameof(direction));
-            return _phrases.TryGetValue(new PhraseKey(direction, Normalize(source)), out translation);
+            if (_phrases.Count == 0)
+            {
+                translation = null;
+                return false;
+            }
+            string prepared = direction == TranslationDirection.ChineseToEnglish
+                ? TranslationTextCleaner.NormalizeSourceForDirection(source, direction)
+                : source;
+            return _phrases.TryGetValue(new PhraseKey(direction, Normalize(prepared)), out translation);
         }
 
         private static TranslationDirection ParseDirection(string direction)
@@ -68,7 +76,8 @@ namespace ClassroomAi.Core.Translation
         {
             if (string.IsNullOrWhiteSpace(text)) return string.Empty;
 
-            string normalized = text.Normalize(NormalizationForm.FormKC).Trim();
+            string safe = TranslationTextCleaner.SanitizeSurrogates(text);
+            string normalized = safe.Normalize(NormalizationForm.FormKC).Trim();
             var builder = new StringBuilder(normalized.Length);
             bool pendingSpace = false;
             foreach (char character in normalized)
@@ -84,7 +93,7 @@ namespace ClassroomAi.Core.Translation
                 builder.Append(character);
             }
 
-            while (builder.Length > 0 && IsTerminalPunctuation(builder[builder.Length - 1]))
+            while (builder.Length > 0 && (IsTerminalPunctuation(builder[builder.Length - 1]) || builder[builder.Length - 1] == ' '))
                 builder.Length--;
 
             return builder.ToString().ToUpperInvariant();
