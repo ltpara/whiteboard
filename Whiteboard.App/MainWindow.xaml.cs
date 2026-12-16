@@ -3365,6 +3365,12 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
+            if (SolidSketchOverlay.Visibility == Visibility.Visible && e.Key == Key.Escape)
+            {
+                CloseSolidGeometrySketchMode();
+                e.Handled = true;
+                return;
+            }
             if (Scratch.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.Z || e.Key == Key.Y))
             {
                 if (e.Key == Key.Z && Scratch.Undo.IsEnabled) Scratch.Undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

@@ -147,9 +147,14 @@ namespace SolidGeometry.Wpf
             _labelsBtn.Click += (s, e) => ApplyDiscreteEdit("切换顶点标注", st => st.ShowVertexLabels = !st.ShowVertexLabels);
             rootPanel.Children.Add(_labelsBtn);
 
-            // 7. Reset Rotation
-            _resetViewBtn = CreateToolButton("复位", "恢复标准立体视角");
-            _resetViewBtn.Click += (s, e) => ViewPresetRequested?.Invoke(this, SolidViewPreset.Isometric);
+            // 7. Reset Rotation (also exits special paint / section-picking modes cleanly)
+            _resetViewBtn = CreateToolButton("复位", "恢复标准立体视角并回到旋转模式");
+            _resetViewBtn.Click += (s, e) =>
+            {
+                _paintWholeRadio.IsChecked = true;
+                InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.Rotate);
+                ViewPresetRequested?.Invoke(this, SolidViewPreset.Isometric);
+            };
             rootPanel.Children.Add(_resetViewBtn);
 
             // 8. Stacked cubes dimensions (visible only for StackedCubes)
@@ -431,12 +436,14 @@ namespace SolidGeometry.Wpf
             pick3Btn.Click += (s, e) =>
             {
                 _sectionPopup.IsOpen = false;
+                PrepareCubeForArbitrarySection();
                 InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.PickSectionPoints);
             };
             var lineCutBtn = CreatePanelActionButton("一笔划线切割");
             lineCutBtn.Click += (s, e) =>
             {
                 _sectionPopup.IsOpen = false;
+                PrepareCubeForArbitrarySection();
                 InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.LineCutSection);
             };
             drawRow.Children.Add(pick3Btn);
@@ -499,6 +506,19 @@ namespace SolidGeometry.Wpf
             panel.Children.Add(horizRow);
 
             return (WrapPopup(target, panel), horizToggle, horizSlider, normalSlider, splitSlider, extractCheck);
+        }
+
+        private void PrepareCubeForArbitrarySection()
+        {
+            // Ensure the solid is a closed, translucent cube with visible hidden edges before picking/cutting a section.
+            ApplyDiscreteEdit("准备切面绘制", st =>
+            {
+                if (st.Kind != SolidGeometryKind.Cube) st.SetKind(SolidGeometryKind.Cube);
+                if (st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
+                if (st.SectionSplitGap > 1e-4) st.SetSectionSplitGap(0.0);
+                if (st.RenderMode == SolidRenderMode.Solid) st.SetRenderMode(SolidRenderMode.Translucent);
+                st.ShowHiddenEdges = true;
+            });
         }
 
         private void AddSectionPresetButton(Panel container, string text, string presetKey)
