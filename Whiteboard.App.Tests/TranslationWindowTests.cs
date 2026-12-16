@@ -547,6 +547,92 @@ namespace Whiteboard.App.Tests
             {
                 bridgeTrans.Close();
             }
+
+            // 4. Preflight Check + Windows Built-in Image OCR + Built-in K12 Sample Lessons:
+            // 4a. WindowsBuiltInOcrService text normalization & sentence splitting + live OCR smoke test
+            Assert(WindowsBuiltInOcrService.NormalizeOcrText("丨 have three books.") == "I have three books.",
+                "OCR normalization failed to fix stray CJK stroke before English word.");
+            Assert(WindowsBuiltInOcrService.NormalizeOcrText("早 上 好，同学 们！") == "早上好，同学们！",
+                "OCR normalization failed to collapse stray CJK spaces.");
+            var splitOcr = MainWindow.SplitOcrSentences("Hello class! I have three red apples.\nDo you like bananas?");
+            Assert(splitOcr.Count == 3 && splitOcr[0] == "Hello class!" && splitOcr[2] == "Do you like bananas?",
+                "SplitOcrSentences did not split multi-sentence OCR text cleanly.");
+
+            if (WindowsBuiltInOcrService.IsAvailable(out string ocrLang))
+            {
+                var visual = new System.Windows.Media.DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(System.Windows.Media.Brushes.White, null, new Rect(0, 0, 560, 120));
+                    var ft = new System.Windows.Media.FormattedText(
+                        "Hello class",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        FlowDirection.LeftToRight,
+                        new System.Windows.Media.Typeface("Arial"),
+                        42,
+                        System.Windows.Media.Brushes.Black,
+                        1.0);
+                    dc.DrawText(ft, new Point(28, 32));
+                }
+                var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    560, 120, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                rtb.Render(visual);
+                rtb.Freeze();
+                string recognized = WindowsBuiltInOcrService.RecognizeBitmapAsync(rtb, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                Assert(recognized.IndexOf("Hello", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                       recognized.IndexOf("class", StringComparison.OrdinalIgnoreCase) >= 0,
+                    $"Live Windows OCR ({ocrLang}) failed to read rendered English bitmap: '{recognized}'");
+            }
+
+            // 4b. Selecting an image on MainWindow switches CanvasTextQuickBar into Image-OCR mode
+            BoardElement imgEl = BoardElement.CreateImage("asset-ocr-test-1", 120, 120, 240, 160);
+            document.Pages[0].Elements.Add(imgEl);
+            Call(window, "SelectOnly", imgEl.Id);
+            Call(window, "UpdateSelectionPanel");
+            var quickSpeakBtn = (Button)window.FindName("CanvasQuickSpeakButton");
+            var quickTransBtn = (Button)window.FindName("CanvasQuickTranslateButton");
+            var quickPracticeBtn = (Button)window.FindName("CanvasQuickPracticeButton");
+            var orbPracticeBtn = (Button)window.FindName("AiOrbPracticeSelectedButton");
+            Assert(quickBar.Visibility == Visibility.Visible &&
+                   (quickSpeakBtn.Content as string) == "🔊 识字朗读" &&
+                   (quickTransBtn.Content as string) == "🌐 识字互译" &&
+                   (quickPracticeBtn.Content as string) == "🎯 识字跟读" &&
+                   orbPracticeBtn.IsEnabled &&
+                   (orbPracticeBtn.Content as string) == "🎯 图片识字跟读",
+                "Selecting a canvas image did not switch the quick bar and companion orb into OCR mode.");
+
+            // 4c. Built-in 3 K12 Sample .docx Lessons auto-materialize & import cleanly
+            string sampleTempRoot = Path.Combine(Path.GetTempPath(), "wb-samples-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var samples = SampleLessonCatalog.EnsureAndListLessons(sampleTempRoot);
+                Assert(samples.Count == 3, "Expected 3 built-in K12 sample lessons.");
+                Assert(samples[0].RecommendedDifficulty == TutorDifficultyLevel.Beginner &&
+                       samples[1].RecommendedDifficulty == TutorDifficultyLevel.Intermediate &&
+                       samples[2].RecommendedDifficulty == TutorDifficultyLevel.Advanced,
+                    "Sample lessons should span Beginner, Intermediate, and Advanced difficulties.");
+                foreach (SampleLessonDescriptor desc in samples)
+                {
+                    Assert(File.Exists(desc.FilePath), "Sample .docx file was not materialized: " + desc.FilePath);
+                    TutorTranscriptDocument imported = SampleLessonCatalog.BuildLessonDocument(desc);
+                    Assert(imported.ImportedAsLessonMaterial && imported.Turns.Count >= 6,
+                        $"Sample lesson '{desc.DisplayTitle}' did not import as a 6+ sentence lesson.");
+                }
+
+                // 4d. ClassroomPreflightService offline diagnostic + ClassroomPreflightWindow instantiation
+                ClassroomPreflightReport report = ClassroomPreflightService.RunAsync(
+                    sampleTempRoot, sampleTempRoot, null, null, CancellationToken.None, skipNetworkProbe: true)
+                    .GetAwaiter().GetResult();
+                Assert(report.Items.Count == 6 && report.FormatReportText().Contains("一键课堂体检报告"),
+                    $"Unexpected preflight report items count: {report.Items.Count}");
+                var preflightWin = new ClassroomPreflightWindow(sampleTempRoot, sampleTempRoot, null, null);
+                Assert(preflightWin != null, "ClassroomPreflightWindow failed to instantiate.");
+            }
+            finally
+            {
+                try { if (Directory.Exists(sampleTempRoot)) Directory.Delete(sampleTempRoot, true); } catch { }
+            }
         }
 
         private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)

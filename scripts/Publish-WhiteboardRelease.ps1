@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
     [string]$OutputDirectory = "",
@@ -79,6 +79,15 @@ $readmeContent = @"
 - Whiteboard.App.exe
 - TutorHost\ClassroomAi.ConsoleHost.exe
 - onnxruntime.dll / sherpa-onnx-c-api.dll / libvosk.dll
+
+四、课前检查与零门槛体验
+- 一键课堂体检：点击白板右下角「✨ AI 英语同窗」悬浮球 →「🩺 一键课堂体检」，
+  5 秒内一次性检测麦克风、语音识别、朗读语音、在线/离线大模型、发音评测及 Windows 离线 OCR。
+- 内置 K12 示范教案：首次打开「AI 英语外教」时会在软件目录 SampleLessons\ 下自动生成
+  3 套标准 Word (.docx) 示范教案（小学三年级启蒙 / 小学五年级进阶 / 初中九年级中考），
+  可在「📄 记录 → 📚 加载内置 K12 示范教案」或设置抽屉中一键载入体验。
+- 白板图片识字：在白板画布上插入并选中任意英语教材截图或板书照片，顶部胶囊条即出现
+  「🔊 识字朗读」「🌐 识字互译」「🎯 识字跟读」（基于 Windows 10/11 内置离线 OCR，无需联网）。
 "@
 [System.IO.File]::WriteAllText($readmePath, $readmeContent, (New-Object System.Text.UTF8Encoding($true)))
 

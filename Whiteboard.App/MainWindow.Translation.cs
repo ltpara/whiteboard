@@ -30,6 +30,7 @@ namespace Whiteboard.App
         private CancellationTokenSource _quickSpeakCts;
         private string _quickTranslateElementId;
         private BoardPage _quickTranslatePage;
+        private string _quickTranslateSourceText;
         private string _quickTranslatedText;
         private int _bilingualInsertOffsetIndex;
 
@@ -255,10 +256,23 @@ namespace Whiteboard.App
             _ = TranslateCanvasElementAsync(element);
         }
 
-        internal async Task TranslateCanvasElementAsync(BoardElement element)
+        internal Task TranslateCanvasElementAsync(BoardElement element)
         {
-            if (element == null || !CanTranslateElement(element)) return;
-            string sourceText = element.Content.Trim();
+            if (element == null || !CanTranslateElement(element)) return Task.CompletedTask;
+            return TranslateTextInQuickCardCoreAsync(element.Content.Trim(), element, sourcePrefixHint: null);
+        }
+
+        internal Task TranslateRawTextInQuickCardAsync(string sourceText, string sourcePrefixHint = "🖼️ 图片识字：")
+        {
+            string cleaned = (sourceText ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(cleaned)) return Task.CompletedTask;
+            return TranslateTextInQuickCardCoreAsync(cleaned, appendTarget: null, sourcePrefixHint: sourcePrefixHint);
+        }
+
+        private async Task TranslateTextInQuickCardCoreAsync(
+            string sourceText, BoardElement appendTarget, string sourcePrefixHint)
+        {
+            if (string.IsNullOrWhiteSpace(sourceText)) return;
 
             K12SafetyDecision safety = K12ContentGuard.CheckTranslationInput(sourceText);
             if (!safety.IsAllowed)
@@ -279,18 +293,31 @@ namespace Whiteboard.App
             var cts = new CancellationTokenSource();
             _quickTranslateCts = cts;
 
-            _quickTranslateElementId = element.Id;
-            _quickTranslatePage = ActivePage;
+            _quickTranslateElementId = appendTarget?.Id;
+            _quickTranslatePage = appendTarget != null ? ActivePage : null;
+            _quickTranslateSourceText = sourceText;
             _quickTranslatedText = null;
 
-            QuickTranslateSourceText.Text = sourceText.Length > 140 ? sourceText.Substring(0, 140) + "…" : sourceText;
+            string displaySource = sourceText.Length > 140 ? sourceText.Substring(0, 140) + "…" : sourceText;
+            QuickTranslateSourceText.Text = string.IsNullOrEmpty(sourcePrefixHint)
+                ? displaySource
+                : sourcePrefixHint + displaySource;
             QuickTranslateDirectionBadge.Text = "自动识别";
             QuickTranslateResultText.Text = "正在翻译…";
             QuickTranslateStatusText.Text = string.Empty;
             QuickTranslateSpeakButton.IsEnabled = false;
             QuickTranslateCopyButton.IsEnabled = false;
             QuickTranslateAppendButton.IsEnabled = false;
-            QuickTranslateAppendButton.Visibility = element.IsLocked ? Visibility.Collapsed : Visibility.Visible;
+            if (appendTarget != null)
+            {
+                QuickTranslateAppendButton.Content = "➕ 译文追加到下方";
+                QuickTranslateAppendButton.Visibility = appendTarget.IsLocked ? Visibility.Collapsed : Visibility.Visible;
+            }
+            else
+            {
+                QuickTranslateAppendButton.Content = "📌 插入双语卡片";
+                QuickTranslateAppendButton.Visibility = ActivePage != null ? Visibility.Visible : Visibility.Collapsed;
+            }
             QuickTranslateCard.Visibility = Visibility.Visible;
 
             try
@@ -317,7 +344,8 @@ namespace Whiteboard.App
                                  result.Status != TranslationStatus.DirectionRequired;
                 QuickTranslateSpeakButton.IsEnabled = hasOutput;
                 QuickTranslateCopyButton.IsEnabled = hasOutput;
-                QuickTranslateAppendButton.IsEnabled = hasOutput && !element.IsLocked;
+                QuickTranslateAppendButton.IsEnabled = hasOutput &&
+                    (appendTarget == null ? ActivePage != null : !appendTarget.IsLocked);
             }
             catch (OperationCanceledException)
             {
@@ -352,6 +380,16 @@ namespace Whiteboard.App
 
         private void QuickTranslateAppend_Click(object sender, RoutedEventArgs e)
         {
+            if (string.IsNullOrWhiteSpace(_quickTranslateElementId))
+            {
+                if (!string.IsNullOrWhiteSpace(_quickTranslatedText))
+                {
+                    InsertBilingualCardToWhiteboard(_quickTranslateSourceText, _quickTranslatedText);
+                    QuickTranslateStatusText.Text = "已将图片识字双语卡片插入白板（可 Ctrl+Z 撤销）";
+                    QuickTranslateAppendButton.IsEnabled = false;
+                }
+                return;
+            }
             AppendQuickTranslationToElement();
         }
 

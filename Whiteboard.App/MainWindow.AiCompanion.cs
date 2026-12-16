@@ -2,13 +2,16 @@ using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Speech;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
@@ -21,6 +24,8 @@ namespace Whiteboard.App
         private double _orbStartOffsetX;
         private double _orbStartOffsetY;
         private CancellationTokenSource _canvasSpeakCts;
+        private readonly Dictionary<string, string> _imageOcrCache = new Dictionary<string, string>(StringComparer.Ordinal);
+        private bool _imageOcrBusy;
 
         // ==================== Floating AI English Companion Orb ====================
 
@@ -120,11 +125,21 @@ namespace Whiteboard.App
             UpdateAiOrbSelectedPracticeState();
         }
 
+        private static bool CanOcrImageElement(BoardElement element)
+        {
+            return element != null &&
+                   element.Type == BoardElementType.Image &&
+                   !string.IsNullOrWhiteSpace(element.AssetId);
+        }
+
         private void UpdateAiOrbSelectedPracticeState()
         {
             if (AiOrbPracticeSelectedButton == null) return;
             BoardElement selected = GetSelectedElements().Count == 1 ? FindElement(_selectedElementId) : null;
-            AiOrbPracticeSelectedButton.IsEnabled = CanTranslateElement(selected);
+            bool isText = CanTranslateElement(selected);
+            bool isImage = !isText && CanOcrImageElement(selected);
+            AiOrbPracticeSelectedButton.IsEnabled = isText || isImage;
+            AiOrbPracticeSelectedButton.Content = isImage ? "🎯 图片识字跟读" : "🎯 选中文本跟读";
         }
 
         private void AiOrbTutorSplit_Click(object sender, RoutedEventArgs e)
@@ -139,12 +154,14 @@ namespace Whiteboard.App
             OpenTranslationFromCompanion(dockRight: true);
         }
 
-        private void AiOrbPracticeSelected_Click(object sender, RoutedEventArgs e)
+        private async void AiOrbPracticeSelected_Click(object sender, RoutedEventArgs e)
         {
             AiCompanionMenuPanel.Visibility = Visibility.Collapsed;
             BoardElement selected = GetSelectedElements().Count == 1 ? FindElement(_selectedElementId) : null;
             if (CanTranslateElement(selected))
                 OpenTutorForPracticeSentence(selected.Content, dockRight: true);
+            else if (CanOcrImageElement(selected))
+                await PracticeOcrImageElementAsync(selected);
             else
                 OpenTutorFromCompanion(dockRight: true);
         }
@@ -154,6 +171,38 @@ namespace Whiteboard.App
             AiCompanionMenuPanel.Visibility = Visibility.Collapsed;
             OpenTutorFromCompanion(dockRight: true);
             _tutorWindow?.OpenClassroomReviewIfReady();
+        }
+
+        private void AiOrbPreflight_Click(object sender, RoutedEventArgs e)
+        {
+            AiCompanionMenuPanel.Visibility = Visibility.Collapsed;
+            OpenClassroomPreflightWindow();
+        }
+
+        internal void OpenClassroomPreflightWindow(Window ownerOverride = null)
+        {
+            if (_isPreviewMode) return;
+            try
+            {
+                string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+                var pronunciationSettings = new PronunciationApiSettingsStore(
+                    Path.Combine(aiClassroomDir, "pronunciation-api.json"));
+                var preflight = new ClassroomPreflightWindow(
+                    GetClassroomAiModelRoot(),
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    () => GetTranslationApiSettingsStore().Load(),
+                    () => pronunciationSettings.Load())
+                {
+                    Owner = ownerOverride ?? this
+                };
+                preflight.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Unable to open classroom preflight check window.", ex);
+                ResourceMessage("打开课堂体检窗口失败：" + ex.Message);
+            }
         }
 
         internal void OpenTutorFromCompanion(bool dockRight = true)
@@ -180,7 +229,7 @@ namespace Whiteboard.App
             RefreshAiCompanionOrbState();
         }
 
-        // ==================== Canvas Selected-Text Following Capsule Bar ====================
+        // ==================== Canvas Selected-Text / Image-OCR Following Capsule Bar ====================
 
         internal void UpdateCanvasTextQuickBar()
         {
@@ -193,11 +242,35 @@ namespace Whiteboard.App
 
             List<BoardElement> selection = GetSelectedElements();
             BoardElement element = selection.Count == 1 ? selection[0] : null;
-            if (!CanTranslateElement(element))
+            bool isText = CanTranslateElement(element);
+            bool isImage = !isText && CanOcrImageElement(element);
+            if (!isText && !isImage)
             {
                 CanvasTextQuickBar.Visibility = Visibility.Collapsed;
                 UpdateAiOrbSelectedPracticeState();
                 return;
+            }
+
+            if (CanvasQuickSpeakButton != null && !(_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying))
+            {
+                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
+                CanvasQuickSpeakButton.ToolTip = isImage
+                    ? "自动识别图片中的英文/中文并直接朗读（Windows 内置离线 OCR）"
+                    : "直接朗读当前选中的英文/中文文本";
+            }
+            if (CanvasQuickTranslateButton != null)
+            {
+                CanvasQuickTranslateButton.Content = isImage ? "🌐 识字互译" : "🌐 互译";
+                CanvasQuickTranslateButton.ToolTip = isImage
+                    ? "自动识别图片文字并一键中英互译（支持插入双语卡片到白板）"
+                    : "一键中英互译并弹出双语浮卡";
+            }
+            if (CanvasQuickPracticeButton != null)
+            {
+                CanvasQuickPracticeButton.Content = isImage ? "🎯 识字跟读" : "🎯 外教跟读";
+                CanvasQuickPracticeButton.ToolTip = isImage
+                    ? "识别图片中的英文句子直接送入右侧外教逐句领读与跟读打分"
+                    : "将选中句子直接送入右侧分屏外教进行跟读打分";
             }
 
             CanvasTextQuickBar.Visibility = Visibility.Visible;
@@ -215,7 +288,7 @@ namespace Whiteboard.App
                     Point bottomRight = visual.TransformToAncestor(BoardLayoutGrid)
                         .Transform(new Point(visual.ActualWidth > 0 ? visual.ActualWidth : element.Width,
                                              visual.ActualHeight > 0 ? visual.ActualHeight : element.Height));
-                    double barWidth = 276;
+                    double barWidth = isImage ? 316 : 276;
                     double barHeight = 38;
                     double left = (topLeft.X + bottomRight.X - barWidth) * 0.5;
                     double top = topLeft.Y - barHeight - 10;
@@ -238,30 +311,207 @@ namespace Whiteboard.App
             CanvasTextQuickBar.VerticalAlignment = VerticalAlignment.Top;
         }
 
-        private void CanvasQuickTranslate_Click(object sender, RoutedEventArgs e)
+        private async Task<string> RecognizeCanvasImageTextAsync(BoardElement imageElement, CancellationToken token)
         {
-            TranslateSelectedElement_Click(sender, e);
+            if (!CanOcrImageElement(imageElement)) return string.Empty;
+
+            PictureSettings pic = imageElement.Picture;
+            string cropKey = pic == null
+                ? "full"
+                : $"{pic.X:F3},{pic.Y:F3},{pic.Width:F3},{pic.Height:F3}";
+            string cacheKey = imageElement.AssetId + "|" + cropKey;
+            if (_imageOcrCache.TryGetValue(cacheKey, out string cached))
+                return cached;
+
+            BitmapSource bitmap = GetImageSource(imageElement.AssetId);
+            if (bitmap == null) return string.Empty;
+
+            if (pic != null && (pic.X > 0.001 || pic.Y > 0.001 || pic.Width < 0.999 || pic.Height < 0.999))
+            {
+                int px = Math.Max(0, Math.Min(bitmap.PixelWidth - 1, (int)Math.Round(pic.X * bitmap.PixelWidth)));
+                int py = Math.Max(0, Math.Min(bitmap.PixelHeight - 1, (int)Math.Round(pic.Y * bitmap.PixelHeight)));
+                int pw = Math.Max(1, Math.Min(bitmap.PixelWidth - px, (int)Math.Round(pic.Width * bitmap.PixelWidth)));
+                int ph = Math.Max(1, Math.Min(bitmap.PixelHeight - py, (int)Math.Round(pic.Height * bitmap.PixelHeight)));
+                if (pw > 4 && ph > 4)
+                    bitmap = new CroppedBitmap(bitmap, new Int32Rect(px, py, pw, ph));
+            }
+
+            if (!WindowsBuiltInOcrService.IsAvailable(out _))
+            {
+                ShowImageOcrNotice("未检测到 Windows 内置 OCR 语言包，请在系统设置中启用中文或英文语言识别组件。");
+                return string.Empty;
+            }
+
+            string rawText = await WindowsBuiltInOcrService.RecognizeBitmapAsync(bitmap, token);
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                ShowImageOcrNotice("未在选中图片中识别到清晰文字，请放大或截取更清晰的教材图片后重试。");
+                return string.Empty;
+            }
+
+            string normalized = rawText.Trim();
+            _imageOcrCache[cacheKey] = normalized;
+            return normalized;
         }
 
-        private void CanvasQuickPractice_Click(object sender, RoutedEventArgs e)
+        private void ShowImageOcrNotice(string message)
+        {
+            if (QuickTranslateCard == null) return;
+            QuickTranslateSourceText.Text = "🖼️ 白板图片识字（Windows 离线 OCR）";
+            QuickTranslateDirectionBadge.Text = "识字提示";
+            QuickTranslateResultText.Text = message;
+            QuickTranslateStatusText.Text = "无需联网与额外插件，自动使用系统内置 OCR 引擎";
+            QuickTranslateSpeakButton.IsEnabled = false;
+            QuickTranslateCopyButton.IsEnabled = false;
+            QuickTranslateAppendButton.Visibility = Visibility.Collapsed;
+            QuickTranslateCard.Visibility = Visibility.Visible;
+        }
+
+        internal static List<string> SplitOcrSentences(string ocrText)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrWhiteSpace(ocrText)) return result;
+
+            string[] rawLines = ocrText.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            foreach (string line in rawLines)
+            {
+                string trimmedLine = line.Trim();
+                if (trimmedLine.Length == 0) continue;
+                string[] parts = Regex.Split(trimmedLine, @"(?<=[\.\!\?。！？])\s+");
+                foreach (string part in parts)
+                {
+                    string cleaned = part.Trim();
+                    if (cleaned.Length >= 2)
+                        result.Add(cleaned);
+                }
+            }
+            return result;
+        }
+
+        private async Task PracticeOcrImageElementAsync(BoardElement imageElement)
+        {
+            if (_imageOcrBusy || !CanOcrImageElement(imageElement)) return;
+            _imageOcrBusy = true;
+            object prevLabel = CanvasQuickPracticeButton?.Content;
+            if (CanvasQuickPracticeButton != null) CanvasQuickPracticeButton.Content = "🔍 识别中…";
+            try
+            {
+                string recognized = await RecognizeCanvasImageTextAsync(imageElement, CancellationToken.None);
+                if (string.IsNullOrWhiteSpace(recognized)) return;
+
+                List<string> sentences = SplitOcrSentences(recognized);
+                if (sentences.Count == 0) return;
+
+                OpenTutorWindowCore(dockRight: true);
+                if (_tutorWindow != null)
+                {
+                    if (sentences.Count == 1)
+                        _tutorWindow.EnterPracticeModeFromExternal(sentences[0]);
+                    else
+                        _tutorWindow.LoadOcrLessonSentencesFromExternal(sentences);
+                }
+                RefreshAiCompanionOrbState();
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Canvas image OCR practice failed.", ex);
+                ShowImageOcrNotice("图片识字跟读失败：" + ex.Message);
+            }
+            finally
+            {
+                _imageOcrBusy = false;
+                if (CanvasQuickPracticeButton != null && prevLabel != null)
+                    CanvasQuickPracticeButton.Content = prevLabel;
+                UpdateCanvasTextQuickBar();
+            }
+        }
+
+        private async void CanvasQuickTranslate_Click(object sender, RoutedEventArgs e)
         {
             BoardElement element = FindElement(_selectedElementId);
-            if (!CanTranslateElement(element)) return;
-            OpenTutorForPracticeSentence(element.Content, dockRight: true);
+            if (CanTranslateElement(element))
+            {
+                TranslateSelectedElement_Click(sender, e);
+                return;
+            }
+            if (!CanOcrImageElement(element) || _imageOcrBusy) return;
+
+            _imageOcrBusy = true;
+            if (CanvasQuickTranslateButton != null) CanvasQuickTranslateButton.Content = "🔍 识别中…";
+            try
+            {
+                string recognized = await RecognizeCanvasImageTextAsync(element, CancellationToken.None);
+                if (!string.IsNullOrWhiteSpace(recognized))
+                    await TranslateRawTextInQuickCardAsync(recognized, "🖼️ 图片识字：");
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Canvas image OCR translation failed.", ex);
+                ShowImageOcrNotice("图片识字互译失败：" + ex.Message);
+            }
+            finally
+            {
+                _imageOcrBusy = false;
+                UpdateCanvasTextQuickBar();
+            }
+        }
+
+        private async void CanvasQuickPractice_Click(object sender, RoutedEventArgs e)
+        {
+            BoardElement element = FindElement(_selectedElementId);
+            if (CanTranslateElement(element))
+            {
+                OpenTutorForPracticeSentence(element.Content, dockRight: true);
+                return;
+            }
+            if (CanOcrImageElement(element))
+                await PracticeOcrImageElementAsync(element);
         }
 
         private async void CanvasQuickSpeak_Click(object sender, RoutedEventArgs e)
         {
             BoardElement element = FindElement(_selectedElementId);
-            if (!CanTranslateElement(element)) return;
-            string text = element.Content.Trim();
+            bool isText = CanTranslateElement(element);
+            bool isImage = !isText && CanOcrImageElement(element);
+            if (!isText && !isImage) return;
 
             if (_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying)
             {
                 _canvasSpeakCts?.Cancel();
                 _quickTranslatePlayback.Stop();
-                CanvasQuickSpeakButton.Content = "🔊 朗读";
+                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
                 return;
+            }
+
+            string text;
+            if (isImage)
+            {
+                if (_imageOcrBusy) return;
+                _imageOcrBusy = true;
+                CanvasQuickSpeakButton.Content = "🔍 识别中…";
+                try
+                {
+                    text = await RecognizeCanvasImageTextAsync(element, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    ApplicationLog.Error("Canvas image OCR speak failed.", ex);
+                    ShowImageOcrNotice("图片识字朗读失败：" + ex.Message);
+                    return;
+                }
+                finally
+                {
+                    _imageOcrBusy = false;
+                }
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    UpdateCanvasTextQuickBar();
+                    return;
+                }
+            }
+            else
+            {
+                text = element.Content.Trim();
             }
 
             EnsureQuickSpeechServices();
@@ -288,7 +538,7 @@ namespace Whiteboard.App
             }
             finally
             {
-                CanvasQuickSpeakButton.Content = "🔊 朗读";
+                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
                 if (ReferenceEquals(_canvasSpeakCts, cts))
                     _canvasSpeakCts = null;
                 cts.Dispose();

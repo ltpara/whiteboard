@@ -174,7 +174,8 @@ namespace Whiteboard.App
                 ownsSpeechSynthesis: false,
                 getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>(),
                 openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
-                onMinimizedToOrb: RefreshAiCompanionOrbState);
+                onMinimizedToOrb: RefreshAiCompanionOrbState,
+                openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner));
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()

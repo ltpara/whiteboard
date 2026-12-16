@@ -156,6 +156,20 @@ namespace Whiteboard.App
             importItem.Click += ImportTranscript_Click;
             menu.Items.Add(importItem);
 
+            var sampleMenu = new MenuItem { Header = "📚 加载内置 K12 示范教案（3 套）" };
+            IReadOnlyList<SampleLessonDescriptor> samples = SampleLessonCatalog.EnsureAndListLessons();
+            foreach (SampleLessonDescriptor sample in samples)
+            {
+                SampleLessonDescriptor captured = sample;
+                var sub = new MenuItem
+                {
+                    Header = captured.DisplayTitle
+                };
+                sub.Click += (s, args) => LoadSampleLesson(captured);
+                sampleMenu.Items.Add(sub);
+            }
+            menu.Items.Add(sampleMenu);
+
             var wavGradeItem = new MenuItem { Header = "🎵 导入学生 WAV 录音批量打分…" };
             wavGradeItem.Click += ImportWavForAssessment_Click;
             menu.Items.Add(wavGradeItem);
@@ -168,6 +182,11 @@ namespace Whiteboard.App
                 pinItem.IsEnabled = _cards.Count > 0;
                 menu.Items.Add(pinItem);
             }
+
+            menu.Items.Add(new Separator());
+            var preflightItem = new MenuItem { Header = "🩺 一键课堂体检（麦克风 / 模型 / 网络 / OCR）…" };
+            preflightItem.Click += OpenPreflightCheck_Click;
+            menu.Items.Add(preflightItem);
 
             if (sender is Button btn)
             {
@@ -343,6 +362,46 @@ namespace Whiteboard.App
                 MessageBox.Show(this, "导入失败：" + ex.Message, "导入失败",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+        }
+
+        private void LoadSampleLessonButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            int index = 0;
+            if (sender is FrameworkElement fe && fe.Tag != null)
+                int.TryParse(fe.Tag.ToString(), out index);
+            IReadOnlyList<SampleLessonDescriptor> lessons = SampleLessonCatalog.EnsureAndListLessons();
+            if (lessons.Count == 0) return;
+            SampleLessonDescriptor descriptor = lessons[Math.Max(0, Math.Min(lessons.Count - 1, index))];
+            if (LoadSampleLesson(descriptor) && SettingsOverlay != null)
+                SettingsOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        internal bool LoadSampleLesson(SampleLessonDescriptor descriptor)
+        {
+            if (descriptor == null || _closing || _processingTurn || _tutorReplyInProgress || _isCalibrating)
+            {
+                SessionStatusText.Text = "请等待当前语音或对话结束后再加载示范教案。";
+                return false;
+            }
+
+            // Automatically match grade-level difficulty (speed 0.85x / 0.95x / 1.00x + bilingual hints)
+            if (descriptor.RecommendedDifficulty == TutorDifficultyLevel.Beginner && DifficultyBeginnerRadio != null)
+                DifficultyBeginnerRadio.IsChecked = true;
+            else if (descriptor.RecommendedDifficulty == TutorDifficultyLevel.Advanced && DifficultyAdvancedRadio != null)
+                DifficultyAdvancedRadio.IsChecked = true;
+            else if (DifficultyIntermediateRadio != null)
+                DifficultyIntermediateRadio.IsChecked = true;
+
+            TutorTranscriptDocument doc = SampleLessonCatalog.BuildLessonDocument(descriptor);
+            int count = LoadImportedTranscript(doc);
+            if (count <= 0) return false;
+
+            string firstSentence = doc.Turns.Count > 0 ? doc.Turns[0].Text : string.Empty;
+            UpdateStageSubtitle($"📚 {descriptor.DisplayTitle}", firstSentence,
+                "已自动匹配适龄语速并开启「课文逐句领读栏」，可直接慢速领读或点任意句子跟读打分");
+            SessionStatusText.Text = $"📚 已加载内置示范教案「{descriptor.DisplayTitle}」（共 {count} 句）：可逐句慢速领读或跟读打分！";
+            return true;
         }
 
         private void PinSummaryToBoard_Click(object sender, RoutedEventArgs e)

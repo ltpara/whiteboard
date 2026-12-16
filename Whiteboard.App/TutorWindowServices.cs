@@ -40,6 +40,7 @@ namespace Whiteboard.App
         public Func<System.Collections.Generic.IReadOnlyList<string>> GetClassRosterNames { get; }
         public Action OpenTranslationWindow { get; }
         public Action OnMinimizedToOrb { get; }
+        public Action<System.Windows.Window> OpenClassroomPreflight { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -62,7 +63,8 @@ namespace Whiteboard.App
             bool ownsSpeechSynthesis = true,
             Func<System.Collections.Generic.IReadOnlyList<string>> getClassRosterNames = null,
             Action openTranslationWindow = null,
-            Action onMinimizedToOrb = null)
+            Action onMinimizedToOrb = null,
+            Action<System.Windows.Window> openClassroomPreflight = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -91,6 +93,7 @@ namespace Whiteboard.App
             GetClassRosterNames = getClassRosterNames;
             OpenTranslationWindow = openTranslationWindow;
             OnMinimizedToOrb = onMinimizedToOrb;
+            OpenClassroomPreflight = openClassroomPreflight;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);

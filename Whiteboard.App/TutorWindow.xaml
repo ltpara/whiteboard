@@ -1189,7 +1189,32 @@
                                         Click="ExportWorksheet_Click" />
                             </Grid>
                             <Button Content="🎵 导入学生 WAV 录音批量打分…" Style="{StaticResource PillButton}"
-                                    HorizontalAlignment="Stretch" Height="36" Click="ImportWavForAssessment_Click" />
+                                    HorizontalAlignment="Stretch" Height="36" Margin="0,0,0,12"
+                                    Click="ImportWavForAssessment_Click" />
+
+                            <!-- Built-in K12 Sample Lessons (1-click Demo) -->
+                            <Border Height="1" Background="#E2E8F0" Margin="0,6,0,14" />
+                            <TextBlock Text="📚 内置 K12 示范教案（一键体验）" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,6" />
+                            <TextBlock Text="免备课一键载入 3 套标准 Word (.docx) 示范课例，自动匹配适龄语速并打开逐句领读栏。"
+                                       FontSize="12" Foreground="#64748B" TextWrapping="Wrap" LineHeight="17" Margin="0,0,0,8" />
+                            <Button x:Name="SampleLesson1Button" Content="🌱 小学三年级 · 水果与颜色（启蒙 0.85x）" Tag="0"
+                                    Style="{StaticResource PillButton}" HorizontalAlignment="Stretch" Height="34"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Margin="0,0,0,6"
+                                    Click="LoadSampleLessonButton_Click" />
+                            <Button x:Name="SampleLesson2Button" Content="📘 小学五年级 · 校园与周末生活（进阶 0.95x）" Tag="1"
+                                    Style="{StaticResource PillButton}" HorizontalAlignment="Stretch" Height="34"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Margin="0,0,0,6"
+                                    Click="LoadSampleLessonButton_Click" />
+                            <Button x:Name="SampleLesson3Button" Content="🚀 初中九年级 · 环保与绿色生活（中考 1.00x）" Tag="2"
+                                    Style="{StaticResource PillButton}" HorizontalAlignment="Stretch" Height="34"
+                                    HorizontalContentAlignment="Left" Padding="12,0" Margin="0,0,0,14"
+                                    Click="LoadSampleLessonButton_Click" />
+
+                            <!-- Classroom Health Preflight Check -->
+                            <Border Height="1" Background="#E2E8F0" Margin="0,2,0,14" />
+                            <Button x:Name="DrawerPreflightCheckButton" Content="🩺 一键课堂体检（麦克风 / 模型 / 网络 / OCR）"
+                                    Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="38"
+                                    Click="OpenPreflightCheck_Click" />
                         </StackPanel>
                     </ScrollViewer>
 

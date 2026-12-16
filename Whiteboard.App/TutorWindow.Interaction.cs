@@ -1,6 +1,8 @@
 using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Speech;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -94,6 +96,35 @@ namespace Whiteboard.App
             if (_closing || string.IsNullOrWhiteSpace(sentence)) return;
             EnterPracticeMode(sentence.Trim());
             UpdateStageSubtitle("🎯 目标跟读句", sentence.Trim(), "点击下方麦克风朗读此句，系统将给出 0–100 准确度评分");
+        }
+
+        internal void LoadOcrLessonSentencesFromExternal(IReadOnlyList<string> sentences)
+        {
+            if (_closing || sentences == null || sentences.Count == 0) return;
+            StartLessonReaderMode(sentences);
+            EnterPracticeMode(sentences[0].Trim());
+            UpdateStageSubtitle("🖼️ 图片识字逐句跟读", sentences[0].Trim(),
+                $"已从白板图片识别 {sentences.Count} 句英文，可点上方「◀ 上一句 / 下一句 ▶」逐句领读或跟读打分");
+            SessionStatusText.Text = $"🖼️ 已从白板图片识别 {sentences.Count} 句英文，已开启逐句领读与跟读打分！";
+        }
+
+        private void OpenPreflightCheck_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            if (_services.OpenClassroomPreflight != null)
+            {
+                _services.OpenClassroomPreflight(this);
+                return;
+            }
+            var preflight = new ClassroomPreflightWindow(
+                _services.ModelDirectory,
+                AppDomain.CurrentDomain.BaseDirectory,
+                null,
+                _services.PronunciationSettings != null ? (Func<AzurePronunciationOptions>)(() => _services.PronunciationSettings.Load()) : null)
+            {
+                Owner = this
+            };
+            preflight.ShowDialog();
         }
 
         internal void OpenClassroomReviewIfReady()
