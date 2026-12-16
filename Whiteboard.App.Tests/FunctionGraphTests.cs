@@ -249,6 +249,12 @@ namespace Whiteboard.App.Tests
                        Math.Abs(loadedCurve.GetParam("A") - 4.0) < 1e-6,
                     "CurveStateJson did not survive .wboard save/reopen.");
             }
+
+            // ⑥ Large-coefficient quadratic (vy = -400) must build a valid BoardFunctionGraph without Validate() throwing
+            var hugeQuadCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2 - 40x");
+            BoardFunctionGraph hugeBoardGraph = MainWindow.BuildBoardFunctionGraphFromCurve(hugeQuadCurve);
+            Assert(hugeBoardGraph != null && (hugeBoardGraph.YMaximum - hugeBoardGraph.YMinimum) / hugeBoardGraph.YTick <= 45,
+                "Large quadratic curve did not produce safe validated axis ticks for whiteboard insertion.");
         }
 
         private static int BlueCurvePixels(byte[] pixels)

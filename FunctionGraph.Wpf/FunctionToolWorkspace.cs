@@ -83,6 +83,7 @@ namespace FunctionGraph.Wpf
                 Interval = TimeSpan.FromMilliseconds(750)
             };
             _autoRecognizeTimer.Tick += OnAutoRecognizeTick;
+            Unloaded += OnWorkspaceUnloaded;
 
             Content = BuildLayout();
 
@@ -816,6 +817,18 @@ namespace FunctionGraph.Wpf
             return grid;
         }
 
+        private void OnWorkspaceUnloaded(object sender, RoutedEventArgs e)
+        {
+            _autoRecognizeTimer.Stop();
+            if (_recognizeCts != null)
+            {
+                try { _recognizeCts.Cancel(); }
+                catch { }
+                _recognizeCts.Dispose();
+                _recognizeCts = null;
+            }
+        }
+
         private void OnAutoRecognizeTick(object sender, EventArgs e)
         {
             _autoRecognizeTimer.Stop();
@@ -825,7 +838,12 @@ namespace FunctionGraph.Wpf
         private async void TriggerHandwritingRecognitionAsync()
         {
             _autoRecognizeTimer.Stop();
-            _recognizeCts?.Cancel();
+            if (_recognizeCts != null)
+            {
+                try { _recognizeCts.Cancel(); }
+                catch { }
+                _recognizeCts.Dispose();
+            }
             _recognizeCts = new CancellationTokenSource();
             CancellationToken token = _recognizeCts.Token;
 

@@ -624,7 +624,20 @@ namespace FunctionGraph.Wpf
                 if (!string.IsNullOrWhiteSpace(hex))
                 {
                     object obj = ColorConverter.ConvertFromString(hex);
-                    if (obj is Color c) return c;
+                    if (obj is Color c)
+                    {
+                        if (!isDarkBoard) return c;
+                        // Lift darker curves into vivid high-contrast chalk tones on dark green chalkboard
+                        double luminance = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                        if (luminance < 145)
+                        {
+                            byte r = (byte)Math.Min(255, (int)Math.Round(c.R + (255 - c.R) * 0.42));
+                            byte g = (byte)Math.Min(255, (int)Math.Round(c.G + (255 - c.G) * 0.48));
+                            byte b = (byte)Math.Min(255, (int)Math.Round(c.B + (255 - c.B) * 0.35));
+                            return Color.FromRgb(r, g, b);
+                        }
+                        return c;
+                    }
                 }
             }
             catch

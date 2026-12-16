@@ -20,12 +20,8 @@ namespace FunctionGraph.Core.MathEngine
             "#FF2563EB", "#FF10B981", "#FFF97316", "#FF8B5CF6", "#FFEC4899", "#FF06B6D4"
         };
 
-        private static readonly Regex ConcreteTrigRegex = new Regex(
-            @"^(?<amp>[+-]?(?:\d+(?:\.\d+)?)?)?\s*\*?\s*(?<fn>sin|cos|tan)\s*\(\s*(?<inner>[^()]+)\s*\)\s*(?<shift>[+-]\s*\d+(?:\.\d+)?)?$",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-        private static readonly Regex SymbolicTrigRegex = new Regex(
-            @"(?<fn>sin|cos|tan)",
+        private static readonly Regex TrigNameCallRegex = new Regex(
+            @"(?<fn>sin|cos|tan)\s*\(",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         public static string GetFamilyDisplayName(FunctionFamily family)
@@ -54,10 +50,10 @@ namespace FunctionGraph.Core.MathEngine
             if (!string.IsNullOrEmpty(trigFn))
             {
                 string fnLower = trigFn.ToLowerInvariant();
-                if (TryExtractConcreteTrigParams(cleaned, out double amp, out double omega, out double phi, out double shift))
-                    return BuildTrigonometricCurve(fnLower, amp, omega, phi, shift, color);
+                if (TryExtractConcreteTrigParams(cleaned, out string extractedFn, out double amp, out double omega, out double phi, out double shift))
+                    return BuildTrigonometricCurve(extractedFn, amp, omega, phi, shift, color);
 
-                if (expr.ParametersUsed.Count > 0 || SymbolicTrigRegex.IsMatch(cleaned))
+                if (expr.ParametersUsed.Count > 0 && TrigNameCallRegex.Matches(cleaned).Count == 1)
                     return BuildTrigonometricCurve(fnLower, 1.0, 1.0, 0.0, 0.0, color);
             }
 
@@ -207,9 +203,11 @@ namespace FunctionGraph.Core.MathEngine
                 double c = curve.GetParam("c", 0);
                 double vx = Math.Abs(a) > 1e-6 ? -b / (2 * a) : 0;
                 double vy = Math.Abs(a) > 1e-6 ? c - b * b / (4 * a) : c;
-                double cx = Math.Round(vx);
-                double yMin = Math.Min(-4, Math.Floor(vy) - 2);
-                double yMax = Math.Max(8, Math.Ceiling(vy) + 6);
+                double cx = Math.Max(-50000, Math.Min(50000, Math.Round(vx)));
+                double clampedVy = Math.Max(-50000, Math.Min(50000, vy));
+                double yMin = Math.Min(-4, Math.Floor(clampedVy) - 2);
+                double yMax = Math.Max(8, Math.Ceiling(clampedVy) + 6);
+                double ySpan = Math.Max(1.0, yMax - yMin);
                 return new FunctionViewportState
                 {
                     XMin = cx - 6,
@@ -217,7 +215,7 @@ namespace FunctionGraph.Core.MathEngine
                     YMin = yMin,
                     YMax = yMax,
                     XTick = 1,
-                    YTick = (yMax - yMin) > 14 ? 2 : 1,
+                    YTick = ChooseSafeTick(ySpan, 12),
                     UsePiTicks = false,
                     DarkBoardTheme = darkTheme
                 };
@@ -376,8 +374,11 @@ namespace FunctionGraph.Core.MathEngine
                     double targetAngle = fn == "sin" ? Math.PI / 2 : 0;
                     double peakX = (targetAngle - phi) / omega;
                     double period = 2 * Math.PI / Math.Abs(omega);
-                    while (peakX < viewport.XMin) peakX += period;
-                    while (peakX > viewport.XMax) peakX -= period;
+                    if (period > 1e-9 && !double.IsNaN(peakX) && !double.IsInfinity(peakX))
+                    {
+                        double kShift = Math.Ceiling((viewport.XMin - peakX) / period);
+                        peakX += kShift * period;
+                    }
                     if (peakX >= viewport.XMin && peakX <= viewport.XMax)
                     {
                         double peakY = shift + amp;
@@ -424,36 +425,92 @@ namespace FunctionGraph.Core.MathEngine
         }
 
         private static bool TryExtractConcreteTrigParams(
-            string cleaned, out double amp, out double omega, out double phi, out double shift)
+            string cleaned, out string trigFn, out double amp, out double omega, out double phi, out double shift)
         {
-            amp = 1; omega = 1; phi = 0; shift = 0;
-            string compact = cleaned.Replace(" ", string.Empty);
-            Match m = ConcreteTrigRegex.Match(compact);
-            if (!m.Success) return false;
+            trigFn = "sin"; amp = 1; omega = 1; phi = 0; shift = 0;
+            if (string.IsNullOrWhiteSpace(cleaned)) return false;
 
-            string ampStr = m.Groups["amp"].Value;
-            if (string.IsNullOrEmpty(ampStr) || ampStr == "+") amp = 1.0;
-            else if (ampStr == "-") amp = -1.0;
-            else if (!double.TryParse(ampStr, NumberStyles.Float, CultureInfo.InvariantCulture, out amp)) return false;
+            MatchCollection matches = TrigNameCallRegex.Matches(cleaned);
+            if (matches.Count != 1) return false;
 
-            string shiftStr = m.Groups["shift"].Value;
-            if (!string.IsNullOrEmpty(shiftStr))
-            {
-                if (!double.TryParse(shiftStr, NumberStyles.Float, CultureInfo.InvariantCulture, out shift))
-                    return false;
-            }
+            Match m = matches[0];
+            trigFn = m.Groups["fn"].Value.ToLowerInvariant();
+            int openParen = m.Index + m.Length - 1;
+            int closeParen = FindMatchingCloseParen(cleaned, openParen);
+            if (closeParen < 0) return false;
 
-            string inner = m.Groups["inner"].Value;
+            string inner = cleaned.Substring(openParen + 1, closeParen - openParen - 1);
             if (!MathFunctionExpression.TryParse(inner, out MathFunctionExpression innerExpr))
                 return false;
             if (innerExpr.ParametersUsed.Count > 0 || innerExpr.FunctionsUsed.Count > 0)
                 return false;
-            if (!TryExtractPolynomial(innerExpr, out double ia, out double ib, out double ic) || Math.Abs(ia) > 1e-6)
+            if (!TryExtractPolynomial(innerExpr, out double ia, out double ib, out double ic) ||
+                Math.Abs(ia) > 1e-6 || Math.Abs(ib) < 1e-6)
                 return false;
 
-            omega = Math.Abs(ib) < 1e-6 ? 1.0 : ib;
+            string prefix = cleaned.Substring(0, m.Index);
+            string suffix = cleaned.Substring(closeParen + 1);
+            // Reject mixed variable expressions like x*sin(x) or sin(x)+x
+            if (ContainsVariableX(prefix) || ContainsVariableX(suffix))
+                return false;
+
+            // Replace the single trig(...) call with a linear dummy variable x to extract A*u + k
+            // Supports 2sin(2(x-1))+1, 1+2sin(x), (1/2)sin(x)-3, 3-0.5cos(2x), etc.
+            string outerSource = prefix + "(x)" + suffix;
+            if (!MathFunctionExpression.TryParse(outerSource, out MathFunctionExpression outerExpr))
+                return false;
+            if (outerExpr.ParametersUsed.Count > 0 || outerExpr.FunctionsUsed.Count > 0)
+                return false;
+            if (!TryExtractPolynomial(outerExpr, out double oa, out double ob, out double oc) ||
+                Math.Abs(oa) > 1e-6 || Math.Abs(ob) < 1e-6)
+                return false;
+
+            amp = ob;
+            shift = oc;
+            omega = ib;
             phi = ic;
             return true;
+        }
+
+        private static int FindMatchingCloseParen(string s, int openIndex)
+        {
+            int depth = 0;
+            for (int i = openIndex; i < s.Length; i++)
+            {
+                if (s[i] == '(') depth++;
+                else if (s[i] == ')')
+                {
+                    depth--;
+                    if (depth == 0) return i;
+                }
+            }
+            return -1;
+        }
+
+        private static bool ContainsVariableX(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] == 'x' || s[i] == 'X')
+                {
+                    bool prevLetter = i > 0 && char.IsLetter(s[i - 1]);
+                    bool nextLetter = i + 1 < s.Length && char.IsLetter(s[i + 1]);
+                    if (!prevLetter && !nextLetter) return true;
+                }
+            }
+            return false;
+        }
+
+        private static double ChooseSafeTick(double span, int targetTicks)
+        {
+            double raw = Math.Max(1e-6, span) / Math.Max(4, targetTicks);
+            double exp = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+            double frac = raw / exp;
+            if (frac <= 1.2) return 1 * exp;
+            if (frac <= 2.5) return 2 * exp;
+            if (frac <= 5.5) return 5 * exp;
+            return 10 * exp;
         }
 
         private static string FormatCoeff(double value, bool first, string variable)

@@ -179,16 +179,18 @@ namespace Whiteboard.App
 
         private void DrawLabel(DrawingContext dc, string value, Point point, double size, bool centered)
         {
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                _typeface, size, AxisBrush, 1);
+                _typeface, size, AxisBrush, dpi);
             dc.DrawText(text, new Point(centered ? point.X - text.Width / 2 : point.X, point.Y));
         }
 
         private void DrawFormulaLabel(DrawingContext dc, string value, Point point, double size)
         {
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             Brush fg = _curveState != null ? TryParseBrush(_curveState.ColorHex, AxisBrush) : AxisBrush;
             var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                _mathTypeface, size, fg, 1);
+                _mathTypeface, size, fg, dpi);
             dc.DrawText(text, point);
         }
 

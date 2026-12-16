@@ -29,6 +29,9 @@ namespace FunctionGraph.Core.Tests
             Console.WriteLine("6. KeyPointsAndJsonRoundTrip...");
             KeyPointsAndJsonRoundTrip();
 
+            Console.WriteLine("7. NestedTrigVariantsCompoundFallbackAndLargeViewportSafety...");
+            NestedTrigVariantsCompoundFallbackAndLargeViewportSafety();
+
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
         }
@@ -133,6 +136,50 @@ namespace FunctionGraph.Core.Tests
             Assert(restored != null && restored.Family == FunctionFamily.Quadratic &&
                    Math.Abs(restored.GetParam("b") + 2.0) < 1e-6,
                 "FunctionCurveState JSON round-trip failed.");
+        }
+
+        private static void NestedTrigVariantsCompoundFallbackAndLargeViewportSafety()
+        {
+            // Nested parens: y = 2sin(2(x - 1)) + 1 -> A=2, w=2, p=-2, k=1
+            FunctionCurveState nested = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2sin(2(x - 1)) + 1");
+            Assert(nested.Family == FunctionFamily.Trigonometric && nested.TrigKind == "sin", "Nested trig should be Trigonometric.");
+            AssertNear(nested.GetParam("A"), 2.0, "Nested trig A");
+            AssertNear(nested.GetParam("w"), 2.0, "Nested trig w");
+            AssertNear(nested.GetParam("p"), -2.0, "Nested trig p");
+            AssertNear(nested.GetParam("k"), 1.0, "Nested trig k");
+
+            // Leading shift: y = 1 + 2sin(x) -> A=2, w=1, p=0, k=1
+            FunctionCurveState leading = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1 + 2sin(x)");
+            Assert(leading.Family == FunctionFamily.Trigonometric, "Leading shift trig should be Trigonometric.");
+            AssertNear(leading.GetParam("A"), 2.0, "Leading shift A");
+            AssertNear(leading.GetParam("k"), 1.0, "Leading shift k");
+
+            // Fractional amplitude: y = (1/2)cos(2x) - 3 -> A=0.5, w=2, k=-3
+            FunctionCurveState frac = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = (1/2)cos(2x) - 3");
+            Assert(frac.Family == FunctionFamily.Trigonometric && frac.TrigKind == "cos", "Fractional cos should be Trigonometric.");
+            AssertNear(frac.GetParam("A"), 0.5, "Fractional cos A");
+            AssertNear(frac.GetParam("w"), 2.0, "Fractional cos w");
+            AssertNear(frac.GetParam("k"), -3.0, "Fractional cos k");
+
+            // Compound trig (sin(x)+cos(x) and x*sin(x)) must NOT silently degrade to plain sin(x)
+            FunctionCurveState sumTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(x) + cos(x)");
+            Assert(sumTrig.Family == FunctionFamily.General, "sin(x)+cos(x) should remain General.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(sumTrig, 0.0), 1.0, "sin(0)+cos(0)=1");
+
+            FunctionCurveState prodTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x*sin(x)");
+            Assert(prodTrig.Family == FunctionFamily.General, "x*sin(x) should remain General.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(prodTrig, Math.PI / 2), Math.PI / 2, "x*sin(x) at pi/2");
+
+            // Large-coefficient quadratic viewport must keep (YMax - YMin) / YTick safely <= 40
+            FunctionCurveState hugeQuad = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2 - 40x");
+            FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(hugeQuad);
+            Assert((vp.YMax - vp.YMin) / vp.YTick <= 40.0, "Large quadratic viewport tick density exceeded safe limit.");
+
+            // Far-shifted viewport extremum must resolve in O(1)
+            var farVp = new FunctionViewportState { XMin = 100000, XMax = 100020, YMin = -5, YMax = 5 };
+            List<FunctionKeyPoint> farPts = FunctionFamilyAnalyzer.ComputeKeyPoints(leading, farVp);
+            Assert(farPts.Any(p => p.Kind == FunctionKeyPointKind.Extremum && p.X >= 100000 && p.X <= 100020),
+                "Far-shifted trig extremum was not located inside viewport.");
         }
 
         private static void Assert(bool condition, string message)

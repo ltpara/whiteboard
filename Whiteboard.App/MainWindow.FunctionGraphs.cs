@@ -123,15 +123,22 @@ namespace Whiteboard.App
             double b = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("b", 0)) : 0;
             double c = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("c", 0)) : 0;
 
+            double xMin = Math.Max(-500000, Math.Min(500000, vp.XMin));
+            double xMax = Math.Max(xMin + 0.5, Math.Min(500000, vp.XMax));
+            double yMin = Math.Max(-500000, Math.Min(500000, vp.YMin));
+            double yMax = Math.Max(yMin + 0.5, Math.Min(500000, vp.YMax));
+            double xTick = Math.Max(vp.XTick > 0 ? vp.XTick : 1, (xMax - xMin) / 40.0);
+            double yTick = Math.Max(vp.YTick > 0 ? vp.YTick : 1, (yMax - yMin) / 40.0);
+
             var graph = new BoardFunctionGraph
             {
                 Expression = safeExpr,
-                XMinimum = vp.XMin,
-                XMaximum = vp.XMax,
-                YMinimum = vp.YMin,
-                YMaximum = vp.YMax,
-                XTick = vp.XTick > 0 ? vp.XTick : 1,
-                YTick = vp.YTick > 0 ? vp.YTick : 1,
+                XMinimum = xMin,
+                XMaximum = xMax,
+                YMinimum = yMin,
+                YMaximum = yMax,
+                XTick = xTick,
+                YTick = yTick,
                 CoefficientA = a,
                 CoefficientB = b,
                 CoefficientC = c,
