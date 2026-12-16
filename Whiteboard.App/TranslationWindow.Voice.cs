@@ -389,10 +389,16 @@ namespace Whiteboard.App
             _ = SpeakCurrentTranslationAsync();
         }
 
-        internal async Task SpeakCurrentTranslationAsync()
+        internal Task SpeakCurrentTranslationAsync()
+        {
+            string text = (TranslationText.Text ?? string.Empty).Trim();
+            return SpeakSpecificTextAsync(text);
+        }
+
+        internal async Task SpeakSpecificTextAsync(string text)
         {
             if (_closing || !_services.CanSpeak) return;
-            string text = (TranslationText.Text ?? string.Empty).Trim();
+            text = (text ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(text)) return;
 
             StopTranslationPlayback();

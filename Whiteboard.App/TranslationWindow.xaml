@@ -102,9 +102,10 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="1.05*" />
+            <RowDefinition Height="0.95*" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="1.1*" />
+            <RowDefinition Height="1.15*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -149,9 +150,16 @@
                     ToolTip="互换中英方向；若已有译文，会将译文回填为原文反向校对"
                     Click="SwapDirectionButton_Click" />
 
-            <Button x:Name="SettingsButton" Grid.Column="3" Content="⚙ 翻译引擎设置…"
-                    Style="{StaticResource SoftActionButton}"
-                    Visibility="Collapsed" Click="SettingsButton_Click" />
+            <StackPanel Grid.Column="3" Orientation="Horizontal">
+                <ToggleButton x:Name="LargeDisplayToggle" Content="🔍 大字投屏" Height="38" Padding="12,0"
+                              Margin="0,0,8,0" FontSize="13" FontWeight="SemiBold"
+                              Background="White" BorderBrush="#CBD5E1" Foreground="#1E293B"
+                              Cursor="Hand" ToolTip="一键放大原文、译文与音标，方便纳米黑板后排学生观看"
+                              Checked="LargeDisplayToggle_Changed" Unchecked="LargeDisplayToggle_Changed" />
+                <Button x:Name="SettingsButton" Content="⚙ 翻译引擎设置…"
+                        Style="{StaticResource SoftActionButton}" Height="38"
+                        Visibility="Collapsed" Click="SettingsButton_Click" />
+            </StackPanel>
         </Grid>
 
         <!-- Row 2: Source Label & Live Voice Indicator -->
@@ -195,17 +203,52 @@
                     IsEnabled="False" Click="SpeakTranslationButton_Click" />
         </Grid>
 
-        <!-- Row 5: Translation Output Box -->
+        <!-- Row 5: Translation Output + K12 Offline Word Dictionary Card -->
         <Border Grid.Row="5" Background="#FFFFFF" BorderBrush="#BFDBFE" BorderThickness="1.4"
                 CornerRadius="12" Padding="14">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <TextBlock x:Name="TranslationText" FontSize="21" Foreground="#1E3A8A"
-                           TextWrapping="Wrap" LineHeight="30" AutomationProperties.Name="翻译结果" />
+                <StackPanel>
+                    <TextBlock x:Name="TranslationText" FontSize="21" Foreground="#1E3A8A"
+                               TextWrapping="Wrap" LineHeight="30" AutomationProperties.Name="翻译结果" />
+                    <Border x:Name="WordDictionaryCard" Visibility="Collapsed"
+                            Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1"
+                            CornerRadius="10" Padding="12,9" Margin="0,10,0,0">
+                        <StackPanel>
+                            <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                                <Button x:Name="SpeakDictWordButton" DockPanel.Dock="Right" Content="🔊 读单词"
+                                        Style="{StaticResource SoftActionButton}" Height="30" Padding="10,0"
+                                        Click="SpeakDictWordButton_Click" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="📖 离线词典 · " FontSize="12" FontWeight="Bold" Foreground="#0369A1" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="DictWordText" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="DictPhoneticText" FontSize="14" Foreground="#0284C7" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock x:Name="DictTranslationText" FontSize="13.5" Foreground="#1E293B"
+                                       TextWrapping="Wrap" Margin="0,0,0,3" />
+                            <TextBlock x:Name="DictDefinitionText" FontSize="12" Foreground="#64748B"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </ScrollViewer>
         </Border>
 
-        <!-- Row 6: Bottom Voice & Action Bar -->
-        <Grid Grid.Row="6" Margin="0,16,0,0">
+        <!-- Row 6: Recent Classroom Translation History Strip -->
+        <Border x:Name="TranslationHistoryBar" Grid.Row="6" Visibility="Collapsed"
+                Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
+                CornerRadius="10" Padding="10,6" Margin="0,10,0,0">
+            <DockPanel LastChildFill="True">
+                <TextBlock DockPanel.Dock="Left" Text="🕘 最近翻译：" FontSize="12" FontWeight="SemiBold"
+                           Foreground="#64748B" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="TranslationHistoryPanel" Orientation="Horizontal" />
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 7: Bottom Voice & Action Bar -->
+        <Grid Grid.Row="7" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -214,7 +257,7 @@
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="VoiceTranslateButton" Content="🎤 说话实时翻译"
-                        Style="{StaticResource AccentActionButton}" Height="40" Padding="16,0"
+                        Style="{StaticResource AccentActionButton}" Height="44" Padding="18,0" FontSize="14"
                         Click="VoiceTranslateButton_Click" />
                 <TextBlock Text="Ctrl+Enter 翻译 · Esc 关闭" VerticalAlignment="Center"
                            FontSize="11.5" Foreground="#94A3B8" Margin="10,0,0,0" />
@@ -222,20 +265,20 @@
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="InsertToBoardButton" Content="📌 插入白板"
-                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Style="{StaticResource SoftActionButton}" Height="44" Margin="0,0,8,0"
                         Visibility="Collapsed" IsEnabled="False"
                         ToolTip="将当前原文与译文作为双语卡片插入当前白板页"
                         Click="InsertToBoardButton_Click" />
                 <Button x:Name="CopyButton" Content="复制译文"
-                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Style="{StaticResource SoftActionButton}" Height="44" Margin="0,0,8,0"
                         Click="CopyButton_Click" />
                 <Button x:Name="TranslateButton" Content="翻译"
-                        Style="{StaticResource AccentActionButton}" Height="40" MinWidth="78" Margin="0,0,8,0"
+                        Style="{StaticResource AccentActionButton}" Height="44" MinWidth="78" Margin="0,0,8,0"
                         Click="TranslateButton_Click" />
                 <Button x:Name="ClearButton" Content="清空"
-                        Style="{StaticResource SoftActionButton}" Height="40" Margin="0,0,8,0"
+                        Style="{StaticResource SoftActionButton}" Height="44" Margin="0,0,8,0"
                         Click="ClearButton_Click" />
-                <Button Content="关闭" Style="{StaticResource SoftActionButton}" Height="40"
+                <Button Content="关闭" Style="{StaticResource SoftActionButton}" Height="44"
                         Click="CloseButton_Click" />
             </StackPanel>
         </Grid>

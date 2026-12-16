@@ -164,6 +164,16 @@ namespace Whiteboard.App.Tests
                     "Swap did not flip direction to EnglishToChinese.");
                 Assert(transWindow.InputText.Text == "Please turn to page twelve.",
                     "Swap did not move previous translation into source InputText.");
+
+                // 5. Batch 3 K12 features: offline dictionary card + history + big-screen display toggle
+                Assert(transWindow.HistoryCount >= 1, "Translation history should record completed translations.");
+                transWindow.UpdateWordDictionaryCard("library", "图书馆");
+                Assert(transWindow.WordDictionaryCard.Visibility == Visibility.Visible &&
+                    !string.IsNullOrWhiteSpace(transWindow.DictPhoneticText.Text),
+                    "Offline dictionary card did not render phonetic for single English word 'library'.");
+                transWindow.LargeDisplayToggle.IsChecked = true;
+                Assert(transWindow.TranslationText.FontSize >= 30,
+                    "Large display mode did not enlarge TranslationText font size.");
             }
             finally
             {

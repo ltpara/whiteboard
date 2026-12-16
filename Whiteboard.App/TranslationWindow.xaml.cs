@@ -1,12 +1,15 @@
 using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Translation;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
@@ -28,6 +31,22 @@ namespace Whiteboard.App
         private bool _suppressTextChanged;
         private bool _suppressDirectionChanged;
         private bool _closing;
+        private bool _largeDisplayMode;
+        private string _activeDictionaryWord;
+        private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
+
+        internal sealed class TranslationHistoryItem
+        {
+            public string Source { get; }
+            public string Translated { get; }
+            public TranslationDirection Direction { get; }
+            public TranslationHistoryItem(string source, string translated, TranslationDirection direction)
+            {
+                Source = source;
+                Translated = translated;
+                Direction = direction;
+            }
+        }
 
         public TranslationWindow(ITranslationService service)
             : this(new TranslationWindowServices(service, ownsVoiceServices: false))
@@ -243,6 +262,7 @@ namespace Whiteboard.App
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
+            HideDictionaryCard();
             UpdateActionButtonsState();
 
             if (string.IsNullOrWhiteSpace(InputText.Text))
@@ -346,6 +366,7 @@ namespace Whiteboard.App
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
+            HideDictionaryCard();
             UpdateActionButtonsState();
             StatusText.Text = _isOnlineEnabled != null && _isOnlineEnabled() ? "正在翻译…" : "正在本地翻译…";
 
@@ -355,6 +376,13 @@ namespace Whiteboard.App
                 if (!IsCurrentResult(result, revision, turnId)) return;
                 _lastAppliedDirection = result.Direction;
                 TranslationText.Text = result.TranslatedText;
+                UpdateWordDictionaryCard(sourceText, result.TranslatedText);
+                if (!string.IsNullOrWhiteSpace(result.TranslatedText) &&
+                    result.Status != TranslationStatus.DirectionRequired &&
+                    result.Status != TranslationStatus.Unchanged)
+                {
+                    RecordTranslationHistory(sourceText, result.TranslatedText, result.Direction);
+                }
                 UpdateActionButtonsState();
 
                 string dirTag = result.Direction == TranslationDirection.ChineseToEnglish
@@ -424,6 +452,138 @@ namespace Whiteboard.App
             }
         }
 
+        private void LargeDisplayToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            _largeDisplayMode = LargeDisplayToggle.IsChecked == true;
+            InputText.FontSize = _largeDisplayMode ? 26 : 19;
+            TranslationText.FontSize = _largeDisplayMode ? 31 : 21;
+            TranslationText.LineHeight = _largeDisplayMode ? 44 : 30;
+            DictWordText.FontSize = _largeDisplayMode ? 22 : 16;
+            DictPhoneticText.FontSize = _largeDisplayMode ? 18 : 14;
+            DictTranslationText.FontSize = _largeDisplayMode ? 17 : 13.5;
+            DictDefinitionText.FontSize = _largeDisplayMode ? 15 : 12;
+            StatusText.Text = _largeDisplayMode ? "🔍 已开启大字投屏模式" : "已恢复标准字号";
+        }
+
+        internal void UpdateWordDictionaryCard(string sourceText, string translatedText)
+        {
+            HideDictionaryCard();
+            string candidate = ExtractSingleEnglishWord(sourceText);
+            if (string.IsNullOrEmpty(candidate))
+                candidate = ExtractSingleEnglishWord(translatedText);
+            if (string.IsNullOrEmpty(candidate)) return;
+
+            try
+            {
+                List<BoardEnglishWord> matches = EnglishDictionaryStore.Search(candidate, 3);
+                BoardEnglishWord exact = matches.FirstOrDefault(m =>
+                    string.Equals(m.Word, candidate, StringComparison.OrdinalIgnoreCase));
+                if (exact == null) return;
+
+                _activeDictionaryWord = exact.Word;
+                DictWordText.Text = exact.Word;
+                DictPhoneticText.Text = string.IsNullOrWhiteSpace(exact.Phonetic) ? string.Empty : $"/{exact.Phonetic.Trim('/')}/";
+                DictTranslationText.Text = exact.Translation ?? string.Empty;
+                DictDefinitionText.Text = string.IsNullOrWhiteSpace(exact.Definition) ? string.Empty : exact.Definition;
+                DictDefinitionText.Visibility = string.IsNullOrWhiteSpace(exact.Definition) ? Visibility.Collapsed : Visibility.Visible;
+                SpeakDictWordButton.IsEnabled = _services.CanSpeak;
+                WordDictionaryCard.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Offline dictionary lookup in TranslationWindow failed.", ex);
+            }
+        }
+
+        private void HideDictionaryCard()
+        {
+            _activeDictionaryWord = null;
+            if (WordDictionaryCard != null)
+                WordDictionaryCard.Visibility = Visibility.Collapsed;
+        }
+
+        private static string ExtractSingleEnglishWord(string text)
+        {
+            string cleaned = (text ?? string.Empty).Trim().Trim('.', '!', '?', ',', ';', ':', '"', '\'', '(', ')');
+            if (cleaned.Length == 0 || cleaned.Contains(' ') || cleaned.Contains('\n'))
+                return string.Empty;
+            return EnglishDictionaryStore.IsValidQuery(cleaned) ? cleaned : string.Empty;
+        }
+
+        private void SpeakDictWordButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_activeDictionaryWord) || !_services.CanSpeak) return;
+            _ = SpeakSpecificTextAsync(_activeDictionaryWord);
+        }
+
+        internal int HistoryCount => _historyItems.Count;
+
+        private void RecordTranslationHistory(string source, string translated, TranslationDirection direction)
+        {
+            string s = (source ?? string.Empty).Trim();
+            string t = (translated ?? string.Empty).Trim();
+            if (s.Length == 0 || t.Length == 0) return;
+
+            _historyItems.RemoveAll(item =>
+                string.Equals(item.Source, s, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(item.Translated, t, StringComparison.OrdinalIgnoreCase));
+            _historyItems.Insert(0, new TranslationHistoryItem(s, t, direction));
+            while (_historyItems.Count > 12)
+                _historyItems.RemoveAt(_historyItems.Count - 1);
+
+            RenderTranslationHistoryStrip();
+        }
+
+        private void RenderTranslationHistoryStrip()
+        {
+            if (TranslationHistoryPanel == null || TranslationHistoryBar == null) return;
+            TranslationHistoryPanel.Children.Clear();
+            if (_historyItems.Count == 0)
+            {
+                TranslationHistoryBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var btnStyle = (Style)FindResource("SoftActionButton");
+            foreach (TranslationHistoryItem item in _historyItems)
+            {
+                string shortSrc = item.Source.Length > 14 ? item.Source.Substring(0, 13) + "…" : item.Source;
+                string shortDst = item.Translated.Length > 18 ? item.Translated.Substring(0, 17) + "…" : item.Translated;
+                var pill = new Button
+                {
+                    Content = $"{shortSrc} → {shortDst}",
+                    Style = btnStyle,
+                    Height = 28,
+                    FontSize = 11.5,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    ToolTip = $"原文：{item.Source}\n译文：{item.Translated}\n（点击快速回填）"
+                };
+                TranslationHistoryItem captured = item;
+                pill.Click += (s, e) => RestoreHistoryItem(captured);
+                TranslationHistoryPanel.Children.Add(pill);
+            }
+            TranslationHistoryBar.Visibility = Visibility.Visible;
+        }
+
+        private void RestoreHistoryItem(TranslationHistoryItem item)
+        {
+            if (item == null || _closing || _isVoiceRecording) return;
+            _debounceTimer.Stop();
+            InvalidateCurrentTranslation();
+            _suppressTextChanged = true;
+            InputText.Text = item.Source;
+            InputText.CaretIndex = InputText.Text.Length;
+            _suppressTextChanged = false;
+            _lastAppliedDirection = item.Direction;
+            TranslationText.Text = item.Translated;
+            TranslationStatusText.Text = "历史记录回填";
+            StatusText.Text = "已恢复历史翻译，可朗读或插入白板";
+            UpdateWordDictionaryCard(item.Source, item.Translated);
+            UpdateActionButtonsState();
+        }
+
         private void UpdateActionButtonsState()
         {
             bool hasTranslation = !string.IsNullOrWhiteSpace(TranslationText?.Text);
@@ -461,6 +621,7 @@ namespace Whiteboard.App
             TranslationText.Text = string.Empty;
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
+            HideDictionaryCard();
             StatusText.Text = "输入中文或英文，或点击下方麦克风实时翻译";
             UpdateActionButtonsState();
             InputText.Focus();
