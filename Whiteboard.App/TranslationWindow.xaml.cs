@@ -1,3 +1,4 @@
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Translation;
 using System;
 using System.Threading;
@@ -326,6 +327,16 @@ namespace Whiteboard.App
             if (_turnId == Guid.Empty)
                 _turnId = Guid.NewGuid();
             string sourceText = InputText.Text;
+
+            K12SafetyDecision safety = K12ContentGuard.CheckTranslationInput(sourceText);
+            if (!safety.IsAllowed)
+            {
+                TranslationText.Text = safety.UserNotice;
+                TranslationStatusText.Text = "K12 课堂安全护栏";
+                StatusText.Text = "已拦截不适宜课堂内容";
+                UpdateActionButtonsState();
+                return;
+            }
             TranslationDirection direction = _selectedDirection;
             long revision = _revision;
             Guid turnId = _turnId;

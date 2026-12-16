@@ -19,6 +19,21 @@ namespace Whiteboard.App
         public string Explanation { get; set; } = string.Empty;
     }
 
+    internal sealed class TutorTranscriptPhonemeScore
+    {
+        public string Phoneme { get; set; } = string.Empty;
+        public double Score { get; set; }
+        public string Tip { get; set; } = string.Empty;
+    }
+
+    internal sealed class TutorTranscriptWordScore
+    {
+        public string Word { get; set; } = string.Empty;
+        public double AccuracyScore { get; set; }
+        public string Status { get; set; } = "Good";
+        public List<TutorTranscriptPhonemeScore> Phonemes { get; set; } = new List<TutorTranscriptPhonemeScore>();
+    }
+
     internal sealed class TutorTranscriptTurn
     {
         public string Role { get; set; } = "Student";
@@ -35,6 +50,7 @@ namespace Whiteboard.App
         public double? PronunciationFluencyScore { get; set; }
         public string PronunciationEngineName { get; set; } = string.Empty;
         public List<string> PronunciationWeakWords { get; set; } = new List<string>();
+        public List<TutorTranscriptWordScore> PronunciationWords { get; set; } = new List<TutorTranscriptWordScore>();
 
         public ClassroomRole ParseClassroomRole()
         {

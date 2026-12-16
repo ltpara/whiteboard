@@ -18,6 +18,13 @@ namespace Whiteboard.App
     public partial class MainWindow
     {
         private TutorWindow _tutorWindow;
+        private ISpeechRecognitionService _sharedSpeechRecognition;
+        private ILocalSpeechSynthesisService _sharedSpeechSynthesis;
+        private TutorVoiceSettingsStore _sharedVoiceSettings;
+        private bool _sharedHasEnglishSpeechVoice;
+        private bool _sharedHasNeuralSpeechModel;
+        private bool _sharedHasDedicatedChineseSpeechModel;
+        private bool _sharedHasAnyAsrModel;
 
         private void TeachingTutor_Click(object sender, RoutedEventArgs e)
         {
@@ -72,7 +79,7 @@ namespace Whiteboard.App
             string alignmentDirectory = Path.Combine(modelRoot, "Alignment");
             string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
             string profilePath = Path.Combine(aiClassroomDir, "audio-profiles.json");
-            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
+            TutorVoiceSettingsStore voiceSettings = GetSharedVoiceSettingsStore();
 
             TutorProcessService localTutor = GetSharedTutorService();
             TranslationApiSettingsStore apiSettings = GetTranslationApiSettingsStore();
@@ -95,22 +102,10 @@ namespace Whiteboard.App
                 ownsPrimary: true,
                 ownsFallback: false);
 
-            var senseVoice = new SenseVoiceSpeechRecognitionService(
-                new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
-            var vosk = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
-                Path.Combine(speechRoot, "zh"), Path.Combine(speechRoot, "en"), numberOfThreads: 2));
-            ISpeechRecognitionService recognizer = new FallbackSpeechRecognitionService(
-                senseVoice,
-                vosk,
-                canUsePrimary: () => SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory),
-                onPrimaryFailure: error => ApplicationLog.Error("SenseVoice ASR failed; falling back to Vosk.", error));
-
-            bool hasEnglishSpeechVoice;
-            bool hasNeuralSpeechModel;
-            bool hasDedicatedChineseSpeechModel;
-            ILocalSpeechSynthesisService speechSynthesis = CreateSpeechSynthesisService(
-                modelRoot, voiceSettings, out hasEnglishSpeechVoice, out hasNeuralSpeechModel,
-                out hasDedicatedChineseSpeechModel);
+            ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out _);
+            ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
+                out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+                out bool hasDedicatedChineseSpeechModel);
             var audioPlayback = new WindowsAudioPlaybackService();
             var forcedAlignment = new SherpaForcedAlignmentService(
                 new ForcedAlignmentOptions(alignmentDirectory, expectedSampleRate: 16000));
@@ -166,7 +161,91 @@ namespace Whiteboard.App
                 isOnlineApiEnabled: IsOnlineTranslationEnabled,
                 pronunciationSettings: pronunciationSettings,
                 describePronunciationBackend: describePronunciationBackend,
-                insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard);
+                insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard,
+                ownsSpeechRecognition: false,
+                ownsSpeechSynthesis: false);
+        }
+
+        private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()
+        {
+            if (_sharedVoiceSettings != null) return _sharedVoiceSettings;
+            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+            _sharedVoiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
+            return _sharedVoiceSettings;
+        }
+
+        private ISpeechRecognitionService GetSharedSpeechRecognitionService(out bool hasAnyAsrModel)
+        {
+            if (_sharedSpeechRecognition != null)
+            {
+                hasAnyAsrModel = _sharedHasAnyAsrModel;
+                return _sharedSpeechRecognition;
+            }
+
+            string modelRoot = GetClassroomAiModelRoot();
+            string speechRoot = Path.Combine(modelRoot, "ASR");
+            string senseVoiceDirectory = Path.Combine(speechRoot, "sensevoice");
+            bool hasSenseVoice = SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory);
+            bool hasVoskZh = HasVoskModelAt(Path.Combine(speechRoot, "zh"));
+            bool hasVoskEn = HasVoskModelAt(Path.Combine(speechRoot, "en"));
+            _sharedHasAnyAsrModel = hasSenseVoice || hasVoskZh || hasVoskEn;
+
+            var senseVoice = new SenseVoiceSpeechRecognitionService(
+                new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
+            var vosk = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
+                Path.Combine(speechRoot, "zh"), Path.Combine(speechRoot, "en"), numberOfThreads: 2));
+            _sharedSpeechRecognition = new FallbackSpeechRecognitionService(
+                senseVoice,
+                vosk,
+                canUsePrimary: () => SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory),
+                onPrimaryFailure: error => ApplicationLog.Error("SenseVoice ASR failed; falling back to Vosk.", error));
+
+            hasAnyAsrModel = _sharedHasAnyAsrModel;
+            return _sharedSpeechRecognition;
+        }
+
+        private ILocalSpeechSynthesisService GetSharedSpeechSynthesisService(
+            out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+            out bool hasDedicatedChineseSpeechModel)
+        {
+            if (_sharedSpeechSynthesis != null)
+            {
+                hasEnglishSpeechVoice = _sharedHasEnglishSpeechVoice;
+                hasNeuralSpeechModel = _sharedHasNeuralSpeechModel;
+                hasDedicatedChineseSpeechModel = _sharedHasDedicatedChineseSpeechModel;
+                return _sharedSpeechSynthesis;
+            }
+
+            _sharedSpeechSynthesis = CreateSpeechSynthesisService(
+                GetClassroomAiModelRoot(),
+                GetSharedVoiceSettingsStore(),
+                out _sharedHasEnglishSpeechVoice,
+                out _sharedHasNeuralSpeechModel,
+                out _sharedHasDedicatedChineseSpeechModel);
+            hasEnglishSpeechVoice = _sharedHasEnglishSpeechVoice;
+            hasNeuralSpeechModel = _sharedHasNeuralSpeechModel;
+            hasDedicatedChineseSpeechModel = _sharedHasDedicatedChineseSpeechModel;
+            return _sharedSpeechSynthesis;
+        }
+
+        private void DisposeSharedAudioServices()
+        {
+            ISpeechRecognitionService asr = _sharedSpeechRecognition;
+            _sharedSpeechRecognition = null;
+            if (asr != null)
+                _ = DisposeSpeechRecognitionAsync(asr);
+
+            ILocalSpeechSynthesisService tts = _sharedSpeechSynthesis;
+            _sharedSpeechSynthesis = null;
+            if (tts != null)
+                _ = DisposeSpeechSynthesisAsync(tts);
+        }
+
+        private async System.Threading.Tasks.Task DisposeSpeechRecognitionAsync(ISpeechRecognitionService service)
+        {
+            try { await service.DisposeAsync(); }
+            catch (Exception ex) { ApplicationLog.Error("Failed to release shared speech recognition service.", ex); }
         }
 
         internal void InsertTutorSummaryToWhiteboard(TutorTranscriptDocument doc)

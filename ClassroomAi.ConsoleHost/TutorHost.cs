@@ -61,7 +61,10 @@ internal sealed class TutorHost : IProgress<string>
                 TutorDifficultyLevel difficulty = input.TryGetProperty("Difficulty", out var diffProp)
                     ? (TutorDifficultyLevel)diffProp.GetInt32()
                     : TutorDifficultyLevel.Intermediate;
-                var request = new TutorRequest(text.GetString(), topic, history, difficulty: difficulty);
+                string tutorName = input.TryGetProperty("TutorName", out var nameProp)
+                    ? nameProp.GetString()
+                    : "Emma";
+                var request = new TutorRequest(text.GetString(), topic, history, difficulty: difficulty, tutorName: tutorName);
                 var reply = await service.ReplyAsync(request, progress, token);
                 Send(new { reply.Text });
             }

@@ -1,5 +1,6 @@
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 using ClassroomAi.Sherpa;
@@ -476,27 +477,56 @@ namespace Whiteboard.App
         private void DifficultyRadio_Checked(object sender, RoutedEventArgs e)
         {
             if (_isInitializing || _closing) return;
+            float recommendedSpeed;
             if (DifficultyBeginnerRadio.IsChecked == true)
             {
                 _difficulty = TutorDifficultyLevel.Beginner;
                 _hintsExpanded = true;
+                recommendedSpeed = 0.85f;
                 if (ShowTranslationsCheckBox.IsChecked != true)
                     ShowTranslationsCheckBox.IsChecked = true;
-                SessionStatusText.Text = "🌱 已切换「启蒙难度」：超短句回复 + 双语字幕 + 开口提示。";
+                SessionStatusText.Text = "🌱 已切换「启蒙难度」：超短句回复 + 慢速 0.85x + 双语字幕 + 开口提示。";
             }
             else if (DifficultyAdvancedRadio.IsChecked == true)
             {
                 _difficulty = TutorDifficultyLevel.Advanced;
                 _hintsExpanded = false;
-                SessionStatusText.Text = "🚀 已切换「初中难度」：丰富地道表达，默认隐藏提示锻炼独立口语。";
+                recommendedSpeed = 1.00f;
+                SessionStatusText.Text = "🚀 已切换「初中难度」：丰富地道表达 + 标准 1.00x 语速，默认隐藏提示锻炼独立口语。";
             }
             else
             {
                 _difficulty = TutorDifficultyLevel.Intermediate;
                 _hintsExpanded = true;
-                SessionStatusText.Text = "📘 已切换「进阶难度」：日常口语互动 + 智能开口提示。";
+                recommendedSpeed = 0.95f;
+                SessionStatusText.Text = "📘 已切换「进阶难度」：日常口语互动 + 0.95x 舒适语速 + 智能开口提示。";
             }
+            ApplyRecommendedSpeedForDifficulty(recommendedSpeed);
             RefreshHintChipsVisibility();
+        }
+
+        private void ApplyRecommendedSpeedForDifficulty(float speed)
+        {
+            if (VoiceSpeedSlider != null)
+            {
+                bool prevInit = _isInitializing;
+                _isInitializing = true;
+                try
+                {
+                    VoiceSpeedSlider.Value = speed;
+                    if (VoiceSpeedValueText != null)
+                        VoiceSpeedValueText.Text = $"{speed:F2}x";
+                }
+                finally
+                {
+                    _isInitializing = prevInit;
+                }
+            }
+            if (_services.VoiceSettings != null)
+            {
+                TutorVoiceSettings current = _services.VoiceSettings.Load();
+                _services.VoiceSettings.Save(new TutorVoiceSettings(current.SpeakerId, speed, current.ChineseSpeakerId));
+            }
         }
 
         private void LargeText_Changed(object sender, RoutedEventArgs e)
@@ -513,9 +543,25 @@ namespace Whiteboard.App
                 if (card.InteractiveEnglishBlock != null) card.InteractiveEnglishBlock.FontSize = mainSize;
                 if (card.TranslationText != null) card.TranslationText.FontSize = transSize;
             }
+            if (!string.IsNullOrWhiteSpace(_practiceReference) && PracticeBanner.Visibility == Visibility.Visible)
+                RenderPracticeWordTiles(TutorK12Helpers.BuildInitialWordTiles(_practiceReference));
+            RefreshHintChipsFontSize();
             SessionStatusText.Text = _largeTextMode
-                ? "🔍 已开启大字课堂模式，后排同学也能看清每句英文。"
+                ? "🔍 已开启大字课堂模式，后排同学也能看清每句英文、音标与提示。"
                 : "已恢复标准字号。";
+        }
+
+        private void RefreshHintChipsFontSize()
+        {
+            if (HintChipsPanel == null) return;
+            double chipFont = _largeTextMode ? 15.5 : 13.0;
+            foreach (UIElement child in HintChipsPanel.Children)
+            {
+                if (child is Border border && border.Child is Button btn)
+                    btn.FontSize = chipFont;
+                else if (child is Button directBtn)
+                    directBtn.FontSize = chipFont;
+            }
         }
 
         private void ToggleHintsVisibility_Click(object sender, RoutedEventArgs e)
@@ -1485,6 +1531,16 @@ namespace Whiteboard.App
                     return;
                 }
 
+                K12SafetyDecision voiceSafety = K12ContentGuard.CheckStudentInput(result.Text, fromAsr: true);
+                if (!voiceSafety.IsAllowed)
+                {
+                    keepPracticeMode = _practiceReference != null;
+                    TranscriptPreviewText.Text = voiceSafety.UserNotice;
+                    SessionStatusText.Text = voiceSafety.UserNotice;
+                    TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                    return;
+                }
+
                 LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 if (_practiceReference != null)
                 {
@@ -1654,7 +1710,7 @@ namespace Whiteboard.App
                         SessionStatusText.Text = $"{_activeTutorName} 正在思考回复…（识别有误可点左下「✕ 取消重说」）";
                         card.StatusText.Text = "已发送";
 
-                        var request = new TutorRequest(text, CurrentTopic, previousMessages, sessionId, card.TurnId, _difficulty);
+                        var request = new TutorRequest(text, CurrentTopic, previousMessages, sessionId, card.TurnId, _difficulty, _activeTutorName);
                         MessageCard tutorCard = AddMessageCard(ClassroomRole.Tutor, string.Empty, editable: false, rawTranscript: null, SpeechLanguage.English);
                         tutorCard.TurnId = card.TurnId;
                         tutorCard.IsGenerating = true;
@@ -2446,6 +2502,13 @@ namespace Whiteboard.App
         {
             if (string.IsNullOrWhiteSpace(text) || _closing || _processingTurn || _tutorReplyInProgress || _isRestarting)
                 return;
+            K12SafetyDecision safety = K12ContentGuard.CheckStudentInput(text, fromAsr: false);
+            if (!safety.IsAllowed)
+            {
+                SessionStatusText.Text = safety.UserNotice;
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                return;
+            }
             MessageCard card = AddMessageCard(role, text, editable: true, rawTranscript: null, SpeechLanguage.Auto);
             StartOperation(() => ProcessIncomingAsync(card, SpeechLanguage.Auto, _sessionId));
         }

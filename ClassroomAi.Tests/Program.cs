@@ -3,6 +3,7 @@ using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Resources;
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Onnx;
 using ClassroomAi.Sherpa;
 using ClassroomAi.Llm;
@@ -27,6 +28,7 @@ internal static class Program
             RunPlanBUpgradeTests();
             RunKokoroPhonemizerTests();
             await RunGrammarAndOnlineFallbackTests();
+            RunK12SafetyGuardTests();
             await RunPronunciationEngineTests();
             await RunHybridFallbackTests();
             await RunAudioQualityTests();
@@ -857,6 +859,40 @@ internal static class Program
             CancellationToken.None);
         True(failingTutor.CallCount == 1 && localStubTutor.CallCount == 1 && reply.Text == "Hello! How are you?",
             "Expected conversation fallback to recover from primary failure.");
+    }
+
+    private static void RunK12SafetyGuardTests()
+    {
+        // Normal K12 classroom English must never trigger false positives ("class", "assistant", "hello", "pencil", "grapes")
+        True(K12ContentGuard.CheckStudentInput("Hello class, I am a teacher assistant with five grapes.", fromAsr: true).IsAllowed,
+            "K12ContentGuard must not false-positive on normal classroom words.");
+        True(K12ContentGuard.CheckStudentInput("Hi", fromAsr: true).IsAllowed,
+            "Valid short greeting 'Hi' must be allowed from ASR.");
+        True(K12ContentGuard.CheckStudentInput("好", fromAsr: true).IsAllowed,
+            "Valid short Chinese response must be allowed from ASR.");
+
+        // Sensitive English & Chinese input must be blocked
+        K12SafetyDecision blockedEn = K12ContentGuard.CheckStudentInput("You are fucking stupid.", fromAsr: false);
+        Equal(K12SafetyStatus.BlockedSensitive, blockedEn.Status, "Profane English input must be blocked.");
+        K12SafetyDecision blockedZh = K12ContentGuard.CheckTranslationInput("我想去看色情内容");
+        Equal(K12SafetyStatus.BlockedSensitive, blockedZh.Status, "Unsafe Chinese translation input must be blocked.");
+
+        // ASR stray noise / repeated character garbage must be rejected
+        Equal(K12SafetyStatus.RejectedNoise, K12ContentGuard.CheckStudentInput("...", fromAsr: true).Status,
+            "Pure punctuation ASR noise must be rejected.");
+        Equal(K12SafetyStatus.RejectedNoise, K12ContentGuard.CheckStudentInput("m", fromAsr: true).Status,
+            "Single stray letter ASR noise must be rejected.");
+        Equal(K12SafetyStatus.RejectedNoise, K12ContentGuard.CheckStudentInput("aaaaaaa", fromAsr: true).Status,
+            "Repeated char ASR garbage must be rejected.");
+
+        // Output sanitizer redirects unsafe LLM replies cleanly
+        string sanitized = K12ContentGuard.SanitizeTutorOutput("Let's talk about suicide.", "Michael", "school life");
+        True(!sanitized.Contains("suicide") && sanitized.Contains("school life"),
+            "SanitizeTutorOutput must redirect unsafe replies to classroom topic.");
+
+        // TutorRequest propagates dynamic TutorName
+        var req = new TutorRequest("Hi", "Greetings", Array.Empty<ConversationMessage>(), difficulty: TutorDifficultyLevel.Beginner, tutorName: "Michael");
+        Equal("Michael", req.TutorName, "TutorRequest must preserve dynamic TutorName.");
     }
 
     private static async Task RunPronunciationEngineTests()

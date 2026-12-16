@@ -11,6 +11,8 @@ namespace Whiteboard.App
     {
         private readonly object _gate = new object();
         private readonly bool _ownsConversation;
+        private readonly bool _ownsSpeechRecognition;
+        private readonly bool _ownsSpeechSynthesis;
         private Task _disposeTask;
 
         public ITranslationService Translation { get; }
@@ -52,7 +54,9 @@ namespace Whiteboard.App
             Func<bool> isOnlineApiEnabled = null,
             PronunciationApiSettingsStore pronunciationSettings = null,
             Func<string> describePronunciationBackend = null,
-            Action<TutorTranscriptDocument> insertSummaryToWhiteboard = null)
+            Action<TutorTranscriptDocument> insertSummaryToWhiteboard = null,
+            bool ownsSpeechRecognition = true,
+            bool ownsSpeechSynthesis = true)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -71,6 +75,8 @@ namespace Whiteboard.App
             VoiceSettings = voiceSettings;
             PronunciationSettings = pronunciationSettings;
             _ownsConversation = ownsConversation;
+            _ownsSpeechRecognition = ownsSpeechRecognition;
+            _ownsSpeechSynthesis = ownsSpeechSynthesis;
             OpenTranslationSettings = openTranslationSettings;
             DescribeTranslationBackend = describeTranslationBackend;
             DescribePronunciationBackend = describePronunciationBackend;
@@ -98,8 +104,9 @@ namespace Whiteboard.App
                 .ConfigureAwait(false);
             await DisposeServiceAsync(ForcedAlignment, service => service.DisposeAsync(), error => firstError ??= error)
                 .ConfigureAwait(false);
-            await DisposeServiceAsync(SpeechRecognition, service => service.DisposeAsync(), error => firstError ??= error)
-                .ConfigureAwait(false);
+            if (_ownsSpeechRecognition)
+                await DisposeServiceAsync(SpeechRecognition, service => service.DisposeAsync(), error => firstError ??= error)
+                    .ConfigureAwait(false);
             if (_ownsConversation)
                 await DisposeServiceAsync(Conversation, service => service.DisposeAsync(), error => firstError ??= error)
                     .ConfigureAwait(false);
@@ -108,8 +115,9 @@ namespace Whiteboard.App
                 try { disposableGrammar.Dispose(); }
                 catch (Exception error) { firstError ??= error; }
             }
-            await DisposeServiceAsync(SpeechSynthesis, service => service.DisposeAsync(), error => firstError ??= error)
-                .ConfigureAwait(false);
+            if (_ownsSpeechSynthesis)
+                await DisposeServiceAsync(SpeechSynthesis, service => service.DisposeAsync(), error => firstError ??= error)
+                    .ConfigureAwait(false);
             try { AudioPlayback.Dispose(); }
             catch (Exception error) { firstError ??= error; }
             if (firstError != null) throw firstError;

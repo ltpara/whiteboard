@@ -1,3 +1,4 @@
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Translation;
 using System;
 using System.Collections.Generic;
@@ -88,7 +89,7 @@ namespace ClassroomAi.Core.Conversation
 
             var messages = new List<object>
             {
-                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty) }
+                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName) }
             };
 
             int historyCount = request.History == null ? 0 : request.History.Count;
@@ -159,6 +160,7 @@ namespace ClassroomAi.Core.Conversation
                         }
 
                         fullText = CleanReply(fullText);
+                        fullText = K12ContentGuard.SanitizeTutorOutput(fullText, request.TutorName, request.ClassroomTopic);
                         if (string.IsNullOrWhiteSpace(fullText))
                             throw new InvalidOperationException("Online tutor API returned an empty reply.");
 
@@ -293,26 +295,28 @@ namespace ClassroomAi.Core.Conversation
             return cleaned;
         }
 
-        private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty)
+        private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma")
         {
+            string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
             string subject = string.IsNullOrWhiteSpace(topic) ? "everyday English conversation" : topic.Trim();
             string levelRule;
             switch (difficulty)
             {
                 case TutorDifficultyLevel.Beginner:
-                    levelRule = "Rule 1: The student is a young beginner (grades 1-3). Reply in ONE very short, warm sentence (6-12 simple elementary words) plus one tiny easy question. ";
+                    levelRule = "Rule 1: The student is a young beginner (grades 1-3). Reply in ONE very short, warm sentence (6-12 simple elementary words, CEFR A1) plus one tiny easy question. ";
                     break;
                 case TutorDifficultyLevel.Advanced:
-                    levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary and one thoughtful follow-up question. ";
+                    levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary (CEFR A2-B1) and one thoughtful follow-up question. ";
                     break;
                 default:
-                    levelRule = "Rule 1: Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";
+                    levelRule = "Rule 1: The student is an upper-elementary learner (grades 4-6). Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";
                     break;
             }
-            return "You are Emma, a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
+            return "You are " + name + ", a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
                 levelRule +
                 "Rule 2: NEVER write any Chinese characters, markdown, emojis, or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
                 "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
+                "Rule 4 (K12 Safety): Keep all replies 100% age-appropriate, positive, and educational for school children. If the student brings up unsafe, adult, violent, or off-topic content, warmly redirect back to the classroom topic without repeating inappropriate words. " +
                 "Remember: Plain natural spoken English ONLY, zero Chinese characters.";
         }
 

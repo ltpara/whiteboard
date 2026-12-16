@@ -204,6 +204,26 @@ namespace Whiteboard.App
                     turn.PronunciationEngineName = p.EngineName;
                     foreach (WordPronunciationScore w in p.Words)
                     {
+                        var serializedWord = new TutorTranscriptWordScore
+                        {
+                            Word = w.Word,
+                            AccuracyScore = w.AccuracyScore,
+                            Status = w.Status.ToString()
+                        };
+                        if (w.Phonemes != null)
+                        {
+                            foreach (PhonemePronunciationScore ph in w.Phonemes)
+                            {
+                                serializedWord.Phonemes.Add(new TutorTranscriptPhonemeScore
+                                {
+                                    Phoneme = ph.Phoneme,
+                                    Score = ph.Score,
+                                    Tip = ph.Tip
+                                });
+                            }
+                        }
+                        turn.PronunciationWords.Add(serializedWord);
+
                         if (w.Status == PronunciationWordStatus.NeedsPractice || w.Status == PronunciationWordStatus.Omitted)
                         {
                             turn.PronunciationWeakWords.Add(w.Status == PronunciationWordStatus.Omitted
@@ -271,16 +291,33 @@ namespace Whiteboard.App
                         : Visibility.Collapsed;
                 }
 
-                // Restore pronunciation score card if present in lossless archive
+                // Restore pronunciation score card (including word-level red/yellow/green chips & phoneme tips)
                 if (turn.PronunciationOverallScore.HasValue)
                 {
+                    var restoredWords = new List<WordPronunciationScore>();
+                    if (turn.PronunciationWords != null)
+                    {
+                        foreach (TutorTranscriptWordScore sw in turn.PronunciationWords)
+                        {
+                            if (!Enum.TryParse(sw.Status, true, out PronunciationWordStatus parsedStatus))
+                                parsedStatus = WordPronunciationScore.ClassifyScore(sw.AccuracyScore);
+                            var phonemes = new List<PhonemePronunciationScore>();
+                            if (sw.Phonemes != null)
+                            {
+                                foreach (TutorTranscriptPhonemeScore sp in sw.Phonemes)
+                                    phonemes.Add(new PhonemePronunciationScore(sp.Phoneme, sp.Score, sp.Tip));
+                            }
+                            restoredWords.Add(new WordPronunciationScore(
+                                sw.Word, sw.AccuracyScore, TimeSpan.Zero, TimeSpan.Zero, parsedStatus, phonemes));
+                        }
+                    }
                     var summary = new PronunciationScoreSummary(
                         turn.PronunciationOverallScore.Value,
                         turn.PronunciationAccuracyScore ?? turn.PronunciationOverallScore.Value,
                         turn.PronunciationCompletenessScore ?? 100.0,
                         turn.PronunciationFluencyScore ?? turn.PronunciationOverallScore.Value,
                         string.IsNullOrWhiteSpace(turn.PronunciationEngineName) ? "已归档评测" : turn.PronunciationEngineName,
-                        Array.Empty<WordPronunciationScore>());
+                        restoredWords);
                     card.PronunciationSummary = summary;
                     card.FeedbackPanel.Children.Add(BuildPronunciationScoreCard(
                         summary, string.IsNullOrWhiteSpace(turn.PracticeReference) ? text : turn.PracticeReference));

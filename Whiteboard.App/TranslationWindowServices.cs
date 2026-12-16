@@ -11,6 +11,7 @@ namespace Whiteboard.App
     {
         private readonly object _gate = new object();
         private readonly bool _ownsVoiceServices;
+        private readonly bool _ownsPlayback;
         private Task _disposeTask;
 
         public ITranslationService Translation { get; }
@@ -41,7 +42,8 @@ namespace Whiteboard.App
             Func<string> describeBackend = null,
             Func<bool> isOnlineEnabled = null,
             Action<string, string> insertToWhiteboard = null,
-            bool ownsVoiceServices = true)
+            bool ownsVoiceServices = true,
+            bool ownsPlayback = true)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             PreviewTranslation = previewTranslation ?? translation;
@@ -57,6 +59,7 @@ namespace Whiteboard.App
             IsOnlineEnabled = isOnlineEnabled;
             InsertToWhiteboard = insertToWhiteboard;
             _ownsVoiceServices = ownsVoiceServices;
+            _ownsPlayback = ownsPlayback;
         }
 
         public bool CanUseVoiceInput =>
@@ -77,19 +80,21 @@ namespace Whiteboard.App
 
         private async Task DisposeCoreAsync()
         {
-            if (!_ownsVoiceServices) return;
             Exception firstError = null;
-            if (SpeechRecognition != null)
+            if (_ownsVoiceServices)
             {
-                try { await SpeechRecognition.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception error) { firstError ??= error; }
+                if (SpeechRecognition != null)
+                {
+                    try { await SpeechRecognition.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception error) { firstError ??= error; }
+                }
+                if (SpeechSynthesis != null)
+                {
+                    try { await SpeechSynthesis.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception error) { firstError ??= error; }
+                }
             }
-            if (SpeechSynthesis != null)
-            {
-                try { await SpeechSynthesis.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception error) { firstError ??= error; }
-            }
-            if (AudioPlayback != null)
+            if ((_ownsVoiceServices || _ownsPlayback) && AudioPlayback != null)
             {
                 try { AudioPlayback.Dispose(); }
                 catch (Exception error) { firstError ??= error; }

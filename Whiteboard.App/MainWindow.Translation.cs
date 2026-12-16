@@ -1,4 +1,5 @@
 using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 using ClassroomAi.Onnx;
@@ -73,34 +74,10 @@ namespace Whiteboard.App
 
         private TranslationWindowServices CreateTranslationWindowServices()
         {
-            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string modelRoot = GetClassroomAiModelRoot();
-            string speechRoot = Path.Combine(modelRoot, "ASR");
-            string senseVoiceDirectory = Path.Combine(speechRoot, "sensevoice");
-            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
-            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
-
-            bool hasSenseVoice = SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory);
-            bool hasVoskZh = HasVoskModelAt(Path.Combine(speechRoot, "zh"));
-            bool hasVoskEn = HasVoskModelAt(Path.Combine(speechRoot, "en"));
-            bool hasAnyAsr = hasSenseVoice || hasVoskZh || hasVoskEn;
-
-            var senseVoice = new SenseVoiceSpeechRecognitionService(
-                new SenseVoiceSpeechRecognitionOptions(senseVoiceDirectory, numberOfThreads: 4));
-            var vosk = new VoskSpeechRecognitionService(new VoskSpeechRecognitionOptions(
-                Path.Combine(speechRoot, "zh"), Path.Combine(speechRoot, "en"), numberOfThreads: 2));
-            ISpeechRecognitionService recognizer = new FallbackSpeechRecognitionService(
-                senseVoice,
-                vosk,
-                canUsePrimary: () => SenseVoiceSpeechRecognitionOptions.IsModelAvailable(senseVoiceDirectory),
-                onPrimaryFailure: error => ApplicationLog.Error("Translation SenseVoice ASR failed; falling back to Vosk.", error));
-
-            bool hasEnglishSpeechVoice;
-            bool hasNeuralSpeechModel;
-            bool hasDedicatedChineseSpeechModel;
-            ILocalSpeechSynthesisService speechSynthesis = CreateSpeechSynthesisService(
-                modelRoot, voiceSettings, out hasEnglishSpeechVoice, out hasNeuralSpeechModel,
-                out hasDedicatedChineseSpeechModel);
+            ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out bool hasAnyAsr);
+            ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
+                out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+                out bool hasDedicatedChineseSpeechModel);
             var audioPlayback = new WindowsAudioPlaybackService();
 
             ITranslationService primaryTranslation = GetTranslationService();
@@ -121,7 +98,8 @@ namespace Whiteboard.App
                 describeBackend: DescribeTranslationBackend,
                 isOnlineEnabled: IsOnlineTranslationEnabled,
                 insertToWhiteboard: InsertBilingualCardToWhiteboard,
-                ownsVoiceServices: true);
+                ownsVoiceServices: false,
+                ownsPlayback: true);
         }
 
         private static bool HasVoskModelAt(string directory)
@@ -270,6 +248,20 @@ namespace Whiteboard.App
         {
             if (element == null || !CanTranslateElement(element)) return;
             string sourceText = element.Content.Trim();
+
+            K12SafetyDecision safety = K12ContentGuard.CheckTranslationInput(sourceText);
+            if (!safety.IsAllowed)
+            {
+                QuickTranslateSourceText.Text = "（已拦截）";
+                QuickTranslateDirectionBadge.Text = "安全护栏";
+                QuickTranslateResultText.Text = safety.UserNotice;
+                QuickTranslateStatusText.Text = "K12 课堂合规保护";
+                QuickTranslateSpeakButton.IsEnabled = false;
+                QuickTranslateCopyButton.IsEnabled = false;
+                QuickTranslateAppendButton.IsEnabled = false;
+                QuickTranslateCard.Visibility = Visibility.Visible;
+                return;
+            }
 
             _quickTranslateCts?.Cancel();
             _quickTranslateCts?.Dispose();
@@ -507,12 +499,7 @@ namespace Whiteboard.App
         private void EnsureQuickSpeechServices()
         {
             if (_quickTranslateSpeech != null && _quickTranslatePlayback != null) return;
-            string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
-            var voiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));
-            bool hasEn, hasNeural, hasZh;
-            _quickTranslateSpeech = CreateSpeechSynthesisService(
-                GetClassroomAiModelRoot(), voiceSettings, out hasEn, out hasNeural, out hasZh);
+            _quickTranslateSpeech = GetSharedSpeechSynthesisService(out _, out _, out _);
             _quickTranslatePlayback = new WindowsAudioPlaybackService();
         }
 
@@ -662,10 +649,7 @@ namespace Whiteboard.App
             if (service != null)
                 _ = DisposeTranslationServiceAsync(service);
 
-            ILocalSpeechSynthesisService quickSpeech = _quickTranslateSpeech;
             _quickTranslateSpeech = null;
-            if (quickSpeech != null)
-                _ = DisposeSpeechSynthesisAsync(quickSpeech);
 
             IAudioPlaybackService quickPlayback = _quickTranslatePlayback;
             _quickTranslatePlayback = null;
@@ -676,6 +660,9 @@ namespace Whiteboard.App
             _sharedLocalTutor = null;
             if (tutor != null)
                 _ = DisposeSharedTutorAsync(tutor);
+
+            if (_tutorWindow == null)
+                DisposeSharedAudioServices();
         }
 
         private async Task DisposeTranslationServiceAsync(ITranslationService service)
@@ -718,6 +705,7 @@ namespace Whiteboard.App
         {
             ResetTutorTool();
             ResetTranslationTool();
+            DisposeSharedAudioServices();
         }
     }
 }
