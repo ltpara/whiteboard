@@ -175,6 +175,10 @@ namespace FunctionGraph.Core.Tests
             FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(hugeQuad);
             Assert((vp.YMax - vp.YMin) / vp.YTick <= 40.0, "Large quadratic viewport tick density exceeded safe limit.");
 
+            // CJK characters must NEVER be accepted as mathematical variables or parameters
+            Assert(!MathFunctionExpression.TryParse("y = 灶艹", out _), "CJK ideographs must be rejected by math parser.");
+            Assert(!MathFunctionExpression.TryParse("y = 2x艹", out _), "Mixed CJK ideographs must be rejected by math parser.");
+
             // Far-shifted viewport extremum must resolve in O(1)
             var farVp = new FunctionViewportState { XMin = 100000, XMax = 100020, YMin = -5, YMax = 5 };
             List<FunctionKeyPoint> farPts = FunctionFamilyAnalyzer.ComputeKeyPoints(leading, farVp);

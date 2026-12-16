@@ -219,7 +219,17 @@ namespace FunctionGraph.Core.Recognition
                     TryAdd(raw, norm.Replace("cos(", "sin("), baseScore - 0.16);
             }
 
-            scored = scored.OrderByDescending(c => c.Confidence).Take(4).ToList();
+            scored = scored.OrderByDescending(c => c.Confidence).ToList();
+            bool hasStrongK12 = scored.Any(c =>
+                c.Family != FunctionFamily.General && c.Confidence >= 0.75);
+            if (hasStrongK12)
+            {
+                // Drop noisy General fallback candidates with accidental parameter letters (e.g. "2x+i", "(0six)")
+                scored = scored
+                    .Where(c => c.Family != FunctionFamily.General || c.CurveState.Parameters.Count == 0)
+                    .ToList();
+            }
+            scored = scored.Take(4).ToList();
             if (scored.Count == 0)
             {
                 return new FunctionRecognitionResult(

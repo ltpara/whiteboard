@@ -255,6 +255,47 @@ namespace Whiteboard.App.Tests
             BoardFunctionGraph hugeBoardGraph = MainWindow.BuildBoardFunctionGraphFromCurve(hugeQuadCurve);
             Assert(hugeBoardGraph != null && (hugeBoardGraph.YMaximum - hugeBoardGraph.YMinimum) / hugeBoardGraph.YTick <= 45,
                 "Large quadratic curve did not produce safe validated axis ticks for whiteboard insertion.");
+
+            // ⑦ Live Windows Ink Recognizer smoke check when available on host Windows 10/11
+            if (FunctionGraph.Wpf.WindowsInkMathRecognizer.IsInkRecognizerAvailable(out _))
+            {
+                var inkRec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();
+                var linearStrokes = new[]
+                {
+                    MakeDensifiedStroke((20, 50), (32, 82)),
+                    MakeDensifiedStroke((46, 50), (30, 90), (22, 112)),
+                    MakeDensifiedStroke((72, 66), (106, 66)),
+                    MakeDensifiedStroke((72, 82), (106, 82)),
+                    MakeDensifiedStroke((132, 54), (146, 44), (162, 52), (158, 68), (132, 94), (166, 94)),
+                    MakeDensifiedStroke((184, 56), (216, 94)),
+                    MakeDensifiedStroke((216, 56), (184, 94)),
+                    MakeDensifiedStroke((248, 54), (248, 94)),
+                    MakeDensifiedStroke((230, 74), (266, 74)),
+                    MakeDensifiedStroke((294, 48), (294, 94))
+                };
+                var liveRes = inkRec.RecognizeStrokesAsync(linearStrokes).GetAwaiter().GetResult();
+                Assert(liveRes.Success && liveRes.Best.PrintedFormula == "y = 2x + 1",
+                    "Live Windows Ink recognition did not recognize handwritten 'y = 2x + 1', got: " + liveRes.Best?.PrintedFormula);
+            }
+        }
+
+        private static FunctionGraph.Core.Models.HandwritingStroke2D MakeDensifiedStroke(params (double X, double Y)[] pts)
+        {
+            var list = new System.Collections.Generic.List<FunctionGraph.Core.Models.HandwritingPoint2D>();
+            for (int i = 0; i < pts.Length - 1; i++)
+            {
+                double x0 = pts[i].X, y0 = pts[i].Y, x1 = pts[i + 1].X, y1 = pts[i + 1].Y;
+                double dist = Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+                int steps = Math.Max(2, (int)Math.Ceiling(dist / 4.0));
+                for (int k = 0; k < steps; k++)
+                {
+                    double t = k / (double)steps;
+                    list.Add(new FunctionGraph.Core.Models.HandwritingPoint2D(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+                }
+            }
+            if (pts.Length > 0)
+                list.Add(new FunctionGraph.Core.Models.HandwritingPoint2D(pts[pts.Length - 1].X, pts[pts.Length - 1].Y));
+            return new FunctionGraph.Core.Models.HandwritingStroke2D(list);
         }
 
         private static int BlueCurvePixels(byte[] pixels)

@@ -243,7 +243,7 @@ namespace FunctionGraph.Core.MathEngine
             {
                 if (AtEnd) return false;
                 char ch = _source[_pos];
-                return ch == '(' || char.IsLetter(ch);
+                return ch == '(' || IsAsciiLetter(ch);
             }
 
             private Node ParseUnary()
@@ -310,8 +310,9 @@ namespace FunctionGraph.Core.MathEngine
                     return New(new ConstantNode(Math.PI));
                 }
 
-                // Single-letter variable or parameter (allows implicit multiplication like "ax^2" or "kx" or "Asin(wx)")
-                if (char.IsLetter(ch))
+                // Single-letter ASCII variable or parameter (allows implicit multiplication like "ax^2" or "kx" or "Asin(wx)")
+                // Strictly restrict to ASCII letters so CJK ideographs are never misinterpreted as math parameters.
+                if (IsAsciiLetter(ch))
                 {
                     _pos++;
                     if (ch == 'x' || ch == 'X')
@@ -327,6 +328,9 @@ namespace FunctionGraph.Core.MathEngine
                 throw Error($"无法识别字符 '{ch}'");
             }
 
+            private static bool IsAsciiLetter(char ch) =>
+                (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+
             private bool MatchesKeyword(string keyword)
             {
                 if (_pos + keyword.Length > _source.Length) return false;
@@ -335,7 +339,7 @@ namespace FunctionGraph.Core.MathEngine
                 int after = _pos + keyword.Length;
                 // Allow "sinx" or "sin(x)" or "pix" -> for functions, allow '(' or space or 'x' or digit; avoid matching "a" inside "abs"
                 if (keyword == "pi")
-                    return after >= _source.Length || !char.IsLetter(_source[after]) || _source[after] == 'x' || _source[after] == 'X';
+                    return after >= _source.Length || !IsAsciiLetter(_source[after]) || _source[after] == 'x' || _source[after] == 'X';
                 return true;
             }
 
