@@ -19,6 +19,7 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 7)] public double CoefficientA { get; set; } = 1;
         [DataMember(Order = 8)] public double CoefficientB { get; set; }
         [DataMember(Order = 9)] public double CoefficientC { get; set; }
+        [DataMember(Order = 10, EmitDefaultValue = false)] public string CurveStateJson { get; set; }
 
         public void Validate()
         {
@@ -46,7 +47,8 @@ namespace Whiteboard.Core.Models
             YTick = YTick,
             CoefficientA = CoefficientA,
             CoefficientB = CoefficientB,
-            CoefficientC = CoefficientC
+            CoefficientC = CoefficientC,
+            CurveStateJson = CurveStateJson
         };
 
         private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

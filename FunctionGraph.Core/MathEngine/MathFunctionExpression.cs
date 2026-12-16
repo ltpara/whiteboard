@@ -1,0 +1,387 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace FunctionGraph.Core.MathEngine
+{
+    /// <summary>
+    /// Safe recursive-descent math expression parser and evaluator supporting implicit multiplication
+    /// (e.g. 2x, ax^2, 2sin(x), Asin(wx+p)+k), pi/e constants, and arbitrary named parameters.
+    /// </summary>
+    public sealed class MathFunctionExpression
+    {
+        public const int MaximumLength = 512;
+        private const int MaximumDepth = 48;
+        private const int MaximumNodes = 1024;
+
+        private static readonly Regex PrefixRegex = new Regex(
+            @"^\s*(?:[yY]|[fFgGhH]\s*\(\s*[xX]\s*\))\s*=\s*",
+            RegexOptions.Compiled);
+
+        private readonly Node _root;
+        private readonly string[] _parametersUsed;
+        private readonly string[] _functionsUsed;
+
+        private MathFunctionExpression(Node root, IEnumerable<string> parametersUsed, IEnumerable<string> functionsUsed, string canonicalSource)
+        {
+            _root = root;
+            _parametersUsed = parametersUsed.ToArray();
+            _functionsUsed = functionsUsed.ToArray();
+            CanonicalSource = canonicalSource;
+        }
+
+        public string CanonicalSource { get; }
+        public IReadOnlyList<string> ParametersUsed => _parametersUsed;
+        public IReadOnlyList<string> FunctionsUsed => _functionsUsed;
+
+        public static string CleanSource(string input)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+            string s = input.Trim();
+            s = s.Replace('（', '(').Replace('）', ')')
+                 .Replace('＋', '+').Replace('－', '-').Replace('−', '-').Replace('–', '-').Replace('—', '-')
+                 .Replace('×', '*').Replace('·', '*').Replace('•', '*').Replace('÷', '/')
+                 .Replace('＝', '=').Replace('．', '.')
+                 .Replace("²", "^2").Replace("³", "^3")
+                 .Replace("π", "pi").Replace("Π", "pi")
+                 .Replace("ω", "w").Replace("Ω", "w")
+                 .Replace("φ", "p").Replace("ϕ", "p").Replace("Φ", "p");
+            s = PrefixRegex.Replace(s, string.Empty).Trim();
+            // Handle "sin x" / "cos 2x" without parentheses by wrapping simple monomial arguments
+            s = Regex.Replace(s, @"\b(sin|cos|tan)\s+([+-]?(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
+            return s;
+        }
+
+        public static MathFunctionExpression Parse(string source)
+        {
+            string cleaned = CleanSource(source);
+            if (string.IsNullOrWhiteSpace(cleaned))
+                throw new FormatException("请输入函数表达式，例如 y = 2x + 1、y = x^2 - 2x 或 y = 2sin(x)。");
+            if (cleaned.Length > MaximumLength)
+                throw new FormatException("函数表达式过长。");
+
+            var parser = new Parser(cleaned);
+            Node root = parser.ParseExpression();
+            parser.SkipWhitespace();
+            if (!parser.AtEnd)
+                throw parser.Error("表达式中存在无法识别的内容");
+            return new MathFunctionExpression(root, parser.ParametersUsed, parser.FunctionsUsed, cleaned);
+        }
+
+        public static bool TryParse(string source, out MathFunctionExpression expression)
+        {
+            expression = null;
+            try
+            {
+                expression = Parse(source);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public double Evaluate(double x, IDictionary<string, double> parameters = null)
+        {
+            return _root.Evaluate(x, parameters);
+        }
+
+        private abstract class Node
+        {
+            public abstract double Evaluate(double x, IDictionary<string, double> p);
+        }
+
+        private sealed class ConstantNode : Node
+        {
+            private readonly double _value;
+            public ConstantNode(double value) => _value = value;
+            public override double Evaluate(double x, IDictionary<string, double> p) => _value;
+        }
+
+        private sealed class VariableXNode : Node
+        {
+            public override double Evaluate(double x, IDictionary<string, double> p) => x;
+        }
+
+        private sealed class ParameterNode : Node
+        {
+            private readonly string _name;
+            public ParameterNode(string name) => _name = name;
+            public override double Evaluate(double x, IDictionary<string, double> p)
+            {
+                if (p != null && p.TryGetValue(_name, out double val)) return val;
+                if (_name == "a" || _name == "k" || _name == "A" || _name == "w") return 1.0;
+                return 0.0;
+            }
+        }
+
+        private sealed class UnaryNode : Node
+        {
+            private readonly char _op;
+            private readonly Node _operand;
+            public UnaryNode(char op, Node operand) { _op = op; _operand = operand; }
+            public override double Evaluate(double x, IDictionary<string, double> p) =>
+                _op == '-' ? -_operand.Evaluate(x, p) : _operand.Evaluate(x, p);
+        }
+
+        private sealed class BinaryNode : Node
+        {
+            private readonly char _op;
+            private readonly Node _left;
+            private readonly Node _right;
+            public BinaryNode(char op, Node left, Node right) { _op = op; _left = left; _right = right; }
+            public override double Evaluate(double x, IDictionary<string, double> p)
+            {
+                double l = _left.Evaluate(x, p);
+                double r = _right.Evaluate(x, p);
+                switch (_op)
+                {
+                    case '+': return l + r;
+                    case '-': return l - r;
+                    case '*': return l * r;
+                    case '/': return l / r;
+                    case '^': return Math.Pow(l, r);
+                    default: throw new InvalidOperationException("Unsupported operator.");
+                }
+            }
+        }
+
+        private sealed class FunctionNode : Node
+        {
+            private readonly string _name;
+            private readonly Node _arg;
+            public FunctionNode(string name, Node arg) { _name = name; _arg = arg; }
+            public override double Evaluate(double x, IDictionary<string, double> p)
+            {
+                double v = _arg.Evaluate(x, p);
+                switch (_name)
+                {
+                    case "sin": return Math.Sin(v);
+                    case "cos": return Math.Cos(v);
+                    case "tan": return Math.Tan(v);
+                    case "asin": return Math.Asin(v);
+                    case "acos": return Math.Acos(v);
+                    case "atan": return Math.Atan(v);
+                    case "sqrt": return Math.Sqrt(v);
+                    case "abs": return Math.Abs(v);
+                    case "exp": return Math.Exp(v);
+                    case "ln": return Math.Log(v);
+                    case "log": return Math.Log10(v);
+                    case "floor": return Math.Floor(v);
+                    case "ceil": return Math.Ceiling(v);
+                    default: throw new InvalidOperationException("Unknown function: " + _name);
+                }
+            }
+        }
+
+        private sealed class Parser
+        {
+            private static readonly string[] KnownFunctions =
+            {
+                "asin", "acos", "atan", "sqrt", "floor", "ceil", "sin", "cos", "tan", "abs", "exp", "ln", "log"
+            };
+
+            private readonly string _source;
+            private int _pos;
+            private int _depth;
+            private int _nodes;
+            private readonly List<string> _paramsUsed = new List<string>();
+            private readonly HashSet<string> _paramSet = new HashSet<string>(StringComparer.Ordinal);
+            private readonly HashSet<string> _funcSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            public Parser(string source) => _source = source;
+            public bool AtEnd => _pos >= _source.Length;
+            public IEnumerable<string> ParametersUsed => _paramsUsed;
+            public IEnumerable<string> FunctionsUsed => _funcSet;
+
+            public Node ParseExpression()
+            {
+                Enter();
+                try
+                {
+                    Node value = ParseTerm();
+                    while (true)
+                    {
+                        SkipWhitespace();
+                        if (Match('+')) value = New(new BinaryNode('+', value, ParseTerm()));
+                        else if (Match('-')) value = New(new BinaryNode('-', value, ParseTerm()));
+                        else return value;
+                    }
+                }
+                finally { _depth--; }
+            }
+
+            private Node ParseTerm()
+            {
+                Node value = ParseUnary();
+                while (true)
+                {
+                    SkipWhitespace();
+                    if (Match('*'))
+                    {
+                        value = New(new BinaryNode('*', value, ParseUnary()));
+                    }
+                    else if (Match('/'))
+                    {
+                        value = New(new BinaryNode('/', value, ParseUnary()));
+                    }
+                    else if (StartsImplicitFactor())
+                    {
+                        value = New(new BinaryNode('*', value, ParsePower()));
+                    }
+                    else
+                    {
+                        return value;
+                    }
+                }
+            }
+
+            private bool StartsImplicitFactor()
+            {
+                if (AtEnd) return false;
+                char ch = _source[_pos];
+                return ch == '(' || char.IsLetter(ch);
+            }
+
+            private Node ParseUnary()
+            {
+                SkipWhitespace();
+                if (Match('+')) return New(new UnaryNode('+', ParseUnary()));
+                if (Match('-')) return New(new UnaryNode('-', ParseUnary()));
+                return ParsePower();
+            }
+
+            private Node ParsePower()
+            {
+                Node value = ParsePrimary();
+                SkipWhitespace();
+                if (Match('^'))
+                    return New(new BinaryNode('^', value, ParseUnary()));
+                return value;
+            }
+
+            private Node ParsePrimary()
+            {
+                SkipWhitespace();
+                if (AtEnd) throw Error("表达式不完整");
+
+                if (Match('('))
+                {
+                    Node inner = ParseExpression();
+                    SkipWhitespace();
+                    if (!Match(')')) throw Error("缺少右括号 )");
+                    return inner;
+                }
+
+                char ch = _source[_pos];
+                if (char.IsDigit(ch) || ch == '.')
+                    return ParseNumber();
+
+                // Check known math function names first (e.g. sin, cos, tan)
+                foreach (string fn in KnownFunctions)
+                {
+                    if (MatchesKeyword(fn))
+                    {
+                        _pos += fn.Length;
+                        _funcSet.Add(fn);
+                        SkipWhitespace();
+                        Node arg;
+                        if (Match('('))
+                        {
+                            arg = ParseExpression();
+                            SkipWhitespace();
+                            if (!Match(')')) throw Error($"函数 {fn} 缺少右括号 )");
+                        }
+                        else
+                        {
+                            arg = ParsePower();
+                        }
+                        return New(new FunctionNode(fn, arg));
+                    }
+                }
+
+                // Check pi constant
+                if (MatchesKeyword("pi"))
+                {
+                    _pos += 2;
+                    return New(new ConstantNode(Math.PI));
+                }
+
+                // Single-letter variable or parameter (allows implicit multiplication like "ax^2" or "kx" or "Asin(wx)")
+                if (char.IsLetter(ch))
+                {
+                    _pos++;
+                    if (ch == 'x' || ch == 'X')
+                        return New(new VariableXNode());
+                    if (ch == 'e')
+                        return New(new ConstantNode(Math.E));
+                    string paramName = ch.ToString();
+                    if (_paramSet.Add(paramName))
+                        _paramsUsed.Add(paramName);
+                    return New(new ParameterNode(paramName));
+                }
+
+                throw Error($"无法识别字符 '{ch}'");
+            }
+
+            private bool MatchesKeyword(string keyword)
+            {
+                if (_pos + keyword.Length > _source.Length) return false;
+                if (!string.Equals(_source.Substring(_pos, keyword.Length), keyword, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                int after = _pos + keyword.Length;
+                // Allow "sinx" or "sin(x)" or "pix" -> for functions, allow '(' or space or 'x' or digit; avoid matching "a" inside "abs"
+                if (keyword == "pi")
+                    return after >= _source.Length || !char.IsLetter(_source[after]) || _source[after] == 'x' || _source[after] == 'X';
+                return true;
+            }
+
+            private Node ParseNumber()
+            {
+                int start = _pos;
+                bool hasDot = false;
+                while (!AtEnd && (char.IsDigit(_source[_pos]) || (!hasDot && _source[_pos] == '.')))
+                {
+                    if (_source[_pos] == '.') hasDot = true;
+                    _pos++;
+                }
+                string token = _source.Substring(start, _pos - start);
+                if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                    throw Error("数字格式无效");
+                return New(new ConstantNode(value));
+            }
+
+            private bool Match(char expected)
+            {
+                if (!AtEnd && _source[_pos] == expected)
+                {
+                    _pos++;
+                    return true;
+                }
+                return false;
+            }
+
+            public void SkipWhitespace()
+            {
+                while (!AtEnd && char.IsWhiteSpace(_source[_pos])) _pos++;
+            }
+
+            private void Enter()
+            {
+                if (++_depth > MaximumDepth) throw Error("表达式嵌套过深");
+            }
+
+            private Node New(Node node)
+            {
+                if (++_nodes > MaximumNodes) throw Error("表达式过于复杂");
+                return node;
+            }
+
+            public FormatException Error(string message) =>
+                new FormatException($"{message}（位置 {_pos + 1}）");
+        }
+    }
+}

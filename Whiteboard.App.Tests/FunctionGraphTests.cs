@@ -130,6 +130,127 @@ namespace Whiteboard.App.Tests
                     "Function graph objects did not survive save/reopen.");
         }
 
+        private static void FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration()
+        {
+            var document = BoardDocument.CreateNew("函数工具端到端测试");
+            BoardPage page = document.Pages[0];
+            var main = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "function-tool-e2e")),
+                () => MessageBoxResult.Cancel);
+            CommandHistory history = Get<CommandHistory>(main, "_history");
+
+            // ① Verify entry points exist in both Prep Mode and Teaching Mode
+            Assert(main.FindName("OpenFunctionToolButton") is Button, "Prep subject tools missing OpenFunctionToolButton.");
+            Assert(main.FindName("QuickPanelFunctionToolButton") is Button, "Prep quick panel missing QuickPanelFunctionToolButton.");
+            Assert(main.FindName("TeachingFunctionTool") is Button, "Teaching mode toolbox missing TeachingFunctionTool.");
+
+            var toolWindow = new FunctionToolWindow();
+            FunctionGraph.Wpf.FunctionToolWorkspace ws = toolWindow.ToolWorkspace;
+
+            // ②-A Linear function: noisy handwriting -> printed formula -> click to plot -> adjust k, b
+            var linRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2× 十 1" });
+            Assert(linRes.Success && ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x + 1",
+                "Linear handwriting normalization failed.");
+            var linCurve = ws.ClickPrintedFormulaToPlot();
+            Assert(linCurve != null && linCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear,
+                "Clicking printed linear formula did not plot a Linear curve.");
+            ws.SetActiveParameter("k", -1.5);
+            ws.SetActiveParameter("b", 3.0);
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("k") + 1.5) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("b") - 3.0) < 1e-6,
+                "Linear parameter adjustment (k, b) did not update active curve.");
+
+            // ②-B Quadratic function with spatial superscript stroke hint -> click to plot -> adjust a, b, c
+            var strokeX1 = new FunctionGraph.Core.Models.HandwritingStroke2D(new[]
+            {
+                new FunctionGraph.Core.Models.HandwritingPoint2D(100, 100),
+                new FunctionGraph.Core.Models.HandwritingPoint2D(150, 160)
+            });
+            var strokeX2 = new FunctionGraph.Core.Models.HandwritingStroke2D(new[]
+            {
+                new FunctionGraph.Core.Models.HandwritingPoint2D(150, 100),
+                new FunctionGraph.Core.Models.HandwritingPoint2D(100, 160)
+            });
+            var strokeSup2 = new FunctionGraph.Core.Models.HandwritingStroke2D(new[]
+            {
+                new FunctionGraph.Core.Models.HandwritingPoint2D(158, 76),
+                new FunctionGraph.Core.Models.HandwritingPoint2D(184, 76),
+                new FunctionGraph.Core.Models.HandwritingPoint2D(160, 106),
+                new FunctionGraph.Core.Models.HandwritingPoint2D(184, 106)
+            });
+            var quadRes = ws.RecognizeFromRawHypotheses(new[] { "y = x2 - 2x - 3" }, new[] { strokeX1, strokeX2, strokeSup2 });
+            Assert(quadRes.Success && ws.CurrentRecognizedCandidate.PrintedFormula == "y = x² − 2x − 3",
+                "Quadratic superscript handwriting normalization failed: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            var quadCurve = ws.ClickPrintedFormulaToPlot();
+            Assert(quadCurve != null && quadCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Quadratic,
+                "Clicking printed quadratic formula did not plot a Quadratic curve.");
+            ws.SetActiveParameter("a", -0.5);
+            ws.SetActiveParameter("c", 2.0);
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") + 0.5) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("c") - 2.0) < 1e-6,
+                "Quadratic parameter adjustment (a, b, c) did not update active curve.");
+
+            // ②-C Trigonometric function -> click to plot -> adjust A, w, p, k
+            var trigRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2 5in x 十 1" });
+            Assert(trigRes.Success && ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2sin(x) + 1",
+                "Trigonometric handwriting normalization failed: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            var trigCurve = ws.ClickPrintedFormulaToPlot();
+            Assert(trigCurve != null && trigCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Trigonometric,
+                "Clicking printed trig formula did not plot a Trigonometric curve.");
+            ws.SetActiveParameter("A", 3.0);
+            ws.SetActiveParameter("w", 2.0);
+            ws.SetActiveParameter("k", -0.5);
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("A") - 3.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("w") - 2.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("k") + 0.5) < 1e-6,
+                "Trigonometric parameter adjustment (A, w, p, k) did not update active curve.");
+
+            // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders + Undo/Redo + .wboard persistence
+            BoardElement inserted = main.InsertFunctionCurveToBoard(ws.ActiveCurve.Clone());
+            Assert(inserted != null && !string.IsNullOrWhiteSpace(inserted.FunctionGraph.CurveStateJson),
+                "Inserting FunctionCurveState to whiteboard did not persist CurveStateJson.");
+
+            FrameworkElement visual = Get<Canvas>(main, "BoardCanvas").Children.OfType<FrameworkElement>()
+                .Single(item => item.Tag as string == inserted.Id);
+            var graphControl = (FunctionGraphControl)((Border)visual).Child;
+            var ampSlider = LogicalDescendants(graphControl).OfType<Slider>().Single(s => (string)s.Tag == "A");
+            graphControl.BeginParameterAdjustment("A");
+            ampSlider.Value = 4.0;
+            graphControl.EndParameterAdjustment();
+            var updatedState = FunctionGraph.Core.Models.FunctionCurveState.FromJson(inserted.FunctionGraph.CurveStateJson);
+            Assert(updatedState != null && Math.Abs(updatedState.GetParam("A") - 4.0) < 1e-6,
+                "On-canvas trigonometric amplitude slider did not update CurveStateJson.");
+            history.Undo();
+            var undoneState = FunctionGraph.Core.Models.FunctionCurveState.FromJson(inserted.FunctionGraph.CurveStateJson);
+            Assert(undoneState != null && Math.Abs(undoneState.GetParam("A") - 3.0) < 1e-6,
+                "Undo did not restore previous CurveStateJson amplitude.");
+            history.Redo();
+            var redoneState = FunctionGraph.Core.Models.FunctionCurveState.FromJson(inserted.FunctionGraph.CurveStateJson);
+            Assert(redoneState != null && Math.Abs(redoneState.GetParam("A") - 4.0) < 1e-6,
+                "Redo did not re-apply CurveStateJson amplitude.");
+
+            // ④ Snapshot PNG export + board insertion + undo
+            byte[] png = ws.RenderPlotSnapshotPng(2.0);
+            Assert(png != null && png.Length > 1024, "Function plot 2x PNG snapshot was empty.");
+            BoardElement snapElem = main.InsertFunctionSnapshotToBoard(png, "y = 3sin(2x) - 0.5");
+            Assert(snapElem != null && snapElem.Type == BoardElementType.Image,
+                "Function snapshot insertion did not add an Image element to the whiteboard.");
+            history.Undo();
+            Assert(!page.Elements.Any(el => el.Id == snapElem.Id),
+                "Undo did not remove inserted function snapshot.");
+
+            // ⑤ .wboard save & reopen preserves CurveStateJson
+            string filePath = Path.Combine(_directory, "function-tool-e2e.wboard");
+            new BoardDocumentStore().Save(filePath, document);
+            using (BoardDocument reopened = new BoardDocumentStore().Open(filePath))
+            {
+                BoardElement loaded = reopened.Pages[0].Elements.Single(el => el.Id == inserted.Id);
+                var loadedCurve = FunctionGraph.Core.Models.FunctionCurveState.FromJson(loaded.FunctionGraph.CurveStateJson);
+                Assert(loadedCurve != null && loadedCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Trigonometric &&
+                       Math.Abs(loadedCurve.GetParam("A") - 4.0) < 1e-6,
+                    "CurveStateJson did not survive .wboard save/reopen.");
+            }
+        }
+
         private static int BlueCurvePixels(byte[] pixels)
         {
             int count = 0;

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>FunctionGraph.Core</RootNamespace>
+    <AssemblyName>FunctionGraph.Core</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <PackageId>FunctionGraph.Core</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Whiteboard Team</Authors>
+    <Description>Standalone platform-agnostic K12 math function expression parser, linear/quadratic/trigonometric parameterizer, and offline math handwriting normalizer.</Description>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+</Project>

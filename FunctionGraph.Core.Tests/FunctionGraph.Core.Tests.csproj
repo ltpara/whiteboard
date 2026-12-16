@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>FunctionGraph.Core.Tests</RootNamespace>
+    <AssemblyName>FunctionGraph.Core.Tests</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FunctionGraph.Core\FunctionGraph.Core.csproj" />
+  </ItemGroup>
+</Project>

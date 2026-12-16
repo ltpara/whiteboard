@@ -106,6 +106,7 @@ namespace Whiteboard.App.Tests
                 {
                     FunctionGraphEditorPreviewsAndValidates();
                     FunctionGraphObjectsEditCopyRenderAndUndo();
+                    FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
                     Console.WriteLine("Function graph checks passed.");
                     return 0;
                 }
@@ -257,6 +258,7 @@ namespace Whiteboard.App.Tests
                 FormulaMatrixRendersAndPersists();
                 FunctionGraphEditorPreviewsAndValidates();
                 FunctionGraphObjectsEditCopyRenderAndUndo();
+                FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
                 RulersMoveRotateAndSnapDrawing();
                 ProtractorAndCompassToolsWork();
                 ExerciseEditorSupportsDraftRowsAndCancellation();

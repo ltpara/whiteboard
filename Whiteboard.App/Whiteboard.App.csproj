@@ -20,6 +20,8 @@
     <InternalsVisibleTo Include="Whiteboard.App.Tests" />
     <ProjectReference Include="..\SolidGeometry.Core\SolidGeometry.Core.csproj" />
     <ProjectReference Include="..\SolidGeometry.Wpf\SolidGeometry.Wpf.csproj" />
+    <ProjectReference Include="..\FunctionGraph.Core\FunctionGraph.Core.csproj" />
+    <ProjectReference Include="..\FunctionGraph.Wpf\FunctionGraph.Wpf.csproj" />
     <ProjectReference Include="..\ClassroomAi.Core\ClassroomAi.Core.csproj" />
     <ProjectReference Include="..\ClassroomAi.Onnx\ClassroomAi.Onnx.csproj" />
     <ProjectReference Include="..\ClassroomAi.Sherpa\ClassroomAi.Sherpa.csproj" />
