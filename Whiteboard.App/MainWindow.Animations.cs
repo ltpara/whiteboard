@@ -45,7 +45,7 @@ namespace Whiteboard.App
         {
             foreach (var button in new[] { PropertiesTab, AnimationsTab, InteractionsTab })
             {
-                button.Background = button == tab ? (Brush)FindResource("AccentSoftBrush") : Brushes.Transparent;
+                button.Background = button == tab ? Brushes.White : Brushes.Transparent;
                 button.Foreground = (Brush)FindResource(button == tab ? "AccentBrush" : "SecondaryTextBrush");
             }
             PropertyInspector.Visibility = tab == PropertiesTab ? Visibility.Visible : Visibility.Collapsed;

@@ -3,7 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="中英实时互译" Width="780" Height="720" MinWidth="600" MinHeight="520"
         ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        Background="#F5F7FB" PreviewKeyDown="Window_PreviewKeyDown">
+        Background="#F3F6FA" FontFamily="{StaticResource UiFont}" Foreground="#0F172A"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextHintingMode="Fixed" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
         <Style x:Key="DirectionPillRadio" TargetType="RadioButton">
             <Setter Property="Height" Value="36" />

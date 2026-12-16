@@ -3,7 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="本课学情复盘与口语颁奖台" Width="860" Height="680" MinWidth="680" MinHeight="520"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
-        Background="#F4F7FC" PreviewKeyDown="Window_PreviewKeyDown">
+        Background="#F3F6FA" FontFamily="{StaticResource UiFont}" Foreground="#0F172A"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextHintingMode="Fixed" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Window.Resources>
         <Style x:Key="ReviewPillButton" TargetType="Button">
             <Setter Property="Height" Value="40" />

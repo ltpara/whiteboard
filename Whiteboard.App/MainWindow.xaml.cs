@@ -766,11 +766,15 @@ namespace Whiteboard.App
         private void UpdateEditorLayout()
         {
             if (_isTeachingMode || AuthoringToolsScrollViewer == null) return;
-            bool compact = ActualWidth < 1200;
+            // Below 1480 DIP (including 1440x900 & 1920x1080@150%=1280px), split cleanly into a
+            // balanced 2-row studio header so zero authoring tools ever clip or trigger a scrollbar.
+            bool compact = ActualWidth < 1480;
             Grid.SetRow(AuthoringToolsScrollViewer, compact ? 1 : 0);
             Grid.SetColumn(AuthoringToolsScrollViewer, compact ? 0 : 1);
             Grid.SetColumnSpan(AuthoringToolsScrollViewer, compact ? 3 : 1);
-            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(compact ? 134 : 72);
+            if (HeaderPrimaryRow != null)
+                HeaderPrimaryRow.Height = new GridLength(compact ? 52 : 68);
+            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(compact ? 118 : 68);
         }
 
         private void ToggleTeachingToolbar_Click(object sender, RoutedEventArgs e)
@@ -806,7 +810,7 @@ namespace Whiteboard.App
             bool collapse = PagePanelContent.Visibility == Visibility.Visible;
             PagePanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
             CollapsedPagePanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
-            PagePanelColumn.Width = new GridLength(collapse ? 40 : 220);
+            PagePanelColumn.Width = new GridLength(collapse ? 44 : 196);
             if (!collapse) ScrollToActivePage();
         }
 
@@ -815,7 +819,7 @@ namespace Whiteboard.App
             bool collapse = PropertiesPanelContent.Visibility == Visibility.Visible;
             PropertiesPanelContent.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
             CollapsedPropertiesPanel.Visibility = collapse ? Visibility.Visible : Visibility.Collapsed;
-            PropertiesPanelColumn.Width = new GridLength(collapse ? 40 : 276);
+            PropertiesPanelColumn.Width = new GridLength(collapse ? 44 : 260);
         }
 
         private void ShowFileMenu_Click(object sender, RoutedEventArgs e)
@@ -5563,23 +5567,23 @@ namespace Whiteboard.App
         {
             public readonly Button Selection = new Button();
             public readonly Button More = new Button();
-            public readonly Border Frame = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(6) };
-            public readonly Border Badge = new Border { MinWidth = 24, Height = 24, CornerRadius = new CornerRadius(6) };
+            public readonly Border Frame = new Border { CornerRadius = new CornerRadius(11), Padding = new Thickness(7) };
+            public readonly Border Badge = new Border { MinWidth = 24, Height = 24, CornerRadius = new CornerRadius(7) };
             public readonly TextBlock Number = new TextBlock
             {
-                FontSize = 11, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center,
+                FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
             public readonly TextBlock Title = new TextBlock
             {
-                FontSize = 12, Margin = new Thickness(7, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+                FontSize = 12.5, Margin = new Thickness(7, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
         }
 
         private PageCard CreatePageCard(BoardPage page)
         {
-            var card = new PageCard { Margin = new Thickness(0, 0, 0, 8) };
+            var card = new PageCard { Margin = new Thickness(0, 0, 0, 10) };
             var pageButton = card.Selection;
             pageButton.Style = (Style)FindResource("ToolbarButton");
             pageButton.Padding = pageButton.Margin = new Thickness(0);
@@ -5587,12 +5591,12 @@ namespace Whiteboard.App
             pageButton.AllowDrop = true;
             pageButton.Tag = page.Id;
             var content = new StackPanel();
-            var header = new DockPanel { Height = 30, Margin = new Thickness(0, 0, 34, 6) };
+            var header = new DockPanel { Height = 28, Margin = new Thickness(0, 0, 32, 6) };
             card.Badge.Child = card.Number;
             header.Children.Add(card.Badge);
             header.Children.Add(card.Title);
             content.Children.Add(header);
-            double previewScale = Math.Min(174.0 / _document.CanvasWidth, 98.0 / _document.CanvasHeight);
+            double previewScale = Math.Min(156.0 / _document.CanvasWidth, 88.0 / _document.CanvasHeight);
             var preview = new Canvas
             {
                 Width = _document.CanvasWidth * previewScale,

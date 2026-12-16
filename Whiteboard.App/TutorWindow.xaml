@@ -4,7 +4,9 @@
         xmlns:local="clr-namespace:Whiteboard.App"
         Title="AI 英语外教" Width="1180" Height="800" MinWidth="920" MinHeight="650"
         ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
-        FontFamily="Microsoft YaHei UI" Foreground="#1E293B"
+        FontFamily="{StaticResource UiFont}" Foreground="#0F172A"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextHintingMode="Fixed"
         SnapsToDevicePixels="True" UseLayoutRounding="True"
         PreviewKeyDown="Window_PreviewKeyDown" Closed="Window_Closed">
     <Window.Background>

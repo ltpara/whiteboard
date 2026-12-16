@@ -3,7 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="🩺 一键课堂体检" Width="760" Height="620" MinWidth="600" MinHeight="480"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResizeWithGrip" ShowInTaskbar="False"
-        Background="#F5F7FB" PreviewKeyDown="Window_PreviewKeyDown">
+        Background="#F3F6FA" FontFamily="{StaticResource UiFont}" Foreground="#0F172A"
+        TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextHintingMode="Fixed" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_PreviewKeyDown">
     <Grid Margin="22">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

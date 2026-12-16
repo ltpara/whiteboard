@@ -733,6 +733,16 @@ namespace Whiteboard.App.Tests
             history.Undo();
             Assert(document.Pages[0].Elements.Count == beforeSolidSnap,
                 "Undo did not remove the inserted solid geometry snapshot image.");
+
+            // 6. Product-Grade UI Typography & Golden Proportion Verification:
+            Assert(System.Windows.Media.TextOptions.GetTextFormattingMode(window) == System.Windows.Media.TextFormattingMode.Display &&
+                   System.Windows.Media.TextOptions.GetTextRenderingMode(window) == System.Windows.Media.TextRenderingMode.ClearType &&
+                   window.UseLayoutRounding && window.SnapsToDevicePixels,
+                "MainWindow should enforce Display ClearType typography and pixel-snapped layout rounding.");
+            var pageCol = (ColumnDefinition)window.FindName("PagePanelColumn");
+            var propCol = (ColumnDefinition)window.FindName("PropertiesPanelColumn");
+            Assert(pageCol.Width.Value <= 200 && propCol.Width.Value <= 264,
+                $"Sidebars should keep balanced proportions to maximize canvas area (got {pageCol.Width.Value} / {propCol.Width.Value}).");
         }
 
         private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)
