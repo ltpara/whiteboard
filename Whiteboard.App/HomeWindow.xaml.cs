@@ -124,6 +124,80 @@ namespace Whiteboard.App
             ShowEditor(BoardDocument.CreateNew(), null);
         }
 
+        private void QuickLaunchAiTutor_Click(object sender, RoutedEventArgs e)
+        {
+            BoardDocument doc = BoardDocument.CreateNew();
+            doc.Title = "AI 英语互动示范课";
+            if (doc.Pages.Count > 0)
+            {
+                doc.Pages[0].Title = "英语互动课堂";
+                BoardElement title = BoardElement.CreateText(60, 42);
+                title.Width = 540;
+                title.Height = 68;
+                title.FontSize = 32;
+                title.Content = "Unit 3  My Favorite Fruit";
+                doc.Pages[0].Elements.Add(title);
+
+                BoardElement card = WordFlashcardHelper.CreateFlashcardElement(new WordFlashcardData
+                {
+                    Word = "apple",
+                    Phonetic = "ˈæp.əl",
+                    Translation = "n. 苹果",
+                    ExampleSentence = "I have three red apples.",
+                    ShowingBack = false
+                }, doc.CanvasWidth, doc.CanvasHeight, 0);
+                card.Left = 90;
+                card.Top = 156;
+                doc.Pages[0].Elements.Add(card);
+            }
+            MainWindow editor = ShowEditorAndReturn(doc, null);
+            editor?.Dispatcher.BeginInvoke(new Action(() => editor.OpenTutorFromCompanion(dockRight: true)),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        private void QuickLaunchSolidGeometry_Click(object sender, RoutedEventArgs e)
+        {
+            BoardDocument doc = BoardDocument.CreateNew();
+            doc.Title = "3D 立体几何探究课";
+            if (doc.Pages.Count > 0)
+            {
+                doc.Pages[0].Title = "正方体探究";
+                doc.Pages[0].BackgroundColor = "#FF173B31";
+                BoardElement solid = BoardElement.CreateSolidGeometry(180, 60);
+                solid.Width = 600;
+                solid.Height = 420;
+                doc.Pages[0].Elements.Add(solid);
+            }
+            ShowEditor(doc, null);
+        }
+
+        private void OpenHomePreflight_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string modelRoot = Path.Combine(localData, "ltpara", "Whiteboard", "Models", "ClassroomAi");
+                string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
+                var transSettings = new TranslationApiSettingsStore(Path.Combine(aiClassroomDir, "translation-api.json"));
+                var pronSettings = new PronunciationApiSettingsStore(Path.Combine(aiClassroomDir, "pronunciation-api.json"));
+                var win = new ClassroomPreflightWindow(
+                    modelRoot,
+                    AppDomain.CurrentDomain.BaseDirectory,
+                    () => transSettings.Load(),
+                    () => pronSettings.Load())
+                {
+                    Owner = this
+                };
+                win.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Unable to open preflight window from HomeWindow.", ex);
+                MessageBox.Show(this, "打开课堂体检窗口失败：" + ex.Message,
+                    "提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         private void TemplateLibrary_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new TemplateLibraryWindow { Owner = this };
@@ -344,6 +418,11 @@ namespace Whiteboard.App
 
         private void ShowEditor(BoardDocument document, string documentPath, RecoveryStore recoveryStore = null)
         {
+            ShowEditorAndReturn(document, documentPath, recoveryStore);
+        }
+
+        private MainWindow ShowEditorAndReturn(BoardDocument document, string documentPath, RecoveryStore recoveryStore = null)
+        {
             MainWindow editor;
             try
             {
@@ -362,6 +441,7 @@ namespace Whiteboard.App
             Hide();
             editor.Show();
             editor.Activate();
+            return editor;
         }
 
         public void RefreshDocuments()

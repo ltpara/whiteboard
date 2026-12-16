@@ -766,15 +766,14 @@ namespace Whiteboard.App
         private void UpdateEditorLayout()
         {
             if (_isTeachingMode || AuthoringToolsScrollViewer == null) return;
-            // Below 1480 DIP (including 1440x900 & 1920x1080@150%=1280px), split cleanly into a
-            // balanced 2-row studio header so zero authoring tools ever clip or trigger a scrollbar.
-            bool compact = ActualWidth < 1480;
-            Grid.SetRow(AuthoringToolsScrollViewer, compact ? 1 : 0);
-            Grid.SetColumn(AuthoringToolsScrollViewer, compact ? 0 : 1);
-            Grid.SetColumnSpan(AuthoringToolsScrollViewer, compact ? 3 : 1);
+            // Clean two-tier studio header (42px slim file/title bar + 66px duotone tool & CTA bar)
+            // keeps all 9 duotone tools + 2 hero feature pills completely unclipped at every width >= 1092px.
+            Grid.SetRow(AuthoringToolsScrollViewer, 1);
+            Grid.SetColumn(AuthoringToolsScrollViewer, 0);
+            Grid.SetColumnSpan(AuthoringToolsScrollViewer, 2);
             if (HeaderPrimaryRow != null)
-                HeaderPrimaryRow.Height = new GridLength(compact ? 52 : 68);
-            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(compact ? 118 : 68);
+                HeaderPrimaryRow.Height = new GridLength(42);
+            RootLayoutGrid.RowDefinitions[0].Height = new GridLength(108);
         }
 
         private void ToggleTeachingToolbar_Click(object sender, RoutedEventArgs e)
@@ -827,8 +826,99 @@ namespace Whiteboard.App
             ShapeMenuPopup.IsOpen = false;
             ClassroomActivityPopup.IsOpen = false;
             SubjectToolsPopup.IsOpen = false;
+            if (MediaMenuPopup != null) MediaMenuPopup.IsOpen = false;
             FileMenuPopup.PlacementTarget = FileMenuButton;
             FileMenuPopup.IsOpen = !FileMenuPopup.IsOpen;
+        }
+
+        private void ShowMediaMenu_Click(object sender, RoutedEventArgs e)
+        {
+            FileMenuPopup.IsOpen = false;
+            ShapeMenuPopup.IsOpen = false;
+            ClassroomActivityPopup.IsOpen = false;
+            SubjectToolsPopup.IsOpen = false;
+            if (MediaMenuPopup == null) return;
+            MediaMenuPopup.PlacementTarget = MediaMenuButton;
+            MediaMenuPopup.IsOpen = !MediaMenuPopup.IsOpen;
+        }
+
+        private void AddImageFromMediaMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (MediaMenuPopup != null) MediaMenuPopup.IsOpen = false;
+            AddImage_Click(sender, e);
+        }
+
+        private void QuickPanelTimer_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isPreviewMode) return;
+            LessonClock.Visibility = LessonClock.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        private void QuickPanelNames_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isPreviewMode) return;
+            Roster.Visibility = Roster.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+        }
+
+        private void BoardThemeSwatch_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button btn) || !(btn.Tag is string hex) || string.IsNullOrWhiteSpace(hex))
+                return;
+            ApplyBoardThemeSwatch(hex);
+        }
+
+        internal void ApplyBoardThemeSwatch(string newColor)
+        {
+            if (_document == null || string.IsNullOrWhiteSpace(newColor)) return;
+            CommitPageTitleEdit();
+            BoardPage page = ActivePage;
+            string oldColor = page.BackgroundColor;
+            string oldAssetId = page.BackgroundAssetId;
+            if (string.Equals(newColor, oldColor, StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(oldAssetId))
+            {
+                UpdateBoardThemeSwatchHighlights();
+                return;
+            }
+
+            BoardAsset oldAsset = FindAsset(oldAssetId);
+            BitmapImage oldSource = oldAsset == null ? null : GetImageSource(oldAsset.Id);
+            _history.Execute(new UndoableCommand("更改页面背景",
+                () => ApplyPageBackground(page, newColor, null, null, null),
+                () => ApplyPageBackground(page, oldColor, oldAssetId, oldAsset, oldSource)));
+
+            // If teacher selects a dark chalkboard or night sky board, auto-switch pen to crisp chalk white
+            if (string.Equals(newColor, "#FF173B31", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(newColor, "#FF132238", StringComparison.OrdinalIgnoreCase))
+            {
+                _activePenColor = "#FFFFFFFF";
+                UpdateTeachingPenPaletteState();
+            }
+            UpdateBoardThemeSwatchHighlights();
+        }
+
+        private void UpdateBoardThemeSwatchHighlights()
+        {
+            if (ThemeSwatchWhite == null || ActivePage == null) return;
+            string current = (ActivePage.BackgroundColor ?? "#FFFFFFFF").Trim();
+            var swatches = new[]
+            {
+                ThemeSwatchWhite, ThemeSwatchChalkboard, ThemeSwatchWarm,
+                ThemeSwatchSky, ThemeSwatchGray, ThemeSwatchNight
+            };
+            Brush accent = (Brush)FindResource("AccentBrush");
+            foreach (Button swatch in swatches)
+            {
+                if (swatch == null) continue;
+                bool active = string.IsNullOrWhiteSpace(ActivePage.BackgroundAssetId) &&
+                              string.Equals(swatch.Tag as string, current, StringComparison.OrdinalIgnoreCase);
+                swatch.BorderBrush = active ? accent : Brushes.Transparent;
+                swatch.Background = active ? (Brush)FindResource("AccentSoftBrush") : Brushes.Transparent;
+            }
         }
 
         private void ShowShapeMenu_Click(object sender, RoutedEventArgs e)
@@ -1288,6 +1378,19 @@ namespace Whiteboard.App
                 button.BorderThickness = new Thickness(selected ? 3 : 1);
             }
 
+            // Also highlight active 1-tap quick ink dot on the Obsidian Teaching Dock
+            var quickDots = new[]
+            {
+                TeachingQuickInkWhite, TeachingQuickInkYellow, TeachingQuickInkRed, TeachingQuickInkBlue
+            };
+            foreach (Button dot in quickDots)
+            {
+                if (dot == null) continue;
+                bool activeDot = string.Equals(dot.Tag as string, _activePenColor, StringComparison.OrdinalIgnoreCase);
+                dot.BorderBrush = activeDot ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+                dot.BorderThickness = new Thickness(activeDot ? 3 : 1.5);
+            }
+
             var thicknessButtons = new[]
             {
                 new { Button = TeachingPenThinButton, Value = 1.0 },
@@ -1340,10 +1443,10 @@ namespace Whiteboard.App
             TeachingClearInk.IsEnabled = _teachingSession != null && ActivePage.Strokes.Any(s => !_teachingSession.PreparedStrokeIds.Contains(s.Id));
             TeachingBlankPage.IsEnabled = _document.Pages.Count < DocumentCapacity.MaximumPages;
 
-            Brush selected = new SolidColorBrush(Color.FromRgb(25, 184, 132));
+            Brush selected = new SolidColorBrush(Color.FromRgb(16, 185, 129));
             Brush inactive = Brushes.Transparent;
             Brush activeForeground = Brushes.White;
-            Brush inactiveForeground = (Brush)FindResource("SecondaryTextBrush");
+            Brush inactiveForeground = new SolidColorBrush(Color.FromRgb(203, 213, 225));
             TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
             TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
             TeachingHighlighterButton.Background = _activeTool == BoardTool.Highlighter ? selected : inactive;
@@ -6325,6 +6428,7 @@ namespace Whiteboard.App
             {
                 PagePropertiesPanel.IsEnabled = false;
                 PagePropertiesCard.Visibility = Visibility.Collapsed;
+                if (SelectionTypeBanner != null) SelectionTypeBanner.Visibility = Visibility.Visible;
                 ElementContentCard.Visibility = Visibility.Visible;
                 SelectedTextSectionPanel.Visibility = Visibility.Collapsed;
                 SelectedTextBox.Text = string.Empty;
@@ -6381,6 +6485,7 @@ namespace Whiteboard.App
             {
                 PagePropertiesPanel.IsEnabled = false;
                 PagePropertiesCard.Visibility = Visibility.Collapsed;
+                if (SelectionTypeBanner != null) SelectionTypeBanner.Visibility = Visibility.Visible;
                 ElementGeometryCard.Visibility = Visibility.Collapsed;
                 ElementArrangeCard.Visibility = Visibility.Visible;
                 ToggleElementLockButton.Visibility = Visibility.Collapsed;
@@ -6467,6 +6572,8 @@ namespace Whiteboard.App
             {
                 PagePropertiesPanel.IsEnabled = true;
                 PagePropertiesCard.Visibility = Visibility.Visible;
+                if (SelectionTypeBanner != null) SelectionTypeBanner.Visibility = Visibility.Collapsed;
+                UpdateBoardThemeSwatchHighlights();
                 ElementContentCard.Visibility = Visibility.Collapsed;
                 ElementGeometryCard.Visibility = Visibility.Collapsed;
                 ElementArrangeCard.Visibility = Visibility.Collapsed;
@@ -6496,6 +6603,7 @@ namespace Whiteboard.App
             {
                 PagePropertiesPanel.IsEnabled = false;
                 PagePropertiesCard.Visibility = Visibility.Collapsed;
+                if (SelectionTypeBanner != null) SelectionTypeBanner.Visibility = Visibility.Visible;
                 ElementContentCard.Visibility = Visibility.Visible;
                 ElementGeometryCard.Visibility = Visibility.Visible;
                 ElementArrangeCard.Visibility = Visibility.Visible;

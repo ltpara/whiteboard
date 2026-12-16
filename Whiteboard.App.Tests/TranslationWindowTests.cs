@@ -743,6 +743,29 @@ namespace Whiteboard.App.Tests
             var propCol = (ColumnDefinition)window.FindName("PropertiesPanelColumn");
             Assert(pageCol.Width.Value <= 200 && propCol.Width.Value <= 264,
                 $"Sidebars should keep balanced proportions to maximize canvas area (got {pageCol.Width.Value} / {propCol.Width.Value}).");
+
+            // 6b. Approved Flagship UI Components: Duotone Toolbar, Hero Pills, Visual Chalkboard Swatch + Auto White Chalk, 1-Tap Teaching Ink Dots, Home Hero Cards
+            Assert(window.FindName("MediaMenuButton") is Button &&
+                   window.FindName("HeroSolidGeometryButton") is Button &&
+                   window.FindName("HeroAiEnglishButton") is Button &&
+                   window.FindName("TeachingQuickInkYellow") is Button &&
+                   window.FindName("TeachingAiDockButton") is Button,
+                "Flagship duotone toolbar / hero pills / teaching dock quick-ink controls missing.");
+
+            window.ApplyBoardThemeSwatch("#FF173B31");
+            Assert(string.Equals(document.Pages[0].BackgroundColor, "#FF173B31", StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(Get<string>(window, "_activePenColor"), "#FFFFFFFF", StringComparison.OrdinalIgnoreCase),
+                "Selecting nano-chalkboard swatch did not apply dark green background and auto-select white chalk.");
+            history.Undo();
+            Assert(string.Equals(document.Pages[0].BackgroundColor, "#FFFFFFFF", StringComparison.OrdinalIgnoreCase),
+                "Undo did not revert board theme swatch change.");
+
+            var homeCheck = new HomeWindow();
+            Assert(homeCheck.FindName("QuickNewCoursewareCard") is Button &&
+                   homeCheck.FindName("QuickAiEnglishCard") is Button &&
+                   homeCheck.FindName("QuickSolidGeometryCard") is Button &&
+                   homeCheck.FindName("HomePreflightCardButton") is Button,
+                "HomeWindow hero quick-launch cards or preflight card missing.");
         }
 
         private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)
