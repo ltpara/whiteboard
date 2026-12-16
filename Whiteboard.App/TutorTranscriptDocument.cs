@@ -38,6 +38,7 @@ namespace Whiteboard.App
     {
         public string Role { get; set; } = "Student";
         public string SpeakerLabel { get; set; } = "学生";
+        public string StudentName { get; set; } = string.Empty;
         public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.Now;
         public string Text { get; set; } = string.Empty;
         public string Translation { get; set; } = string.Empty;
@@ -106,6 +107,73 @@ namespace Whiteboard.App
                 }
             }
             return list;
+        }
+
+        public Dictionary<string, int> BuildGrammarCategoryCounts()
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (TutorTranscriptTurn turn in Turns)
+            {
+                if (turn.GrammarCorrections == null) continue;
+                foreach (TutorTranscriptGrammarItem item in turn.GrammarCorrections)
+                {
+                    string cat = string.IsNullOrWhiteSpace(item.Category) ? "语法" : item.Category.Trim();
+                    counts[cat] = counts.TryGetValue(cat, out int prev) ? prev + 1 : 1;
+                }
+            }
+            return counts;
+        }
+
+        public List<TutorStudentAnalytics> BuildStudentLeaderboard()
+        {
+            var groups = new Dictionary<string, List<TutorTranscriptTurn>>(StringComparer.OrdinalIgnoreCase);
+            foreach (TutorTranscriptTurn turn in Turns)
+            {
+                if (turn.ParseClassroomRole() != ClassroomRole.Student) continue;
+                string name = !string.IsNullOrWhiteSpace(turn.StudentName)
+                    ? turn.StudentName.Trim()
+                    : (string.IsNullOrWhiteSpace(turn.SpeakerLabel) ? "学生" : turn.SpeakerLabel.Trim());
+                if (!groups.TryGetValue(name, out List<TutorTranscriptTurn> list))
+                {
+                    list = new List<TutorTranscriptTurn>();
+                    groups[name] = list;
+                }
+                list.Add(turn);
+            }
+
+            return groups
+                .Select(kvp =>
+                {
+                    var scores = kvp.Value
+                        .Where(t => t.PronunciationOverallScore.HasValue)
+                        .Select(t => t.PronunciationOverallScore.Value)
+                        .ToList();
+                    double? avg = scores.Count == 0 ? (double?)null : Math.Round(scores.Average(), 1);
+                    int mistakes = kvp.Value.Sum(t => t.GrammarCorrections?.Count ?? 0);
+                    return new TutorStudentAnalytics(kvp.Key, kvp.Value.Count, scores.Count, avg, mistakes);
+                })
+                .OrderByDescending(a => a.AveragePronunciationScore ?? -1.0)
+                .ThenByDescending(a => a.TurnCount)
+                .ToList();
+        }
+    }
+
+    internal sealed class TutorStudentAnalytics
+    {
+        public string StudentName { get; }
+        public int TurnCount { get; }
+        public int PracticeCount { get; }
+        public double? AveragePronunciationScore { get; }
+        public int GrammarMistakeCount { get; }
+
+        public TutorStudentAnalytics(string studentName, int turnCount, int practiceCount,
+            double? averagePronunciationScore, int grammarMistakeCount)
+        {
+            StudentName = studentName;
+            TurnCount = turnCount;
+            PracticeCount = practiceCount;
+            AveragePronunciationScore = averagePronunciationScore;
+            GrammarMistakeCount = grammarMistakeCount;
         }
     }
 
@@ -500,6 +568,166 @@ namespace Whiteboard.App
             return sb.ToString();
         }
 
+        // ==================== Printable K12 Review Worksheet (.docx) ====================
+
+        public static void ExportPrintableWorksheetDocx(TutorTranscriptDocument doc, string filePath)
+        {
+            if (doc == null) throw new ArgumentNullException(nameof(doc));
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("A worksheet file path is required.", nameof(filePath));
+
+            string directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            string tempPath = filePath + ".tmp." + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+                {
+                    WriteZipText(zip, "[Content_Types].xml", BuildContentTypesXml());
+                    WriteZipText(zip, "_rels/.rels", BuildRootRelsXml());
+                    WriteZipText(zip, "word/_rels/document.xml.rels", BuildDocumentRelsXml());
+                    WriteZipText(zip, "word/styles.xml", BuildStylesXml());
+                    WriteZipText(zip, "word/document.xml", BuildPrintableWorksheetXml(doc));
+                }
+
+                if (File.Exists(filePath))
+                    File.Replace(tempPath, filePath, null);
+                else
+                    File.Move(tempPath, filePath);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); }
+                    catch { }
+                }
+            }
+        }
+
+        private static string BuildPrintableWorksheetXml(TutorTranscriptDocument doc)
+        {
+            XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+            var body = new XElement(w + "body");
+
+            body.Add(CreateWordParagraph(w, $"AI 英语课堂课后巩固练习单 · {doc.ScenarioLabel}",
+                fontSizeHalfPt: 34, colorHex: "1E3A8A", bold: true, spaceAfter: 100));
+            body.Add(CreateWordParagraph(w,
+                $"姓名：____________    班级：____________    日期：{doc.ExportedAt:yyyy-MM-dd}    难度：{doc.DifficultyLabel}",
+                fontSizeHalfPt: 21, colorHex: "334155", bold: false, spaceAfter: 160));
+
+            // Section 1: Weak pronunciation words phonics & spelling practice
+            body.Add(CreateWordParagraph(w, "一、重点发音薄弱词跟读与拼写巩固（每个单词大声读 3 遍并抄写 2 遍）",
+                fontSizeHalfPt: 24, colorHex: "0F172A", bold: true, spaceBefore: 80, spaceAfter: 80));
+
+            List<string> weakWords = doc.CollectAllWeakWords();
+            if (weakWords.Count == 0)
+            {
+                body.Add(CreateWordParagraph(w, "（本节课发音表现优秀，暂无重点薄弱词；请自主挑选 3 个生词抄写巩固。）",
+                    fontSizeHalfPt: 20, colorHex: "64748B", bold: false, spaceAfter: 80));
+            }
+            else
+            {
+                int idx = 1;
+                foreach (string rawWeak in weakWords.Take(10))
+                {
+                    string cleanWord = Regex.Replace(rawWeak, @"\(.*?\)", string.Empty).Trim();
+                    body.Add(CreateWordParagraph(w,
+                        $"{idx}.  {cleanWord}  （课堂得分提示：{rawWeak}）    拼写练习：__________________   __________________",
+                        fontSizeHalfPt: 21, colorHex: "1E293B", bold: false, indentLeft: 200, spaceAfter: 70));
+                    idx++;
+                }
+            }
+
+            // Section 2: Grammar error correction exercises (student mistakes turned into rewrite prompts!)
+            body.Add(CreateWordParagraph(w, "二、课堂高频语法改错挑战（找出错误并写出正确完整的英语句子）",
+                fontSizeHalfPt: 24, colorHex: "0F172A", bold: true, spaceBefore: 180, spaceAfter: 80));
+
+            var grammarTurns = doc.Turns
+                .Where(t => t.GrammarCorrections != null && t.GrammarCorrections.Count > 0)
+                .Take(10)
+                .ToList();
+
+            if (grammarTurns.Count == 0)
+            {
+                body.Add(CreateWordParagraph(w, "（本节课语法表达准确，无高频语法错句！）",
+                    fontSizeHalfPt: 20, colorHex: "64748B", bold: false, spaceAfter: 80));
+            }
+            else
+            {
+                for (int i = 0; i < grammarTurns.Count; i++)
+                {
+                    TutorTranscriptTurn t = grammarTurns[i];
+                    string cats = string.Join(" / ", t.GrammarCorrections.Select(c => c.Category).Distinct());
+                    body.Add(CreateWordParagraph(w,
+                        $"{i + 1}.  [考点：{cats}]  原句：{t.Text}",
+                        fontSizeHalfPt: 21, colorHex: "1E293B", bold: true, indentLeft: 200, spaceAfter: 40));
+                    body.Add(CreateWordParagraph(w,
+                        "     改写：____________________________________________________________",
+                        fontSizeHalfPt: 21, colorHex: "475569", bold: false, indentLeft: 200, spaceAfter: 90));
+                }
+            }
+
+            // Section 3: Model speaking sentences for daily read-aloud check-in
+            body.Add(CreateWordParagraph(w, "三、地道英语口语朗读打卡（回家大声朗读 3 遍，家长签字：__________）",
+                fontSizeHalfPt: 24, colorHex: "0F172A", bold: true, spaceBefore: 180, spaceAfter: 80));
+
+            var tutorSentences = doc.Turns
+                .Where(t => t.ParseClassroomRole() == ClassroomRole.Tutor && !string.IsNullOrWhiteSpace(t.Text))
+                .Take(6)
+                .ToList();
+            for (int i = 0; i < tutorSentences.Count; i++)
+            {
+                TutorTranscriptTurn t = tutorSentences[i];
+                body.Add(CreateWordParagraph(w, $"☐  {i + 1}. {t.Text}",
+                    fontSizeHalfPt: 21, colorHex: "0F766E", bold: false, indentLeft: 200, spaceAfter: 40));
+                if (!string.IsNullOrWhiteSpace(t.Translation))
+                {
+                    body.Add(CreateWordParagraph(w, $"      {t.Translation}",
+                        fontSizeHalfPt: 19, colorHex: "64748B", bold: false, indentLeft: 260, spaceAfter: 60));
+                }
+            }
+
+            // Page Break + Teacher/Parent Answer Key Page
+            if (grammarTurns.Count > 0)
+            {
+                body.Add(new XElement(w + "p",
+                    new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "type", "page")))));
+                body.Add(CreateWordParagraph(w, "参考答案与中文解析（教师 / 家长核对页）",
+                    fontSizeHalfPt: 28, colorHex: "1E3A8A", bold: true, spaceAfter: 120));
+
+                for (int i = 0; i < grammarTurns.Count; i++)
+                {
+                    TutorTranscriptTurn t = grammarTurns[i];
+                    body.Add(CreateWordParagraph(w,
+                        $"{i + 1}. 正确答案：{t.GrammarCorrectedText}",
+                        fontSizeHalfPt: 21, colorHex: "15803D", bold: true, spaceAfter: 35));
+                    foreach (TutorTranscriptGrammarItem g in t.GrammarCorrections)
+                    {
+                        body.Add(CreateWordParagraph(w,
+                            $"   • [{g.Category}] {g.Original} → {g.Suggestion}：{g.Explanation}",
+                            fontSizeHalfPt: 19, colorHex: "475569", bold: false, indentLeft: 240, spaceAfter: 35));
+                    }
+                }
+            }
+
+            body.Add(new XElement(w + "sectPr",
+                new XElement(w + "pgSz", new XAttribute(w + "w", "11906"), new XAttribute(w + "h", "16838")),
+                new XElement(w + "pgMar",
+                    new XAttribute(w + "top", "1134"), new XAttribute(w + "right", "1134"),
+                    new XAttribute(w + "bottom", "1134"), new XAttribute(w + "left", "1134"))));
+
+            var xdoc = new XDocument(
+                new XDeclaration("1.0", "UTF-8", "yes"),
+                new XElement(w + "document",
+                    new XAttribute(XNamespace.Xmlns + "w", w.NamespaceName),
+                    body));
+            return xdoc.ToString(SaveOptions.DisableFormatting);
+        }
+
         // ==================== Zero-Dependency OOXML Word (.docx) Writer ====================
 
         private static void WriteDocx(TutorTranscriptDocument doc, string filePath)
@@ -607,6 +835,18 @@ namespace Whiteboard.App
                 ("平均发音得分", avgScore),
                 ("语法纠错汇总", $"{doc.GrammarCorrectionCount} 处")
             }));
+
+            List<TutorStudentAnalytics> studentBoard = doc.BuildStudentLeaderboard();
+            if (studentBoard.Count > 1)
+            {
+                body.Add(CreateWordParagraph(w, "分学生随堂口语测评汇总",
+                    fontSizeHalfPt: 24, colorHex: "0F172A", bold: true, spaceBefore: 180, spaceAfter: 80));
+                body.Add(CreateSummaryTable(w, studentBoard.Select(s =>
+                {
+                    string sAvg = s.AveragePronunciationScore.HasValue ? $"平均发音 {s.AveragePronunciationScore.Value:F1} 分（{s.PracticeCount} 次）" : "自由对话";
+                    return (s.StudentName, $"发言 {s.TurnCount} 轮｜{sAvg}｜语法润色 {s.GrammarMistakeCount} 处");
+                })));
+            }
 
             body.Add(CreateWordParagraph(w, "一、师生与外教完整对话转写",
                 fontSizeHalfPt: 26, colorHex: "0F172A", bold: true, spaceBefore: 220, spaceAfter: 100));

@@ -251,7 +251,8 @@ namespace Whiteboard.App.Tests
             doc.Turns.Add(new TutorTranscriptTurn
             {
                 Role = "Student",
-                SpeakerLabel = "学生",
+                SpeakerLabel = "学生 · 王小明",
+                StudentName = "王小明",
                 Timestamp = doc.ExportedAt.AddSeconds(12),
                 Text = "I have three book.",
                 Translation = "我有三本书。",
@@ -272,7 +273,33 @@ namespace Whiteboard.App.Tests
                 PronunciationCompletenessScore = 100.0,
                 PronunciationFluencyScore = 92.0,
                 PronunciationEngineName = "本地声学评测 (Wav2Vec2-GOP)",
-                PronunciationWeakWords = new System.Collections.Generic.List<string> { "three(45)" }
+                PronunciationWeakWords = new System.Collections.Generic.List<string> { "three(45)" },
+                PronunciationWords = new System.Collections.Generic.List<TutorTranscriptWordScore>
+                {
+                    new TutorTranscriptWordScore
+                    {
+                        Word = "three",
+                        AccuracyScore = 45.0,
+                        Status = "NeedsPractice",
+                        Phonemes = new System.Collections.Generic.List<TutorTranscriptPhonemeScore>
+                        {
+                            new TutorTranscriptPhonemeScore { Phoneme = "θ", Score = 27.0, Tip = "轻咬舌尖发 /θ/" }
+                        }
+                    }
+                }
+            });
+            doc.Turns.Add(new TutorTranscriptTurn
+            {
+                Role = "Student",
+                SpeakerLabel = "学生 · 李小红",
+                StudentName = "李小红",
+                Timestamp = doc.ExportedAt.AddSeconds(20),
+                Text = "I have three books.",
+                Translation = "我有三本书。",
+                PronunciationOverallScore = 95.0,
+                PronunciationAccuracyScore = 96.0,
+                PronunciationCompletenessScore = 100.0,
+                PronunciationFluencyScore = 92.0
             });
             doc.Turns.Add(new TutorTranscriptTurn
             {
@@ -308,10 +335,32 @@ namespace Whiteboard.App.Tests
             }
 
             TutorTranscriptDocument fromDocx = TutorTranscriptCodec.ImportFromFile(docxPath);
-            Assert(fromDocx.Turns.Count == 3 && fromDocx.EnergyStars == 7 &&
+            Assert(fromDocx.Turns.Count == 4 && fromDocx.EnergyStars == 7 &&
                 fromDocx.Turns[1].PronunciationOverallScore == 86.5 &&
-                fromDocx.Turns[1].GrammarCorrections.Count == 1,
-                "Lossless .docx re-import did not preserve full transcript metadata.");
+                fromDocx.Turns[1].GrammarCorrections.Count == 1 &&
+                fromDocx.Turns[1].PronunciationWords.Count == 1 &&
+                fromDocx.Turns[1].PronunciationWords[0].Phonemes[0].Phoneme == "θ",
+                "Lossless .docx re-import did not preserve full word/phoneme transcript metadata.");
+
+            // Multi-student analytics leaderboard + printable K12 review worksheet (.docx)
+            var leaderboard = fromDocx.BuildStudentLeaderboard();
+            Assert(leaderboard.Count == 2 && leaderboard[0].StudentName == "李小红" && leaderboard[1].StudentName == "王小明",
+                "Student leaderboard should rank by average pronunciation score.");
+            string reviewSummary = TutorWindow.BuildClassroomReviewSummaryText(fromDocx);
+            Assert(reviewSummary.Contains("李小红") && reviewSummary.Contains("王小明") && reviewSummary.Contains("单复数"),
+                "Classroom review summary is missing student or grammar category info.");
+
+            string worksheetPath = Path.Combine(outDir, "k12-homework-worksheet.docx");
+            TutorTranscriptCodec.ExportPrintableWorksheetDocx(doc, worksheetPath);
+            Assert(File.Exists(worksheetPath), "Printable K12 worksheet .docx was not created.");
+            using (var wsZip = ZipFile.OpenRead(worksheetPath))
+            using (Stream wsStream = wsZip.GetEntry("word/document.xml").Open())
+            {
+                string wsText = XDocument.Load(wsStream).Root.Value;
+                Assert(wsText.Contains("课后巩固练习单") && wsText.Contains("three") &&
+                    wsText.Contains("I have three book.") && wsText.Contains("参考答案与中文解析"),
+                    "Printable worksheet .docx is missing expected exercises or answer key.");
+            }
 
             // 2. External Word (.docx) WITHOUT customXml/tutor-transcript.json (simulating teacher's own Word file)
             string externalDocxPath = Path.Combine(outDir, "external-teacher.docx");
@@ -343,11 +392,11 @@ namespace Whiteboard.App.Tests
             TutorTranscriptDocument fromTxt = TutorTranscriptCodec.ImportFromFile(txtPath);
             TutorTranscriptDocument fromJson = TutorTranscriptCodec.ImportFromFile(jsonPath);
             TutorTranscriptDocument fromMd = TutorTranscriptCodec.ImportFromFile(mdPath);
-            Assert(fromTxt.Turns.Count == 3 && fromTxt.Turns[0].Translation == "早上好！你有几本书？",
+            Assert(fromTxt.Turns.Count == 4 && fromTxt.Turns[0].Translation == "早上好！你有几本书？",
                 "TXT round-trip failed.");
-            Assert(fromJson.Turns.Count == 3 && fromJson.AveragePronunciationScore == 86.5,
+            Assert(fromJson.Turns.Count == 4 && fromJson.AveragePronunciationScore == 90.8,
                 "JSON round-trip failed.");
-            Assert(fromMd.Turns.Count == 3, "Markdown round-trip failed.");
+            Assert(fromMd.Turns.Count == 4, "Markdown round-trip failed.");
 
             // 4. Plain English lesson passage (.txt) -> auto-structured as interactive Tutor model cards
             string lessonPath = Path.Combine(outDir, "unit3-reading.txt");

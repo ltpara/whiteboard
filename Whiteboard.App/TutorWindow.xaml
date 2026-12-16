@@ -582,6 +582,23 @@
                                 </Grid>
                             </Border>
 
+                            <!-- Multi-Student Classroom Turn-Taking Switcher -->
+                            <Grid x:Name="ActiveStudentPanel" Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="6" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="ActiveStudentTextBox" Grid.Column="0" Height="32"
+                                         Padding="9,5" FontSize="12" VerticalContentAlignment="Center"
+                                         Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1"
+                                         ToolTip="输入当前上台发言的学生姓名（留空则记为「学生」），导出报告将自动按学生分组统计" />
+                                <Button x:Name="PickNextStudentButton" Grid.Column="2" Content="🎲 抽人"
+                                        Style="{StaticResource PillButton}" Height="32" Padding="10,0" FontSize="12"
+                                        ToolTip="从白板班级点名名单随机抽取下一位同学，未导入名单时自动轮换 1-6 号同学"
+                                        Click="PickNextStudentButton_Click" />
+                            </Grid>
+
                             <TextBlock Text="语音识别语言" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B" Margin="4,0,0,4" />
                             <Border Background="#E6EFFB" CornerRadius="16" Padding="3" Margin="0,0,0,10">
                                 <UniformGrid Rows="1">
@@ -626,32 +643,66 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Row 0: Interactive Word-Tile Follow-Along Challenge Banner -->
-                    <Border x:Name="PracticeBanner" Grid.Row="0" Visibility="Collapsed"
-                            Background="#FFFDF2" BorderBrush="#FCD34D" BorderThickness="2,2,2,4"
-                            CornerRadius="18" Padding="16,12" Margin="0,0,0,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                    <TextBlock Text="🎯 跟读小挑战" FontSize="13.5" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="PracticeMatchSummaryText" Text="· 点击任意单词可听发音，按下方麦克风跟读整句"
-                                               FontSize="12" Foreground="#78716C" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    <!-- Row 0: Lesson Reader Navigation Bar + Interactive Follow-Along Challenge Banner -->
+                    <StackPanel Grid.Row="0">
+                        <Border x:Name="LessonReaderBanner" Visibility="Collapsed"
+                                Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="2,2,2,4"
+                                CornerRadius="18" Padding="16,11" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <TextBlock Text="📖 课文逐句领读" FontSize="13.5" FontWeight="Bold" Foreground="#1D4ED8" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="LessonReaderProgressText" Text="· 第 1 / 1 句"
+                                                   FontSize="12" FontWeight="SemiBold" Foreground="#475569" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="LessonReaderSentenceText" FontSize="17" FontWeight="SemiBold"
+                                               Foreground="#0F172A" TextWrapping="Wrap" />
                                 </StackPanel>
-                                <WrapPanel x:Name="PracticeWordTilesPanel" Margin="0,2,0,0" />
-                                <TextBlock x:Name="PracticeReferenceText" Visibility="Collapsed" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="🐢 慢速示范" Style="{StaticResource BubbleActionButton}" Height="32"
-                                        Margin="0,0,6,0" Click="PracticeSlowListen_Click" />
-                                <Button Content="退出跟读" Style="{StaticResource PillButton}" Height="32"
-                                        Click="ExitPracticeButton_Click" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="LessonPrevButton" Content="⬅ 上一句" Style="{StaticResource PillButton}" Height="32"
+                                            Padding="10,0" Margin="0,0,5,0" Click="LessonPrevButton_Click" />
+                                    <Button x:Name="LessonNextButton" Content="下一句 ➡" Style="{StaticResource PillButton}" Height="32"
+                                            Padding="10,0" Margin="0,0,5,0" Click="LessonNextButton_Click" />
+                                    <Button x:Name="LessonReadSlowButton" Content="🐢 领读" Style="{StaticResource BubbleActionButton}" Height="32"
+                                            Margin="0,0,5,0" Click="LessonReadSlowButton_Click" />
+                                    <Button x:Name="LessonPracticeCurrentButton" Content="🎯 跟读打分" Style="{StaticResource BubbleActionButton}" Height="32"
+                                            Margin="0,0,5,0" Click="LessonPracticeCurrentButton_Click" />
+                                    <Button x:Name="LessonExitButton" Content="退出" Style="{StaticResource PillButton}" Height="32"
+                                            Padding="9,0" Click="LessonExitButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border x:Name="PracticeBanner" Visibility="Collapsed"
+                                Background="#FFFDF2" BorderBrush="#FCD34D" BorderThickness="2,2,2,4"
+                                CornerRadius="18" Padding="16,12" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <TextBlock Text="🎯 跟读小挑战" FontSize="13.5" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="PracticeMatchSummaryText" Text="· 点击任意单词可听发音，按下方麦克风跟读整句"
+                                                   FontSize="12" Foreground="#78716C" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <WrapPanel x:Name="PracticeWordTilesPanel" Margin="0,2,0,0" />
+                                    <TextBlock x:Name="PracticeReferenceText" Visibility="Collapsed" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="🐢 慢速示范" Style="{StaticResource BubbleActionButton}" Height="32"
+                                            Margin="0,0,6,0" Click="PracticeSlowListen_Click" />
+                                    <Button Content="退出跟读" Style="{StaticResource PillButton}" Height="32"
+                                            Click="ExitPracticeButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
 
                     <!-- Row 1: Storybook Conversation Stream -->
                     <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
@@ -1026,7 +1077,18 @@
                             </Grid>
                             <Button x:Name="DrawerPinSummaryButton" Content="📌 汇总重点对话到白板页"
                                     Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="36"
-                                    Click="PinSummaryToBoard_Click" />
+                                    Margin="0,0,0,8" Click="PinSummaryToBoard_Click" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Content="📊 本课学情复盘" Style="{StaticResource PillButton}" Height="36"
+                                        Click="ShowClassroomReview_Click" />
+                                <Button Grid.Column="2" Content="📝 导出巩固练习单" Style="{StaticResource PillButton}" Height="36"
+                                        Click="ExportWorksheet_Click" />
+                            </Grid>
                         </StackPanel>
                     </ScrollViewer>
 

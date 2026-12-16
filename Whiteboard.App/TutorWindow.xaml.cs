@@ -651,6 +651,8 @@ namespace Whiteboard.App
             }
             if (!string.IsNullOrWhiteSpace(_practiceReference) && PracticeBanner.Visibility == Visibility.Visible)
                 RenderPracticeWordTiles(TutorK12Helpers.BuildInitialWordTiles(_practiceReference));
+            if (LessonReaderBanner != null && LessonReaderBanner.Visibility == Visibility.Visible)
+                UpdateLessonReaderDisplay();
             RefreshHintChipsFontSize();
             SessionStatusText.Text = _largeTextMode
                 ? "🔍 已开启大字课堂模式，后排同学也能看清每句英文、音标与提示。"
@@ -3342,6 +3344,8 @@ namespace Whiteboard.App
 
             bool isTutor = role == ClassroomRole.Tutor;
             var card = new MessageCard(role, Guid.NewGuid(), language);
+            if (role == ClassroomRole.Student)
+                card.StudentName = GetActiveStudentDisplayName();
 
             var bubble = new Border
             {
@@ -3361,9 +3365,12 @@ namespace Whiteboard.App
             var header = new Grid { Margin = new Thickness(0, 0, 0, 5) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            string headerLabel = role == ClassroomRole.Student && !string.IsNullOrWhiteSpace(card.StudentName)
+                ? $"👤 {card.StudentName}"
+                : RoleLabel(role);
             var roleText = new TextBlock
             {
-                Text = RoleLabel(role),
+                Text = headerLabel,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = RoleBrush(role)
@@ -3795,6 +3802,7 @@ namespace Whiteboard.App
             public PronunciationScoreSummary PronunciationSummary { get; set; }
             public string PracticeReferenceText { get; set; }
             public AudioClip RecordedPracticeAudio { get; set; }
+            public string StudentName { get; set; }
 
             public MessageCard(ClassroomRole role, Guid turnId, SpeechLanguage language)
             {

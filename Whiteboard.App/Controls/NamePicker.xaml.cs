@@ -30,6 +30,8 @@ namespace Whiteboard.App.Controls
             ResetRound();
         }
 
+        internal IReadOnlyList<string> GetLoadedNames() => Array.AsReadOnly(_names);
+
         private void Hide_Click(object sender, RoutedEventArgs e) => Visibility = Visibility.Collapsed;
         private void Reset_Click(object sender, RoutedEventArgs e) => ResetRound();
 

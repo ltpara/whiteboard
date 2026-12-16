@@ -163,7 +163,8 @@ namespace Whiteboard.App
                 describePronunciationBackend: describePronunciationBackend,
                 insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard,
                 ownsSpeechRecognition: false,
-                ownsSpeechSynthesis: false);
+                ownsSpeechSynthesis: false,
+                getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>());
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()

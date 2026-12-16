@@ -13,15 +13,144 @@ namespace Whiteboard.App
 {
     public partial class TutorWindow
     {
+        private readonly Random _studentPickerRandom = new Random();
+        private readonly List<string> _lessonReaderSentences = new List<string>();
+        private int _lessonReaderIndex;
+        private int _fallbackStudentSlotIndex;
+
+        private string GetActiveStudentDisplayName()
+        {
+            return (ActiveStudentTextBox?.Text ?? string.Empty).Trim();
+        }
+
+        private void PickNextStudentButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            IReadOnlyList<string> roster = _services.GetClassRosterNames != null
+                ? _services.GetClassRosterNames()
+                : Array.Empty<string>();
+            string current = GetActiveStudentDisplayName();
+            string picked;
+            if (roster != null && roster.Count > 0)
+            {
+                if (roster.Count == 1)
+                {
+                    picked = roster[0];
+                }
+                else
+                {
+                    var candidates = roster.Where(n => !string.Equals(n, current, StringComparison.Ordinal)).ToList();
+                    picked = candidates.Count > 0
+                        ? candidates[_studentPickerRandom.Next(candidates.Count)]
+                        : roster[_studentPickerRandom.Next(roster.Count)];
+                }
+            }
+            else
+            {
+                _fallbackStudentSlotIndex = (_fallbackStudentSlotIndex % 6) + 1;
+                picked = $"{_fallbackStudentSlotIndex}号同学";
+            }
+
+            ActiveStudentTextBox.Text = picked;
+            StudentRoleRadio.IsChecked = true;
+            SessionStatusText.Text = $"🎲 请「{picked}」上台与 {_activeTutorName} 对话或跟读打分！";
+        }
+
+        internal void StartLessonReaderMode(IEnumerable<string> sentences)
+        {
+            _lessonReaderSentences.Clear();
+            if (sentences != null)
+            {
+                foreach (string s in sentences)
+                {
+                    string cleaned = (s ?? string.Empty).Trim();
+                    if (cleaned.Length > 0) _lessonReaderSentences.Add(cleaned);
+                }
+            }
+            if (_lessonReaderSentences.Count == 0)
+            {
+                if (LessonReaderBanner != null) LessonReaderBanner.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _lessonReaderIndex = 0;
+            UpdateLessonReaderDisplay();
+            if (LessonReaderBanner != null) LessonReaderBanner.Visibility = Visibility.Visible;
+        }
+
+        private void UpdateLessonReaderDisplay()
+        {
+            if (_lessonReaderSentences.Count == 0 || LessonReaderSentenceText == null) return;
+            _lessonReaderIndex = Math.Max(0, Math.Min(_lessonReaderSentences.Count - 1, _lessonReaderIndex));
+            LessonReaderProgressText.Text = $"· 第 {_lessonReaderIndex + 1} / {_lessonReaderSentences.Count} 句";
+            LessonReaderSentenceText.Text = _lessonReaderSentences[_lessonReaderIndex];
+            LessonReaderSentenceText.FontSize = _largeTextMode ? 21 : 17;
+            LessonPrevButton.IsEnabled = _lessonReaderIndex > 0;
+            LessonNextButton.IsEnabled = _lessonReaderIndex < _lessonReaderSentences.Count - 1;
+        }
+
+        private void LessonPrevButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_lessonReaderIndex <= 0) return;
+            _lessonReaderIndex--;
+            UpdateLessonReaderDisplay();
+        }
+
+        private void LessonNextButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_lessonReaderIndex >= _lessonReaderSentences.Count - 1) return;
+            _lessonReaderIndex++;
+            UpdateLessonReaderDisplay();
+        }
+
+        private void LessonReadSlowButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_lessonReaderSentences.Count == 0 || _closing || _processingTurn || _isCalibrating || _isRestarting)
+                return;
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+            string sentence = _lessonReaderSentences[_lessonReaderIndex];
+            SessionStatusText.Text = $"🐢 课文慢速领读（第 {_lessonReaderIndex + 1}/{_lessonReaderSentences.Count} 句）";
+            StartOperation(() => SpeakReplyAsync(sentence, _sessionId, _sessionCancellation.Token, speedOverride: 0.80f));
+        }
+
+        private void LessonPracticeCurrentButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_lessonReaderSentences.Count == 0 || _closing || _processingTurn || _tutorReplyInProgress || _isCalibrating)
+                return;
+            EnterPracticeMode(_lessonReaderSentences[_lessonReaderIndex]);
+        }
+
+        private void LessonExitButton_Click(object sender, RoutedEventArgs e)
+        {
+            _lessonReaderSentences.Clear();
+            if (LessonReaderBanner != null) LessonReaderBanner.Visibility = Visibility.Collapsed;
+            SessionStatusText.Text = "已退出课文逐句领读模式。";
+        }
+
         private void TranscriptMenuButton_Click(object sender, RoutedEventArgs e)
         {
             if (_closing) return;
             var menu = new ContextMenu();
 
+            var reviewItem = new MenuItem { Header = "📊 本课学情复盘与错题本…" };
+            reviewItem.Click += ShowClassroomReview_Click;
+            reviewItem.IsEnabled = _cards.Count > 0;
+            menu.Items.Add(reviewItem);
+
             var exportItem = new MenuItem { Header = "💾 导出课堂记录（Word .docx / .txt / .json / .md）…" };
             exportItem.Click += ExportTranscript_Click;
             exportItem.IsEnabled = _cards.Count > 0;
             menu.Items.Add(exportItem);
+
+            var worksheetItem = new MenuItem { Header = "📝 导出可打印课后巩固练习单（Word .docx）…" };
+            worksheetItem.Click += ExportWorksheet_Click;
+            worksheetItem.IsEnabled = _cards.Count > 0;
+            menu.Items.Add(worksheetItem);
+
+            menu.Items.Add(new Separator());
 
             var importItem = new MenuItem { Header = "📂 导入记录或英语教案素材（.docx / .txt / .json）…" };
             importItem.Click += ImportTranscript_Click;
@@ -42,6 +171,96 @@ namespace Whiteboard.App
                 menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             }
             menu.IsOpen = true;
+        }
+
+        private void ShowClassroomReview_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            if (_cards.Count == 0)
+            {
+                SessionStatusText.Text = "本节课还没有对话记录，开始对话后可查看学情复盘。";
+                return;
+            }
+
+            TutorTranscriptDocument doc = BuildTranscriptDocument();
+            string reviewText = BuildClassroomReviewSummaryText(doc);
+            MessageBox.Show(this, reviewText, $"📊 本课学情复盘 · {doc.ScenarioLabel}",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        internal static string BuildClassroomReviewSummaryText(TutorTranscriptDocument doc)
+        {
+            var sb = new System.Text.StringBuilder();
+            string avgScore = doc.AveragePronunciationScore.HasValue ? $"{doc.AveragePronunciationScore.Value:F1} 分" : "暂无跟读评分";
+            sb.AppendLine($"场景：{doc.ScenarioLabel}　|　难度：{doc.DifficultyLabel}　|　外教：{doc.TutorName}");
+            sb.AppendLine($"总互动：{doc.Turns.Count} 轮　|　能量星：{doc.EnergyStars} ⭐　|　平均发音分：{avgScore}");
+            sb.AppendLine();
+
+            List<TutorStudentAnalytics> students = doc.BuildStudentLeaderboard();
+            if (students.Count > 0)
+            {
+                sb.AppendLine("【分学生课堂表现】");
+                foreach (TutorStudentAnalytics s in students)
+                {
+                    string scoreStr = s.AveragePronunciationScore.HasValue ? $"平均发音 {s.AveragePronunciationScore.Value:F1} 分" : "自由对话";
+                    sb.AppendLine($"• {s.StudentName}：发言 {s.TurnCount} 轮｜{scoreStr}｜语法润色 {s.GrammarMistakeCount} 处");
+                }
+                sb.AppendLine();
+            }
+
+            Dictionary<string, int> cats = doc.BuildGrammarCategoryCounts();
+            if (cats.Count > 0)
+            {
+                sb.AppendLine("【高频语法考点分布】");
+                sb.AppendLine(string.Join("　|　", cats.OrderByDescending(k => k.Value).Select(k => $"{k.Key}：{k.Value} 次")));
+                sb.AppendLine();
+            }
+
+            List<string> weakWords = doc.CollectAllWeakWords();
+            if (weakWords.Count > 0)
+            {
+                sb.AppendLine("【本课发音薄弱词汇总】");
+                sb.AppendLine(string.Join("、", weakWords.Take(12)));
+                sb.AppendLine();
+            }
+
+            sb.AppendLine("提示：点击「📄 记录 → 导出可打印课后巩固练习单」可一键生成带参考答案页的 Word (.docx) 作业纸！");
+            return sb.ToString();
+        }
+
+        private void ExportWorksheet_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            if (_cards.Count == 0)
+            {
+                SessionStatusText.Text = "当前还没有可生成巩固练习单的课堂内容。";
+                return;
+            }
+
+            TutorTranscriptDocument doc = BuildTranscriptDocument();
+            string safeScenario = SanitizeFileNameSegment(doc.ScenarioLabel);
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出可打印课后巩固练习单（Word .docx）",
+                FileName = $"英语课后巩固练习单_{safeScenario}_{DateTime.Now:yyyyMMdd}.docx",
+                DefaultExt = ".docx",
+                Filter = "Word 练习单 (*.docx)|*.docx"
+            };
+
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                TutorTranscriptCodec.ExportPrintableWorksheetDocx(doc, dialog.FileName);
+                SessionStatusText.Text = $"📝 已生成可打印课后巩固练习单：{Path.GetFileName(dialog.FileName)}";
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Failed to export printable K12 worksheet.", ex);
+                SessionStatusText.Text = "导出练习单失败：" + ex.Message;
+                MessageBox.Show(this, "导出练习单失败：" + ex.Message, "导出失败",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void ExportTranscript_Click(object sender, RoutedEventArgs e)
@@ -166,13 +385,14 @@ namespace Whiteboard.App
                 if (text.Length == 0) continue;
 
                 string speakerLabel = card.Role == ClassroomRole.Student
-                    ? "学生"
+                    ? (string.IsNullOrWhiteSpace(card.StudentName) ? "学生" : $"学生 · {card.StudentName}")
                     : (card.Role == ClassroomRole.Teacher ? "教师" : $"外教 {_activeTutorName}");
 
                 var turn = new TutorTranscriptTurn
                 {
                     Role = card.Role.ToString(),
                     SpeakerLabel = speakerLabel,
+                    StudentName = card.StudentName ?? string.Empty,
                     Timestamp = card.Timestamp,
                     Text = text,
                     Translation = (card.TranslationText?.Text ?? string.Empty).Trim(),
@@ -373,6 +593,8 @@ namespace Whiteboard.App
                 TutorTranscriptTurn lastTutor = imported.Turns.LastOrDefault(t => t.ParseClassroomRole() == ClassroomRole.Tutor);
                 if (lastTutor != null)
                     UpdateReplyHintChips(lastTutor.Text);
+                if (imported.ImportedAsLessonMaterial)
+                    StartLessonReaderMode(imported.Turns.Select(t => t.Text));
                 ConversationScrollViewer.ScrollToEnd();
             }
 
