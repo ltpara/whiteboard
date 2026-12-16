@@ -30,25 +30,29 @@ namespace Whiteboard.App
         {
             if (!CanUseTeachingTools) return;
             TeachingToolsPopup.IsOpen = false;
-            OpenTutorWindowCore();
+            OpenTutorWindowCore(dockRight: true);
         }
 
         private void OpenTutorTool_Click(object sender, RoutedEventArgs e)
         {
             SubjectToolsPopup.IsOpen = false;
             if (_isPreviewMode) return;
-            OpenTutorWindowCore();
+            OpenTutorWindowCore(dockRight: false);
         }
 
-        private void OpenTutorWindowCore()
+        private void OpenTutorWindowCore(bool dockRight = false)
         {
             FinishCanvasInteraction();
 
             if (_tutorWindow != null)
             {
+                if (!_tutorWindow.IsVisible) _tutorWindow.Show();
                 if (_tutorWindow.WindowState == WindowState.Minimized)
                     _tutorWindow.WindowState = WindowState.Normal;
+                if (dockRight)
+                    _tutorWindow.SetDockMode(CompanionDockMode.DockedRight);
                 _tutorWindow.Activate();
+                RefreshAiCompanionOrbState();
                 return;
             }
 
@@ -60,8 +64,12 @@ namespace Whiteboard.App
                 {
                     if (ReferenceEquals(_tutorWindow, window))
                         _tutorWindow = null;
+                    RefreshAiCompanionOrbState();
                 };
+                if (dockRight)
+                    window.SetDockMode(CompanionDockMode.DockedRight);
                 window.Show();
+                RefreshAiCompanionOrbState();
             }
             catch (Exception exception)
             {
@@ -164,7 +172,9 @@ namespace Whiteboard.App
                 insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard,
                 ownsSpeechRecognition: false,
                 ownsSpeechSynthesis: false,
-                getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>());
+                getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>(),
+                openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
+                onMinimizedToOrb: RefreshAiCompanionOrbState);
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()

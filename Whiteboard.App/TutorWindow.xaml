@@ -734,17 +734,53 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Row 1: Storybook Conversation Stream -->
-                    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
-                            CornerRadius="22" Padding="16,14">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05" Color="#1E3A8A" />
-                        </Border.Effect>
-                        <ScrollViewer x:Name="ConversationScrollViewer" VerticalScrollBarVisibility="Auto"
-                                      HorizontalScrollBarVisibility="Disabled">
-                            <StackPanel x:Name="ConversationPanel" Margin="0,0,6,0" />
-                        </ScrollViewer>
-                    </Border>
+                    <!-- Row 1: Cinema Bilingual Subtitle Stage Card + Storybook Conversation Stream -->
+                    <Grid Grid.Row="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Big-Screen Cinema Bilingual Subtitle Stage Card (8m back-row visibility) -->
+                        <Border x:Name="StageSubtitleCard" Grid.Row="0" Visibility="Collapsed"
+                                CornerRadius="20" Padding="20,16" Margin="0,0,0,10"
+                                BorderBrush="#60A5FA" BorderThickness="2">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#0F172A" Offset="0" />
+                                    <GradientStop Color="#1E3A8A" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <StackPanel>
+                                <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                                    <Border x:Name="StageSubtitleScoreBadge" DockPanel.Dock="Right" Visibility="Collapsed"
+                                            Background="#16A34A" CornerRadius="12" Padding="11,3" VerticalAlignment="Center">
+                                        <TextBlock x:Name="StageSubtitleScoreText" Text="🎯 95 分" FontSize="14"
+                                                   FontWeight="Bold" Foreground="White" />
+                                    </Border>
+                                    <TextBlock x:Name="StageSubtitleSpeakerText" Text="🤖 Emma" FontSize="14"
+                                               FontWeight="Bold" Foreground="#93C5FD" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock x:Name="StageSubtitleEnglishText" Text="Hello! Ready for English class?"
+                                           FontSize="30" FontWeight="Bold" Foreground="White"
+                                           TextWrapping="Wrap" LineHeight="40" />
+                                <TextBlock x:Name="StageSubtitleChineseText" Text="准备好开始英语课了吗？"
+                                           FontSize="20" Foreground="#DBEAFE" Margin="0,8,0,0"
+                                           TextWrapping="Wrap" LineHeight="28" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
+                                CornerRadius="22" Padding="16,14">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05" Color="#1E3A8A" />
+                            </Border.Effect>
+                            <ScrollViewer x:Name="ConversationScrollViewer" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="ConversationPanel" Margin="0,0,6,0" />
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
 
                     <!-- Row 2: K12 Smart Reply Hint Chips (Scaffolding Bar) -->
                     <Border x:Name="HintChipsBar" Grid.Row="2" Visibility="Collapsed"
@@ -777,10 +813,43 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
+                            <!-- Reachable Bottom Classroom Ergonomics Strip (waist/chest height on 86" nano-blackboard) -->
+                            <WrapPanel x:Name="BottomQuickControlsBar" Grid.Row="0" Margin="0,0,0,8">
+                                <ToggleButton x:Name="ContinuousDialogueToggle" Style="{StaticResource PillToggleButton}"
+                                              Content="🔄 连续对话" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                              ToolTip="外教说完自动进入聆听，停顿 2.2 秒自动提交，无需频繁点按麦克风"
+                                              Checked="ContinuousDialogueToggle_Changed" Unchecked="ContinuousDialogueToggle_Changed" />
+                                <ToggleButton x:Name="StageSubtitleToggle" Style="{StaticResource PillToggleButton}"
+                                              Content="🎬 字幕舞台" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                              ToolTip="开启超大双语字幕舞台模式，8 米外后排学生一目了然"
+                                              Checked="StageSubtitleToggle_Changed" Unchecked="StageSubtitleToggle_Changed" />
+                                <Button x:Name="TriggerGreetingButton" Style="{StaticResource PillButton}"
+                                        Content="👋 外教开场" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                        ToolTip="让虚拟外教主动语音问好破冰，瞬间营造英语课堂氛围"
+                                        Click="TriggerGreetingButton_Click" />
+                                <ToggleButton x:Name="TutorDockRightToggle" Style="{StaticResource PillToggleButton}"
+                                              Content="◧ 右侧分屏" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                              ToolTip="停靠白板右侧分屏，左边看课件板书、右边外教互动"
+                                              Checked="TutorDockRightToggle_Changed" Unchecked="TutorDockRightToggle_Changed" />
+                                <Button x:Name="TutorSwitchToTranslationButton" Style="{StaticResource PillButton}"
+                                        Content="🌐 实时互译" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                        Visibility="Collapsed" ToolTip="一键切换到语音实时中英互译"
+                                        Click="TutorSwitchToTranslation_Click" />
+                                <Button x:Name="BottomPinToBoardButton" Style="{StaticResource PillButton}"
+                                        Content="📌 上板" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                        Visibility="Collapsed" ToolTip="一键汇总重点对话插入当前白板页"
+                                        Click="PinSummaryToBoard_Click" />
+                                <Button x:Name="TutorMinimizeToOrbButton" Style="{StaticResource PillButton}"
+                                        Content="🫧 收起" Height="34" Padding="11,0" Margin="0,0,0,4"
+                                        Visibility="Collapsed" ToolTip="收起到白板悬浮球，保留当前对话进度"
+                                        Click="TutorMinimizeToOrb_Click" />
+                            </WrapPanel>
+
                             <!-- Live Waveform & Interim Transcript Strip -->
-                            <Border x:Name="LiveVoiceStrip" Grid.Row="0" Visibility="Collapsed"
+                            <Border x:Name="LiveVoiceStrip" Grid.Row="1" Visibility="Collapsed"
                                     Background="#FFF5F7" BorderBrush="#FECDD3" BorderThickness="1.5"
                                     CornerRadius="14" Padding="12,8" Margin="0,0,0,10">
                                 <Grid>
@@ -819,7 +888,7 @@
                             </Border>
 
                             <!-- Optional Post-Recognition Review & Redo Strip -->
-                            <Border x:Name="RecognitionReviewStrip" Grid.Row="1" Visibility="Collapsed"
+                            <Border x:Name="RecognitionReviewStrip" Grid.Row="2" Visibility="Collapsed"
                                     Background="#F0F9FF" BorderBrush="#93C5FD" BorderThickness="1.5,1.5,1.5,3"
                                     CornerRadius="14" Padding="12,9" Margin="0,0,0,10">
                                 <Grid>
@@ -852,7 +921,7 @@
                             </Border>
 
                             <!-- Voice Control Mode (Default) -->
-                            <Grid x:Name="VoiceDockPanel" Grid.Row="2">
+                            <Grid x:Name="VoiceDockPanel" Grid.Row="3">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -919,7 +988,7 @@
                             </Grid>
 
                             <!-- Keyboard Input Mode -->
-                            <Grid x:Name="KeyboardDockPanel" Grid.Row="2" Visibility="Collapsed" Margin="0,4,0,4">
+                            <Grid x:Name="KeyboardDockPanel" Grid.Row="3" Visibility="Collapsed" Margin="0,4,0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />

@@ -161,6 +161,8 @@ namespace Whiteboard.App
 
                 Border scoreCard = BuildPronunciationScoreCard(summary, referenceText, audio);
                 card.FeedbackPanel.Children.Add(scoreCard);
+                string spkLabel = string.IsNullOrWhiteSpace(card.StudentName) ? "👤 学生" : $"👤 {card.StudentName}";
+                UpdateStageSubtitle(spkLabel, referenceText, $"总分 {summary.OverallScore:F0} 分（{summary.GradeTitle}）", summary.OverallScore);
 
                 if (summary.OverallScore >= 90.0)
                 {

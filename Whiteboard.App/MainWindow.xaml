@@ -606,6 +606,81 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Canvas selected-text following quick capsule bar (iFlytek-style 1-tap speak / translate / follow-along) -->
+                <Border x:Name="CanvasTextQuickBar" Visibility="Collapsed" Grid.Row="0" Panel.ZIndex="1018"
+                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,14,0,0"
+                        Background="#FAFFFFFF" BorderBrush="#93C5FD" BorderThickness="1.4"
+                        CornerRadius="19" Padding="6,4" Effect="{StaticResource FloatShadow}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="CanvasQuickSpeakButton" Content="🔊 朗读" Style="{StaticResource PanelButton}"
+                                Height="30" Padding="10,0" Margin="0,0,4,0" FontSize="12.5"
+                                ToolTip="直接朗读当前选中的英文/中文文本" Click="CanvasQuickSpeak_Click" />
+                        <Button x:Name="CanvasQuickTranslateButton" Content="🌐 互译" Style="{StaticResource PanelButton}"
+                                Height="30" Padding="10,0" Margin="0,0,4,0" FontSize="12.5"
+                                ToolTip="一键中英互译并弹出双语浮卡" Click="CanvasQuickTranslate_Click" />
+                        <Button x:Name="CanvasQuickPracticeButton" Content="🎯 外教跟读" Style="{StaticResource PrimaryButton}"
+                                Height="30" Padding="11,0" FontSize="12.5"
+                                ToolTip="将选中句子直接送入右侧分屏外教进行跟读打分" Click="CanvasQuickPractice_Click" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Floating Draggable AI English Companion Orb (always accessible in prep & teaching modes) -->
+                <StackPanel x:Name="AiCompanionDock" Grid.Row="0" Panel.ZIndex="1025"
+                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,82">
+                    <StackPanel.RenderTransform>
+                        <TranslateTransform x:Name="AiCompanionTranslate" X="0" Y="0" />
+                    </StackPanel.RenderTransform>
+                    <Border x:Name="AiCompanionMenuPanel" Visibility="Collapsed"
+                            Background="#FAFFFFFF" BorderBrush="#BFDBFE" BorderThickness="1.5"
+                            CornerRadius="16" Padding="8" Margin="0,0,0,8" Effect="{StaticResource FloatShadow}">
+                        <StackPanel Width="146">
+                            <TextBlock Text="✨ AI 英语同窗" FontSize="12" FontWeight="Bold" Foreground="#1E40AF"
+                                       Margin="6,2,6,6" />
+                            <Button x:Name="AiOrbTutorSplitButton" Content="🤖 外教右侧分屏"
+                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
+                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbTutorSplit_Click" />
+                            <Button x:Name="AiOrbTranslateSplitButton" Content="🌐 语音实时互译"
+                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
+                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbTranslateSplit_Click" />
+                            <Button x:Name="AiOrbPracticeSelectedButton" Content="🎯 选中文本跟读"
+                                    Style="{StaticResource PanelButton}" Height="36" Margin="0,0,0,4"
+                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbPracticeSelected_Click" />
+                            <Button x:Name="AiOrbReviewButton" Content="📊 本课学情复盘"
+                                    Style="{StaticResource PanelButton}" Height="36"
+                                    HorizontalContentAlignment="Left" Padding="10,0" Click="AiOrbReview_Click" />
+                        </StackPanel>
+                    </Border>
+                    <StackPanel HorizontalAlignment="Right">
+                        <Border x:Name="AiOrbButton" Width="62" Height="62" CornerRadius="31" Cursor="Hand"
+                                BorderBrush="White" BorderThickness="2.5" Effect="{StaticResource FloatShadow}"
+                                ToolTip="AI 英语同窗（单击展开快捷栏，长按可拖拽贴边）"
+                                PreviewMouseLeftButtonDown="AiOrbButton_PreviewMouseLeftButtonDown"
+                                PreviewMouseMove="AiOrbButton_PreviewMouseMove"
+                                PreviewMouseLeftButtonUp="AiOrbButton_PreviewMouseLeftButtonUp">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#2563EB" Offset="0" />
+                                    <GradientStop Color="#4F46E5" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <TextBlock Text="🤖" FontSize="22" HorizontalAlignment="Center" Margin="0,-2,0,-2" />
+                                    <TextBlock Text="AI同窗" FontSize="10" FontWeight="Bold" Foreground="White"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
+                                <Ellipse x:Name="AiOrbActiveDot" Width="13" Height="13" Fill="#22C55E"
+                                         Stroke="White" StrokeThickness="2" Visibility="Collapsed"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,2,0" />
+                            </Grid>
+                        </Border>
+                        <Border x:Name="AiOrbStatusTag" Visibility="Collapsed" Background="#1E293B"
+                                CornerRadius="8" Padding="6,2" Margin="0,4,0,0" HorizontalAlignment="Center">
+                            <TextBlock x:Name="AiOrbStatusTagText" Text="已收起" FontSize="10" Foreground="White" />
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+
                 <!-- Floating zoom pill -->
                 <Border x:Name="ZoomControlsPanel" Grid.Row="0" Panel.ZIndex="900"
                         HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,20"

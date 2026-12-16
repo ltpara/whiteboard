@@ -6641,6 +6641,7 @@ namespace Whiteboard.App
             RefreshAnimationInspector();
             RefreshMediaSettings();
             RefreshExternalResource();
+            UpdateCanvasTextQuickBar();
         }
 
         private void UpdateElementSelectionVisuals()

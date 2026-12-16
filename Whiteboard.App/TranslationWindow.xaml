@@ -151,12 +151,25 @@
                     Click="SwapDirectionButton_Click" />
 
             <StackPanel Grid.Column="3" Orientation="Horizontal">
-                <ToggleButton x:Name="LargeDisplayToggle" Content="🔍 大字投屏" Height="38" Padding="12,0"
-                              Margin="0,0,8,0" FontSize="13" FontWeight="SemiBold"
+                <ToggleButton x:Name="DockRightToggleButton" Content="◧ 分屏" Height="38" Padding="11,0"
+                              Margin="0,0,6,0" FontSize="13" FontWeight="SemiBold"
+                              Background="White" BorderBrush="#CBD5E1" Foreground="#1E293B"
+                              Cursor="Hand" ToolTip="停靠白板右侧分屏，边看课件边实时互译"
+                              Checked="DockRightToggleButton_Changed" Unchecked="DockRightToggleButton_Changed" />
+                <ToggleButton x:Name="LargeDisplayToggle" Content="🔍 大字" Height="38" Padding="11,0"
+                              Margin="0,0,6,0" FontSize="13" FontWeight="SemiBold"
                               Background="White" BorderBrush="#CBD5E1" Foreground="#1E293B"
                               Cursor="Hand" ToolTip="一键放大原文、译文与音标，方便纳米黑板后排学生观看"
                               Checked="LargeDisplayToggle_Changed" Unchecked="LargeDisplayToggle_Changed" />
-                <Button x:Name="SettingsButton" Content="⚙ 翻译引擎设置…"
+                <Button x:Name="SwitchToTutorButton" Content="🤖 外教"
+                        Style="{StaticResource SoftActionButton}" Height="38" Margin="0,0,6,0"
+                        Visibility="Collapsed" ToolTip="切换到 AI 英语外教"
+                        Click="SwitchToTutorButton_Click" />
+                <Button x:Name="MinimizeToOrbButton" Content="🫧 收起"
+                        Style="{StaticResource SoftActionButton}" Height="38" Margin="0,0,6,0"
+                        Visibility="Collapsed" ToolTip="收起到白板悬浮球，不丢当前翻译记录"
+                        Click="MinimizeToOrbButton_Click" />
+                <Button x:Name="SettingsButton" Content="⚙ 设置…"
                         Style="{StaticResource SoftActionButton}" Height="38"
                         Visibility="Collapsed" Click="SettingsButton_Click" />
             </StackPanel>
@@ -264,6 +277,11 @@
             </StackPanel>
 
             <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SendToTutorPracticeButton" Content="🎯 送去跟读"
+                        Style="{StaticResource SoftActionButton}" Height="44" Margin="0,0,8,0"
+                        Visibility="Collapsed" IsEnabled="False"
+                        ToolTip="把当前英文句子直接送去 AI 英语外教进行跟读打分"
+                        Click="SendToTutorPracticeButton_Click" />
                 <Button x:Name="InsertToBoardButton" Content="📌 插入白板"
                         Style="{StaticResource SoftActionButton}" Height="44" Margin="0,0,8,0"
                         Visibility="Collapsed" IsEnabled="False"

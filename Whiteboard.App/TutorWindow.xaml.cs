@@ -138,6 +138,7 @@ namespace Whiteboard.App
             CheckOptionalModels();
             InitializeSelectors();
             InitializePronunciationSettingsSection();
+            InitializeClassroomInteractionControls();
             RefreshMicrophones();
             if (_services.OpenTranslationSettings != null)
                 TranslationSettingsButton.Visibility = Visibility.Visible;
@@ -1480,6 +1481,7 @@ namespace Whiteboard.App
 
                 _audioCapture.StartRecording();
                 _recordingStartedUtc = DateTime.UtcNow;
+                ResetContinuousSilenceTracking();
                 SetCaptureControlsEnabled(false);
                 _previewTimer.Start();
                 _recordingLimitTimer.Stop();
@@ -1544,6 +1546,7 @@ namespace Whiteboard.App
                 MicPulseScale.ScaleY = 0.96 + visualLevel * 0.24;
                 MicPulseRing.Opacity = 0.35 + visualLevel * 0.55;
                 TutorAvatar.SetListeningLevel(visualLevel);
+                OnContinuousDialogueLevelChanged(e.RootMeanSquare, e.Peak);
             }), DispatcherPriority.Background);
         }
 
@@ -1930,8 +1933,10 @@ namespace Whiteboard.App
 
                                 replyFinished = true;
                                 speechStream.CompleteInput();
+                                UpdateStageSubtitle($"🤖 {_activeTutorName}", reply.Text, string.Empty);
                                 TryStartPostReplyBackgroundTasks();
                                 await playbackTask;
+                                ScheduleContinuousAutoListenIfEnabled(sessionId);
                             }
                             finally
                             {
@@ -2011,6 +2016,14 @@ namespace Whiteboard.App
                 if (_closing || !IsCurrentSession(sessionId) || result.TurnId != card.TurnId || result.Revision != revision)
                     return;
                 card.TranslationText.Text = result.TranslatedText;
+                if (ReferenceEquals(card, _cards.LastOrDefault()))
+                {
+                    string spk = card.Role == ClassroomRole.Tutor ? $"🤖 {_activeTutorName}"
+                        : (card.Role == ClassroomRole.Teacher ? "👩‍🏫 教师"
+                            : (string.IsNullOrWhiteSpace(card.StudentName) ? "👤 学生" : $"👤 {card.StudentName}"));
+                    UpdateStageSubtitle(spk, card.SourceTextBox.Text.Trim(), result.TranslatedText,
+                        card.PronunciationSummary?.OverallScore);
+                }
                 if (card.ReadTranslationButton != null)
                 {
                     bool hasText = !string.IsNullOrWhiteSpace(result.TranslatedText);
@@ -3192,6 +3205,7 @@ namespace Whiteboard.App
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            CancelContinuousAutoListen();
             _closing = true;
             _windowCancellation.Cancel();
             _activeSpeechCancellation?.Cancel();

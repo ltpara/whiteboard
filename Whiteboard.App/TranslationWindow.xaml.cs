@@ -32,6 +32,8 @@ namespace Whiteboard.App
         private bool _suppressDirectionChanged;
         private bool _closing;
         private bool _largeDisplayMode;
+        private bool _suppressDockToggle;
+        private CompanionDockMode _dockMode = CompanionDockMode.FloatingCenter;
         private string _activeDictionaryWord;
         private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
 
@@ -80,6 +82,12 @@ namespace Whiteboard.App
                 SettingsButton.Visibility = Visibility.Visible;
             if (_services.InsertToWhiteboard != null)
                 InsertToBoardButton.Visibility = Visibility.Visible;
+            if (_services.OpenTutorWindow != null)
+                SwitchToTutorButton.Visibility = Visibility.Visible;
+            if (_services.SendToTutorPractice != null)
+                SendToTutorPracticeButton.Visibility = Visibility.Visible;
+            if (_services.OnMinimizedToOrb != null)
+                MinimizeToOrbButton.Visibility = Visibility.Visible;
 
             _debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
@@ -584,6 +592,89 @@ namespace Whiteboard.App
             UpdateActionButtonsState();
         }
 
+        internal CompanionDockMode DockMode => _dockMode;
+
+        internal void SetDockMode(CompanionDockMode mode)
+        {
+            _dockMode = mode;
+            if (mode == CompanionDockMode.MinimizedToOrb)
+            {
+                Hide();
+                _services.OnMinimizedToOrb?.Invoke();
+                return;
+            }
+
+            _suppressDockToggle = true;
+            try
+            {
+                if (DockRightToggleButton != null)
+                    DockRightToggleButton.IsChecked = mode == CompanionDockMode.DockedRight;
+            }
+            finally
+            {
+                _suppressDockToggle = false;
+            }
+
+            if (mode == CompanionDockMode.DockedRight)
+                WindowDockLayoutHelper.ApplyDockedRight(this, Owner, widthRatio: 0.42);
+            else
+                WindowDockLayoutHelper.ApplyFloatingCenter(this, Owner, 780, 720);
+        }
+
+        private void DockRightToggleButton_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressDockToggle || _closing) return;
+            SetDockMode(DockRightToggleButton.IsChecked == true
+                ? CompanionDockMode.DockedRight
+                : CompanionDockMode.FloatingCenter);
+        }
+
+        private void MinimizeToOrbButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            SetDockMode(CompanionDockMode.MinimizedToOrb);
+        }
+
+        private void SwitchToTutorButton_Click(object sender, RoutedEventArgs e)
+        {
+            _services.OpenTutorWindow?.Invoke();
+        }
+
+        private void SendToTutorPracticeButton_Click(object sender, RoutedEventArgs e)
+        {
+            SendCurrentEnglishToTutorPractice();
+        }
+
+        internal bool SendCurrentEnglishToTutorPractice()
+        {
+            if (_services.SendToTutorPractice == null) return false;
+            string english = ResolveBestEnglishSentenceForPractice();
+            if (string.IsNullOrEmpty(english)) return false;
+            _services.SendToTutorPractice(english);
+            StatusText.Text = "🎯 已送入 AI 英语外教跟读打分";
+            return true;
+        }
+
+        private string ResolveBestEnglishSentenceForPractice()
+        {
+            string translated = (TranslationText?.Text ?? string.Empty).Trim();
+            string source = (InputText?.Text ?? string.Empty).Trim();
+            if (ContainsAsciiLetters(translated)) return translated;
+            if (ContainsAsciiLetters(source)) return source;
+            return string.Empty;
+        }
+
+        private static bool ContainsAsciiLetters(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return true;
+            }
+            return false;
+        }
+
         private void UpdateActionButtonsState()
         {
             bool hasTranslation = !string.IsNullOrWhiteSpace(TranslationText?.Text);
@@ -591,6 +682,9 @@ namespace Whiteboard.App
                 SpeakTranslationButton.IsEnabled = _isSpeakingTranslation || (hasTranslation && _services.CanSpeak);
             if (InsertToBoardButton != null)
                 InsertToBoardButton.IsEnabled = hasTranslation && _services.InsertToWhiteboard != null;
+            if (SendToTutorPracticeButton != null)
+                SendToTutorPracticeButton.IsEnabled = _services.SendToTutorPractice != null &&
+                    !string.IsNullOrEmpty(ResolveBestEnglishSentenceForPractice());
             if (CopyButton != null)
                 CopyButton.IsEnabled = hasTranslation;
         }

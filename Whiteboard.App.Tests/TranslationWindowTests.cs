@@ -493,6 +493,60 @@ namespace Whiteboard.App.Tests
             history.Undo();
             Assert(document.Pages[0].Elements.Count == before,
                 "Undo did not remove the inserted tutor summary card.");
+
+            // 3. Big-screen Interaction Upgrade Verification:
+            // 3a. Right-dock split-screen geometry calculation (42% right dock, leaving left 58% for whiteboard)
+            Rect docked = WindowDockLayoutHelper.ComputeDockedRightRect(
+                new Rect(0, 0, 1920, 1080), new Rect(0, 0, 1920, 1040), widthRatio: 0.42);
+            Assert(docked.Width >= 780 && docked.Width <= 840 && docked.Left > 1000 && docked.Right <= 1920,
+                $"Unexpected right-docked geometry: {docked}");
+
+            // 3b. Floating AI Companion Orb toggle + Canvas Selected-Text Quick Bar auto-show/hide
+            var orbMenu = (Border)window.FindName("AiCompanionMenuPanel");
+            Assert(orbMenu.Visibility == Visibility.Collapsed, "AI companion orb menu should start collapsed.");
+            window.ToggleAiCompanionMenu();
+            Assert(orbMenu.Visibility == Visibility.Visible, "AI companion orb menu did not expand.");
+            window.ToggleAiCompanionMenu();
+            Assert(orbMenu.Visibility == Visibility.Collapsed, "AI companion orb menu did not collapse.");
+
+            BoardElement slideSentence = BoardElement.CreateText(80, 120);
+            slideSentence.Content = "Good morning, class!";
+            document.Pages[0].Elements.Add(slideSentence);
+            Call(window, "SelectOnly", slideSentence.Id);
+            Call(window, "UpdateSelectionPanel");
+            var quickBar = (Border)window.FindName("CanvasTextQuickBar");
+            Assert(quickBar.Visibility == Visibility.Visible,
+                "CanvasTextQuickBar should appear when a single text element is selected.");
+
+            // 3c. Dynamic Tutor Auto-Greeting respects character name & difficulty
+            string begGreeting = TutorWindow.BuildAutoGreetingSentence("Michael", "🍎 颜色、数字与水果", TutorDifficultyLevel.Beginner);
+            Assert(begGreeting.Contains("Michael") && begGreeting.Contains("fruit"),
+                "Beginner auto-greeting did not honor character name and scenario: " + begGreeting);
+            string advGreeting = TutorWindow.BuildAutoGreetingSentence("George", "🎯 中考情景交际模拟", TutorDifficultyLevel.Advanced);
+            Assert(advGreeting.Contains("George") && advGreeting.Contains("oral exam"),
+                "Advanced auto-greeting did not honor character name and exam scenario: " + advGreeting);
+
+            // 3d. TranslationWindow -> SendToTutorPractice bridge callback
+            string receivedPractice = null;
+            var bridgeTrans = new TranslationWindow(new TranslationWindowServices(
+                new StubPhase3TranslationService("Stub"),
+                sendToTutorPractice: s => receivedPractice = s,
+                ownsVoiceServices: false,
+                ownsPlayback: false));
+            bridgeTrans.Show();
+            bridgeTrans.Hide();
+            try
+            {
+                bridgeTrans.InputText.Text = "请打开课本";
+                bridgeTrans.TranslationText.Text = "Please open your books.";
+                Assert(bridgeTrans.SendCurrentEnglishToTutorPractice() &&
+                    receivedPractice == "Please open your books.",
+                    "TranslationWindow SendToTutorPractice bridge did not pass English text.");
+            }
+            finally
+            {
+                bridgeTrans.Close();
+            }
         }
 
         private static byte[] BuildMinimalPcm16Wav(int sampleRate, int sampleCount)

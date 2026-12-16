@@ -37,25 +37,29 @@ namespace Whiteboard.App
         {
             if (!CanUseTeachingTools) return;
             TeachingToolsPopup.IsOpen = false;
-            OpenTranslationWindowCore();
+            OpenTranslationWindowCore(dockRight: false);
         }
 
         private void OpenTranslationTool_Click(object sender, RoutedEventArgs e)
         {
             SubjectToolsPopup.IsOpen = false;
             if (_isPreviewMode) return;
-            OpenTranslationWindowCore();
+            OpenTranslationWindowCore(dockRight: false);
         }
 
-        private void OpenTranslationWindowCore()
+        private void OpenTranslationWindowCore(bool dockRight = false)
         {
             FinishCanvasInteraction();
 
             if (_translationWindow != null)
             {
+                if (!_translationWindow.IsVisible) _translationWindow.Show();
                 if (_translationWindow.WindowState == WindowState.Minimized)
                     _translationWindow.WindowState = WindowState.Normal;
+                if (dockRight)
+                    _translationWindow.SetDockMode(CompanionDockMode.DockedRight);
                 _translationWindow.Activate();
+                RefreshAiCompanionOrbState();
                 return;
             }
 
@@ -68,8 +72,12 @@ namespace Whiteboard.App
             {
                 if (ReferenceEquals(_translationWindow, window))
                     _translationWindow = null;
+                RefreshAiCompanionOrbState();
             };
+            if (dockRight)
+                window.SetDockMode(CompanionDockMode.DockedRight);
             window.Show();
+            RefreshAiCompanionOrbState();
         }
 
         private TranslationWindowServices CreateTranslationWindowServices()
@@ -99,7 +107,10 @@ namespace Whiteboard.App
                 isOnlineEnabled: IsOnlineTranslationEnabled,
                 insertToWhiteboard: InsertBilingualCardToWhiteboard,
                 ownsVoiceServices: false,
-                ownsPlayback: true);
+                ownsPlayback: true,
+                openTutorWindow: () => OpenTutorFromCompanion(dockRight: true),
+                sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
+                onMinimizedToOrb: RefreshAiCompanionOrbState);
         }
 
         private static bool HasVoskModelAt(string directory)
