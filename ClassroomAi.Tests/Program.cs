@@ -893,6 +893,45 @@ internal static class Program
         // TutorRequest propagates dynamic TutorName
         var req = new TutorRequest("Hi", "Greetings", Array.Empty<ConversationMessage>(), difficulty: TutorDifficultyLevel.Beginner, tutorName: "Michael");
         Equal("Michael", req.TutorName, "TutorRequest must preserve dynamic TutorName.");
+
+        // Batch 2: K12 grade-calibrated GOP curve ordering (Beginner more encouraging than Intermediate, Advanced stricter)
+        double mildAccentGop = -3.4;
+        double scoreBeg = CtcGopScorer.MapGopToScore(mildAccentGop, GopCalibrationParameters.ForDifficulty(TutorDifficultyLevel.Beginner));
+        double scoreInt = CtcGopScorer.MapGopToScore(mildAccentGop, GopCalibrationParameters.ForDifficulty(TutorDifficultyLevel.Intermediate));
+        double scoreAdv = CtcGopScorer.MapGopToScore(mildAccentGop, GopCalibrationParameters.ForDifficulty(TutorDifficultyLevel.Advanced));
+        True(scoreBeg > scoreInt && scoreInt > scoreAdv,
+            $"Expected Beginner ({scoreBeg:F1}) > Intermediate ({scoreInt:F1}) > Advanced ({scoreAdv:F1}) on mild accent GOP.");
+
+        // Batch 2: Expanded K12 grammar rules (there be, modal+base, want to, how many, pronoun case, double comparative, don't/doesn't)
+        var k12Rules = new RuleBasedGrammarFeedbackService();
+        GrammarFeedbackResult gThereIs = k12Rules.ReviewAsync(new GrammarFeedbackRequest("There is two books on the desk.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("There are two books on the desk.", gThereIs.CorrectedText, "there is + plural -> there are");
+
+        GrammarFeedbackResult gThereAre = k12Rules.ReviewAsync(new GrammarFeedbackRequest("There are a cat under the chair.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("There is a cat under the chair.", gThereAre.CorrectedText, "there are + a singular -> there is");
+
+        GrammarFeedbackResult gModal = k12Rules.ReviewAsync(new GrammarFeedbackRequest("He can plays football very well.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("He can play football very well.", gModal.CorrectedText, "modal + 3rd person -> base verb");
+
+        GrammarFeedbackResult gWant = k12Rules.ReviewAsync(new GrammarFeedbackRequest("I want go to the zoo.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("I want to go to the zoo.", gWant.CorrectedText, "want + base verb -> want to");
+
+        GrammarFeedbackResult gHowMany = k12Rules.ReviewAsync(new GrammarFeedbackRequest("How many apple do you have?", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("How many apples do you have?", gHowMany.CorrectedText, "how many + singular -> plural");
+
+        GrammarFeedbackResult gPronoun = k12Rules.ReviewAsync(new GrammarFeedbackRequest("Me like playing with he.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("I like playing with him.", gPronoun.CorrectedText, "pronoun subject/object case");
+
+        GrammarFeedbackResult gComp = k12Rules.ReviewAsync(new GrammarFeedbackRequest("This box is more bigger.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("This box is bigger.", gComp.CorrectedText, "double comparative removal");
+
+        GrammarFeedbackResult gAux = k12Rules.ReviewAsync(new GrammarFeedbackRequest("She don't like milk and I doesn't like tea.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("She doesn't like milk and I don't like tea.", gAux.CorrectedText, "do/does auxiliary agreement");
+
+        // Zero false positives on valid K12 sentences
+        GrammarFeedbackResult gValid = k12Rules.ReviewAsync(
+            new GrammarFeedbackRequest("There is a lot of water. There are a few apples. I would like to go with him.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal(0, gValid.Corrections.Count, "Valid K12 sentences must produce 0 false corrections, got: " + gValid.CorrectedText);
     }
 
     private static async Task RunPronunciationEngineTests()

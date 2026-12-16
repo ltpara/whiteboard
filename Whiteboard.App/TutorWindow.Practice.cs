@@ -122,7 +122,7 @@ namespace Whiteboard.App
                 try
                 {
                     var request = new PronunciationAssessmentRequest(
-                        referenceText, audio, quality, sessionId, speechRequest.TurnId, recognizedText);
+                        referenceText, audio, quality, sessionId, speechRequest.TurnId, recognizedText, _difficulty);
                     assessment = await _services.PronunciationAssessment.AssessAsync(
                         request, _sessionCancellation.Token);
                 }
@@ -145,6 +145,8 @@ namespace Whiteboard.App
                 PronunciationScoreSummary summary = assessment.ScoreSummary;
                 card.PronunciationSummary = summary;
                 card.PracticeReferenceText = referenceText;
+                card.RecordedPracticeAudio = audio;
+                TrimOldPracticeAudioClips();
                 bool passed = summary.OverallScore >= 75.0;
                 int stars = summary.RewardStars;
 
@@ -157,7 +159,7 @@ namespace Whiteboard.App
                     ? $"🎉 {summary.GradeTitle}！总分 {summary.OverallScore:F0} 分（+{stars} 能量星）"
                     : $"· 总分 {summary.OverallScore:F0} 分（点击红/黄色单词听慢速示范，再跟读一次冲刺 75+！）";
 
-                Border scoreCard = BuildPronunciationScoreCard(summary, referenceText);
+                Border scoreCard = BuildPronunciationScoreCard(summary, referenceText, audio);
                 card.FeedbackPanel.Children.Add(scoreCard);
 
                 if (summary.OverallScore >= 90.0)
@@ -312,7 +314,15 @@ namespace Whiteboard.App
             return fallbackPassed;
         }
 
-        private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText)
+        private void TrimOldPracticeAudioClips()
+        {
+            const int maxRetainedClips = 6;
+            var withAudio = _cards.Where(c => c.RecordedPracticeAudio != null).ToList();
+            for (int i = 0; i < withAudio.Count - maxRetainedClips; i++)
+                withAudio[i].RecordedPracticeAudio = null;
+        }
+
+        private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText, AudioClip studentAudio = null)
         {
             Brush cardBg = summary.OverallScore >= 85.0
                 ? SuccessBgBrush
@@ -449,19 +459,65 @@ namespace Whiteboard.App
             stack.Children.Add(headerGrid);
 
             // 2. Three dimension progress bars (Accuracy / Completeness / Fluency)
-            var barsPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var barsPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             barsPanel.Children.Add(BuildScoreProgressRow("准确度", summary.AccuracyScore));
             barsPanel.Children.Add(BuildScoreProgressRow("完整度", summary.CompletenessScore));
             barsPanel.Children.Add(BuildScoreProgressRow("流利度", summary.FluencyScore));
             stack.Children.Add(barsPanel);
 
+            // 2.5. K12 A/B Listen-and-Compare Action Bar (Student Original Recording vs Slow Standard Demo)
+            var compareRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var actionChipStyle = (Style)FindResource("BubbleActionButton");
+            if (studentAudio != null)
+            {
+                var replayMineBtn = new Button
+                {
+                    Content = "🎧 听我的录音",
+                    Style = actionChipStyle,
+                    Height = _largeTextMode ? 34 : 28,
+                    FontSize = _largeTextMode ? 13 : 11.5,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    ToolTip = "回放刚才自己的跟读原声，和标准音做听辨对比"
+                };
+                replayMineBtn.Click += (s, e) => PlayStudentPracticeAudio(studentAudio);
+                compareRow.Children.Add(replayMineBtn);
+            }
+            if (!string.IsNullOrWhiteSpace(referenceText))
+            {
+                var slowDemoBtn = new Button
+                {
+                    Content = "🐢 听标准示范",
+                    Style = actionChipStyle,
+                    Height = _largeTextMode ? 34 : 28,
+                    FontSize = _largeTextMode ? 13 : 11.5,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    ToolTip = "0.78x 慢速播放整句标准发音"
+                };
+                slowDemoBtn.Click += (s, e) =>
+                {
+                    if (_closing || _processingTurn || _isCalibrating || _isRestarting) return;
+                    if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+                    {
+                        StopTutorPlayback();
+                        return;
+                    }
+                    SessionStatusText.Text = "🐢 正在慢速示范标准读音…";
+                    StartOperation(() => SpeakReplyAsync(referenceText, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
+                };
+                compareRow.Children.Add(slowDemoBtn);
+            }
+            if (compareRow.Children.Count > 0)
+                stack.Children.Add(compareRow);
+
             // 3. Inline phoneme articulation tip strip (updated dynamically when a word chip is clicked)
             var tipText = new TextBlock
             {
-                FontSize = 11.8,
+                FontSize = _largeTextMode ? 13.5 : 11.8,
                 Foreground = PrimaryTextBrush,
                 TextWrapping = TextWrapping.Wrap,
-                LineHeight = 17
+                LineHeight = _largeTextMode ? 20 : 17
             };
             var tipStrip = new Border
             {
@@ -588,37 +644,58 @@ namespace Whiteboard.App
             }
 
             string wordTip = BuildWordArticulationTip(wordScore);
-            var chipContent = new StackPanel
+            string ipaText = BuildWordIpaLabel(wordScore);
+            var chipOuter = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var topLine = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            chipContent.Children.Add(new TextBlock
+            topLine.Children.Add(new TextBlock
             {
                 Text = wordScore.Word,
-                FontSize = _largeTextMode ? 15.5 : 13.5,
+                FontSize = _largeTextMode ? 16.0 : 13.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = fg,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            chipContent.Children.Add(new TextBlock
+            topLine.Children.Add(new TextBlock
             {
                 Text = " " + subLabel,
-                FontSize = 11,
+                FontSize = _largeTextMode ? 12.5 : 11.0,
                 FontWeight = FontWeights.Bold,
                 Foreground = fg,
                 Opacity = 0.85,
                 Margin = new Thickness(3, 1, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             });
+            chipOuter.Children.Add(topLine);
+            if (!string.IsNullOrEmpty(ipaText))
+            {
+                chipOuter.Children.Add(new TextBlock
+                {
+                    Text = ipaText,
+                    FontSize = _largeTextMode ? 11.5 : 10.0,
+                    Foreground = fg,
+                    Opacity = 0.72,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, -1, 0, 0)
+                });
+            }
 
             var chipStyle = (Style)FindResource("BubbleActionButton");
             var btn = new Button
             {
-                Content = chipContent,
+                Content = chipOuter,
                 Style = chipStyle,
-                Height = 32,
-                Padding = new Thickness(10, 0, 10, 0),
+                MinHeight = string.IsNullOrEmpty(ipaText) ? (_largeTextMode ? 36 : 32) : (_largeTextMode ? 46 : 40),
+                Padding = new Thickness(10, 3, 10, 3),
                 Margin = new Thickness(0, 0, 6, 6),
                 Background = bg,
                 BorderBrush = border,
@@ -633,6 +710,45 @@ namespace Whiteboard.App
                 PlayPronunciationWordDemo(wordScore, wordTip);
             };
             return btn;
+        }
+
+        private static string BuildWordIpaLabel(WordPronunciationScore wordScore)
+        {
+            if (wordScore?.Phonemes == null || wordScore.Phonemes.Count == 0)
+                return string.Empty;
+            string joined = string.Concat(wordScore.Phonemes.Select(p => p.Phoneme).Where(p => !string.IsNullOrWhiteSpace(p)));
+            return joined.Length > 0 ? "/" + joined + "/" : string.Empty;
+        }
+
+        private void PlayStudentPracticeAudio(AudioClip studentAudio)
+        {
+            if (studentAudio == null || _closing || _processingTurn || _isCalibrating || _isRestarting ||
+                (_audioCapture != null && _audioCapture.IsRecording))
+                return;
+
+            if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+            {
+                StopTutorPlayback();
+                return;
+            }
+
+            SessionStatusText.Text = "🎧 正在回放你的跟读原声…";
+            StartOperation(async () =>
+            {
+                try
+                {
+                    await _services.AudioPlayback.PlayAsync(studentAudio, _sessionCancellation.Token);
+                    if (!_closing)
+                        SessionStatusText.Text = "🎧 回放完成，点「🐢 听标准示范」或红/黄单词做听辨对比吧！";
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    ApplicationLog.Error("Failed to replay student practice audio.", ex);
+                }
+            });
         }
 
         private void RenderPronunciationPracticeTiles(PronunciationScoreSummary summary)

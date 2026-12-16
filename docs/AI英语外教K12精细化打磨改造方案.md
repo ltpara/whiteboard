@@ -36,15 +36,15 @@
 - [x] **P0-5 共享 ASR/TTS 引擎**：`MainWindow` 统一管理共享 `ISpeechRecognitionService` 与 `ILocalSpeechSynthesisService`（引用计数/会话级生命周期），避免外教与翻译窗口双倍加载模型。
 - [x] **P0-6 K12 内容安全与噪声护栏**：在 `ClassroomAi.Core/Safety/K12ContentGuard.cs` 实现输入/输出中英文安全过滤、ASR 乱码噪声拦截、安全提示替换，并在外教 System Prompt 注入 K12 合规与跑题温和拉回规则。
 
-### 批次 2（P1-A）：学段深度分层 + 语法规则扩容 + 发音儿童适配与原声对比
-- [ ] **P1-1 分学段新课标情景库与策略联动**：
-  - 启蒙（1–3 年级）：问候与名字、颜色数字与水果、动物与家庭、天气与校园；
-  - 进阶（4–6 年级）：校园与课程、周末兴趣爱好、点餐与购物、四季与节日、问路与出行；
-  - 初中（7–9 年级）：中考情景交际、校园生活与社团、健康环保与科技、旅行文化与梦想、话题简述模拟；
+### 批次 2（P1-A）：学段深度分层 + 语法规则扩容 + 发音儿童适配与原声对比 — ✅ 已完成
+- [x] **P1-1 分学段新课标情景库与策略联动**：
+  - 启蒙（1–3 年级）：问候与自我介绍、颜色数字与水果、动物与家人、天气与小校园；
+  - 进阶（4–6 年级）：日常问候、校园与课堂、兴趣爱好与周末、点餐与购物、四季节日与出行；
+  - 初中（7–9 年级）：中考情景交际模拟、校园生活与社团、环保健康与科技、文化旅行与未来梦想；
   - 语法纠错条数按学段分级保护（启蒙最多 1 条鼓励式纠偏 / 进阶最多 2 条 / 初中全量展示考点）。
-- [ ] **P1-2 儿童语音宽容度与发音评测分级**：`GopCalibrationParameters.ForDifficulty(TutorDifficultyLevel)`（启蒙档宽容鼓励、进阶标准、初中贴近中考机考标准）；`PronunciationAssessmentRequest` 透传 `Difficulty`。
-- [ ] **P1-3 跟读原声回放对比 + 单词 IPA 音标**：`MessageCard` 保留最近跟读 `AudioClip`（有界缓存防内存泄漏），成绩卡新增「🎧 听我的录音」与「🐢 听标准示范」对比按钮，单词芯片附带 IPA 音标（如 `/θɹiː/`）。
-- [ ] **P1-4 K12 语法规则库扩容**：在 `RuleBasedGrammarFeedbackService` 补充 `there is/are` 一致性、情态动词后接动词原形、`want to` / `like doing` 搭配、代词主宾格、`how many + 单数`、比较级重复（`more bigger`）与 `doesn't/don't` 人称一致等高频考点规则并防误伤。
+- [x] **P1-2 儿童语音宽容度与发音评测分级**：`GopCalibrationParameters.ForDifficulty(TutorDifficultyLevel)`（启蒙档宽容鼓励、进阶标准、初中贴近中考机考标准）；`PronunciationAssessmentRequest` 透传 `Difficulty`。
+- [x] **P1-3 跟读原声回放对比 + 单词 IPA 音标**：`MessageCard` 保留最近跟读 `AudioClip`（有界 6 条缓存防内存膨胀），成绩卡新增「🎧 听我的录音」与「🐢 听标准示范」对比按钮，单词芯片附带 IPA 音标（如 `/θɹiː/`）。
+- [x] **P1-4 K12 语法规则库扩容**：在 `RuleBasedGrammarFeedbackService` 补充 `there is/are` 一致性、情态动词后接动词原形、`want to` 搭配、代词主宾格、`how many + 单数`、比较级重复（`more bigger`）与 `doesn't/don't` 人称一致等高频考点规则并防误伤。
 
 ### 批次 3（P1-B）：翻译窗口 K12 学习化升级
 - [ ] **P1-5 单词自动联动内置离线词典**：在 `TranslationWindow` 识别单词/短词查询时，自动检索内置离线词典（`EnglishDictionaryCatalog`），在译文下方展示**音标、词性、核心释义与 K12 例句**并支持点击朗读例句。

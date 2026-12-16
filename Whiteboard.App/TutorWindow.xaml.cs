@@ -76,7 +76,7 @@ namespace Whiteboard.App
         private readonly DispatcherTimer _playbackTimer;
         private readonly DispatcherTimer _recordingLimitTimer;
         private readonly DispatcherTimer _recordingClockTimer;
-        private readonly ScenarioOption[] _scenarios;
+        private ScenarioOption[] _scenarios;
 
         private IReadOnlyList<double> _speechLevels;
         private bool _processingTurn;
@@ -133,7 +133,7 @@ namespace Whiteboard.App
                 WaveBar0, WaveBar1, WaveBar2, WaveBar3, WaveBar4,
                 WaveBar5, WaveBar6, WaveBar7, WaveBar8
             };
-            _scenarios = BuildScenarios(_services.ClassroomTopic);
+            _scenarios = BuildScenarios(_services.ClassroomTopic, _difficulty);
 
             CheckOptionalModels();
             InitializeSelectors();
@@ -201,7 +201,7 @@ namespace Whiteboard.App
             _backgroundTasks.Add(warmupTask);
         }
 
-        private static ScenarioOption[] BuildScenarios(string courseTitle)
+        private static ScenarioOption[] BuildScenarios(string courseTitle, TutorDifficultyLevel difficulty = TutorDifficultyLevel.Intermediate)
         {
             string freeTopic = string.IsNullOrWhiteSpace(courseTitle)
                 ? "everyday English conversation"
@@ -209,6 +209,91 @@ namespace Whiteboard.App
             string freeLabel = string.IsNullOrWhiteSpace(courseTitle)
                 ? "自由对话"
                 : "当前课件 · " + (courseTitle.Length > 10 ? courseTitle.Substring(0, 10) + "…" : courseTitle);
+
+            if (difficulty == TutorDifficultyLevel.Beginner)
+            {
+                return new[]
+                {
+                    new ScenarioOption(freeLabel, freeTopic, new[]
+                    {
+                        "Hello! Nice to meet you.",
+                        "My name is Tom.",
+                        "How are you today?",
+                        "I like English!"
+                    }),
+                    new ScenarioOption("🌱 问候与自我介绍", "simple greetings, names, and age for young kids", new[]
+                    {
+                        "Hi! My name is Lily.",
+                        "I am eight years old.",
+                        "Good morning! How are you?",
+                        "I am fine, thank you!"
+                    }),
+                    new ScenarioOption("🍎 颜色、数字与水果", "colors, numbers 1 to 10, and favorite fruits", new[]
+                    {
+                        "I like red apples!",
+                        "I have three yellow bananas.",
+                        "What color do you like?",
+                        "My favorite fruit is orange."
+                    }),
+                    new ScenarioOption("🐼 动物与我的家人", "cute animals, pets, and family members", new[]
+                    {
+                        "I like cute pandas!",
+                        "I have a little dog.",
+                        "This is my mother and father.",
+                        "Look at the big elephant!"
+                    }),
+                    new ScenarioOption("☀️ 天气与小校园", "simple weather and classroom objects", new[]
+                    {
+                        "It is sunny today!",
+                        "This is my blue pencil.",
+                        "I have a new schoolbag.",
+                        "Let's read a book!"
+                    })
+                };
+            }
+
+            if (difficulty == TutorDifficultyLevel.Advanced)
+            {
+                return new[]
+                {
+                    new ScenarioOption(freeLabel, freeTopic, new[]
+                    {
+                        "Let's have a junior-high English conversation.",
+                        "Could you ask me a thought-provoking question?",
+                        "What topic should we discuss today?",
+                        "I want to practice speaking fluently."
+                    }),
+                    new ScenarioOption("🎯 中考情景交际模拟", "junior high school oral exam situational Q&A", new[]
+                    {
+                        "Excuse me, could you tell me how to get to the city library?",
+                        "I would like to volunteer for the school English festival.",
+                        "Could you give me some advice on improving my speaking?",
+                        "What do you think is the best way to prepare for exams?"
+                    }),
+                    new ScenarioOption("🏫 校园生活与社团", "junior high school clubs, study habits, and teamwork", new[]
+                    {
+                        "I joined the science club because I love experiments.",
+                        "How do you balance homework and hobbies?",
+                        "Working in a team taught me how to communicate better.",
+                        "My favorite teacher always encourages us to think independently."
+                    }),
+                    new ScenarioOption("🌍 环保、健康与科技", "environmental protection, healthy lifestyle, and AI technology", new[]
+                    {
+                        "We should recycle plastic bottles to protect the earth.",
+                        "Getting enough sleep and exercise keeps us energetic.",
+                        "How will artificial intelligence change future classrooms?",
+                        "Going to school by bike helps reduce air pollution."
+                    }),
+                    new ScenarioOption("✈️ 文化旅行与未来梦想", "travel experiences, Chinese festivals, and future career dreams", new[]
+                    {
+                        "I visited Beijing last summer and climbed the Great Wall.",
+                        "Spring Festival is my favorite traditional holiday in China.",
+                        "In the future, I dream of becoming an engineer.",
+                        "Have you ever tried traditional Chinese food?"
+                    })
+                };
+            }
+
             return new[]
             {
                 new ScenarioOption(freeLabel, freeTopic, new[]
@@ -246,12 +331,12 @@ namespace Whiteboard.App
                     "What is your favorite food?",
                     "Can I see the menu, please?"
                 }),
-                new ScenarioOption("旅行与问路", "traveling and asking for directions", new[]
+                new ScenarioOption("四季、节日与出行", "seasons, holidays, traveling and asking for directions", new[]
                 {
+                    "My favorite season is spring because it is warm.",
                     "Excuse me, where is the nearest subway station?",
                     "I want to visit London one day.",
-                    "How do I get to the museum?",
-                    "Have you ever traveled by train?"
+                    "How do I get to the museum?"
                 })
             };
         }
@@ -502,7 +587,28 @@ namespace Whiteboard.App
                 SessionStatusText.Text = "📘 已切换「进阶难度」：日常口语互动 + 0.95x 舒适语速 + 智能开口提示。";
             }
             ApplyRecommendedSpeedForDifficulty(recommendedSpeed);
+            RefreshScenariosForDifficulty();
             RefreshHintChipsVisibility();
+        }
+
+        private void RefreshScenariosForDifficulty()
+        {
+            if (ScenarioSelector == null) return;
+            bool prevInit = _isInitializing;
+            _isInitializing = true;
+            try
+            {
+                _scenarios = BuildScenarios(_services.ClassroomTopic, _difficulty);
+                ScenarioSelector.ItemsSource = _scenarios;
+                ScenarioSelector.SelectedIndex = 0;
+                UpdateSceneDecoration();
+                if (_cards.Count == 0)
+                    SetWelcomeState();
+            }
+            finally
+            {
+                _isInitializing = prevInit;
+            }
         }
 
         private void ApplyRecommendedSpeedForDifficulty(float speed)
@@ -1974,6 +2080,13 @@ namespace Whiteboard.App
 
             IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
+            // K12 grade-aware psychological protection: avoid overwhelming younger learners with too many red marks at once
+            int maxCorrections = _difficulty == TutorDifficultyLevel.Beginner
+                ? 1
+                : (_difficulty == TutorDifficultyLevel.Intermediate ? 2 : valid.Count);
+            if (valid.Count > maxCorrections)
+                valid = valid.Take(maxCorrections).ToList();
+
             card.GrammarResult = valid.Count > 0
                 ? new GrammarFeedbackResult(request, valid, BuildPolishedSentence(source, valid), result.Elapsed)
                 : null;
@@ -3681,6 +3794,7 @@ namespace Whiteboard.App
             public GrammarFeedbackResult GrammarResult { get; set; }
             public PronunciationScoreSummary PronunciationSummary { get; set; }
             public string PracticeReferenceText { get; set; }
+            public AudioClip RecordedPracticeAudio { get; set; }
 
             public MessageCard(ClassroomRole role, Guid turnId, SpeechLanguage language)
             {

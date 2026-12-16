@@ -23,6 +23,7 @@ namespace ClassroomAi.Onnx
         private readonly LocalPronunciationOptions _options;
         private readonly EnglishPronunciationG2p _g2p;
         private readonly GopCalibrationParameters _calibration;
+        private readonly bool _hasCustomCalibration;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
         private readonly object _disposeLock = new object();
 
@@ -40,6 +41,7 @@ namespace ClassroomAi.Onnx
         {
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _g2p = new EnglishPronunciationG2p(options.OptionalLexiconDirectory);
+            _hasCustomCalibration = calibration != null;
             _calibration = calibration ?? new GopCalibrationParameters();
         }
 
@@ -168,6 +170,10 @@ namespace ClassroomAi.Onnx
                 logitsData = tensor.ToArray();
             }
 
+            GopCalibrationParameters effectiveCalibration = _hasCustomCalibration
+                ? _calibration
+                : GopCalibrationParameters.ForDifficulty(request.Difficulty);
+
             PronunciationScoreSummary summary = CtcGopScorer.ScoreFromLogits(
                 logitsData,
                 frameCount,
@@ -178,7 +184,7 @@ namespace ClassroomAi.Onnx
                 request.RecognizedText,
                 trimOffset,
                 "本地声学评测 (Wav2Vec2-GOP)",
-                _calibration);
+                effectiveCalibration);
 
             var feedbacks = new List<PronunciationFeedback>(summary.Words.Count);
             for (int i = 0; i < summary.Words.Count && i < referenceWords.Count; i++)

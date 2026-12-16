@@ -215,6 +215,52 @@ namespace ClassroomAi.Core.Feedback
             @"\b(good|bad)\s+in\s+(English|math|maths|Chinese|music|art|science|history|geography|physics|chemistry|biology|PE|sports?|basketball|football|soccer|tennis|badminton|ping-pong|volleyball|baseball|chess|games|computers?|coding|programming|swimming|singing|dancing|drawing|painting|reading|writing|cooking|running|playing|speaking|listening|studying|jumping|skating|skiing|riding|driving|fishing|climbing|acting|making|solving|learning|teaching)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex ThereIsPluralRegex = new Regex(
+            @"\b(There)\s+(is)\s+(two|three|four|five|six|seven|eight|nine|ten|many|some|several|few|lots\s+of|a\s+lot\s+of|[2-9]\d*)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ThereAreSingularRegex = new Regex(
+            @"\b(There)\s+(are)\s+(a|an)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ModalNonBaseVerbRegex = new Regex(
+            @"\b(can|could|should|must|will|would|may|might)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex WantMissingToRegex = new Regex(
+            @"\b(want|wants|wanted|need|needs|needed|hope|hopes)\s+(go|eat|play|buy|see|visit|learn|read|drink|sleep|swim|watch|sing|dance|draw|write|study|be|have|make|get|come|try|help)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HowManySingularRegex = new Regex(
+            @"\b(how\s+many)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SubjectObjectPronounStartRegex = new Regex(
+            @"(?:^|[.!?]\s+)(Me)\s+(am|like|love|want|have|go|went|can|play|eat|study|live|need|think)\b",
+            RegexOptions.Compiled);
+
+        private static readonly Regex PrepSubjectPronounRegex = new Regex(
+            @"\b(with|for|to|at|from)\s+(I|he|she|we|they)(?=\s*(?:[.!?,;:]|$))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex DoubleComparativeRegex = new Regex(
+            @"\bmore\s+(bigger|smaller|better|worse|faster|slower|taller|shorter|older|younger|longer|easier|harder|happier|nicer|warmer|colder|stronger|higher)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ThirdPersonDontRegex = new Regex(
+            @"\b(he|she|it)\s+don't\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex PluralDoesntRegex = new Regex(
+            @"\b(I|you|we|they)\s+doesn't\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Dictionary<string, string> SubjectToObjectPronouns =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["I"] = "me", ["he"] = "him", ["she"] = "her", ["we"] = "us", ["they"] = "them"
+            };
+
         private static readonly PhraseRule[] PrepositionPhraseRules =
         {
             new PhraseRule("interested on", "interested in", "介词", "表示“对……感兴趣”应使用 interested in。"),
@@ -245,6 +291,7 @@ namespace ClassroomAi.Core.Feedback
                 CheckSingularPlural(text, corrections);
                 CheckTenseAndAgreement(text, corrections);
                 CheckPrepositions(text, corrections);
+                CheckK12SyntaxAndCollocations(text, corrections);
             }
 
             IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(text, corrections);
@@ -304,6 +351,138 @@ namespace ClassroomAi.Core.Feedback
                     article + " " + nextWord,
                     "冠词",
                     $"「{nextWord}」以元音音素开头，前面的不定冠词应使用 an。"));
+            }
+        }
+
+        private static void CheckK12SyntaxAndCollocations(string text, List<GrammarCorrection> corrections)
+        {
+            // 1. there is + plural quantifier -> there are (guard against uncountable nouns after "some" / "a lot of" / "lots of")
+            foreach (Match m in ThereIsPluralRegex.Matches(text))
+            {
+                string quantifier = m.Groups[3].Value;
+                string noun = m.Groups[4].Value;
+                if (noun.Equals("lot", StringComparison.OrdinalIgnoreCase)) continue;
+                bool ambiguousQuantifier =
+                    quantifier.Equals("some", StringComparison.OrdinalIgnoreCase) ||
+                    quantifier.StartsWith("a lot", StringComparison.OrdinalIgnoreCase) ||
+                    quantifier.StartsWith("lots", StringComparison.OrdinalIgnoreCase);
+                bool looksPluralNoun =
+                    (noun.Length > 2 && noun.EndsWith("s", StringComparison.OrdinalIgnoreCase) &&
+                     !noun.Equals("news", StringComparison.OrdinalIgnoreCase) &&
+                     !noun.Equals("maths", StringComparison.OrdinalIgnoreCase) &&
+                     !noun.Equals("physics", StringComparison.OrdinalIgnoreCase) &&
+                     !noun.Equals("grass", StringComparison.OrdinalIgnoreCase)) ||
+                    noun.Equals("children", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("people", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("men", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("women", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("feet", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("teeth", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("mice", StringComparison.OrdinalIgnoreCase);
+                if (ambiguousQuantifier && !looksPluralNoun) continue;
+
+                int isStart = m.Groups[2].Index;
+                corrections.Add(new GrammarCorrection(
+                    isStart, m.Groups[2].Length, m.Groups[2].Value, "are",
+                    "主谓一致", "there be 句型遵循就近原则，后面是复数名词时应使用 there are。"));
+            }
+
+            // 2. there are + a/an singular -> there is
+            foreach (Match m in ThereAreSingularRegex.Matches(text))
+            {
+                string noun = m.Groups[4].Value;
+                if (noun.Equals("lot", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("few", StringComparison.OrdinalIgnoreCase) ||
+                    noun.Equals("number", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                int areStart = m.Groups[2].Index;
+                corrections.Add(new GrammarCorrection(
+                    areStart, m.Groups[2].Length, m.Groups[2].Value, "is",
+                    "主谓一致", "there be 句型后面是单数可数名词（a/an）时应使用 there is。"));
+            }
+
+            // 3. modal verb + non-base verb (e.g., can plays / should went)
+            foreach (Match m in ModalNonBaseVerbRegex.Matches(text))
+            {
+                string modal = m.Groups[1].Value;
+                string verb = m.Groups[2].Value;
+                if (ThirdPersonToBaseVerbs.TryGetValue(verb, out string baseFrom3rd) ||
+                    PastToBaseVerbs.TryGetValue(verb, out baseFrom3rd))
+                {
+                    // Guard against "would liked" vs valid "would like" (already base) and "must have"
+                    if (string.Equals(verb, "had", StringComparison.OrdinalIgnoreCase)) continue;
+                    corrections.Add(new GrammarCorrection(
+                        m.Groups[2].Index, m.Groups[2].Length, verb, PreserveCase(verb, baseFrom3rd),
+                        "时态", $"情态动词「{modal}」后面必须接动词原形 {baseFrom3rd}。"));
+                }
+            }
+
+            // 4. want/need/hope + base verb missing "to"
+            foreach (Match m in WantMissingToRegex.Matches(text))
+            {
+                string head = m.Groups[1].Value;
+                string verb = m.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{head} to {verb}",
+                    "动词搭配", $"「{head}」后面接动词表示“想要/需要做某事”时，需要加不定式 to（{head} to {verb}）。"));
+            }
+
+            // 5. how many + singular countable noun
+            foreach (Match m in HowManySingularRegex.Matches(text))
+            {
+                string noun = m.Groups[2].Value;
+                string nextWord = ReadNextWordInSameClause(text, m.Index + m.Length);
+                if (nextWord.Length > 0 && IsLikelyCompoundHeadNoun(nextWord)) continue;
+                if (CountableNounPlurals.TryGetValue(noun, out string plural))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, m.Length, m.Value, $"{m.Groups[1].Value} {PreserveCase(noun, plural)}",
+                        "单复数", $"how many 用来询问可数名词数量，后面的「{noun}」需用复数 {plural}。"));
+                }
+            }
+
+            // 6. Pronoun case: sentence-initial "Me like..." & preposition + subject pronoun ("with he.")
+            foreach (Match m in SubjectObjectPronounStartRegex.Matches(text))
+            {
+                Group meGroup = m.Groups[1];
+                corrections.Add(new GrammarCorrection(
+                    meGroup.Index, meGroup.Length, meGroup.Value, "I",
+                    "代词", "在句首作主语时应使用主格 I，不能用宾格 Me。"));
+            }
+            foreach (Match m in PrepSubjectPronounRegex.Matches(text))
+            {
+                Group subjGroup = m.Groups[2];
+                if (SubjectToObjectPronouns.TryGetValue(subjGroup.Value, out string objPronoun))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        subjGroup.Index, subjGroup.Length, subjGroup.Value, objPronoun,
+                        "代词", $"介词「{m.Groups[1].Value}」后面应接人称代词宾格 {objPronoun}。"));
+                }
+            }
+
+            // 7. Double comparative: "more bigger" -> "bigger"
+            foreach (Match m in DoubleComparativeRegex.Matches(text))
+            {
+                string comp = m.Groups[1].Value;
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, PreserveCase(m.Value, comp),
+                    "比较级", $"「{comp}」本身已经是比较级，前面不需要再加 more。"));
+            }
+
+            // 8. Auxiliary do/does agreement: "he don't" / "I doesn't"
+            foreach (Match m in ThirdPersonDontRegex.Matches(text))
+            {
+                string subj = m.Groups[1].Value;
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{subj} doesn't",
+                    "主谓一致", $"第三人称单数主语「{subj}」在一般现在时否定句中应使用 doesn't。"));
+            }
+            foreach (Match m in PluralDoesntRegex.Matches(text))
+            {
+                string subj = m.Groups[1].Value;
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{subj} don't",
+                    "主谓一致", $"主语「{subj}」在一般现在时否定句中应使用 don't，不用 doesn't。"));
             }
         }
 

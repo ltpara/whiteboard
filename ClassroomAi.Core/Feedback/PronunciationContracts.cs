@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Speech;
 
 namespace ClassroomAi.Core.Feedback
@@ -141,9 +142,11 @@ namespace ClassroomAi.Core.Feedback
         public string RecognizedText { get; }
         public Guid SessionId { get; }
         public Guid TurnId { get; }
+        public TutorDifficultyLevel Difficulty { get; }
 
         public PronunciationAssessmentRequest(string referenceText, AudioClip audio, AudioQualityReport quality,
-            Guid sessionId = default(Guid), Guid turnId = default(Guid), string recognizedText = "")
+            Guid sessionId = default(Guid), Guid turnId = default(Guid), string recognizedText = "",
+            TutorDifficultyLevel difficulty = TutorDifficultyLevel.Intermediate)
         {
             ReferenceText = referenceText ?? string.Empty;
             Audio = audio ?? throw new ArgumentNullException(nameof(audio));
@@ -151,6 +154,7 @@ namespace ClassroomAi.Core.Feedback
             RecognizedText = recognizedText ?? string.Empty;
             SessionId = sessionId == Guid.Empty ? Guid.NewGuid() : sessionId;
             TurnId = turnId == Guid.Empty ? Guid.NewGuid() : turnId;
+            Difficulty = difficulty;
         }
     }
 

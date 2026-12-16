@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
 
 namespace ClassroomAi.Onnx
@@ -15,6 +16,25 @@ namespace ClassroomAi.Onnx
         public double MidpointGop { get; set; } = -3.6;
         public double Steepness { get; set; } = 0.68;
         public double FrameStepSeconds { get; set; } = 0.020; // 320 samples / 16000 Hz
+
+        /// <summary>
+        /// K12 grade-calibrated GOP curve:
+        /// Beginner (grades 1-3): higher tolerance for child pitch &amp; developing articulation;
+        /// Intermediate (grades 4-6): balanced classroom calibration;
+        /// Advanced (grades 7-9): stricter exam-aligned calibration.
+        /// </summary>
+        public static GopCalibrationParameters ForDifficulty(TutorDifficultyLevel difficulty)
+        {
+            switch (difficulty)
+            {
+                case TutorDifficultyLevel.Beginner:
+                    return new GopCalibrationParameters { MidpointGop = -4.3, Steepness = 0.62 };
+                case TutorDifficultyLevel.Advanced:
+                    return new GopCalibrationParameters { MidpointGop = -3.1, Steepness = 0.74 };
+                default:
+                    return new GopCalibrationParameters { MidpointGop = -3.6, Steepness = 0.68 };
+            }
+        }
     }
 
     /// <summary>
