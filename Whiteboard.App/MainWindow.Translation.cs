@@ -771,6 +771,9 @@ namespace Whiteboard.App
 
             TutorProcessService tutor = _sharedLocalTutor;
             _sharedLocalTutor = null;
+            try { _onnxSketchClassifier?.Dispose(); }
+            catch { }
+            _onnxSketchClassifier = null;
             if (tutor != null)
                 _ = DisposeSharedTutorAsync(tutor);
 

@@ -39,7 +39,12 @@ internal sealed class TutorHost : IProgress<string>
             string cleanedLine = line.TrimStart('\uFEFF');
             using var json = JsonDocument.Parse(cleanedLine);
             var input = json.RootElement;
-            if (input.TryGetProperty("TranslateText", out var translateText))
+            if (input.TryGetProperty("ClassifySolidSketchPrompt", out var sketchPrompt))
+            {
+                var (kind, confidence) = await service.ClassifySolidSketchAsync(sketchPrompt.GetString(), token);
+                Send(new { Kind = kind, Confidence = confidence });
+            }
+            else if (input.TryGetProperty("TranslateText", out var translateText))
             {
                 TranslationDirection direction = input.TryGetProperty("Direction", out var dirProp)
                     ? (TranslationDirection)dirProp.GetInt32()

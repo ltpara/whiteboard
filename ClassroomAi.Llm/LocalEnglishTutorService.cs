@@ -38,6 +38,35 @@ namespace ClassroomAi.Llm
             return ReplyAsync(request, null, cancellationToken);
         }
 
+        public async Task<(string Kind, double Confidence)> ClassifySolidSketchAsync(
+            string featurePrompt, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(featurePrompt)) return (string.Empty, 0.0);
+            ThrowIfDisposing();
+
+            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ThrowIfDisposing();
+                cancellationToken.ThrowIfCancellationRequested();
+                string raw = await Task.Run(() => GenerateSolidSketchJsonAsync(featurePrompt, cancellationToken),
+                    CancellationToken.None).ConfigureAwait(false);
+                return ParseSolidSketchClassification(raw);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return (string.Empty, 0.0);
+            }
+            finally
+            {
+                _workQueue.Release();
+            }
+        }
+
         public async Task<IReadOnlyList<string>> SuggestRepliesAsync(
             ReplyHintRequest request, CancellationToken cancellationToken)
         {
@@ -237,6 +266,75 @@ namespace ClassroomAi.Llm
                     return K12ContentGuard.SanitizeTutorOutput(rawAnswer, request.TutorName, request.ClassroomTopic);
                 }
             }
+        }
+
+        private async Task<string> GenerateSolidSketchJsonAsync(string featurePrompt, CancellationToken cancellationToken)
+        {
+            EnsureModelLoaded();
+            using (LLamaContext context = _model.CreateContext(_modelParameters))
+            {
+                var history = new ChatHistory();
+                history.AddMessage(AuthorRole.System,
+                    "You classify a hand-drawn math sketch from its geometric features and 16x16 ASCII raster into ONE label: " +
+                    "3D solids: Cube, Cuboid, Cylinder, Cone, Sphere, TriangularPrism, TriangularPyramid, SquarePyramid; " +
+                    "OR 2D flat shapes: Circle, Ellipse, Square, Rectangle, Triangle, Diamond, Parallelogram, Trapezoid, Pentagon, Hexagon, Line; " +
+                    "OR None. " +
+                    "Rules: If there are NO 3D depth edges / no inner equator, classify as the matching 2D flat shape (e.g., Circle, Ellipse, Rectangle, Triangle). " +
+                    "Cube vs Cuboid requires 3D depth edges (near 1.0 aspect -> Cube; elongated -> Cuboid). " +
+                    "Cylinder has top/bottom ellipses/arcs + 2 vertical sides. Cone has top V apex + curved bottom. Sphere has outer circle + inner equator arc/ellipse. " +
+                    "Output ONLY strict JSON: {\"kind\":\"Circle\",\"confidence\":0.90}");
+
+                var session = new ChatSession(new InteractiveExecutor(context), history);
+                session.HistoryTransform = new PromptTemplateTransformer(_model);
+                using (var sampler = CreateSampler(temperature: 0.05f, repeatPenalty: 1.05f))
+                {
+                    var inference = CreateInferenceParameters(64, sampler);
+                    var output = new System.Text.StringBuilder();
+                    IAsyncEnumerable<string> generation = session.ChatAsync(
+                        new ChatHistory.Message(AuthorRole.User, featurePrompt), inference, cancellationToken);
+                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
+
+        internal static (string Kind, double Confidence) ParseSolidSketchClassification(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return (string.Empty, 0.0);
+            string trimmed = raw.Trim();
+            int start = trimmed.IndexOf('{');
+            int end = trimmed.LastIndexOf('}');
+            if (start >= 0 && end > start)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(trimmed.Substring(start, end - start + 1));
+                    var root = doc.RootElement;
+                    string kind = root.TryGetProperty("kind", out var k) ? (k.GetString() ?? string.Empty).Trim() : string.Empty;
+                    double conf = 0.72;
+                    if (root.TryGetProperty("confidence", out var c) && c.ValueKind == JsonValueKind.Number)
+                        conf = c.GetDouble();
+                    if (!string.IsNullOrWhiteSpace(kind) && !string.Equals(kind, "None", StringComparison.OrdinalIgnoreCase))
+                        return (kind, Math.Max(0.0, Math.Min(0.96, conf)));
+                }
+                catch
+                {
+                    // Fall through to keyword extraction
+                }
+            }
+
+            string[] known =
+            {
+                "TriangularPyramid", "TriangularPrism", "SquarePyramid", "Parallelogram",
+                "Cylinder", "Cuboid", "Sphere", "Cube", "Cone",
+                "Rectangle", "Trapezoid", "Triangle", "Pentagon", "Hexagon", "Ellipse", "Diamond", "Circle", "Square", "Line"
+            };
+            foreach (string label in known)
+            {
+                if (trimmed.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return (label, 0.72);
+            }
+            return (string.Empty, 0.0);
         }
 
         private async Task<string> GenerateReplyHintsJsonAsync(ReplyHintRequest request, string tutorReply,

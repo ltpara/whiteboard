@@ -32,6 +32,8 @@ namespace SolidGeometry.Core.Tests
                 RenderSceneLayeringAndHitTesting();
                 Console.WriteLine("8. OfflineSketchRecognitionBenchmark...");
                 OfflineSketchRecognitionBenchmark();
+                Console.WriteLine("9. SectionOffsetBoundsPlaneTiltAndAiFusion...");
+                SectionOffsetBoundsPlaneTiltAndAiFusion();
 
                 Console.WriteLine("All SolidGeometry.Core standalone verification checks passed.");
                 return 0;
@@ -311,11 +313,175 @@ namespace SolidGeometry.Core.Tests
             Assert(accuracy >= 0.90, $"Sketch recognition accuracy {accuracy:P1} below 90% gate ({passed}/{samples.Count}).");
             Assert(avgMs < 25.0, $"Sketch recognition average latency {avgMs:F2}ms exceeded budget.");
 
-            // Verify trivial 2D shapes are NOT falsely recognized as 3D
+            // Verify trivial 2D shapes (including wobbly/oval/slightly-open/2-arc hand-drawn circles & empty hexagons) are NOT falsely recognized as 3D
             var plainLine = new List<SketchStroke2D> { LineStroke(new Vec2(50, 50), new Vec2(250, 50)) };
             Assert(!SolidSketchRecognizer.Recognize(plainLine).IsRecognized, "Plain line was falsely recognized as 3D.");
             var plainCircle = new List<SketchStroke2D> { EllipseStroke(200, 200, 80, 80, 48) };
-            Assert(!SolidSketchRecognizer.Recognize(plainCircle).IsRecognized, "Plain circle without equator was falsely recognized as 3D.");
+            var plainCircleRes = SolidSketchRecognizer.Recognize(plainCircle);
+            Assert(!plainCircleRes.IsRecognized && plainCircleRes.IsRejected2DPrimitive,
+                "Plain circle without equator was falsely recognized as 3D.");
+
+            // Slightly oval circle (ratio=0.72, previously fell in dead zone 0.68..0.76 and triggered Cuboid!)
+            var ovalCircle = new List<SketchStroke2D> { EllipseStroke(200, 200, 100, 72, 48) };
+            var ovalCircleRes = SolidSketchRecognizer.Recognize(ovalCircle);
+            Assert(!ovalCircleRes.IsRecognized && ovalCircleRes.IsRejected2DPrimitive,
+                $"Flat 2D oval (ratio=0.72) was falsely recognized as {ovalCircleRes.BestKind}.");
+
+            // Wobbly hand-drawn 2D circle with jitter and tall aspect
+            var wobblyTallCircle = AddJitter(new List<SketchStroke2D> { EllipseStroke(200, 200, 76, 98, 44) }, 4.5, 42);
+            var wobblyRes = SolidSketchRecognizer.Recognize(wobblyTallCircle);
+            Assert(!wobblyRes.IsRecognized && wobblyRes.IsRejected2DPrimitive,
+                $"Wobbly tall 2D circle was falsely recognized as {wobblyRes.BestKind}.");
+
+            // Nearly-closed hand-drawn circle (with small gap)
+            var gapCircle = new List<SketchStroke2D> { ArcStroke(200, 200, 85, 78, 0.15, Math.PI * 1.88, 40) };
+            var gapRes = SolidSketchRecognizer.Recognize(gapCircle);
+            Assert(!gapRes.IsRecognized && gapRes.IsRejected2DPrimitive,
+                $"Nearly-closed 2D circle was falsely recognized as {gapRes.BestKind}.");
+
+            // Two-stroke hollow 2D circle (top arc + bottom arc, nothing inside)
+            var twoArcCircle = new List<SketchStroke2D>
+            {
+                ArcStroke(200, 200, 90, 82, 0, Math.PI, 24),
+                ArcStroke(200, 200, 90, 82, Math.PI, Math.PI * 2, 24)
+            };
+            var twoArcRes = SolidSketchRecognizer.Recognize(twoArcCircle);
+            Assert(!twoArcRes.IsRecognized && twoArcRes.IsRejected2DPrimitive,
+                $"Two-arc hollow 2D circle was falsely recognized as {twoArcRes.BestKind}.");
+
+            // Plain 2D hexagon with no interior Y-junction
+            var plainHexOnly = new List<SketchStroke2D> { MakeIsometricCubeHexY(200, 200, 90)[0] };
+            var plainHexRes = SolidSketchRecognizer.Recognize(plainHexOnly);
+            Assert(!plainHexRes.IsRecognized && plainHexRes.IsRejected2DPrimitive,
+                $"Plain 2D hexagon was falsely recognized as {plainHexRes.BestKind}.");
+
+            // Verify 2D plane shape recognition produces accurate standard 2D shapes
+            var r2Circle = SolidSketchRecognizer.Recognize2DPlaneShape(plainCircle);
+            Assert(r2Circle.IsRecognized && r2Circle.Kind == PlaneShape2DKind.Circle,
+                $"Expected 2D Circle, got {r2Circle.Kind} (rec={r2Circle.IsRecognized}).");
+
+            var r2Oval = SolidSketchRecognizer.Recognize2DPlaneShape(ovalCircle);
+            Assert(r2Oval.IsRecognized && r2Oval.Kind == PlaneShape2DKind.Ellipse,
+                $"Expected 2D Ellipse, got {r2Oval.Kind} (rec={r2Oval.IsRecognized}).");
+
+            var r2GapCircle = SolidSketchRecognizer.Recognize2DPlaneShape(gapCircle);
+            Assert(r2GapCircle.IsRecognized && (r2GapCircle.Kind == PlaneShape2DKind.Circle || r2GapCircle.Kind == PlaneShape2DKind.Ellipse),
+                $"Expected 2D Circle/Ellipse for gap circle, got {r2GapCircle.Kind}.");
+
+            var r2TwoArc = SolidSketchRecognizer.Recognize2DPlaneShape(twoArcCircle);
+            Assert(r2TwoArc.IsRecognized && (r2TwoArc.Kind == PlaneShape2DKind.Circle || r2TwoArc.Kind == PlaneShape2DKind.Ellipse),
+                $"Expected 2D Circle/Ellipse for 2-arc circle, got {r2TwoArc.Kind}.");
+
+            var r2Line = SolidSketchRecognizer.Recognize2DPlaneShape(plainLine);
+            Assert(r2Line.IsRecognized && r2Line.Kind == PlaneShape2DKind.Line &&
+                !SolidSketchRecognizer.CanPotentiallyBe3DSolid(plainLine),
+                $"Expected 2D Line (and CanPotentiallyBe3DSolid=false), got {r2Line.Kind}.");
+
+            // Diagonal slightly bowed hand-drawn line (must NEVER be eligible for 3D solid!)
+            var bowedDiagLine = new List<SketchStroke2D>
+            {
+                new SketchStroke2D(Enumerable.Range(0, 15).Select(i =>
+                {
+                    double t = i / 14.0;
+                    return new Vec2(80 + t * 220, 100 + t * 140 + Math.Sin(t * Math.PI) * 18.0);
+                }))
+            };
+            var bowedDiag3D = SolidSketchRecognizer.Recognize(bowedDiagLine);
+            var bowedDiag2D = SolidSketchRecognizer.Recognize2DPlaneShape(bowedDiagLine);
+            Assert(!bowedDiag3D.IsRecognized && bowedDiag3D.IsRejected2DPrimitive &&
+                !SolidSketchRecognizer.CanPotentiallyBe3DSolid(bowedDiagLine) &&
+                bowedDiag2D.IsRecognized && bowedDiag2D.Kind == PlaneShape2DKind.Line,
+                $"Bowed diagonal line failed: 3D={bowedDiag3D.IsRecognized}/{bowedDiag3D.IsRejected2DPrimitive}, 2D={bowedDiag2D.Kind}.");
+
+            // Fast 4-point horizontal line
+            var fastHorizLine = new List<SketchStroke2D>
+            {
+                new SketchStroke2D(new[] { new Vec2(60, 120), new Vec2(130, 122), new Vec2(210, 121), new Vec2(280, 120) })
+            };
+            Assert(!SolidSketchRecognizer.CanPotentiallyBe3DSolid(fastHorizLine) &&
+                SolidSketchRecognizer.Recognize2DPlaneShape(fastHorizLine).Kind == PlaneShape2DKind.Line,
+                "Fast 4-point horizontal line was not cleanly recognized as 2D Line.");
+
+            var r2Square = SolidSketchRecognizer.Recognize2DPlaneShape(new List<SketchStroke2D> { RectStroke(100, 100, 120, 120) });
+            Assert(r2Square.IsRecognized && r2Square.Kind == PlaneShape2DKind.Square,
+                $"Expected 2D Square, got {r2Square.Kind}.");
+
+            var r2Rect = SolidSketchRecognizer.Recognize2DPlaneShape(new List<SketchStroke2D> { RectStroke(100, 100, 200, 100) });
+            Assert(r2Rect.IsRecognized && r2Rect.Kind == PlaneShape2DKind.Rectangle,
+                $"Expected 2D Rectangle, got {r2Rect.Kind}.");
+
+            var r2Tri = SolidSketchRecognizer.Recognize2DPlaneShape(new List<SketchStroke2D>
+            {
+                PolylineStroke(new[] { new Vec2(100, 220), new Vec2(220, 220), new Vec2(160, 110), new Vec2(100, 220) })
+            });
+            Assert(r2Tri.IsRecognized && r2Tri.Kind == PlaneShape2DKind.Triangle,
+                $"Expected 2D Triangle, got {r2Tri.Kind}.");
+
+            var r2Hex = SolidSketchRecognizer.Recognize2DPlaneShape(plainHexOnly);
+            Assert(r2Hex.IsRecognized && r2Hex.Kind == PlaneShape2DKind.Hexagon,
+                $"Expected 2D Hexagon, got {r2Hex.Kind}.");
+        }
+
+        private static void SectionOffsetBoundsPlaneTiltAndAiFusion()
+        {
+            SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
+            var hexAnchors = CrossSectionSolver.CreatePresetAnchors("RegularHexagon");
+
+            // 1. Valid normal-offset range must always yield a valid >=3-vertex section at both boundaries
+            var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(hexAnchors);
+            Assert(minOff < 0 && maxOff > 0 && maxOff - minOff > 1.0,
+                $"Unexpected normal offset range [{minOff:F3}, {maxOff:F3}].");
+            var minState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            minState.SetArbitrarySection(hexAnchors, minOff);
+            Assert(CrossSectionSolver.ComputeSection(minState, cube).IsValid,
+                "Normal offset lower bound produced invalid cross-section.");
+            var maxState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            maxState.SetArbitrarySection(hexAnchors, maxOff);
+            Assert(CrossSectionSolver.ComputeSection(maxState, cube).IsValid,
+                "Normal offset upper bound produced invalid cross-section.");
+
+            // 2. Rotating an arbitrary section plane produces 3 valid edge anchors and changes normal cleanly
+            var rotatedAnchors = CrossSectionSolver.RotateArbitrarySectionPlane(hexAnchors, 0.0, 15.0, -12.0);
+            Assert(rotatedAnchors != null && rotatedAnchors.Count == 3,
+                "RotateArbitrarySectionPlane failed to produce 3 valid anchors.");
+            var rotState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            rotState.SetArbitrarySection(rotatedAnchors, 0.0);
+            CrossSectionResult rotSec = CrossSectionSolver.ComputeSection(rotState, cube);
+            Assert(rotSec.IsValid && rotSec.WorldPolygon.Count >= 3,
+                "Rotated section anchors produced invalid cross-section.");
+
+            // 3. ThreeViewsSolver preserves FaceIndex on FilledFaces for per-face color sync
+            var coloredCube = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            coloredCube.SetFaceColor(1, "#EF4444"); // Front
+            coloredCube.SetFaceColor(5, "#3B82F6"); // Top
+            ThreeViewsResult tv = ThreeViewsSolver.ComputeThreeViews(coloredCube);
+            Assert(tv.FrontView.FilledFaces.Any(f => f.FaceIndex == 1) &&
+                tv.TopView.FilledFaces.Any(f => f.FaceIndex == 5),
+                "ThreeViewsSolver did not expose FaceIndex for per-face color sync.");
+
+            // 4. AI feature prompt & fusion work cleanly with Qwen-style label output
+            var cubeStrokes = MakeCubeDoubleRect(100, 100, 120, 120, 40, -35);
+            SolidRecognitionResult geoRes = SolidSketchRecognizer.Recognize(cubeStrokes);
+            string prompt = SolidSketchRecognizer.BuildAiFeaturePrompt(cubeStrokes, geoRes);
+            Assert(prompt.Contains("Sketch16x16:") && prompt.Contains("AspectRatio"),
+                "BuildAiFeaturePrompt did not emit geometric features and 16x16 raster.");
+            Assert(SolidSketchRecognizer.TryParseSolidKindName("TriangularPrism", out SolidGeometryKind parsedKind) &&
+                parsedKind == SolidGeometryKind.TriangularPrism &&
+                SolidSketchRecognizer.TryParseSolidKindName("正方体", out SolidGeometryKind parsedZh) &&
+                parsedZh == SolidGeometryKind.Cube,
+                "TryParseSolidKindName failed to parse valid solid labels.");
+
+            var uncertainGeo = new SolidRecognitionResult
+            {
+                IsRecognized = false,
+                BestKind = SolidGeometryKind.Cube,
+                Confidence = 0.42,
+                BoundingBox = new Rect2D(50, 50, 140, 140)
+            };
+            SolidRecognitionResult rescued = SolidSketchRecognizer.MergeWithAiPrediction(
+                uncertainGeo, SolidGeometryKind.Cylinder, 0.84, new Rect2D(50, 50, 140, 140));
+            Assert(rescued.IsRecognized && rescued.BestKind == SolidGeometryKind.Cylinder,
+                "MergeWithAiPrediction did not let AI rescue an uncertain sketch.");
         }
 
         // === Synthetic Sketch Generators ===

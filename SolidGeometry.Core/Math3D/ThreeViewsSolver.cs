@@ -21,10 +21,23 @@ namespace SolidGeometry.Core.Math3D
         public bool IsSection { get; }
     }
 
+    public sealed class OrthographicFilledFace
+    {
+        public OrthographicFilledFace(int faceIndex, List<Vec2> points)
+        {
+            FaceIndex = faceIndex;
+            Points = points ?? new List<Vec2>();
+        }
+
+        public int FaceIndex { get; }
+        public List<Vec2> Points { get; }
+    }
+
     public sealed class OrthographicViewData
     {
         public string Title { get; set; }
         public List<List<Vec2>> FilledPolygons { get; } = new List<List<Vec2>>();
+        public List<OrthographicFilledFace> FilledFaces { get; } = new List<OrthographicFilledFace>();
         public List<ProjectedViewSegment> Segments { get; } = new List<ProjectedViewSegment>();
         public Rect2D Bounds { get; set; }
     }
@@ -82,6 +95,7 @@ namespace SolidGeometry.Core.Math3D
                 if (visible)
                 {
                     data.FilledPolygons.Add(poly);
+                    data.FilledFaces.Add(new OrthographicFilledFace(face.FaceIndex, poly));
                     // Also add stacked cube grid divisions
                     if ((face.UDivisions > 1 || face.VDivisions > 1) && face.Vertices.Count == 4)
                     {
@@ -123,6 +137,8 @@ namespace SolidGeometry.Core.Math3D
                     List<Vec2> hull = ComputeConvexHull(all2D);
                     data.FilledPolygons.Clear();
                     data.FilledPolygons.Add(hull);
+                    data.FilledFaces.Clear();
+                    data.FilledFaces.Add(new OrthographicFilledFace(-1, hull));
                     for (int i = 0; i < hull.Count; i++)
                     {
                         data.Segments.Add(new ProjectedViewSegment(hull[i], hull[(i + 1) % hull.Count], isDashed: false));

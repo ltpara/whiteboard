@@ -32,6 +32,9 @@ namespace SolidGeometry.Wpf
         private bool _draggingNormalHandle;
         private double _normalDragStartOffset;
         private Point _normalDragStartPoint;
+        private Vec2 _normalDragAxis2D = new Vec2(0, -1);
+        private double _normalDragMinOffset = -1.2;
+        private double _normalDragMaxOffset = 1.2;
 
         // 3-point section picking state
         private readonly List<SolidEdgeAnchor> _pickedAnchors = new List<SolidEdgeAnchor>();
@@ -74,9 +77,24 @@ namespace SolidGeometry.Wpf
         public event EventHandler<SolidGeometryStateChangedEventArgs> StatePreviewChanged;
         public event EventHandler<SolidGeometryStateChangedEventArgs> StateCommitted;
         public event EventHandler<SolidViewportInteractionMode> InteractionModeChanged;
+        public event EventHandler<int> PickedAnchorCountChanged;
 
         public SolidGeometryState State => _state.Clone();
         public SolidRenderScene LastScene => _lastScene;
+        public int PickedAnchorCount => _pickedAnchors.Count;
+
+        public bool UndoLastPickedAnchor()
+        {
+            if (_interactionMode != SolidViewportInteractionMode.PickSectionPoints || _pickedAnchors.Count == 0)
+                return false;
+            _pickedAnchors.RemoveAt(_pickedAnchors.Count - 1);
+            _transientHint = _pickedAnchors.Count == 0
+                ? "请依次在立方体的棱上点击 3 个不共线点（拖空白处可旋转）"
+                : $"已选 {_pickedAnchors.Count}/3 点，请继续点选棱上第 {_pickedAnchors.Count + 1} 个点";
+            PickedAnchorCountChanged?.Invoke(this, _pickedAnchors.Count);
+            InvalidateVisual();
+            return true;
+        }
 
         public bool IsInteractive
         {
@@ -101,13 +119,14 @@ namespace SolidGeometry.Wpf
                 _hoverSnap = null;
                 _isLineCutting = false;
                 _transientHint = value == SolidViewportInteractionMode.PickSectionPoints
-                    ? "请依次在立方体的棱上点击 3 个不共线点"
+                    ? "请依次在立方体的棱上点击 3 个不共线点（拖空白处可旋转）"
                     : value == SolidViewportInteractionMode.LineCutSection
                         ? "请按住并在立方体上划一条切割直线"
                         : value == SolidViewportInteractionMode.FacePaint
                             ? "点击立方体任意面即可涂色"
                             : null;
                 UpdateCursor();
+                PickedAnchorCountChanged?.Invoke(this, 0);
                 InteractionModeChanged?.Invoke(this, value);
                 InvalidateVisual();
             }
@@ -204,9 +223,17 @@ namespace SolidGeometry.Wpf
             _lastScene = SolidGeometryRenderer.Draw(drawingContext, _state,
                 new Rect(0, 0, ActualWidth, ActualHeight), includeInteractiveHandles: _interactive);
 
-            // Overlay 3-point section picking preview
+            // Overlay 3-point section picking preview (including touch-friendly edge midpoint guides)
             if (_interactionMode == SolidViewportInteractionMode.PickSectionPoints && _lastScene?.Camera != null)
             {
+                var guideDotBrush = new SolidColorBrush(Color.FromArgb(145, 59, 130, 246));
+                var guideDotPen = new Pen(new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)), 1.2);
+                for (int e = 0; e < SolidMeshCatalog.CubeEdges.Length; e++)
+                {
+                    Vec2 midScreen = _lastScene.Camera.ProjectToScreen(SolidMeshCatalog.EvaluateCubeEdge(e, 0.5));
+                    drawingContext.DrawEllipse(guideDotBrush, guideDotPen, new Point(midScreen.X, midScreen.Y), 3.6, 3.6);
+                }
+
                 var pickedPoints = _pickedAnchors
                     .Select(a => _lastScene.Camera.ProjectToScreen(SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter)))
                     .ToList();
@@ -281,10 +308,10 @@ namespace SolidGeometry.Wpf
                 }
             }
 
-            // 2. 3-point arbitrary section picking
+            // 2. 3-point arbitrary section picking (generous 28px touch snap radius)
             if (_interactionMode == SolidViewportInteractionMode.PickSectionPoints && _state.Kind == SolidGeometryKind.Cube)
             {
-                EdgeSnapResult snap = SolidSceneBuilder.SnapPointToCubeEdge(_lastScene, vPos, 24.0);
+                EdgeSnapResult snap = SolidSceneBuilder.SnapPointToCubeEdge(_lastScene, vPos, 28.0);
                 if (snap != null)
                 {
                     TryAddPickedSectionAnchor(new SolidEdgeAnchor(snap.EdgeIndex, snap.Parameter));
@@ -328,11 +355,16 @@ namespace SolidGeometry.Wpf
                     e.Handled = true;
                     return;
                 }
-                if (SolidSceneBuilder.HitTestNormalHandle(_lastScene, vPos, 18.0))
+                if (SolidSceneBuilder.HitTestNormalHandle(_lastScene, vPos, 20.0))
                 {
                     _draggingNormalHandle = true;
                     _normalDragStartOffset = _state.SectionNormalOffset;
                     _normalDragStartPoint = pos;
+                    Vec2 origin = _lastScene.NormalHandleOrigin;
+                    Vec2 tip = _lastScene.NormalHandle.Position;
+                    Vec2 axis2D = (tip - origin).Normalized();
+                    _normalDragAxis2D = axis2D.LengthSquared < 0.01 ? new Vec2(0, -1) : axis2D;
+                    (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
                     _gestureStartState = _state.Clone();
                     _gestureOperation = "平移切面";
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -390,16 +422,13 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
-            if (_draggingNormalHandle && e.LeftButton == MouseButtonState.Pressed && _lastScene?.Camera != null && _lastScene.Section != null)
+            if (_draggingNormalHandle && e.LeftButton == MouseButtonState.Pressed && _lastScene?.Camera != null)
             {
-                Vec2 origin = _lastScene.NormalHandleOrigin;
-                Vec2 tip = _lastScene.NormalHandle.Position;
-                Vec2 axis2D = (tip - origin).Normalized();
-                if (axis2D.LengthSquared < 0.01) axis2D = new Vec2(0, -1);
                 Vec2 delta = new Vec2(pos.X - _normalDragStartPoint.X, pos.Y - _normalDragStartPoint.Y);
-                double projectedPixels = Vec2.Dot(delta, axis2D);
+                double projectedPixels = Vec2.Dot(delta, _normalDragAxis2D);
                 double worldDelta = projectedPixels / Math.Max(20.0, _lastScene.Camera.Scale);
-                double nextOffset = SolidGeometryState.Clamp(_normalDragStartOffset + worldDelta, -1.45, 1.45);
+                double nextOffset = SolidGeometryState.Clamp(_normalDragStartOffset + worldDelta,
+                    _normalDragMinOffset, _normalDragMaxOffset);
                 _state.SetSectionNormalOffset(nextOffset);
                 InvalidateVisual();
                 StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -503,6 +532,7 @@ namespace SolidGeometry.Wpf
             }
 
             _pickedAnchors.Add(anchor);
+            PickedAnchorCountChanged?.Invoke(this, _pickedAnchors.Count);
             if (_pickedAnchors.Count < 3)
             {
                 _transientHint = $"已选 {_pickedAnchors.Count}/3 点，请继续点选棱上第 {_pickedAnchors.Count + 1} 个点";
@@ -515,6 +545,7 @@ namespace SolidGeometry.Wpf
             if (_state.RenderMode == SolidRenderMode.Solid)
                 _state.SetRenderMode(SolidRenderMode.Translucent);
             _pickedAnchors.Clear();
+            PickedAnchorCountChanged?.Invoke(this, 0);
             _hoverSnap = null;
             _transientHint = null;
             InteractionMode = SolidViewportInteractionMode.Rotate;

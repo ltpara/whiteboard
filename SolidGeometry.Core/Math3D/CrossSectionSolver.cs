@@ -275,6 +275,69 @@ namespace SolidGeometry.Core.Math3D
         }
 
         /// <summary>
+        /// Computes the valid normal-offset interval [MinOffset, MaxOffset] for the cube [-1,1]^3
+        /// so the plane always intersects the cube with a valid >=3-vertex polygon and never vanishes.
+        /// </summary>
+        public static (double MinOffset, double MaxOffset) GetValidNormalOffsetRange(IList<SolidEdgeAnchor> anchors)
+        {
+            if (anchors == null || anchors.Count != 3) return (-1.0, 1.0);
+            Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
+            Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(anchors[1].EdgeIndex, anchors[1].Parameter);
+            Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(anchors[2].EdgeIndex, anchors[2].Parameter);
+            Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1);
+            if (normal.Length < 1e-5) return (-0.5, 0.5);
+            normal = normal.Normalized();
+            if (normal.Z < -1e-4 || (Math.Abs(normal.Z) <= 1e-4 && normal.Y < -1e-4) ||
+                (Math.Abs(normal.Z) <= 1e-4 && Math.Abs(normal.Y) <= 1e-4 && normal.X < 0))
+                normal = -normal;
+
+            double baseD = Vec3.Dot(normal, p1);
+            double support = Math.Abs(normal.X) + Math.Abs(normal.Y) + Math.Abs(normal.Z);
+            double margin = Math.Min(0.12, support * 0.10);
+            double minD = -support + margin;
+            double maxD = support - margin;
+            double minOffset = SolidGeometryState.Clamp(minD - baseD, -1.45, 1.45);
+            double maxOffset = SolidGeometryState.Clamp(maxD - baseD, -1.45, 1.45);
+            if (minOffset > maxOffset)
+            {
+                double mid = (minOffset + maxOffset) * 0.5;
+                return (mid, mid);
+            }
+            return (minOffset, maxOffset);
+        }
+
+        /// <summary>
+        /// Rotates an existing arbitrary cutting plane around its current centroid by delta pitch/yaw degrees
+        /// and re-materializes 3 well-spaced cube edge anchors on the rotated plane.
+        /// </summary>
+        public static List<SolidEdgeAnchor> RotateArbitrarySectionPlane(
+            IList<SolidEdgeAnchor> anchors,
+            double normalOffset,
+            double deltaPitchDeg,
+            double deltaYawDeg)
+        {
+            if (anchors == null || anchors.Count != 3) return null;
+            SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
+            Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
+            Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(anchors[1].EdgeIndex, anchors[1].Parameter);
+            Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(anchors[2].EdgeIndex, anchors[2].Parameter);
+            CrossSectionResult current = ComputePlaneSection(cube, p1, p2, p3, normalOffset, isCube: true);
+            if (!current.IsValid) return null;
+
+            Quat qYaw = Quat.FromAxisAngle(Vec3.UnitZ, deltaYawDeg * Math.PI / 180.0);
+            Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, deltaPitchDeg * Math.PI / 180.0);
+            Vec3 newNormal = (qYaw * qPitch).Rotate(current.PlaneNormal).Normalized();
+            if (newNormal.Z < -1e-4 || (Math.Abs(newNormal.Z) <= 1e-4 && newNormal.Y < -1e-4) ||
+                (Math.Abs(newNormal.Z) <= 1e-4 && Math.Abs(newNormal.Y) <= 1e-4 && newNormal.X < 0))
+                newNormal = -newNormal;
+
+            double newD = Vec3.Dot(newNormal, current.Centroid);
+            double support = Math.Abs(newNormal.X) + Math.Abs(newNormal.Y) + Math.Abs(newNormal.Z);
+            newD = SolidGeometryState.Clamp(newD, -support + 0.08, support - 0.08);
+            return PickThreeBestEdgeAnchorsOnPlane(newNormal, newD);
+        }
+
+        /// <summary>
         /// Projects a normal-shifted arbitrary cutting plane back onto 3 well-spaced cube edge anchors
         /// so anchor handles always sit exactly on the shifted section boundary without drifting.
         /// </summary>

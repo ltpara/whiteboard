@@ -16,8 +16,8 @@ namespace SolidGeometry.Wpf
 
         public SolidGeometrySectionCard()
         {
-            MinWidth = 152;
-            MinHeight = 148;
+            MinWidth = 132;
+            MinHeight = 96;
             _canvas = new SectionCanvas();
             Children.Add(_canvas);
 

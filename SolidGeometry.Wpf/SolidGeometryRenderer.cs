@@ -65,8 +65,20 @@ namespace SolidGeometry.Wpf
 
             if (scene.NormalHandle != null)
             {
+                Point originPt = ToPoint(scene.NormalHandleOrigin);
+                Point tipPt = ToPoint(scene.NormalHandle.Position);
                 var linePen = new Pen(new SolidColorBrush(Color.FromRgb(230, 126, 34)), 2.2);
-                drawing.DrawLine(linePen, ToPoint(scene.NormalHandleOrigin), ToPoint(scene.NormalHandle.Position));
+                drawing.DrawLine(linePen, originPt, tipPt);
+                // Draw subtle arrowhead at normal handle
+                Vector dir = tipPt - originPt;
+                if (dir.Length > 4)
+                {
+                    dir.Normalize();
+                    Vector perp = new Vector(-dir.Y, dir.X);
+                    Point arrowBase = tipPt - dir * 11.0;
+                    drawing.DrawLine(linePen, tipPt, arrowBase + perp * 4.5);
+                    drawing.DrawLine(linePen, tipPt, arrowBase - perp * 4.5);
+                }
                 DrawHandle(drawing, scene.NormalHandle);
             }
 
@@ -134,13 +146,13 @@ namespace SolidGeometry.Wpf
             drawing.DrawLine(guidePen, new Point(frontRect.Left, frontRect.Bottom), new Point(topRect.Left, topRect.Top));
             drawing.DrawLine(guidePen, new Point(frontRect.Right, frontRect.Bottom), new Point(topRect.Right, topRect.Top));
 
-            DrawSingleOrthoView(drawing, result.FrontView, frontRect, scale, state.BaseColorHex);
-            DrawSingleOrthoView(drawing, result.LeftView, leftRect, scale, state.BaseColorHex);
-            DrawSingleOrthoView(drawing, result.TopView, topRect, scale, state.BaseColorHex);
+            DrawSingleOrthoView(drawing, result.FrontView, frontRect, scale, state);
+            DrawSingleOrthoView(drawing, result.LeftView, leftRect, scale, state);
+            DrawSingleOrthoView(drawing, result.TopView, topRect, scale, state);
         }
 
         private static void DrawSingleOrthoView(DrawingContext drawing, OrthographicViewData view, Rect targetRect,
-            double scale, string baseColorHex)
+            double scale, SolidGeometryState state)
         {
             if (view == null) return;
             double cx = view.Bounds.X + view.Bounds.Width * 0.5;
@@ -150,13 +162,29 @@ namespace SolidGeometry.Wpf
 
             Point Map(Vec2 p) => new Point(ox + (p.X - cx) * scale, oy + (p.Y - cy) * scale);
 
-            Color fillRgb = ToWpfColor(RgbaColor.FromHex(baseColorHex, 75));
-            var fillBrush = new SolidColorBrush(fillRgb);
-            foreach (List<Vec2> poly in view.FilledPolygons)
+            if (view.FilledFaces != null && view.FilledFaces.Count > 0)
             {
-                if (poly.Count < 3) continue;
-                Geometry geo = CreateStreamPolygon(poly.Select(Map).ToList());
-                drawing.DrawGeometry(fillBrush, null, geo);
+                foreach (OrthographicFilledFace face in view.FilledFaces)
+                {
+                    if (face.Points.Count < 3) continue;
+                    string hex = face.FaceIndex >= 0 ? state.GetFaceColorHex(face.FaceIndex) : state.BaseColorHex;
+                    byte alpha = face.FaceIndex >= 0 && state.FaceColors != null &&
+                        state.FaceColors.Any(fc => fc.FaceIndex == face.FaceIndex) ? (byte)165 : (byte)75;
+                    var fillBrush = new SolidColorBrush(ToWpfColor(RgbaColor.FromHex(hex, alpha)));
+                    Geometry geo = CreateStreamPolygon(face.Points.Select(Map).ToList());
+                    drawing.DrawGeometry(fillBrush, null, geo);
+                }
+            }
+            else
+            {
+                Color fillRgb = ToWpfColor(RgbaColor.FromHex(state.BaseColorHex, 75));
+                var fillBrush = new SolidColorBrush(fillRgb);
+                foreach (List<Vec2> poly in view.FilledPolygons)
+                {
+                    if (poly.Count < 3) continue;
+                    Geometry geo = CreateStreamPolygon(poly.Select(Map).ToList());
+                    drawing.DrawGeometry(fillBrush, null, geo);
+                }
             }
 
             var solidPen = new Pen(new SolidColorBrush(Color.FromRgb(30, 58, 102)), 1.4);
@@ -267,10 +295,28 @@ namespace SolidGeometry.Wpf
         private static void DrawHandle(DrawingContext drawing, SolidRenderHandle handle)
         {
             Point c = ToPoint(handle.Position);
+            double radius = Math.Max(handle.Radius, 8.5);
             drawing.DrawEllipse(
                 new SolidColorBrush(ToWpfColor(handle.Fill)),
                 new Pen(new SolidColorBrush(ToWpfColor(handle.Stroke)), 2.0),
-                c, handle.Radius, handle.Radius);
+                c, radius, radius);
+
+            if (!string.IsNullOrEmpty(handle.Tag))
+            {
+                if (handle.Index >= 0)
+                {
+                    var txt = CreateFormattedText(handle.Tag, 8.5, Colors.White, true);
+                    drawing.DrawText(txt, new Point(c.X - txt.Width * 0.5, c.Y - txt.Height * 0.5));
+                }
+                else
+                {
+                    var txt = CreateFormattedText(handle.Tag, 9.5, Color.FromRgb(180, 83, 9), true);
+                    var pill = new Rect(c.X + radius + 4, c.Y - txt.Height * 0.5 - 2, txt.Width + 8, txt.Height + 4);
+                    drawing.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(230, 255, 247, 237)),
+                        new Pen(new SolidColorBrush(Color.FromRgb(251, 146, 60)), 0.9), pill, 4, 4);
+                    drawing.DrawText(txt, new Point(pill.Left + 4, pill.Top + 2));
+                }
+            }
         }
 
         private static Geometry CreateStreamPolygon(IList<Point> points)

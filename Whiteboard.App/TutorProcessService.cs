@@ -28,6 +28,23 @@ namespace Whiteboard.App
             File.Exists(Path.Combine(_modelDirectory, "manifest.json")) &&
             File.Exists(Path.Combine(_modelDirectory, "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
 
+        public async Task<(string Kind, double Confidence)> ClassifySolidSketchAsync(
+            string featurePrompt, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(featurePrompt) || !IsModelAvailable)
+                return (string.Empty, 0.0);
+
+            JsonElement response = await ExchangeAsync(
+                new { ClassifySolidSketchPrompt = featurePrompt },
+                null,
+                token).ConfigureAwait(false);
+            string kind = response.TryGetProperty("Kind", out JsonElement k) ? (k.GetString() ?? string.Empty) : string.Empty;
+            double confidence = response.TryGetProperty("Confidence", out JsonElement c) && c.ValueKind == JsonValueKind.Number
+                ? c.GetDouble()
+                : 0.0;
+            return (kind, confidence);
+        }
+
         public async Task<TranslationResult> TranslateAsync(TranslationRequest request, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));

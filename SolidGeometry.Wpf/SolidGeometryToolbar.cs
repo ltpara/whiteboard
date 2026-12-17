@@ -60,6 +60,7 @@ namespace SolidGeometry.Wpf
         private readonly Slider _normalOffsetSlider;
         private readonly Slider _splitGapSlider;
         private readonly CheckBox _extractCardToggle;
+        private readonly UniformGrid _tiltButtonsGrid;
 
         private SolidGeometryState _state;
         private SolidGeometryState _sliderStartState;
@@ -197,7 +198,7 @@ namespace SolidGeometry.Wpf
             (_unfoldPopup, _unfoldSlider, _netPatternSelector) = BuildUnfoldPopup(_unfoldOptionsBtn);
             (_fillPopup, _renderModeSelector, _opacitySlider, _hiddenEdgesCheck, _paintWholeRadio, _paintFaceRadio) = BuildFillPopup(_fillBtn);
             (_threeViewPopup, _threeViewsToggle) = BuildThreeViewPopup(_threeViewBtn);
-            (_sectionPopup, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle) = BuildSectionPopup(_sectionBtn);
+            (_sectionPopup, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
 
             var host = new Grid();
             host.Children.Add(rootPanel);
@@ -247,6 +248,16 @@ namespace SolidGeometry.Wpf
             _updating = true;
             _extractCardToggle.IsChecked = isChecked;
             _updating = false;
+        }
+
+        public void SyncInteractionMode(SolidViewportInteractionMode mode)
+        {
+            if (mode != SolidViewportInteractionMode.FacePaint && _paintFaceRadio.IsChecked == true)
+            {
+                _updating = true;
+                _paintWholeRadio.IsChecked = true;
+                _updating = false;
+            }
         }
 
         public void BeginSliderEdit(string operation)
@@ -388,13 +399,33 @@ namespace SolidGeometry.Wpf
             }
             panel.Children.Add(swatches);
 
-            var clearBtn = CreatePanelActionButton("清除所有单面填色");
+            var actionRow = new UniformGrid { Columns = 2 };
+            var oppositeBtn = CreatePanelActionButton("相对面同色");
+            oppositeBtn.ToolTip = "一键将上下/前后/左右三组相对面涂成不同颜色，便于展开图找对面与三视图对照";
+            oppositeBtn.Click += (s, e) =>
+            {
+                ApplyDiscreteEdit("相对面同色填充", st =>
+                {
+                    st.ClearFaceColors();
+                    st.SetFaceColor(0, "#3B82F6"); // Bottom
+                    st.SetFaceColor(5, "#3B82F6"); // Top
+                    st.SetFaceColor(1, "#EF4444"); // Front
+                    st.SetFaceColor(3, "#EF4444"); // Back
+                    st.SetFaceColor(2, "#10B981"); // Right
+                    st.SetFaceColor(4, "#10B981"); // Left
+                    if (st.RenderMode == SolidRenderMode.Wireframe)
+                        st.SetRenderMode(SolidRenderMode.Translucent);
+                });
+            };
+            var clearBtn = CreatePanelActionButton("清除单面色");
             clearBtn.Click += (s, e) =>
             {
                 ApplyDiscreteEdit("清除单面填色", st => st.ClearFaceColors());
                 wholeRadio.IsChecked = true;
             };
-            panel.Children.Add(clearBtn);
+            actionRow.Children.Add(oppositeBtn);
+            actionRow.Children.Add(clearBtn);
+            panel.Children.Add(actionRow);
 
             return (WrapPopup(target, panel), modeCombo, opacitySlider, hiddenCheck, wholeRadio, faceRadio);
         }
@@ -438,7 +469,7 @@ namespace SolidGeometry.Wpf
             container.Children.Add(btn);
         }
 
-        private (Popup, CheckBox, Slider, Slider, Slider, CheckBox) BuildSectionPopup(UIElement target)
+        private (Popup, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
         {
             var panel = new StackPanel { Width = 250 };
             panel.Children.Add(CreateSectionHeader("任意切面绘制与调节"));
@@ -480,9 +511,21 @@ namespace SolidGeometry.Wpf
             panel.Children.Add(presetGrid);
 
             panel.Children.Add(CreateFieldLabel("切面法向平移"));
-            var normalSlider = new Slider { Minimum = -1.35, Maximum = 1.35, Value = 0, Height = 24, Margin = new Thickness(0, 0, 0, 4) };
-            HookSlider(normalSlider, "平移切面", val => _state.SetSectionNormalOffset(val));
+            var normalSlider = new Slider { Minimum = -1.25, Maximum = 1.25, Value = 0, Height = 24, Margin = new Thickness(0, 0, 0, 4) };
+            HookSlider(normalSlider, "平移切面", val =>
+            {
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
+                _state.SetSectionNormalOffset(SolidGeometryState.Clamp(val, minOff, maxOff));
+            });
             panel.Children.Add(normalSlider);
+
+            panel.Children.Add(CreateFieldLabel("切面倾角自由微调"));
+            var tiltGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 6) };
+            AddTiltButton(tiltGrid, "俯仰-", -12, 0);
+            AddTiltButton(tiltGrid, "俯仰+", 12, 0);
+            AddTiltButton(tiltGrid, "左旋", 0, -15);
+            AddTiltButton(tiltGrid, "右旋", 0, 15);
+            panel.Children.Add(tiltGrid);
 
             panel.Children.Add(CreateFieldLabel("3D 沿切面剖开 / 合拢"));
             var splitSlider = new Slider { Minimum = 0, Maximum = 1, Value = 0, Height = 24, Margin = new Thickness(0, 0, 0, 6) };
@@ -517,7 +560,24 @@ namespace SolidGeometry.Wpf
             horizRow.Children.Add(horizSlider);
             panel.Children.Add(horizRow);
 
-            return (WrapPopup(target, panel), horizToggle, horizSlider, normalSlider, splitSlider, extractCheck);
+            return (WrapPopup(target, panel), horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
+        }
+
+        private void AddTiltButton(Panel container, string text, double deltaPitchDeg, double deltaYawDeg)
+        {
+            var btn = CreatePanelActionButton(text);
+            btn.Height = 32;
+            btn.FontSize = 11.5;
+            btn.Padding = new Thickness(4, 0, 4, 0);
+            btn.Click += (s, e) =>
+            {
+                if (_state.Kind != SolidGeometryKind.Cube || _state.SectionMode != SolidSectionMode.Arbitrary) return;
+                var rotated = CrossSectionSolver.RotateArbitrarySectionPlane(
+                    _state.SectionAnchors, _state.SectionNormalOffset, deltaPitchDeg, deltaYawDeg);
+                if (rotated == null || rotated.Count != 3) return;
+                ApplyDiscreteEdit("微调切面倾角", st => st.SetArbitrarySection(rotated, 0.0));
+            };
+            container.Children.Add(btn);
         }
 
         private void PrepareCubeForArbitrarySection()
@@ -621,8 +681,21 @@ namespace SolidGeometry.Wpf
             _horizontalSectionSlider.IsEnabled = _interactive && _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Horizontal;
 
             bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary && isCube;
-            _normalOffsetSlider.Value = _state.SectionNormalOffset;
+            if (hasArbitrary && _state.SectionAnchors != null && _state.SectionAnchors.Count == 3)
+            {
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
+                _normalOffsetSlider.Minimum = minOff;
+                _normalOffsetSlider.Maximum = Math.Max(minOff + 0.01, maxOff);
+                _normalOffsetSlider.Value = SolidGeometryState.Clamp(_state.SectionNormalOffset, minOff, maxOff);
+            }
+            else
+            {
+                _normalOffsetSlider.Minimum = -1.25;
+                _normalOffsetSlider.Maximum = 1.25;
+                _normalOffsetSlider.Value = _state.SectionNormalOffset;
+            }
             _normalOffsetSlider.IsEnabled = _interactive && hasArbitrary;
+            _tiltButtonsGrid.IsEnabled = _interactive && hasArbitrary;
             _splitGapSlider.Value = _state.SectionSplitGap;
             _splitGapSlider.IsEnabled = _interactive && hasArbitrary;
             _extractCardToggle.IsEnabled = _interactive && _state.SectionEnabled;

@@ -43,6 +43,7 @@ namespace Whiteboard.App
             Scratch.Reset();
             RestoreScratch.Visibility = Visibility.Collapsed;
             CloseSolidGeometrySketchMode();
+            CloseSolidBoxRecognizeMode();
         }
 
         private void FocusTool_Click(object sender, RoutedEventArgs e)

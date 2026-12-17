@@ -15,8 +15,8 @@ namespace SolidGeometry.Wpf
         {
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
             SnapsToDevicePixels = true;
-            MinWidth = 148;
-            MinHeight = 148;
+            MinWidth = 132;
+            MinHeight = 96;
         }
 
         public void SetState(SolidGeometryState state)

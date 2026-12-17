@@ -22,7 +22,11 @@ namespace SolidGeometry.Wpf
         private readonly SolidGeometryThreeViewsPanel _threeViewsPanel;
         private readonly SolidGeometrySectionCard _sectionCard;
         private readonly ColumnDefinition _sideColumn;
-        private readonly StackPanel _sidePanel;
+        private readonly Grid _sidePanel;
+        private readonly RowDefinition _threeViewsRow;
+        private readonly RowDefinition _sectionCardRow;
+        private readonly Border _modeActionBar;
+        private readonly Button _undoPickBtn;
         private SolidGeometryState _state;
         private bool _showSectionCard;
 
@@ -63,22 +67,81 @@ namespace SolidGeometry.Wpf
             _viewport.InteractionStarted += (s, e) => InteractionStarted?.Invoke(this, e);
             _viewport.StatePreviewChanged += Viewport_StatePreviewChanged;
             _viewport.StateCommitted += Viewport_StateCommitted;
+            _viewport.InteractionModeChanged += Viewport_InteractionModeChanged;
+            _viewport.PickedAnchorCountChanged += (s, count) => UpdateModeActionBar();
             Grid.SetColumn(_viewport, 0);
             _bodyGrid.Children.Add(_viewport);
 
-            _sidePanel = new StackPanel
+            // Touch-friendly floating mode exit / undo-point bar (eliminates keyboard Esc dependency on smart blackboards)
+            var modeStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _undoPickBtn = new Button
+            {
+                Content = "撤销上一点",
+                Height = 30,
+                Padding = new Thickness(9, 0, 9, 0),
+                Margin = new Thickness(0, 0, 6, 0),
+                FontSize = 11.5,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromRgb(255, 247, 237)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(251, 146, 60)),
+                Foreground = new SolidColorBrush(Color.FromRgb(194, 65, 12)),
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed
+            };
+            _undoPickBtn.Click += (s, e) => _viewport.UndoLastPickedAnchor();
+            modeStack.Children.Add(_undoPickBtn);
+
+            var exitModeBtn = new Button
+            {
+                Content = "退出模式",
+                Height = 30,
+                Padding = new Thickness(9, 0, 9, 0),
+                FontSize = 11.5,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromRgb(239, 246, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(96, 165, 250)),
+                Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216)),
+                BorderThickness = new Thickness(1)
+            };
+            exitModeBtn.Click += (s, e) => _viewport.InteractionMode = SolidViewportInteractionMode.Rotate;
+            modeStack.Children.Add(exitModeBtn);
+
+            _modeActionBar = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 8, 8, 0),
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromArgb(240, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed,
+                Child = modeStack
+            };
+            Grid.SetColumn(_modeActionBar, 0);
+            _bodyGrid.Children.Add(_modeActionBar);
+
+            _sidePanel = new Grid
             {
                 Margin = new Thickness(6, 4, 4, 4),
                 VerticalAlignment = VerticalAlignment.Stretch
             };
-            _threeViewsPanel = new SolidGeometryThreeViewsPanel(_state) { Height = 165, Margin = new Thickness(0, 0, 0, 6) };
-            _sectionCard = new SolidGeometrySectionCard { Height = 152 };
+            _threeViewsRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+            _sectionCardRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
+            _sidePanel.RowDefinitions.Add(_threeViewsRow);
+            _sidePanel.RowDefinitions.Add(_sectionCardRow);
+
+            _threeViewsPanel = new SolidGeometryThreeViewsPanel(_state) { Margin = new Thickness(0, 0, 0, 4) };
+            _sectionCard = new SolidGeometrySectionCard { Margin = new Thickness(0, 2, 0, 0) };
             _sectionCard.CloseRequested += (s, e) =>
             {
                 _showSectionCard = false;
                 _toolbar.SetExtractCardChecked(false);
                 RefreshSidePanels();
             };
+            Grid.SetRow(_threeViewsPanel, 0);
+            Grid.SetRow(_sectionCard, 1);
             _sidePanel.Children.Add(_threeViewsPanel);
             _sidePanel.Children.Add(_sectionCard);
             Grid.SetColumn(_sidePanel, 1);
@@ -220,6 +283,23 @@ namespace SolidGeometry.Wpf
             StateCommitted?.Invoke(this, e);
         }
 
+        private void Viewport_InteractionModeChanged(object sender, SolidViewportInteractionMode mode)
+        {
+            _toolbar.SyncInteractionMode(mode);
+            UpdateModeActionBar();
+        }
+
+        private void UpdateModeActionBar()
+        {
+            bool active = _viewport.IsInteractive && _viewport.InteractionMode != SolidViewportInteractionMode.Rotate;
+            _modeActionBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            _undoPickBtn.Visibility = active &&
+                _viewport.InteractionMode == SolidViewportInteractionMode.PickSectionPoints &&
+                _viewport.PickedAnchorCount > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
         private void RefreshSidePanels()
         {
             bool showThreeViews = _state.ShowThreeViews;
@@ -229,13 +309,15 @@ namespace SolidGeometry.Wpf
 
             _threeViewsPanel.Visibility = showThreeViews ? Visibility.Visible : Visibility.Collapsed;
             _sectionCard.Visibility = showSectionCard ? Visibility.Visible : Visibility.Collapsed;
+            _threeViewsRow.Height = showThreeViews ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            _sectionCardRow.Height = showSectionCard ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
 
             if (showThreeViews) _threeViewsPanel.SetState(_state);
             if (showSectionCard) _sectionCard.SetSection(sec, _state.SectionColorHex);
 
             bool anySide = showThreeViews || showSectionCard;
             _sidePanel.Visibility = anySide ? Visibility.Visible : Visibility.Collapsed;
-            _sideColumn.Width = anySide ? new GridLength(172) : new GridLength(0);
+            _sideColumn.Width = anySide ? new GridLength(168) : new GridLength(0);
         }
     }
 }

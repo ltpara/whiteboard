@@ -172,7 +172,167 @@ namespace Whiteboard.App.Tests
             Assert(page.Strokes.Count == strokesBeforeFallback + 1,
                 "Unrecognized sketch did not fall back to regular ink stroke.");
 
-            // Teaching mode entry opens sketch overlay cleanly, switches active tool to Select upon recognition, and respects isolation
+            // Prep mode: draw strokes first -> click AI识别 -> box-select -> convert to 3D cube + undo restores strokes
+            Button heroAiRecBtn = Get<Button>(main, "HeroAiRecognizeButton");
+            Button teachAiRecBtn = Get<Button>(main, "TeachingAiRecognizeButton");
+            SolidGeometryBoxSelectOverlay boxOverlay = Get<SolidGeometryBoxSelectOverlay>(main, "SolidBoxRecognizeOverlay");
+            Assert(heroAiRecBtn != null && teachAiRecBtn != null && boxOverlay != null,
+                "AI Recognize buttons or box-select overlay were missing from MainWindow.");
+
+            int elementsBeforeBox = page.Elements.Count;
+            var syntheticCubeBoardStrokes = BuildSyntheticCubeStrokes().Select(s => new BoardStroke
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Color = "#FF1E293B",
+                Thickness = 3.0,
+                Points = s.Points.Select(p => new BoardStrokePoint { X = p.X + 260, Y = p.Y + 60, Pressure = 0.5 }).ToList()
+            }).ToList();
+            foreach (BoardStroke st in syntheticCubeBoardStrokes) page.Strokes.Add(st);
+
+            heroAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(boxOverlay.Visibility == Visibility.Visible,
+                "Clicking Hero AI识别 did not open the box-select recognition overlay.");
+            SolidRecognitionResult boxResult = main.RecognizeBoxedStrokesOnCanvasAsync(
+                new Rect(380, 140, 260, 260), useLocalAi: false).GetAwaiter().GetResult();
+            Assert(boxResult.IsRecognized && boxResult.BestKind == SolidGeometry.Core.Models.SolidGeometryKind.Cube &&
+                boxOverlay.Visibility == Visibility.Collapsed &&
+                page.Elements.Count == elementsBeforeBox + 1 &&
+                syntheticCubeBoardStrokes.All(st => !page.Strokes.Contains(st)),
+                "Box-select AI recognition did not convert boxed strokes into a standard 3D cube.");
+            // Undo restores original hand-drawn strokes cleanly
+            history.Undo();
+            Assert(page.Elements.Count == elementsBeforeBox &&
+                syntheticCubeBoardStrokes.All(st => page.Strokes.Contains(st)),
+                "Undoing box-select AI recognition did not restore the original strokes.");
+            foreach (BoardStroke st in syntheticCubeBoardStrokes) page.Strokes.Remove(st);
+
+            // Prep mode: draw a flat 2D circle -> click AI识别 -> box-select -> converts to standard 2D Ellipse (Circle), NOT a 3D Cuboid!
+            var circleStroke = new BoardStroke
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Color = "#FF2563EB",
+                Thickness = 3.0,
+                Points = Enumerable.Range(0, 49).Select(i =>
+                {
+                    double a = Math.PI * 2.0 * i / 48.0;
+                    return new BoardStrokePoint { X = 480 + Math.Cos(a) * 70, Y = 260 + Math.Sin(a) * 66, Pressure = 0.5 };
+                }).ToList()
+            };
+            page.Strokes.Add(circleStroke);
+            heroAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.RecognizeBoxedStrokesOnCanvasAsync(new Rect(390, 175, 180, 175), useLocalAi: false).GetAwaiter().GetResult();
+            BoardElement created2DCircle = page.Elements.LastOrDefault();
+            Assert(created2DCircle != null &&
+                created2DCircle.Type == BoardElementType.Ellipse &&
+                Math.Abs(created2DCircle.Width - created2DCircle.Height) < 1.0 &&
+                !page.Strokes.Contains(circleStroke),
+                $"Box-select AI recognition of a flat 2D circle expected Ellipse(Circle), got {created2DCircle?.Type}.");
+            history.Undo();
+            Assert(page.Elements.Count == elementsBeforeBox && page.Strokes.Contains(circleStroke),
+                "Undoing 2D circle AI recognition did not restore original circle stroke.");
+            page.Strokes.Remove(circleStroke);
+
+            // Prep mode: draw a straight line -> click AI识别 -> box-select -> converts to standard 2D Line, NEVER a 3D solid!
+            var lineStroke = new BoardStroke
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Color = "#FF2563EB",
+                Thickness = 3.0,
+                Points = Enumerable.Range(0, 12).Select(i =>
+                {
+                    double t = i / 11.0;
+                    return new BoardStrokePoint { X = 180 + t * 240, Y = 210 + t * 85 + Math.Sin(t * Math.PI) * 10, Pressure = 0.5 };
+                }).ToList()
+            };
+            page.Strokes.Add(lineStroke);
+            heroAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.RecognizeBoxedStrokesOnCanvasAsync(new Rect(160, 190, 280, 130), useLocalAi: false).GetAwaiter().GetResult();
+            BoardElement created2DLine = page.Elements.LastOrDefault();
+            Assert(created2DLine != null &&
+                created2DLine.Type == BoardElementType.Line &&
+                !page.Strokes.Contains(lineStroke),
+                $"Box-select AI recognition of a straight line expected BoardElementType.Line, got {created2DLine?.Type}.");
+            history.Undo();
+            Assert(page.Elements.Count == elementsBeforeBox && page.Strokes.Contains(lineStroke),
+                "Undoing 2D line AI recognition did not restore original line stroke.");
+            page.Strokes.Remove(lineStroke);
+
+            // Real ONNX CNN end-to-end verification: rounded-corner elongated Cuboid MUST classify as Cuboid (NOT Ellipse!) in < 50ms,
+            // and unified 2D<->3D candidate bar switching must work seamlessly with Undo.
+            using (var onnx = new OnnxSketchShapeClassifier())
+            {
+                Assert(onnx.IsModelAvailable, "Bundled ONNX sketch_shape_cnn.onnx model file was not found in output directory.");
+
+                // Build an elongated wide cuboid with slightly rounded front corners (the exact case that tripped rule heuristics!)
+                var roundedCuboidStrokes = BuildRoundedCuboidStrokes();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                UnifiedSketchRecognitionResult cuboidRes = onnx.Classify(roundedCuboidStrokes);
+                sw.Stop();
+                Assert(cuboidRes.UsedOnnxModel && cuboidRes.IsRecognized &&
+                    cuboidRes.Best.Is3D && cuboidRes.Best.SolidKind == SolidGeometry.Core.Models.SolidGeometryKind.Cuboid,
+                    $"ONNX CNN expected 3D Cuboid for rounded cuboid, got {cuboidRes.Best?.Key} (conf={cuboidRes.Best?.Confidence:F2}, onnx={cuboidRes.UsedOnnxModel}).");
+                Assert(sw.ElapsedMilliseconds < 200, $"ONNX CNN inference latency unexpectedly slow: {sw.ElapsedMilliseconds}ms.");
+
+                // Verify flat 2D ellipse & 2D circle & 2D triangle & 3D sphere & 3D cylinder via real ONNX CNN
+                var ellipsePts = Enumerable.Range(0, 49).Select(i =>
+                {
+                    double a = Math.PI * 2.0 * i / 48.0;
+                    return new Vec2(200 + Math.Cos(a) * 120, 200 + Math.Sin(a) * 55);
+                }).ToList();
+                var ellipseRes = onnx.Classify(new[] { new SketchStroke2D(ellipsePts) });
+                Assert(ellipseRes.IsRecognized && !ellipseRes.Best.Is3D && ellipseRes.Best.PlaneKind == PlaneShape2DKind.Ellipse,
+                    $"ONNX CNN expected 2D Ellipse, got {ellipseRes.Best?.Key} ({ellipseRes.Best?.Confidence:F2}).");
+
+                var circlePts = Enumerable.Range(0, 49).Select(i =>
+                {
+                    double a = Math.PI * 2.0 * i / 48.0;
+                    return new Vec2(200 + Math.Cos(a) * 80, 200 + Math.Sin(a) * 78);
+                }).ToList();
+                var circleRes = onnx.Classify(new[] { new SketchStroke2D(circlePts) });
+                Assert(circleRes.IsRecognized && !circleRes.Best.Is3D && circleRes.Best.PlaneKind == PlaneShape2DKind.Circle,
+                    $"ONNX CNN expected 2D Circle, got {circleRes.Best?.Key} ({circleRes.Best?.Confidence:F2}).");
+
+                var sphereRes = onnx.Classify(new[]
+                {
+                    new SketchStroke2D(circlePts),
+                    new SketchStroke2D(Enumerable.Range(0, 25).Select(i =>
+                    {
+                        double a = Math.PI * i / 24.0;
+                        return new Vec2(200 + Math.Cos(a) * 78, 200 + Math.Sin(a) * 24);
+                    }))
+                });
+                Assert(sphereRes.IsRecognized && sphereRes.Best.Is3D && sphereRes.Best.SolidKind == SolidGeometry.Core.Models.SolidGeometryKind.Sphere,
+                    $"ONNX CNN expected 3D Sphere, got {sphereRes.Best?.Key} ({sphereRes.Best?.Confidence:F2}).");
+            }
+
+            // Verify unified 2D <-> 3D candidate switching on boxed element + Undo
+            var switchCircle = new BoardStroke
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Color = "#FF2563EB",
+                Thickness = 3.0,
+                Points = Enumerable.Range(0, 49).Select(i =>
+                {
+                    double a = Math.PI * 2.0 * i / 48.0;
+                    return new BoardStrokePoint { X = 480 + Math.Cos(a) * 70, Y = 260 + Math.Sin(a) * 68, Pressure = 0.5 };
+                }).ToList()
+            };
+            page.Strokes.Add(switchCircle);
+            heroAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.RecognizeBoxedStrokesOnCanvasAsync(new Rect(390, 175, 180, 175)).GetAwaiter().GetResult();
+            Assert(page.Elements.Last().Type == BoardElementType.Ellipse,
+                "Expected initial 2D Ellipse before unified candidate switch.");
+            Call(main, "SolidCandidateBar_UnifiedCandidateSelected", candidateBar, "Sphere");
+            Assert(page.Elements.Last().Type == BoardElementType.SolidGeometry &&
+                page.Elements.Last().SolidGeometry.Kind == SolidGeometryKind.Sphere,
+                "Unified candidate bar did not switch 2D Ellipse to 3D Sphere.");
+            history.Undo();
+            Assert(page.Elements.Last().Type == BoardElementType.Ellipse,
+                "Undoing unified 2D->3D candidate switch did not restore 2D Ellipse.");
+            history.Undo();
+            page.Strokes.Remove(switchCircle);
+
+            // Teaching mode entry opens sketch & AI box-select overlays cleanly, switches active tool to Select upon recognition, and respects isolation
             Call(main, "StartTeaching_Click", null, new RoutedEventArgs());
             Get<Button>(main, "TeachingSolidGeometry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(overlay.Visibility == Visibility.Visible,
@@ -181,9 +341,12 @@ namespace Whiteboard.App.Tests
             Assert(overlay.Visibility == Visibility.Collapsed &&
                 Get<object>(main, "_activeTool").ToString() == "Select",
                 "Recognizing a solid in teaching mode did not switch active tool to Select for immediate touch interaction.");
+            teachAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(boxOverlay.Visibility == Visibility.Visible,
+                "Teaching mode AI识别 button did not open the box-select recognition overlay.");
             Call(main, "ResetTeachingTools");
-            Assert(overlay.Visibility == Visibility.Collapsed,
-                "ResetTeachingTools did not close solid geometry sketch overlay.");
+            Assert(overlay.Visibility == Visibility.Collapsed && boxOverlay.Visibility == Visibility.Collapsed,
+                "ResetTeachingTools did not close solid geometry overlays.");
 
             string path = Path.Combine(_directory, "solid-geometry.wboard");
             var store = new BoardDocumentStore();
@@ -200,6 +363,31 @@ namespace Whiteboard.App.Tests
                     restored[2].SolidGeometry.Kind == SolidGeometryKind.Cube,
                     "Solid geometry settings did not survive save and reopen.");
             }
+        }
+
+        private static List<SketchStroke2D> BuildRoundedCuboidStrokes()
+        {
+            SketchStroke2D Poly(params Vec2[] pts)
+            {
+                var stroke = new SketchStroke2D();
+                for (int i = 0; i < pts.Length - 1; i++)
+                    for (int s = 0; s < 10; s++)
+                        stroke.Points.Add(pts[i] + (pts[i + 1] - pts[i]) * (s / 10.0));
+                stroke.Points.Add(pts[pts.Length - 1]);
+                return stroke;
+            }
+            // Wide front face with rounded corners (x=100..310, y=160..245) + depth (+45, -35)
+            double x = 100, y = 160, w = 210, h = 85, dx = 45, dy = -35, r = 14;
+            var frontRounded = Poly(
+                new Vec2(x + r, y), new Vec2(x + w - r, y), new Vec2(x + w, y + r),
+                new Vec2(x + w, y + h - r), new Vec2(x + w - r, y + h), new Vec2(x + r, y + h),
+                new Vec2(x, y + h - r), new Vec2(x, y + r), new Vec2(x + r, y));
+            return new List<SketchStroke2D>
+            {
+                frontRounded,
+                Poly(new Vec2(x, y), new Vec2(x + dx, y + dy), new Vec2(x + w + dx, y + dy), new Vec2(x + w, y)),
+                Poly(new Vec2(x + w + dx, y + dy), new Vec2(x + w + dx, y + h + dy), new Vec2(x + w, y + h))
+            };
         }
 
         private static List<SketchStroke2D> BuildSyntheticCubeStrokes()

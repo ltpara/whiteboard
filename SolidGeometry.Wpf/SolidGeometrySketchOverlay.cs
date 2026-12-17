@@ -65,6 +65,10 @@ namespace SolidGeometry.Wpf
             insertCubeBtn.Click += (s, e) => InsertPresetRequested?.Invoke(this, SolidGeometryKind.Cube);
             stack.Children.Add(insertCubeBtn);
 
+            var undoBtn = MakeActionBtn("撤销一笔", false);
+            undoBtn.Click += (s, e) => UndoLastStroke();
+            stack.Children.Add(undoBtn);
+
             var clearBtn = MakeActionBtn("清空", false);
             clearBtn.Click += (s, e) => ClearStrokes();
             stack.Children.Add(clearBtn);
@@ -80,7 +84,7 @@ namespace SolidGeometry.Wpf
             bar.Child = stack;
             Children.Add(bar);
 
-            _autoRecognizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1050) };
+            _autoRecognizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1850) };
             _autoRecognizeTimer.Tick += (s, e) =>
             {
                 _autoRecognizeTimer.Stop();
@@ -99,12 +103,22 @@ namespace SolidGeometry.Wpf
             set => _autoRecognizeTimer.Interval = value;
         }
 
+        public void UndoLastStroke()
+        {
+            _autoRecognizeTimer.Stop();
+            if (_strokes.Count == 0) return;
+            _strokes.RemoveAt(_strokes.Count - 1);
+            _statusLabel.Text = "已撤销上一笔，可继续绘制或点击【立即识别】";
+            _surface.InvalidateVisual();
+        }
+
         public void ClearStrokes()
         {
             _autoRecognizeTimer.Stop();
             _strokes.Clear();
             _activeStroke = null;
             _isDrawing = false;
+            _statusLabel.Text = "手绘立体识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱，停笔自动成型";
             _surface.InvalidateVisual();
         }
 
@@ -123,6 +137,7 @@ namespace SolidGeometry.Wpf
             }
             else if (copy.Count > 0)
             {
+                _statusLabel.Text = "未识别为标准立体图形，已保留笔迹，可重新绘制";
                 SketchFallbackRequested?.Invoke(this, new SolidSketchFallbackEventArgs(copy, "未识别为标准立体图形"));
             }
             return res;
@@ -282,50 +297,68 @@ namespace SolidGeometry.Wpf
         }
 
         public event EventHandler<SolidGeometryKind> CandidateSelected;
+        public event EventHandler<string> UnifiedCandidateSelected;
         public event EventHandler RevertToInkRequested;
 
         public void Show(SolidGeometryKind activeKind, IReadOnlyList<SolidRecognitionCandidate> candidates)
         {
+            IEnumerable<SolidGeometryKind> options = candidates != null && candidates.Count > 0
+                ? candidates.Take(4).Select(c => c.Kind)
+                : new[] { SolidGeometryKind.Cube, SolidGeometryKind.Cuboid, SolidGeometryKind.Cylinder, SolidGeometryKind.TriangularPrism };
+            var items = options.Select(k => (k.ToString(), SolidSketchRecognizer.GetKindDisplayName(k))).ToList();
+            ShowInternal(SolidSketchRecognizer.GetKindDisplayName(activeKind), activeKind.ToString(), items, invokeSolidEvent: true);
+        }
+
+        public void ShowUnified(string activeDisplayName, string activeKey, IReadOnlyList<(string Key, string DisplayName)> candidates)
+        {
+            ShowInternal(activeDisplayName, activeKey, candidates, invokeSolidEvent: false);
+        }
+
+        private void ShowInternal(string activeDisplayName, string activeKey,
+            IReadOnlyList<(string Key, string DisplayName)> candidates, bool invokeSolidEvent)
+        {
             _panel.Children.Clear();
             _panel.Children.Add(new TextBlock
             {
-                Text = $"已识别：{SolidSketchRecognizer.GetKindDisplayName(activeKind)}  切换：",
+                Text = $"已识别：{activeDisplayName}  切换：",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 4, 0)
             });
 
-            IEnumerable<SolidGeometryKind> options = candidates != null && candidates.Count > 0
-                ? candidates.Take(4).Select(c => c.Kind)
-                : new[] { SolidGeometryKind.Cube, SolidGeometryKind.Cuboid, SolidGeometryKind.Cylinder, SolidGeometryKind.TriangularPrism };
-
-            foreach (SolidGeometryKind kind in options)
+            if (candidates != null)
             {
-                SolidGeometryKind captured = kind;
-                bool isCurrent = kind == activeKind;
-                var btn = new Button
+                foreach (var item in candidates.Take(4))
                 {
-                    Content = SolidSketchRecognizer.GetKindDisplayName(kind),
-                    Height = 26,
-                    Padding = new Thickness(8, 0, 8, 0),
-                    Margin = new Thickness(2, 0, 2, 0),
-                    FontSize = 11,
-                    Cursor = Cursors.Hand,
-                    Background = isCurrent
-                        ? new SolidColorBrush(Color.FromRgb(219, 234, 254))
-                        : new SolidColorBrush(Color.FromRgb(248, 250, 252)),
-                    BorderBrush = isCurrent
-                        ? new SolidColorBrush(Color.FromRgb(59, 130, 246))
-                        : new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                    BorderThickness = new Thickness(1)
-                };
-                btn.Click += (s, e) =>
-                {
-                    CandidateSelected?.Invoke(this, captured);
-                    Hide();
-                };
-                _panel.Children.Add(btn);
+                    string capturedKey = item.Key;
+                    bool isCurrent = string.Equals(item.Key, activeKey, StringComparison.OrdinalIgnoreCase);
+                    var btn = new Button
+                    {
+                        Content = item.DisplayName,
+                        Height = 26,
+                        Padding = new Thickness(8, 0, 8, 0),
+                        Margin = new Thickness(2, 0, 2, 0),
+                        FontSize = 11,
+                        Cursor = Cursors.Hand,
+                        Background = isCurrent
+                            ? new SolidColorBrush(Color.FromRgb(219, 234, 254))
+                            : new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                        BorderBrush = isCurrent
+                            ? new SolidColorBrush(Color.FromRgb(59, 130, 246))
+                            : new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                        BorderThickness = new Thickness(1)
+                    };
+                    btn.Click += (s, e) =>
+                    {
+                        if (invokeSolidEvent && SolidSketchRecognizer.TryParseSolidKindName(capturedKey, out SolidGeometryKind sk))
+                            CandidateSelected?.Invoke(this, sk);
+                        else
+                            UnifiedCandidateSelected?.Invoke(this, capturedKey);
+                        Hide();
+                    };
+                    _panel.Children.Add(btn);
+                }
             }
 
             var revertBtn = new Button

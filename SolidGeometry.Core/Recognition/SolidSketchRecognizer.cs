@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using SolidGeometry.Core.Math3D;
 using SolidGeometry.Core.Models;
 
@@ -27,15 +29,62 @@ namespace SolidGeometry.Core.Recognition
     public sealed class SolidRecognitionResult
     {
         public bool IsRecognized { get; set; }
+        public bool IsRejected2DPrimitive { get; set; }
         public SolidGeometryKind BestKind { get; set; }
         public double Confidence { get; set; }
         public Rect2D BoundingBox { get; set; }
         public List<SolidRecognitionCandidate> Candidates { get; } = new List<SolidRecognitionCandidate>();
     }
 
+    public enum PlaneShape2DKind
+    {
+        None = 0,
+        Line = 1,
+        Circle = 2,
+        Ellipse = 3,
+        Square = 4,
+        Rectangle = 5,
+        Triangle = 6,
+        Diamond = 7,
+        Parallelogram = 8,
+        Trapezoid = 9,
+        Pentagon = 10,
+        Hexagon = 11
+    }
+
+    public sealed class PlaneShape2DResult
+    {
+        public bool IsRecognized { get; set; }
+        public PlaneShape2DKind Kind { get; set; }
+        public double Confidence { get; set; }
+        public string DisplayName { get; set; } = string.Empty;
+        public Rect2D BoundingBox { get; set; }
+        public Vec2 LineStart { get; set; }
+        public Vec2 LineEnd { get; set; }
+    }
+
     public static class SolidSketchRecognizer
     {
         public const double DefaultConfidenceThreshold = 0.55;
+
+        public static string GetPlane2DDisplayName(PlaneShape2DKind kind)
+        {
+            switch (kind)
+            {
+                case PlaneShape2DKind.Line: return "直线";
+                case PlaneShape2DKind.Circle: return "圆形";
+                case PlaneShape2DKind.Ellipse: return "椭圆";
+                case PlaneShape2DKind.Square: return "正方形";
+                case PlaneShape2DKind.Rectangle: return "矩形";
+                case PlaneShape2DKind.Triangle: return "三角形";
+                case PlaneShape2DKind.Diamond: return "菱形";
+                case PlaneShape2DKind.Parallelogram: return "平行四边形";
+                case PlaneShape2DKind.Trapezoid: return "梯形";
+                case PlaneShape2DKind.Pentagon: return "正五边形";
+                case PlaneShape2DKind.Hexagon: return "正六边形";
+                default: return "平面图形";
+            }
+        }
 
         public static string GetKindDisplayName(SolidGeometryKind kind)
         {
@@ -61,7 +110,7 @@ namespace SolidGeometry.Core.Recognition
             if (rawStrokes == null || rawStrokes.Count == 0) return empty;
 
             var allRawPoints = rawStrokes.Where(s => s?.Points != null).SelectMany(s => s.Points).ToList();
-            if (allRawPoints.Count < 8) return empty;
+            if (allRawPoints.Count < 2) return empty;
 
             double minX = allRawPoints.Min(p => p.X);
             double maxX = allRawPoints.Max(p => p.X);
@@ -70,9 +119,19 @@ namespace SolidGeometry.Core.Recognition
             double width = maxX - minX;
             double height = maxY - minY;
             double diag = Math.Sqrt(width * width + height * height);
-            if (diag < 35.0 || width < 18.0 || height < 18.0) return empty;
+            var bounds = new Rect2D(minX, minY, Math.Max(1.0, width), Math.Max(1.0, height));
 
-            var bounds = new Rect2D(minX, minY, width, height);
+            // Thin 1D strips (horizontal/vertical lines) or tiny strokes can NEVER be 3D solids
+            if (allRawPoints.Count < 8 || diag < 35.0 || width < 20.0 || height < 20.0)
+            {
+                return new SolidRecognitionResult
+                {
+                    IsRecognized = false,
+                    IsRejected2DPrimitive = diag >= 16.0,
+                    BoundingBox = bounds
+                };
+            }
+
             double scale = Math.Max(width, height);
             Vec2 origin = new Vec2(minX, minY);
 
@@ -90,9 +149,14 @@ namespace SolidGeometry.Core.Recognition
 
             var features = ExtractGlobalFeatures(strokes, width / height, width / scale, height / scale);
 
-            // Reject trivial single 2D primitives (single line, single circle, single plain rectangle)
+            // Reject trivial single/empty 2D primitives (single line, 2D circle/oval, plain rectangle/triangle/hexagon with no 3D depth)
             if (IsTrivial2DPrimitive(strokes, features))
-                return new SolidRecognitionResult { IsRecognized = false, BoundingBox = bounds };
+                return new SolidRecognitionResult
+                {
+                    IsRecognized = false,
+                    IsRejected2DPrimitive = true,
+                    BoundingBox = bounds
+                };
 
             var scores = new Dictionary<SolidGeometryKind, double>
             {
@@ -132,16 +196,96 @@ namespace SolidGeometry.Core.Recognition
             if (strokes.Count == 1)
             {
                 AnalyzedStroke s = strokes[0];
-                // Single straight line or L-bend
-                if (s.Segments.Count <= 2) return true;
-                // Single closed circle with no inner curve
-                if (s.IsCircle && f.TotalArcs == 0 && f.AllSegments.Count <= 2) return true;
+                // Single open straight/curved line, arc, L/V/Z bend (no closed loop and too few segments for 3D)
+                if (!s.IsClosed && s.Segments.Count <= 5) return true;
+                if (s.Segments.Count <= 3) return true;
+                // Single nearly-straight open stroke (path length close to endpoint chord)
+                double sPath = ComputePathLength(s.Points);
+                double sChord = Vec2.Distance(s.Points[0], s.Points[s.Points.Count - 1]);
+                if (sChord > 0.25 && sPath / sChord < 1.35) return true;
+                // Single circle or ellipse alone is always 2D (needs inner equator arc for sphere, or side edges for cylinder/cone)
+                if (s.IsCircle || s.IsFlatEllipse) return true;
                 // Single plain rectangle or plain triangle with no extra interior/depth segments
                 if ((s.IsRectLike || s.IsTriangleLike) && s.Segments.Count <= 4) return true;
+                // Single empty outer boundary loop (wobbly 2D circle, oval, tall ellipse, plain hexagon, etc.) with no interior 3D edges
+                if (s.IsSimpleEmptyLoop && !f.HasInternalYJunction && !f.HasStrongPyramidApex)
+                    return true;
+                // Any single stroke lacking genuine interior 3D structure cannot be a 3D solid
+                if (!f.HasInteriorStructure && s.Segments.Count < 7)
+                    return true;
             }
+
             if (f.AllSegments.Count <= 2 && f.FlatEllipses.Count == 0 && f.Circles.Count == 0 && f.HorizontalArcs.Count == 0)
                 return true;
+
+            // Multi-stroke hollow 2D circle/oval (e.g. drawn as 2 arcs) with no interior structure and no 3D side/apex topology
+            if (IsCombinedHollow2DEllipse(strokes, f))
+                return true;
+
             return false;
+        }
+
+        /// <summary>
+        /// Hard geometric gate: returns false for 1D lines, open arcs, tiny strokes, or hollow 2D primitives
+        /// so an AI fallback can NEVER misclassify a line or flat 2D drawing into a 3D solid.
+        /// </summary>
+        public static bool CanPotentiallyBe3DSolid(IReadOnlyList<SketchStroke2D> rawStrokes)
+        {
+            if (rawStrokes == null || rawStrokes.Count == 0) return false;
+            var allRawPoints = rawStrokes.Where(s => s?.Points != null).SelectMany(s => s.Points).ToList();
+            if (allRawPoints.Count < 8) return false;
+
+            double minX = allRawPoints.Min(p => p.X);
+            double maxX = allRawPoints.Max(p => p.X);
+            double minY = allRawPoints.Min(p => p.Y);
+            double maxY = allRawPoints.Max(p => p.Y);
+            double width = maxX - minX;
+            double height = maxY - minY;
+            double diag = Math.Sqrt(width * width + height * height);
+            if (diag < 35.0 || width < 20.0 || height < 20.0) return false;
+
+            // Single stroke must actually have >= 6 simplified segments and interior traversal to be a 1-stroke 3D drawing
+            if (rawStrokes.Count == 1)
+            {
+                var pts = rawStrokes[0].Points;
+                double rawChord = Vec2.Distance(pts[0], pts[pts.Count - 1]);
+                double rawLen = ComputePathLength(pts);
+                if (rawChord > 15.0 && rawLen / rawChord < 1.40) return false;
+            }
+
+            SolidRecognitionResult check = Recognize(rawStrokes);
+            return !check.IsRejected2DPrimitive;
+        }
+
+        private static bool IsCombinedHollow2DEllipse(List<AnalyzedStroke> strokes, GlobalFeatures f)
+        {
+            if (f.HasInternalYJunction || f.HasStrongPyramidApex || f.HasConeVShape) return false;
+            if (f.RectCount > 0 || f.TriangleCount > 0) return false;
+            if (CountPairedVerticalSides(f.VerticalSegments, f.NormWidth) >= 2 &&
+                (f.FlatEllipses.Count > 0 || f.HorizontalArcs.Count > 0))
+                return false;
+
+            var allPts = strokes.SelectMany(s => s.Points).ToList();
+            if (allPts.Count < 10) return false;
+
+            double rx = Math.Max(0.05, f.NormWidth * 0.5);
+            double ry = Math.Max(0.05, f.NormHeight * 0.5);
+            Vec2 c = new Vec2(rx, ry);
+
+            int interiorCount = 0;
+            double radialErrSum = 0;
+            foreach (Vec2 p in allPts)
+            {
+                double nx = (p.X - c.X) / rx;
+                double ny = (p.Y - c.Y) / ry;
+                double r = Math.Sqrt(nx * nx + ny * ny);
+                if (r < 0.58) interiorCount++;
+                radialErrSum += Math.Abs(r - 1.0);
+            }
+
+            double interiorRatio = interiorCount / (double)allPts.Count;
+            double meanErr = radialErrSum / allPts.Count;
+            return interiorRatio < 0.05 && meanErr < 0.22;
         }
 
         // === Scoring Rules ===
@@ -272,8 +416,9 @@ namespace SolidGeometry.Core.Recognition
             {
                 score = Math.Max(score, 0.87);
             }
-            // Pattern 4: General line-drawn cube (horizontal >= 2, vertical >= 2, slanted >= 2, total segments >= 7)
-            if (f.HorizontalSegments.Count >= 2 && f.VerticalSegments.Count >= 2 && f.SlantedSegments.Count >= 2 &&
+            // Pattern 4: General line-drawn cube (requires interior 3D structure so hollow 2D outlines never match)
+            if (f.HasInteriorStructure &&
+                f.HorizontalSegments.Count >= 2 && f.VerticalSegments.Count >= 2 && f.SlantedSegments.Count >= 2 &&
                 f.AllSegments.Count >= 7)
             {
                 score = Math.Max(score, 0.80 + Math.Min(0.08, (f.AllSegments.Count - 7) * 0.02));
@@ -369,6 +514,7 @@ namespace SolidGeometry.Core.Recognition
             public bool IsHorizontalArc;
             public bool IsRectLike;
             public bool IsTriangleLike;
+            public bool IsSimpleEmptyLoop;
             public double CurvatureScore;
         }
 
@@ -392,6 +538,7 @@ namespace SolidGeometry.Core.Recognition
             public double NormHeight;
             public double PrimaryRectAspect;
             public bool HasInternalYJunction;
+            public bool HasInteriorStructure;
             public bool HasTopApexConvergence;
             public bool HasConeVShape;
             public bool HasStrongPyramidApex;
@@ -414,7 +561,25 @@ namespace SolidGeometry.Core.Recognition
             double pathLen = ComputePathLength(pts);
             double endDist = Vec2.Distance(pts[0], pts[pts.Count - 1]);
             double bboxDiag = Math.Sqrt(s.BBoxWidth * s.BBoxWidth + s.BBoxHeight * s.BBoxHeight);
-            s.IsClosed = bboxDiag > 0.08 && (endDist < Math.Max(0.14, bboxDiag * 0.24) && pathLen > bboxDiag * 1.9);
+            s.IsClosed = bboxDiag > 0.08 && (endDist < Math.Max(0.16, bboxDiag * 0.28) && pathLen > bboxDiag * 1.8);
+
+            // Detect whether this single stroke is just a hollow 2D perimeter loop (circle, oval, polygon) with no interior traversal
+            if (bboxDiag > 0.08 && s.BBoxWidth > 0.05 && s.BBoxHeight > 0.05)
+            {
+                double rxLoop = s.BBoxWidth * 0.5;
+                double ryLoop = s.BBoxHeight * 0.5;
+                Vec2 cLoop = s.Center;
+                double interiorFrac = pts.Count(p =>
+                {
+                    double nx = (p.X - cLoop.X) / Math.Max(0.01, rxLoop);
+                    double ny = (p.Y - cLoop.Y) / Math.Max(0.01, ryLoop);
+                    return Math.Sqrt(nx * nx + ny * ny) < 0.58;
+                }) / (double)pts.Count;
+                double approxPerimeter = 2.0 * (s.BBoxWidth + s.BBoxHeight);
+                bool nearlyClosed = endDist < Math.Max(0.24, bboxDiag * 0.36) && pathLen > bboxDiag * 1.5;
+                if (nearlyClosed && interiorFrac < 0.05 && pathLen <= approxPerimeter * 1.38)
+                    s.IsSimpleEmptyLoop = true;
+            }
 
             // Simplify to polyline segments via RDP first so sharp polygonal corners disqualify circle/ellipse fits
             double rdpEps = Math.Max(0.028, bboxDiag * 0.042);
@@ -456,11 +621,11 @@ namespace SolidGeometry.Core.Recognition
                 bool looksLikePolygon = (fineSegments <= 8 && fineSharpCorners >= 3) ||
                     (fineSegments <= 10 && fineSharpCorners >= 4 && meanErr > 0.022);
 
-                if (!looksLikePolygon && meanErr < 0.14 && cornerOccupancy < 0.16)
+                if (!looksLikePolygon && meanErr < 0.20 && cornerOccupancy < 0.20)
                 {
-                    if (ratio >= 0.76)
+                    if (ratio >= 0.70)
                         s.IsCircle = true;
-                    else if (rx > ry && ratio >= 0.12 && ratio <= 0.68)
+                    else if (rx > ry && ratio >= 0.12 && ratio < 0.70)
                         s.IsFlatEllipse = true;
                 }
             }
@@ -545,26 +710,47 @@ namespace SolidGeometry.Core.Recognition
                 if (!s.IsCircle && !s.IsFlatEllipse && !s.IsHorizontalArc)
                 {
                     foreach (Segment2D seg in s.Segments)
-                    {
                         f.AllSegments.Add(seg);
-                        if (seg.AngleDeg <= 18 || seg.AngleDeg >= 162)
-                            f.HorizontalSegments.Add(seg);
-                        else if (seg.AngleDeg >= 72 && seg.AngleDeg <= 108)
-                            f.VerticalSegments.Add(seg);
-                        else
-                        {
-                            f.SlantedSegments.Add(seg);
-                            if (seg.AngleDeg > 18 && seg.AngleDeg < 72)
-                                f.SlantedRightUpSegments.Add(seg);
-                            else
-                                f.SlantedLeftUpSegments.Add(seg);
-                        }
-                    }
+                }
+            }
+
+            // Merge collinear dashed/broken short strokes (e.g. hand-drawn dashed hidden edges on a blackboard)
+            f.AllSegments = MergeCollinearDashedSegments(f.AllSegments);
+
+            foreach (Segment2D seg in f.AllSegments)
+            {
+                if (seg.AngleDeg <= 22 || seg.AngleDeg >= 158)
+                    f.HorizontalSegments.Add(seg);
+                else if (seg.AngleDeg >= 68 && seg.AngleDeg <= 112)
+                    f.VerticalSegments.Add(seg);
+                else
+                {
+                    f.SlantedSegments.Add(seg);
+                    if (seg.AngleDeg > 22 && seg.AngleDeg < 68)
+                        f.SlantedRightUpSegments.Add(seg);
+                    else
+                        f.SlantedLeftUpSegments.Add(seg);
                 }
             }
 
             // Detect internal Y-junction (3 segments meeting in interior region)
             f.HasInternalYJunction = DetectInternalYJunction(f.AllSegments, normW, normH);
+
+            // Detect genuine interior 3D structure (points or segments crossing inside the outer silhouette)
+            var allNormalizedPts = strokes.SelectMany(st => st.Points).ToList();
+            if (allNormalizedPts.Count > 0)
+            {
+                double rxAll = Math.Max(0.05, normW * 0.5);
+                double ryAll = Math.Max(0.05, normH * 0.5);
+                Vec2 cAll = new Vec2(rxAll, ryAll);
+                double interiorPointFrac = allNormalizedPts.Count(p =>
+                {
+                    double nx = (p.X - cAll.X) / rxAll;
+                    double ny = (p.Y - cAll.Y) / ryAll;
+                    return Math.Sqrt(nx * nx + ny * ny) < 0.62;
+                }) / (double)allNormalizedPts.Count;
+                f.HasInteriorStructure = f.HasInternalYJunction || interiorPointFrac >= 0.06;
+            }
 
             // Detect top apex convergence (cone or pyramid)
             var (apexCount, hasConeV) = DetectTopApex(f.AllSegments, normW, normH);
@@ -809,6 +995,472 @@ namespace SolidGeometry.Core.Recognition
             for (int i = 1; i < pts.Count; i++)
                 len += Vec2.Distance(pts[i - 1], pts[i]);
             return len;
+        }
+
+        private static List<Segment2D> MergeCollinearDashedSegments(List<Segment2D> source)
+        {
+            if (source == null || source.Count <= 1) return source ?? new List<Segment2D>();
+            var working = new List<Segment2D>(source);
+            bool merged = true;
+            int guard = 0;
+            while (merged && guard++ < 64)
+            {
+                merged = false;
+                for (int i = 0; i < working.Count && !merged; i++)
+                {
+                    for (int j = i + 1; j < working.Count; j++)
+                    {
+                        Segment2D a = working[i];
+                        Segment2D b = working[j];
+                        // Only merge if at least one segment is relatively short (typical of dashed/broken hand strokes)
+                        if (a.Length > 0.36 && b.Length > 0.36) continue;
+                        double angleDiff = Math.Abs(a.AngleDeg - b.AngleDeg);
+                        if (angleDiff > 90) angleDiff = 180 - angleDiff;
+                        if (angleDiff > 12.0) continue;
+
+                        double minEndDist = Math.Min(
+                            Math.Min(Vec2.Distance(a.Start, b.Start), Vec2.Distance(a.Start, b.End)),
+                            Math.Min(Vec2.Distance(a.End, b.Start), Vec2.Distance(a.End, b.End)));
+                        if (minEndDist > 0.14) continue;
+
+                        Vec2 dir = (a.End - a.Start).Normalized();
+                        double perpB1 = Math.Abs(Vec2.Cross(dir, b.Start - a.Start));
+                        double perpB2 = Math.Abs(Vec2.Cross(dir, b.End - a.Start));
+                        if (perpB1 > 0.045 || perpB2 > 0.045) continue;
+
+                        Vec2[] pts = { a.Start, a.End, b.Start, b.End };
+                        Vec2 origin = a.Start;
+                        Vec2 minPt = pts.OrderBy(p => Vec2.Dot(p - origin, dir)).First();
+                        Vec2 maxPt = pts.OrderByDescending(p => Vec2.Dot(p - origin, dir)).First();
+                        double newLen = Vec2.Distance(minPt, maxPt);
+                        double newAngle = Math.Atan2(maxPt.Y - minPt.Y, maxPt.X - minPt.X) * 180.0 / Math.PI;
+                        if (newAngle < 0) newAngle += 180.0;
+                        if (newAngle >= 180.0) newAngle -= 180.0;
+
+                        working[i] = new Segment2D { Start = minPt, End = maxPt, Length = newLen, AngleDeg = newAngle };
+                        working.RemoveAt(j);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            return working;
+        }
+
+        /// <summary>
+        /// Builds a compact structured geometric summary + 16x16 ASCII raster of hand-drawn strokes
+        /// so a local text LLM (Qwen) can assist/refine ambiguous 3D solid recognition offline.
+        /// </summary>
+        public static string BuildAiFeaturePrompt(IReadOnlyList<SketchStroke2D> rawStrokes, SolidRecognitionResult geoResult)
+        {
+            if (rawStrokes == null || rawStrokes.Count == 0) return string.Empty;
+            var allRawPoints = rawStrokes.Where(s => s?.Points != null).SelectMany(s => s.Points).ToList();
+            if (allRawPoints.Count < 4) return string.Empty;
+
+            double minX = allRawPoints.Min(p => p.X);
+            double maxX = allRawPoints.Max(p => p.X);
+            double minY = allRawPoints.Min(p => p.Y);
+            double maxY = allRawPoints.Max(p => p.Y);
+            double width = Math.Max(1.0, maxX - minX);
+            double height = Math.Max(1.0, maxY - minY);
+            double scale = Math.Max(width, height);
+
+            var strokes = new List<AnalyzedStroke>();
+            foreach (SketchStroke2D raw in rawStrokes)
+            {
+                if (raw?.Points == null || raw.Points.Count < 2) continue;
+                var normPts = raw.Points.Select(p => new Vec2((p.X - minX) / scale, (p.Y - minY) / scale)).ToList();
+                var resampled = Resample(normPts, 0.025);
+                if (resampled.Count >= 2) strokes.Add(AnalyzeStroke(resampled));
+            }
+            GlobalFeatures f = ExtractGlobalFeatures(strokes, width / height, width / scale, height / scale);
+
+            // Render a crisp 16x16 ASCII grid of the boxed strokes
+            const int gridSize = 16;
+            bool[,] grid = new bool[gridSize, gridSize];
+            foreach (SketchStroke2D raw in rawStrokes)
+            {
+                if (raw?.Points == null) continue;
+                for (int i = 0; i < raw.Points.Count; i++)
+                {
+                    PlotPoint(grid, gridSize, raw.Points[i], minX, minY, width, height);
+                    if (i > 0)
+                    {
+                        Vec2 a = raw.Points[i - 1];
+                        Vec2 b = raw.Points[i];
+                        int steps = Math.Max(1, (int)Math.Ceiling(Vec2.Distance(a, b) / Math.Max(2.0, scale / 32.0)));
+                        for (int s = 1; s < steps; s++)
+                            PlotPoint(grid, gridSize, a + (b - a) * (s / (double)steps), minX, minY, width, height);
+                    }
+                }
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendFormat(CultureInfo.InvariantCulture,
+                "Strokes={0}, AspectRatio(W/H)={1:F2}, Circles={2}, FlatEllipses={3}, HorizArcs={4}, Rects={5}, Triangles={6}, ",
+                strokes.Count, f.AspectRatio, f.Circles.Count, f.FlatEllipses.Count, f.HorizontalArcs.Count, f.RectCount, f.TriangleCount);
+            sb.AppendFormat(CultureInfo.InvariantCulture,
+                "Segments(total={0}, horiz={1}, vert={2}, slanted={3}), InternalYJunction={4}, TopApexRays={5}, ConeV={6}, ParallelPairs={7}, BottomQuad={8}\n",
+                f.AllSegments.Count, f.HorizontalSegments.Count, f.VerticalSegments.Count, f.SlantedSegments.Count,
+                f.HasInternalYJunction, f.ApexRayCount, f.HasConeVShape, f.ParallelLinkPairs, f.HasBottomQuadBase);
+
+            if (geoResult?.Candidates != null && geoResult.Candidates.Count > 0)
+            {
+                sb.Append("GeoCandidates=");
+                sb.Append(string.Join(", ", geoResult.Candidates.Take(3)
+                    .Select(c => $"{c.Kind}:{c.Confidence.ToString("F2", CultureInfo.InvariantCulture)}")));
+                sb.Append('\n');
+            }
+
+            sb.AppendLine("Sketch16x16:");
+            for (int r = 0; r < gridSize; r++)
+            {
+                for (int c = 0; c < gridSize; c++)
+                    sb.Append(grid[r, c] ? '#' : '.');
+                sb.Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        private static void PlotPoint(bool[,] grid, int gridSize, Vec2 p, double minX, double minY, double width, double height)
+        {
+            int c = (int)Math.Round(((p.X - minX) / width) * (gridSize - 1));
+            int r = (int)Math.Round(((p.Y - minY) / height) * (gridSize - 1));
+            if (r >= 0 && r < gridSize && c >= 0 && c < gridSize)
+                grid[r, c] = true;
+        }
+
+        public static bool TryParsePlane2DKindName(string rawName, out PlaneShape2DKind kind)
+        {
+            kind = PlaneShape2DKind.None;
+            if (string.IsNullOrWhiteSpace(rawName)) return false;
+            string n = rawName.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            switch (n)
+            {
+                case "line": case "segment": case "直线": case "线段": kind = PlaneShape2DKind.Line; return true;
+                case "circle": case "round": case "圆": case "圆形": kind = PlaneShape2DKind.Circle; return true;
+                case "ellipse": case "oval": case "椭圆": case "椭圆形": kind = PlaneShape2DKind.Ellipse; return true;
+                case "square": case "正方形": kind = PlaneShape2DKind.Square; return true;
+                case "rectangle": case "rect": case "长方形": case "矩形": kind = PlaneShape2DKind.Rectangle; return true;
+                case "triangle": case "三角形": kind = PlaneShape2DKind.Triangle; return true;
+                case "diamond": case "rhombus": case "菱形": kind = PlaneShape2DKind.Diamond; return true;
+                case "parallelogram": case "平行四边形": kind = PlaneShape2DKind.Parallelogram; return true;
+                case "trapezoid": case "trapezium": case "梯形": kind = PlaneShape2DKind.Trapezoid; return true;
+                case "pentagon": case "五边形": case "正五边形": kind = PlaneShape2DKind.Pentagon; return true;
+                case "hexagon": case "六边形": case "正六边形": kind = PlaneShape2DKind.Hexagon; return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// Recognizes standard 2D plane geometric figures (circle, ellipse, square, rectangle, triangle,
+        /// diamond, parallelogram, trapezoid, pentagon, hexagon, straight line) from single- or multi-stroke sketches.
+        /// </summary>
+        public static PlaneShape2DResult Recognize2DPlaneShape(IReadOnlyList<SketchStroke2D> rawStrokes)
+        {
+            var empty = new PlaneShape2DResult { IsRecognized = false };
+            if (rawStrokes == null || rawStrokes.Count == 0) return empty;
+
+            var allRawPoints = rawStrokes.Where(s => s?.Points != null).SelectMany(s => s.Points).ToList();
+            if (allRawPoints.Count < 2) return empty;
+
+            double minX = allRawPoints.Min(p => p.X);
+            double maxX = allRawPoints.Max(p => p.X);
+            double minY = allRawPoints.Min(p => p.Y);
+            double maxY = allRawPoints.Max(p => p.Y);
+            double width = maxX - minX;
+            double height = maxY - minY;
+            double diag = Math.Sqrt(width * width + height * height);
+            if (diag < 20.0) return empty;
+
+            var bounds = new Rect2D(minX, minY, Math.Max(4.0, width), Math.Max(4.0, height));
+            double scale = Math.Max(width, height);
+            double aspect = height > 1e-3 ? width / height : 10.0;
+
+            var strokes = new List<AnalyzedStroke>();
+            foreach (SketchStroke2D raw in rawStrokes)
+            {
+                if (raw?.Points == null || raw.Points.Count < 2) continue;
+                var normPts = raw.Points.Select(p => new Vec2((p.X - minX) / scale, (p.Y - minY) / scale)).ToList();
+                var resampled = Resample(normPts, 0.025);
+                if (resampled.Count >= 2) strokes.Add(AnalyzeStroke(resampled));
+            }
+            if (strokes.Count == 0) return empty;
+
+            // 1. Single straight line (handles horizontal, vertical, diagonal, slightly hand-shaken lines, and small end-hooks)
+            if (strokes.Count == 1)
+            {
+                var rawPts = rawStrokes[0].Points;
+                Vec2 rawStart = rawPts[0];
+                Vec2 rawEnd = rawPts[rawPts.Count - 1];
+                double endDistRaw = Vec2.Distance(rawStart, rawEnd);
+                double pathLenRaw = ComputePathLength(rawPts);
+                if (endDistRaw >= 16.0)
+                {
+                    double maxDevRaw = rawPts.Max(p => DistanceToSegment(p, rawStart, rawEnd));
+                    double meanDevRaw = rawPts.Average(p => DistanceToSegment(p, rawStart, rawEnd));
+                    bool straightByDev = (maxDevRaw / endDistRaw < 0.14) ||
+                        (meanDevRaw / endDistRaw < 0.055 && pathLenRaw / endDistRaw < 1.18);
+                    if (straightByDev && pathLenRaw / endDistRaw < 1.25)
+                    {
+                        return new PlaneShape2DResult
+                        {
+                            IsRecognized = true,
+                            Kind = PlaneShape2DKind.Line,
+                            Confidence = 0.94,
+                            DisplayName = GetPlane2DDisplayName(PlaneShape2DKind.Line),
+                            BoundingBox = bounds,
+                            LineStart = rawStart,
+                            LineEnd = rawEnd
+                        };
+                    }
+                }
+            }
+
+            if (width < 14.0 || height < 14.0) return empty;
+
+            // 2. Circle / Ellipse check (single smooth loop OR 2-arc hollow ellipse loop)
+            GlobalFeatures features = ExtractGlobalFeatures(strokes, aspect, width / scale, height / scale);
+            bool singleCircleOrEllipse = strokes.Count == 1 && (strokes[0].IsCircle || strokes[0].IsFlatEllipse);
+            bool smoothEmptyLoop = false;
+            if (!singleCircleOrEllipse && ((strokes.Count == 1 && strokes[0].IsSimpleEmptyLoop) || IsCombinedHollow2DEllipse(strokes, features)))
+            {
+                // Distinguish smooth curve (circle/ellipse) vs sharp polygon (triangle/rect/diamond/hex)
+                double rx = Math.Max(0.05, features.NormWidth * 0.5);
+                double ry = Math.Max(0.05, features.NormHeight * 0.5);
+                Vec2 c = new Vec2(rx, ry);
+                var allNorm = strokes.SelectMany(st => st.Points).ToList();
+                double meanErr = allNorm.Average(p =>
+                {
+                    double nx = (p.X - c.X) / rx;
+                    double ny = (p.Y - c.Y) / ry;
+                    return Math.Abs(Math.Sqrt(nx * nx + ny * ny) - 1.0);
+                });
+                double cornerOcc = allNorm.Count(p =>
+                    Math.Abs(p.X - c.X) > rx * 0.72 && Math.Abs(p.Y - c.Y) > ry * 0.72) / (double)allNorm.Count;
+
+                int sharpCorners = 0;
+                int finePolyVerts = 0;
+                if (strokes.Count == 1)
+                {
+                    var poly = SimplifyRdp(SmoothPoints(strokes[0].Points), 0.025);
+                    finePolyVerts = poly.Count;
+                    sharpCorners = CountSharpCorners(poly, 45.0);
+                }
+                else
+                {
+                    sharpCorners = features.AllSegments.Count >= 3 ? features.AllSegments.Count : 0;
+                }
+
+                bool looksPolygonal = strokes.Count == 1
+                    ? (strokes[0].IsRectLike || strokes[0].IsTriangleLike ||
+                       (finePolyVerts <= 9 && sharpCorners >= 3 && sharpCorners <= 6))
+                    : (features.RectCount > 0 || features.TriangleCount > 0 || (sharpCorners >= 3 && sharpCorners <= 6 && cornerOcc > 0.16));
+
+                if (!looksPolygonal && meanErr < 0.22 && cornerOcc < 0.22)
+                    smoothEmptyLoop = true;
+            }
+
+            if (singleCircleOrEllipse || smoothEmptyLoop)
+            {
+                PlaneShape2DKind kind = (aspect >= 0.80 && aspect <= 1.25) ? PlaneShape2DKind.Circle : PlaneShape2DKind.Ellipse;
+                return new PlaneShape2DResult
+                {
+                    IsRecognized = true,
+                    Kind = kind,
+                    Confidence = singleCircleOrEllipse ? 0.93 : 0.86,
+                    DisplayName = GetPlane2DDisplayName(kind),
+                    BoundingBox = bounds
+                };
+            }
+
+            // 3. Closed 2D polygons (single-stroke OR multi-stroke 3/4/5/6-gon)
+            List<Vec2> polyVerts = Extract2DPolygonVertices(strokes, features);
+            if (polyVerts.Count >= 3 && polyVerts.Count <= 6)
+            {
+                PlaneShape2DKind polyKind = Classify2DPolygon(polyVerts, aspect, features.NormWidth, features.NormHeight);
+                if (polyKind != PlaneShape2DKind.None)
+                {
+                    return new PlaneShape2DResult
+                    {
+                        IsRecognized = true,
+                        Kind = polyKind,
+                        Confidence = 0.86,
+                        DisplayName = GetPlane2DDisplayName(polyKind),
+                        BoundingBox = bounds
+                    };
+                }
+            }
+
+            return empty;
+        }
+
+        private static List<Vec2> Extract2DPolygonVertices(List<AnalyzedStroke> strokes, GlobalFeatures f)
+        {
+            if (strokes.Count == 1)
+            {
+                double bboxDiag = Math.Sqrt(strokes[0].BBoxWidth * strokes[0].BBoxWidth + strokes[0].BBoxHeight * strokes[0].BBoxHeight);
+                List<Vec2> simplified = SimplifyRdp(SmoothPoints(strokes[0].Points), Math.Max(0.032, bboxDiag * 0.048));
+                return ExtractClosedPolygonVertices(simplified);
+            }
+
+            // Multi-stroke 2D polygon: cluster segment endpoints and order around centroid
+            if (f.AllSegments.Count < 3 || f.AllSegments.Count > 10) return new List<Vec2>();
+            var endpoints = f.AllSegments.SelectMany(seg => new[] { seg.Start, seg.End }).ToList();
+            var clusters = new List<List<Vec2>>();
+            foreach (Vec2 pt in endpoints)
+            {
+                var found = clusters.FirstOrDefault(cl => Vec2.Distance(
+                    new Vec2(cl.Average(v => v.X), cl.Average(v => v.Y)), pt) < 0.14);
+                if (found != null) found.Add(pt);
+                else clusters.Add(new List<Vec2> { pt });
+            }
+
+            var centers = clusters
+                .Select(cl => new Vec2(cl.Average(v => v.X), cl.Average(v => v.Y)))
+                .ToList();
+            if (centers.Count < 3 || centers.Count > 8) return new List<Vec2>();
+
+            Vec2 centroid = new Vec2(centers.Average(p => p.X), centers.Average(p => p.Y));
+            var ordered = centers
+                .OrderBy(p => Math.Atan2(p.Y - centroid.Y, p.X - centroid.X))
+                .ToList();
+            ordered.Add(ordered[0]);
+            return ExtractClosedPolygonVertices(ordered);
+        }
+
+        private static PlaneShape2DKind Classify2DPolygon(List<Vec2> verts, double aspect, double normW, double normH)
+        {
+            int n = verts.Count;
+            if (n == 3) return PlaneShape2DKind.Triangle;
+            if (n == 5) return PlaneShape2DKind.Pentagon;
+            if (n == 6) return PlaneShape2DKind.Hexagon;
+            if (n != 4) return PlaneShape2DKind.None;
+
+            Vec2 e0 = (verts[1] - verts[0]).Normalized();
+            Vec2 e1 = (verts[2] - verts[1]).Normalized();
+            Vec2 e2 = (verts[3] - verts[2]).Normalized();
+            Vec2 e3 = (verts[0] - verts[3]).Normalized();
+
+            bool opp02Parallel = Math.Abs(Vec2.Cross(e0, e2)) < 0.30;
+            bool opp13Parallel = Math.Abs(Vec2.Cross(e1, e3)) < 0.30;
+
+            double[] lens =
+            {
+                Vec2.Distance(verts[0], verts[1]),
+                Vec2.Distance(verts[1], verts[2]),
+                Vec2.Distance(verts[2], verts[3]),
+                Vec2.Distance(verts[3], verts[0])
+            };
+            bool nearlyEqualSides = lens.Max() > 1e-5 && (lens.Max() - lens.Min()) / lens.Max() < 0.25;
+
+            // Check if edges are roughly axis-aligned (Rectangle / Square) vs 45-degree rotated (Diamond)
+            Vec2[] edges = { e0, e1, e2, e3 };
+            int axisAlignedCount = edges.Count(e =>
+            {
+                double ang = Math.Abs(Math.Atan2(e.Y, e.X) * 180.0 / Math.PI);
+                return ang <= 20 || ang >= 160 || (ang >= 70 && ang <= 110);
+            });
+            int diagonalCount = edges.Count(e =>
+            {
+                double ang = Math.Abs(Math.Atan2(e.Y, e.X) * 180.0 / Math.PI);
+                return (ang > 22 && ang < 68) || (ang > 112 && ang < 158);
+            });
+
+            if (diagonalCount >= 3 && nearlyEqualSides)
+                return PlaneShape2DKind.Diamond;
+
+            if (axisAlignedCount >= 3)
+                return (aspect >= 0.80 && aspect <= 1.25) ? PlaneShape2DKind.Square : PlaneShape2DKind.Rectangle;
+
+            if (opp02Parallel && opp13Parallel)
+                return nearlyEqualSides ? PlaneShape2DKind.Diamond : PlaneShape2DKind.Parallelogram;
+
+            if (opp02Parallel || opp13Parallel)
+                return PlaneShape2DKind.Trapezoid;
+
+            return (aspect >= 0.80 && aspect <= 1.25) ? PlaneShape2DKind.Square : PlaneShape2DKind.Rectangle;
+        }
+
+        public static bool TryParseSolidKindName(string rawName, out SolidGeometryKind kind)
+        {
+            kind = SolidGeometryKind.Cube;
+            if (string.IsNullOrWhiteSpace(rawName)) return false;
+            string n = rawName.Trim().ToLowerInvariant().Replace("_", "").Replace("-", "").Replace(" ", "");
+            switch (n)
+            {
+                case "cube": case "正方体": case "立方体": kind = SolidGeometryKind.Cube; return true;
+                case "cuboid": case "rectangularprism": case "box": case "长方体": kind = SolidGeometryKind.Cuboid; return true;
+                case "cylinder": case "圆柱": case "圆柱体": kind = SolidGeometryKind.Cylinder; return true;
+                case "cone": case "圆锥": case "圆锥体": kind = SolidGeometryKind.Cone; return true;
+                case "sphere": case "ball": case "球": case "球体": kind = SolidGeometryKind.Sphere; return true;
+                case "triangularprism": case "triprism": case "三棱柱": kind = SolidGeometryKind.TriangularPrism; return true;
+                case "triangularpyramid": case "tetrahedron": case "三棱锥": kind = SolidGeometryKind.TriangularPyramid; return true;
+                case "squarepyramid": case "pyramid": case "四棱锥": kind = SolidGeometryKind.SquarePyramid; return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>
+        /// Fuses local Qwen AI classification with deterministic geometric candidates.
+        /// Keeps strong geometric matches reliable while letting Qwen rescue borderline or messy blackboard sketches.
+        /// </summary>
+        public static SolidRecognitionResult MergeWithAiPrediction(
+            SolidRecognitionResult geoResult,
+            SolidGeometryKind aiKind,
+            double aiConfidence,
+            Rect2D fallbackBounds)
+        {
+            Rect2D bounds = geoResult != null && geoResult.BoundingBox.Width > 1 && geoResult.BoundingBox.Height > 1
+                ? geoResult.BoundingBox
+                : fallbackBounds;
+
+            double clampedAi = SolidGeometryState.Clamp(aiConfidence, 0.0, 0.96);
+            var scoreMap = new Dictionary<SolidGeometryKind, double>();
+            if (geoResult?.Candidates != null)
+            {
+                foreach (SolidRecognitionCandidate c in geoResult.Candidates)
+                    scoreMap[c.Kind] = c.Confidence;
+            }
+
+            bool geoStrong = geoResult != null && geoResult.IsRecognized && geoResult.Confidence >= 0.82 &&
+                (geoResult.Candidates.Count < 2 || geoResult.Confidence - geoResult.Candidates[1].Confidence >= 0.10);
+
+            if (geoStrong)
+            {
+                if (geoResult.BestKind == aiKind)
+                    scoreMap[aiKind] = Math.Min(0.99, Math.Max(scoreMap.TryGetValue(aiKind, out double s) ? s : 0, clampedAi) + 0.04);
+                else
+                    scoreMap[aiKind] = Math.Max(scoreMap.TryGetValue(aiKind, out double s) ? s : 0, clampedAi * 0.72);
+            }
+            else if (clampedAi >= 0.52)
+            {
+                double existing = scoreMap.TryGetValue(aiKind, out double s) ? s : 0.0;
+                scoreMap[aiKind] = Math.Max(existing, clampedAi);
+            }
+
+            var ranked = scoreMap
+                .OrderByDescending(kv => kv.Value)
+                .Select(kv => new SolidRecognitionCandidate
+                {
+                    Kind = kv.Key,
+                    Confidence = SolidGeometryState.Clamp(kv.Value, 0.0, 0.99),
+                    DisplayName = GetKindDisplayName(kv.Key)
+                })
+                .ToList();
+
+            if (ranked.Count == 0)
+                return geoResult ?? new SolidRecognitionResult { IsRecognized = false, BoundingBox = bounds };
+
+            var merged = new SolidRecognitionResult
+            {
+                BoundingBox = bounds,
+                BestKind = ranked[0].Kind,
+                Confidence = ranked[0].Confidence,
+                IsRecognized = ranked[0].Confidence >= DefaultConfidenceThreshold
+            };
+            merged.Candidates.AddRange(ranked.Take(4));
+            return merged;
         }
     }
 }
