@@ -38,6 +38,7 @@ namespace Whiteboard.App
         private string _decoderInputIdsName;
         private string _decoderEncoderStatesName;
         private bool _loadAttempted;
+        private volatile bool _isReady;
         private bool _disposed;
 
         private static readonly Dictionary<char, byte> Gpt2UnicodeToByte = BuildGpt2UnicodeToByteMap();
@@ -398,13 +399,13 @@ namespace Whiteboard.App
 
         private bool EnsureSessionsLoaded()
         {
-            if (_encoder != null && _decoder != null && _idToToken != null)
+            if (_isReady)
                 return true;
 
             lock (_lock)
             {
                 if (_disposed) return false;
-                if (_encoder != null && _decoder != null && _idToToken != null)
+                if (_isReady)
                     return true;
                 if (_loadAttempted)
                     return false;
@@ -413,30 +414,42 @@ namespace Whiteboard.App
                 if (!IsModelAvailable)
                     return false;
 
+                InferenceSession encoder = null;
+                InferenceSession decoder = null;
                 try
                 {
-                    _idToToken = LoadTokenizerVocab(Path.Combine(_modelDirectory, "tokenizer.json"));
+                    string[] vocab = LoadTokenizerVocab(Path.Combine(_modelDirectory, "tokenizer.json"));
                     using (var options = new SessionOptions())
                     {
                         options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
                         options.IntraOpNumThreads = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
                         options.InterOpNumThreads = 1;
 
-                        _encoder = new InferenceSession(Path.Combine(_modelDirectory, "encoder_model.onnx"), options);
-                        _decoder = new InferenceSession(Path.Combine(_modelDirectory, "decoder_model.onnx"), options);
+                        encoder = new InferenceSession(Path.Combine(_modelDirectory, "encoder_model.onnx"), options);
+                        decoder = new InferenceSession(Path.Combine(_modelDirectory, "decoder_model.onnx"), options);
                     }
 
-                    _encoderInputName = _encoder.InputMetadata.Keys.First();
-                    _decoderInputIdsName = _decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("input_ids", StringComparison.OrdinalIgnoreCase) >= 0)
-                        ?? _decoder.InputMetadata.Keys.First();
-                    _decoderEncoderStatesName = _decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("encoder_hidden_states", StringComparison.OrdinalIgnoreCase) >= 0)
-                        ?? _decoder.InputMetadata.Keys.Last();
+                    string encIn = encoder.InputMetadata.Keys.First();
+                    string decIds = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("input_ids", StringComparison.OrdinalIgnoreCase) >= 0)
+                        ?? decoder.InputMetadata.Keys.First();
+                    string decStates = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("encoder_hidden_states", StringComparison.OrdinalIgnoreCase) >= 0)
+                        ?? decoder.InputMetadata.Keys.Last();
+
+                    _idToToken = vocab;
+                    _encoder = encoder;
+                    _decoder = decoder;
+                    _encoderInputName = encIn;
+                    _decoderInputIdsName = decIds;
+                    _decoderEncoderStatesName = decStates;
+                    _isReady = true;
 
                     return true;
                 }
                 catch (Exception ex)
                 {
                     LastError = ex.ToString();
+                    try { encoder?.Dispose(); } catch { }
+                    try { decoder?.Dispose(); } catch { }
                     DisposeSessionsLocked();
                     return false;
                 }
@@ -573,6 +586,7 @@ namespace Whiteboard.App
 
         private void DisposeSessionsLocked()
         {
+            _isReady = false;
             try { _encoder?.Dispose(); } catch { }
             try { _decoder?.Dispose(); } catch { }
             _encoder = null;

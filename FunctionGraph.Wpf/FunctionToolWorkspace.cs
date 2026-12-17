@@ -1442,7 +1442,7 @@ namespace FunctionGraph.Wpf
                 };
                 foreach (var sp in specials)
                 {
-                    if (Math.Abs(value - sp.Target) < 0.04) return sp.Label;
+                    if (Math.Abs(value - sp.Target) < 0.006) return sp.Label;
                 }
             }
             return value.ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");

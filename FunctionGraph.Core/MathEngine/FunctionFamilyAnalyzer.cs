@@ -550,7 +550,7 @@ namespace FunctionGraph.Core.MathEngine
             };
             foreach (var sp in specials)
             {
-                if (Math.Abs(abs - sp.Target) < 0.04)
+                if (Math.Abs(abs - sp.Target) < 0.006)
                     return sign + sp.Label;
             }
             return sign + FormatNumber(abs);

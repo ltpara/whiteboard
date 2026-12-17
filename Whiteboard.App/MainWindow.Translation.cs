@@ -774,6 +774,11 @@ namespace Whiteboard.App
             try { _onnxSketchClassifier?.Dispose(); }
             catch { }
             _onnxSketchClassifier = null;
+            if (_onnxMathFormulaRecognizer != null &&
+                ReferenceEquals(FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer?.Target, _onnxMathFormulaRecognizer))
+            {
+                FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer = null;
+            }
             try { _onnxMathFormulaRecognizer?.Dispose(); }
             catch { }
             _onnxMathFormulaRecognizer = null;

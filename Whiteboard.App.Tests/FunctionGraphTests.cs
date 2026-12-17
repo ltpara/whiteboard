@@ -260,6 +260,19 @@ namespace Whiteboard.App.Tests
             Assert(trigPrintedWithPi.Contains("π/2"),
                 "Trigonometric printed formula did not format π/2 cleanly: " + trigPrintedWithPi);
 
+            // Verify tightened π tolerance (0.006): 0.5 / 0.8 / 1.6 must stay decimal, while 0.79 / 1.57 / π still format as π multiples
+            foreach (double nonPi in new[] { 0.5, 0.8, 1.6 })
+            {
+                ws.SetActiveParameter("p", nonPi);
+                string decPrinted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve);
+                Assert(!decPrinted.Contains("π"),
+                    $"Slider phase {nonPi} was falsely snapped to π in printed formula: {decPrinted}");
+            }
+            ws.SetActiveParameter("p", 0.79);
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve).Contains("π/4"),
+                "Rounded π/4 (0.79) should still format as π/4.");
+            ws.SetActiveParameter("p", Math.PI / 2.0);
+
             // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders + Undo/Redo + .wboard persistence
             BoardElement inserted = main.InsertFunctionCurveToBoard(ws.ActiveCurve.Clone());
             Assert(inserted != null && !string.IsNullOrWhiteSpace(inserted.FunctionGraph.CurveStateJson),
@@ -422,11 +435,45 @@ namespace Whiteboard.App.Tests
                         Assert(onnxTrig.Success && onnxTrig.Best.PrintedFormula == "y = sin(x)",
                             "Pix2Text-MFR ONNX failed on y=sin(x): got=" + (onnxTrig.Best?.PrintedFormula ?? onnxTrig.ErrorMessage) +
                             " raw=[" + onnxTrig.RawRecognizerOutput + "]");
+
+                        // Concurrent warmup + immediate recognize race guard check
+                        using (var concurrentRec = new OnnxMathFormulaRecognizer())
+                        {
+                            concurrentRec.WarmUpInBackground();
+                            var parallelTasks = Enumerable.Range(0, 3)
+                                .Select(_ => System.Threading.Tasks.Task.Run(() => concurrentRec.RecognizeStrokes(linStrokes)))
+                                .ToArray();
+                            System.Threading.Tasks.Task.WaitAll(parallelTasks);
+                            foreach (var t in parallelTasks)
+                                Assert(t.Result != null && t.Result.Count > 0, "Concurrent warmup + recognize returned empty output.");
+                        }
                     }
                     finally
                     {
                         FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer = prevRec;
                     }
+                }
+            }
+
+            // Verify MainWindow disposal clears static WindowsInkMathRecognizer.CustomFormulaRecognizer when owned by it
+            {
+                var prevRec = FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer;
+                try
+                {
+                    Call(main, "EnsureOnnxMathFormulaRecognizerRegistered");
+                    var reg = Get<OnnxMathFormulaRecognizer>(main, "_onnxMathFormulaRecognizer");
+                    if (reg != null && reg.IsModelAvailable)
+                    {
+                        Assert(ReferenceEquals(FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer?.Target, reg),
+                            "MainWindow did not register OnnxMathFormulaRecognizer on static CustomFormulaRecognizer.");
+                        Call(main, "ResetTranslationTool");
+                        Assert(FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer == null,
+                            "Disposing MainWindow did not clear static WindowsInkMathRecognizer.CustomFormulaRecognizer.");
+                    }
+                }
+                finally
+                {
+                    FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer = prevRec;
                 }
             }
 
