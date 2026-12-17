@@ -121,6 +121,7 @@ namespace Whiteboard.App
         private int? _capturedTouchDeviceId;
         private bool _ignoreNextRecordClick;
         private bool _suppressDeviceChanged;
+        private bool _suppressOnlineModeChanged;
         private bool _isInitializing = true;
 
         internal TutorWindow(TutorWindowServices services)
@@ -560,6 +561,7 @@ namespace Whiteboard.App
             DrawerTranslationBackendText.Text = hasOnlineTranslation ? "online" : string.Empty;
             if (DrawerTranslationBackendBanner != null)
                 DrawerTranslationBackendBanner.Visibility = hasOnlineTranslation ? Visibility.Visible : Visibility.Collapsed;
+            SyncOnlineModeControls(hasOnlineTranslation);
             UpdatePronunciationReadinessDisplay();
 
             var messages = new List<string>();
@@ -1005,6 +1007,53 @@ namespace Whiteboard.App
         {
             if (_closing || _isCalibrating || (_audioCapture != null && _audioCapture.IsRecording)) return;
             RefreshMicrophones();
+        }
+
+        private void SyncOnlineModeControls(bool isOnline)
+        {
+            bool canSwitch = _services.SetOnlineMode != null;
+            _suppressOnlineModeChanged = true;
+            try
+            {
+                if (OnlineModeToggle != null)
+                {
+                    OnlineModeToggle.Visibility = canSwitch ? Visibility.Visible : Visibility.Collapsed;
+                    OnlineModeToggle.IsChecked = isOnline;
+                    OnlineModeToggle.Content = isOnline ? "online" : "本地";
+                }
+                if (DrawerModeSwitchPanel != null)
+                    DrawerModeSwitchPanel.Visibility = canSwitch ? Visibility.Visible : Visibility.Collapsed;
+                if (DrawerOnlineModeRadio != null && DrawerLocalModeRadio != null)
+                {
+                    DrawerOnlineModeRadio.IsChecked = isOnline;
+                    DrawerLocalModeRadio.IsChecked = !isOnline;
+                }
+            }
+            finally
+            {
+                _suppressOnlineModeChanged = false;
+            }
+        }
+
+        private void OnlineModeToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressOnlineModeChanged || _isInitializing || _closing || _services.SetOnlineMode == null) return;
+            ApplyOnlineModeSwitch(OnlineModeToggle.IsChecked == true);
+        }
+
+        private void DrawerEngineModeRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_suppressOnlineModeChanged || _isInitializing || _closing || _services.SetOnlineMode == null) return;
+            ApplyOnlineModeSwitch(DrawerOnlineModeRadio != null && DrawerOnlineModeRadio.IsChecked == true);
+        }
+
+        private void ApplyOnlineModeSwitch(bool wantOnline)
+        {
+            bool actualOnline = _services.SetOnlineMode(wantOnline, this);
+            SyncOnlineModeControls(actualOnline);
+            SessionStatusText.Text = actualOnline
+                ? "已切换为 online 在线模式（断网自动回退本地）。"
+                : "已切换为本地模式（已保存的在线配置不会丢失，可随时切回）。";
         }
 
         private void TranslationSettingsButton_Click(object sender, RoutedEventArgs e)

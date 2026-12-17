@@ -112,7 +112,8 @@ namespace Whiteboard.App
                 openTutorWindow: () => OpenTutorFromCompanion(dockRight: true),
                 sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
-                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data));
+                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
+                setOnlineMode: SetOnlineModeEnabled);
         }
 
         private static bool HasVoskModelAt(string directory)
@@ -647,6 +648,34 @@ namespace Whiteboard.App
         {
             OpenAiCompatibleTranslationOptions apiOptions = GetTranslationApiSettingsStore().Load();
             return apiOptions != null && apiOptions.IsConfigured ? "online" : string.Empty;
+        }
+
+        private bool SetOnlineModeEnabled(bool enableOnline, Window owner)
+        {
+            TranslationApiSettingsStore store = GetTranslationApiSettingsStore();
+            OpenAiCompatibleTranslationOptions current = store.Load();
+            bool hasCredentials = current != null &&
+                                  !string.IsNullOrWhiteSpace(current.BaseUrl) &&
+                                  !string.IsNullOrWhiteSpace(current.ApiKey) &&
+                                  !string.IsNullOrWhiteSpace(current.Model);
+
+            if (enableOnline && !hasCredentials)
+            {
+                OpenTranslationApiSettings(owner);
+                return IsOnlineTranslationEnabled();
+            }
+
+            var updated = new OpenAiCompatibleTranslationOptions(
+                enableOnline,
+                current?.BaseUrl ?? OpenAiCompatibleTranslationOptions.DefaultBaseUrl,
+                current?.ApiKey ?? string.Empty,
+                current?.Model ?? OpenAiCompatibleTranslationOptions.DefaultModel,
+                current?.Timeout ?? TimeSpan.FromSeconds(15));
+            store.Save(updated);
+
+            _translationWindow?.RefreshBackendStatus();
+            _tutorWindow?.RefreshTranslationBackendStatus();
+            return updated.IsConfigured;
         }
 
         private void OpenTranslationApiSettings(Window owner)

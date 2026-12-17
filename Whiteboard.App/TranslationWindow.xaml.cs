@@ -30,6 +30,7 @@ namespace Whiteboard.App
         private bool _isImeComposing;
         private bool _suppressTextChanged;
         private bool _suppressDirectionChanged;
+        private bool _suppressEngineModeChanged;
         private bool _closing;
         private bool _largeDisplayMode;
         private bool _suppressDockToggle;
@@ -117,6 +118,40 @@ namespace Whiteboard.App
             bool isOnline = !string.IsNullOrEmpty(onlineTag) || (_isOnlineEnabled != null && _isOnlineEnabled());
             EngineSubtitleText.Text = isOnline ? "online" : string.Empty;
             EngineSubtitleText.Visibility = isOnline ? Visibility.Visible : Visibility.Collapsed;
+            SyncOnlineModeSwitch(isOnline);
+        }
+
+        private void SyncOnlineModeSwitch(bool isOnline)
+        {
+            if (OnlineModeSwitchBorder == null) return;
+            bool canSwitch = _services.SetOnlineMode != null;
+            OnlineModeSwitchBorder.Visibility = canSwitch ? Visibility.Visible : Visibility.Collapsed;
+            _suppressEngineModeChanged = true;
+            try
+            {
+                if (OnlineModeRadio != null) OnlineModeRadio.IsChecked = isOnline;
+                if (LocalModeRadio != null) LocalModeRadio.IsChecked = !isOnline;
+            }
+            finally
+            {
+                _suppressEngineModeChanged = false;
+            }
+        }
+
+        private void EngineModeRadio_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEngineModeChanged || _closing || !IsLoaded || _services?.SetOnlineMode == null) return;
+            bool wantOnline = OnlineModeRadio != null && OnlineModeRadio.IsChecked == true;
+            bool actualOnline = _services.SetOnlineMode(wantOnline, this);
+            SyncOnlineModeSwitch(actualOnline);
+            StatusText.Text = actualOnline ? "已切换为 online 模式" : "已切换为本地模式";
+            if (!string.IsNullOrWhiteSpace(InputText.Text) && !_isVoiceRecording)
+            {
+                _debounceTimer.Stop();
+                if (_turnId == Guid.Empty) _turnId = Guid.NewGuid();
+                InvalidateCurrentTranslation();
+                _ = TranslateCurrentAsync();
+            }
         }
 
         private TimeSpan GetDebounceInterval()

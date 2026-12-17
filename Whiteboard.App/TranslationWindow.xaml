@@ -154,6 +154,18 @@
                     Click="SwapDirectionButton_Click" />
 
             <StackPanel Grid.Column="3" Orientation="Horizontal">
+                <Border x:Name="OnlineModeSwitchBorder" Visibility="Collapsed" Background="#E2E8F0"
+                        CornerRadius="18" Padding="3" Margin="0,0,6,0" VerticalAlignment="Center"
+                        ToolTip="一键切换本地离线模式 / online 在线模式（保留已保存的 API 配置）">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="LocalModeRadio" Content="本地" GroupName="TranslateEngineMode"
+                                     IsChecked="True" Style="{StaticResource DirectionPillRadio}"
+                                     Checked="EngineModeRadio_Checked" />
+                        <RadioButton x:Name="OnlineModeRadio" Content="online" GroupName="TranslateEngineMode"
+                                     Style="{StaticResource DirectionPillRadio}"
+                                     Checked="EngineModeRadio_Checked" />
+                    </StackPanel>
+                </Border>
                 <ToggleButton x:Name="DockRightToggleButton" Content="◧ 分屏" Height="38" Padding="11,0"
                               Margin="0,0,6,0" FontSize="13" FontWeight="SemiBold"
                               Background="White" BorderBrush="#CBD5E1" Foreground="#1E293B"

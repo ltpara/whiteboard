@@ -169,7 +169,8 @@ namespace Whiteboard.App
                 openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
                 openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner),
-                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data));
+                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
+                setOnlineMode: SetOnlineModeEnabled);
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()

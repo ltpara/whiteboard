@@ -865,6 +865,11 @@
                                               Content="◧ 右侧分屏" Height="34" Padding="11,0" Margin="0,0,6,4"
                                               ToolTip="停靠白板右侧分屏，左边看课件板书、右边外教互动"
                                               Checked="TutorDockRightToggle_Changed" Unchecked="TutorDockRightToggle_Changed" />
+                                <ToggleButton x:Name="OnlineModeToggle" Style="{StaticResource PillToggleButton}"
+                                              Content="本地" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                              Visibility="Collapsed"
+                                              ToolTip="一键切换本地离线模式 / online 在线模式（不会清除已保存的 API 配置）"
+                                              Checked="OnlineModeToggle_Changed" Unchecked="OnlineModeToggle_Changed" />
                                 <Button x:Name="TutorSwitchToTranslationButton" Style="{StaticResource PillButton}"
                                         Content="🌐 实时互译" Height="34" Padding="11,0" Margin="0,0,6,4"
                                         Visibility="Collapsed" ToolTip="一键切换到语音实时中英互译"
@@ -1149,9 +1154,23 @@
                                            FontSize="12" Foreground="#475569" TextWrapping="Wrap" LineHeight="18" />
                             </Border>
 
-                            <!-- Translation Backend Section -->
+                            <!-- Translation & AI Engine Mode Section -->
                             <Border Height="1" Background="#E2E8F0" Margin="0,0,0,18" />
-                            <TextBlock Text="中英翻译引擎" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
+                            <TextBlock Text="运行模式（本地 / online）" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
+                            <Border x:Name="DrawerModeSwitchPanel" Visibility="Collapsed" Background="#E6EFFB" CornerRadius="16" Padding="3" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <RadioButton x:Name="DrawerLocalModeRadio" Grid.Column="0" GroupName="TutorEngineModeGroup"
+                                                 Content="本地" IsChecked="True" Style="{StaticResource SegmentRadio}"
+                                                 Checked="DrawerEngineModeRadio_Checked" />
+                                    <RadioButton x:Name="DrawerOnlineModeRadio" Grid.Column="1" GroupName="TutorEngineModeGroup"
+                                                 Content="online" Style="{StaticResource SegmentRadio}"
+                                                 Checked="DrawerEngineModeRadio_Checked" />
+                                </Grid>
+                            </Border>
                             <Border x:Name="DrawerTranslationBackendBanner" Visibility="Collapsed" Background="#F0F7FF" BorderBrush="#BFDBFE" BorderThickness="1.2"
                                     CornerRadius="12" Padding="12,8" Margin="0,0,0,12">
                                 <TextBlock x:Name="DrawerTranslationBackendText" Text=""

@@ -26,6 +26,7 @@ namespace Whiteboard.App
         public Action<Window> OpenSettings { get; }
         public Func<string> DescribeBackend { get; }
         public Func<bool> IsOnlineEnabled { get; }
+        public Func<bool, Window, bool> SetOnlineMode { get; }
         public Action<string, string> InsertToWhiteboard { get; }
         public Action<WordFlashcardData> InsertWordFlashcard { get; }
         public Action OpenTutorWindow { get; }
@@ -51,7 +52,8 @@ namespace Whiteboard.App
             Action openTutorWindow = null,
             Action<string> sendToTutorPractice = null,
             Action onMinimizedToOrb = null,
-            Action<WordFlashcardData> insertWordFlashcard = null)
+            Action<WordFlashcardData> insertWordFlashcard = null,
+            Func<bool, Window, bool> setOnlineMode = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             PreviewTranslation = previewTranslation ?? translation;
@@ -65,6 +67,7 @@ namespace Whiteboard.App
             OpenSettings = openSettings;
             DescribeBackend = describeBackend;
             IsOnlineEnabled = isOnlineEnabled;
+            SetOnlineMode = setOnlineMode;
             InsertToWhiteboard = insertToWhiteboard;
             InsertWordFlashcard = insertWordFlashcard;
             OpenTutorWindow = openTutorWindow;
