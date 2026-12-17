@@ -267,12 +267,17 @@
 
                         <Border Width="1" Height="30" Background="{StaticResource DividerBrush}" Margin="8,0" />
 
-                        <!-- Standout Hero Feature Pills: 3D Solid Geometry, AI Shape Recognize & AI English Tutor -->
+                        <!-- Standout Hero Feature Pills: 3D Solid Geometry, Function Tool, AI Shape Recognize & AI English Tutor -->
                         <Button x:Name="HeroSolidGeometryButton" Style="{StaticResource HeroFeatureToolButton}"
                                 Content="立体几何" Background="#ECFEFF" BorderBrush="#A5F3FC" Foreground="#0284C7"
                                 local:Icon.Path="M12 2.5 L20.5 7.2 V16.8 L12 21.5 L3.5 16.8 V7.2 Z M12 12 L20.5 7.2 M12 12 L3.5 7.2 M12 12 V21.5"
                                 Click="OpenSolidGeometrySketchTool_Click"
                                 ToolTip="一键进入 3D 立体几何（手绘识别 / 展开图 / 三视图 / 任意切面 / 定格贴图）" />
+                        <Button x:Name="HeroFunctionToolButton" Style="{StaticResource HeroFeatureToolButton}"
+                                Content="函数工具" Background="#FFF7ED" BorderBrush="#FED7AA" Foreground="#C2410C"
+                                local:Icon.Path="M4 19 V5 M4 19 H20 M6 16 Q10 6 14 12 T20 6"
+                                Click="OpenFunctionTool_Click"
+                                ToolTip="一键打开函数工具（一次/二次/三角函数手写转印刷体、点击绘图、动态调参）" />
                         <Button x:Name="HeroAiRecognizeButton" Style="{StaticResource HeroFeatureToolButton}"
                                 Content="AI识别" Background="#F0FDF4" BorderBrush="#86EFAC" Foreground="#15803D"
                                 local:Icon.Path="M4 8 V5 A1 1 0 0 1 5 4 H8 M16 4 H19 A1 1 0 0 1 20 5 V8 M20 16 V19 A1 1 0 0 1 19 20 H16 M8 20 H5 A1 1 0 0 1 4 19 V16 M12 8 L16 10.3 V14.7 L12 17 L8 14.7 V10.3 Z"

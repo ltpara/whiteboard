@@ -80,7 +80,7 @@ namespace FunctionGraph.Wpf
 
             _autoRecognizeTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(750)
+                Interval = TimeSpan.FromMilliseconds(1450)
             };
             _autoRecognizeTimer.Tick += OnAutoRecognizeTick;
             Unloaded += OnWorkspaceUnloaded;
@@ -285,10 +285,10 @@ namespace FunctionGraph.Wpf
                 Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42))
             });
 
-            bool inkOk = WindowsInkMathRecognizer.IsInkRecognizerAvailable(out string engineDesc);
+            bool inkOk = WindowsInkMathRecognizer.IsInkRecognizerAvailable(out _);
             _headerStatusText = new TextBlock
             {
-                Text = inkOk ? $"离线手写识别就绪（{engineDesc}）" : "公式识别与动态调参就绪（支持快捷公式与手动编辑）",
+                Text = inkOk ? "离线手写识别就绪" : "公式识别与动态调参就绪（支持快捷公式与手动编辑）",
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(inkOk ? Color.FromRgb(5, 150, 105) : Color.FromRgb(100, 116, 139))
             };
@@ -626,7 +626,12 @@ namespace FunctionGraph.Wpf
             Grid.SetRow(manualWrapper, 5);
             stack.Children.Add(manualWrapper);
 
-            outer.Child = stack;
+            outer.Child = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = stack
+            };
             return outer;
         }
 
@@ -1201,6 +1206,37 @@ namespace FunctionGraph.Wpf
             minusBtn.Click += (s, e) => slider.Value = Math.Max(slider.Minimum, Math.Round((slider.Value - step) / step) * step);
             plusBtn.Click += (s, e) => slider.Value = Math.Min(slider.Maximum, Math.Round((slider.Value + step) / step) * step);
 
+            // For trigonometric phase φ ("p"), attach 1-tap classroom phase preset pills (−π, −π/2, −π/4, 0, π/4, π/2, π)
+            if (string.Equals(spec.Name, "p", StringComparison.Ordinal) && _activeCurve?.Family == FunctionFamily.Trigonometric)
+            {
+                var container = new StackPanel();
+                container.Children.Add(row);
+
+                var phaseBar = new WrapPanel { Margin = new Thickness(146, 2, 0, 2) };
+                (string Label, double Val)[] phasePresets =
+                {
+                    ("−π", -Math.PI),
+                    ("−π/2", -Math.PI / 2.0),
+                    ("−π/4", -Math.PI / 4.0),
+                    ("0", 0.0),
+                    ("π/4", Math.PI / 4.0),
+                    ("π/2", Math.PI / 2.0),
+                    ("π", Math.PI)
+                };
+                foreach (var preset in phasePresets)
+                {
+                    Button pill = CreateTinyButton(preset.Label);
+                    pill.Padding = new Thickness(7, 2, 7, 2);
+                    pill.Margin = new Thickness(0, 0, 4, 2);
+                    pill.FontSize = 11;
+                    double targetVal = preset.Val;
+                    pill.Click += (s, e) => SetActiveParameter("p", targetVal);
+                    phaseBar.Children.Add(pill);
+                }
+                container.Children.Add(phaseBar);
+                return container;
+            }
+
             return row;
         }
 
@@ -1307,6 +1343,20 @@ namespace FunctionGraph.Wpf
         private static string FormatParamValue(string name, double value)
         {
             if (Math.Abs(value) < 1e-6) return "0";
+            if (string.Equals(name, "p", StringComparison.Ordinal))
+            {
+                (double Target, string Label)[] specials =
+                {
+                    (-2 * Math.PI, "−2π"), (-Math.PI, "−π"), (-Math.PI / 2.0, "−π/2"),
+                    (-Math.PI / 3.0, "−π/3"), (-Math.PI / 4.0, "−π/4"), (-Math.PI / 6.0, "−π/6"),
+                    (Math.PI / 6.0, "π/6"), (Math.PI / 4.0, "π/4"), (Math.PI / 3.0, "π/3"),
+                    (Math.PI / 2.0, "π/2"), (Math.PI, "π"), (2 * Math.PI, "2π")
+                };
+                foreach (var sp in specials)
+                {
+                    if (Math.Abs(value - sp.Target) < 0.04) return sp.Label;
+                }
+            }
             return value.ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
 

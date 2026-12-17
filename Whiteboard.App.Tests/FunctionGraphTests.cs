@@ -138,7 +138,8 @@ namespace Whiteboard.App.Tests
                 () => MessageBoxResult.Cancel);
             CommandHistory history = Get<CommandHistory>(main, "_history");
 
-            // ① Verify entry points exist in both Prep Mode and Teaching Mode
+            // ① Verify entry points exist in both Prep Mode (including top hero button) and Teaching Mode
+            Assert(main.FindName("HeroFunctionToolButton") is Button, "Prep top toolbar missing HeroFunctionToolButton.");
             Assert(main.FindName("OpenFunctionToolButton") is Button, "Prep subject tools missing OpenFunctionToolButton.");
             Assert(main.FindName("QuickPanelFunctionToolButton") is Button, "Prep quick panel missing QuickPanelFunctionToolButton.");
             Assert(main.FindName("TeachingFunctionTool") is Button, "Teaching mode toolbox missing TeachingFunctionTool.");
@@ -198,11 +199,16 @@ namespace Whiteboard.App.Tests
                 "Clicking printed trig formula did not plot a Trigonometric curve.");
             ws.SetActiveParameter("A", 3.0);
             ws.SetActiveParameter("w", 2.0);
+            ws.SetActiveParameter("p", Math.PI / 2.0);
             ws.SetActiveParameter("k", -0.5);
             Assert(Math.Abs(ws.ActiveCurve.GetParam("A") - 3.0) < 1e-6 &&
                    Math.Abs(ws.ActiveCurve.GetParam("w") - 2.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("p") - Math.PI / 2.0) < 1e-6 &&
                    Math.Abs(ws.ActiveCurve.GetParam("k") + 0.5) < 1e-6,
                 "Trigonometric parameter adjustment (A, w, p, k) did not update active curve.");
+            string trigPrintedWithPi = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve);
+            Assert(trigPrintedWithPi.Contains("π/2"),
+                "Trigonometric printed formula did not format π/2 cleanly: " + trigPrintedWithPi);
 
             // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders + Undo/Redo + .wboard persistence
             BoardElement inserted = main.InsertFunctionCurveToBoard(ws.ActiveCurve.Clone());
@@ -256,7 +262,74 @@ namespace Whiteboard.App.Tests
             Assert(hugeBoardGraph != null && (hugeBoardGraph.YMaximum - hugeBoardGraph.YMinimum) / hugeBoardGraph.YTick <= 45,
                 "Large quadratic curve did not produce safe validated axis ticks for whiteboard insertion.");
 
-            // ⑦ Live Windows Ink Recognizer smoke check when available on host Windows 10/11
+            // ⑦ Real ONNX 29-class math character CNN verification (offline, zero dependency on English Windows Ink)
+            using (var mathOnnx = new OnnxMathCharClassifier())
+            {
+                Assert(mathOnnx.IsModelAvailable, "Bundled ONNX math_char_cnn.onnx model file was not found in output directory.");
+                var prevClassifier = FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier;
+                FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier = mathOnnx.ClassifyCluster;
+                try
+                {
+                    var rec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();
+                    FunctionGraph.Core.Models.HandwritingStroke2D Mk(params double[] xy)
+                    {
+                        var pts = new System.Collections.Generic.List<FunctionGraph.Core.Models.HandwritingPoint2D>();
+                        for (int i = 0; i < xy.Length; i += 2)
+                            pts.Add(new FunctionGraph.Core.Models.HandwritingPoint2D(xy[i], xy[i + 1]));
+                        return new FunctionGraph.Core.Models.HandwritingStroke2D(pts);
+                    }
+
+                    // Linear: y = 2x + 1
+                    var linStrokes = new[]
+                    {
+                        Mk(20,40, 30,65), Mk(42,40, 22,88),
+                        Mk(65,54, 92,54), Mk(65,66, 92,66),
+                        Mk(115,44, 128,36, 140,42, 138,54, 114,76, 144,76),
+                        Mk(162,44, 186,76), Mk(186,44, 162,76),
+                        Mk(206,60, 232,60), Mk(219,46, 219,74),
+                        Mk(256,40, 256,76)
+                    };
+                    var onnxLin = rec.RecognizeStrokesAsync(linStrokes).GetAwaiter().GetResult();
+                    Assert(onnxLin.Success && onnxLin.Best.PrintedFormula == "y = 2x + 1",
+                        "ONNX math char CNN failed on y=2x+1: " + (onnxLin.Best?.PrintedFormula ?? onnxLin.ErrorMessage));
+
+                    // Quadratic: y = x² - 1
+                    var quadStrokes = new[]
+                    {
+                        Mk(20,45, 30,70), Mk(42,45, 22,92),
+                        Mk(65,58, 92,58), Mk(65,70, 92,70),
+                        Mk(115,48, 145,84), Mk(145,48, 115,84),
+                        Mk(152,32, 162,28, 168,34, 164,42, 152,50, 170,50),
+                        Mk(188,64, 214,64),
+                        Mk(236,48, 236,84)
+                    };
+                    var onnxQuad = rec.RecognizeStrokesAsync(quadStrokes).GetAwaiter().GetResult();
+                    Assert(onnxQuad.Success && onnxQuad.Best.PrintedFormula == "y = x² − 1",
+                        "ONNX math char CNN failed on y=x^2-1: " + (onnxQuad.Best?.PrintedFormula ?? onnxQuad.ErrorMessage));
+
+                    // Trig: y = sin(x)
+                    var trigStrokes = new[]
+                    {
+                        Mk(16,45, 24,68), Mk(36,45, 18,90),
+                        Mk(56,58, 80,58), Mk(56,70, 80,70),
+                        Mk(118,50, 102,48, 98,56, 110,64, 120,72, 112,82, 96,80),
+                        Mk(138,54, 138,82), Mk(138,40, 139,42),
+                        Mk(158,52, 158,82), Mk(158,58, 168,50, 178,56, 178,82),
+                        Mk(204,44, 196,64, 204,84),
+                        Mk(218,50, 242,80), Mk(242,50, 218,80),
+                        Mk(256,44, 264,64, 256,84)
+                    };
+                    var onnxTrig = rec.RecognizeStrokesAsync(trigStrokes).GetAwaiter().GetResult();
+                    Assert(onnxTrig.Success && onnxTrig.Best.PrintedFormula == "y = sin(x)",
+                        "ONNX math char CNN failed on y=sin(x): " + (onnxTrig.Best?.PrintedFormula ?? onnxTrig.ErrorMessage));
+                }
+                finally
+                {
+                    FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier = prevClassifier;
+                }
+            }
+
+            // ⑧ Live Windows Ink Recognizer smoke check when available on host Windows 10/11
             if (FunctionGraph.Wpf.WindowsInkMathRecognizer.IsInkRecognizerAvailable(out _))
             {
                 var inkRec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();

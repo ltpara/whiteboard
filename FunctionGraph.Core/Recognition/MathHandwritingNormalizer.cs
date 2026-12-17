@@ -34,7 +34,10 @@ namespace FunctionGraph.Core.Recognition
             (new Regex(@"[十＋]", RegexOptions.Compiled), "+"),
             (new Regex(@"[一—–－−]", RegexOptions.Compiled), "-"),
             (new Regex(@"[×✕✖χ]", RegexOptions.Compiled), "x"),
+            (new Regex(@"[πΠ兀丌]", RegexOptions.Compiled), "pi"),
             (new Regex(@"(?<=^|\s)[yY]\s*[-~]\s*", RegexOptions.Compiled), "y="),
+            // Support "f(x)=" prefix in addition to "y="
+            (new Regex(@"(?i)^f\s*\(\s*x\s*\)\s*=", RegexOptions.Compiled), "y="),
             // Fix "sin x", "2sinx", "cos2x", "tan3x" -> "sin(x)", "2sin(x)", "cos(2x)", "tan(3x)"
             (new Regex(@"(?i)(?<![a-zA-Z])(sin|cos|tan)\s*([+-]?\d*\.?\d*\s*x)(?![a-zA-Z])", RegexOptions.Compiled), "$1($2)"),
             // Fix "y=x2" / "ax2" / "2x2" -> "x^2" (handwritten superscript 2 read inline)

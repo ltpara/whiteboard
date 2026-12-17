@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Media.Imaging;
 using FunctionGraph.Core.MathEngine;
 using FunctionGraph.Core.Models;
+using FunctionGraph.Wpf;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Models;
 
@@ -12,6 +13,16 @@ namespace Whiteboard.App
 {
     public partial class MainWindow
     {
+        private OnnxMathCharClassifier _onnxMathCharClassifier;
+
+        private void EnsureOnnxMathCharClassifierRegistered()
+        {
+            if (_onnxMathCharClassifier == null)
+                _onnxMathCharClassifier = new OnnxMathCharClassifier();
+            if (_onnxMathCharClassifier.IsModelAvailable)
+                WindowsInkMathRecognizer.CustomClusterClassifier = _onnxMathCharClassifier.ClassifyCluster;
+        }
+
         private void OpenFunctionTool_Click(object sender, RoutedEventArgs e)
         {
             SubjectToolsPopup.IsOpen = false;
@@ -28,6 +39,7 @@ namespace Whiteboard.App
         internal void OpenFunctionToolWindow(FunctionCurveState initialCurve = null, string editingElementId = null)
         {
             if (_isPreviewMode) return;
+            EnsureOnnxMathCharClassifierRegistered();
             var toolWindow = new FunctionToolWindow(initialCurve);
             if (IsVisible) toolWindow.Owner = this;
 
@@ -177,7 +189,7 @@ namespace Whiteboard.App
         private void EditFunctionGraph(BoardElement element)
         {
             if (element == null || element.Type != BoardElementType.FunctionGraph || element.IsLocked ||
-                _isTeachingMode || _isPreviewMode) return;
+                _isPreviewMode) return;
 
             if (!string.IsNullOrWhiteSpace(element.FunctionGraph?.CurveStateJson))
             {

@@ -290,7 +290,7 @@ namespace FunctionGraph.Core.MathEngine
                 var inner = new StringBuilder();
                 inner.Append(FormatCoeff(omega, first: true, variable: "x"));
                 if (Math.Abs(phi) > 1e-6)
-                    inner.Append(FormatConstantTerm(phi, first: false));
+                    inner.Append(FormatPhaseTerm(phi));
 
                 var sb = new StringBuilder("y = ");
                 if (Math.Abs(amp) < 1e-6)
@@ -526,6 +526,23 @@ namespace FunctionGraph.Core.MathEngine
             if (Math.Abs(value) < 1e-6) return first ? "0" : string.Empty;
             string sign = value < 0 ? (first ? "−" : " − ") : (first ? string.Empty : " + ");
             return sign + FormatNumber(Math.Abs(value));
+        }
+
+        private static string FormatPhaseTerm(double phi)
+        {
+            string sign = phi < 0 ? " − " : " + ";
+            double abs = Math.Abs(phi);
+            (double Target, string Label)[] specials =
+            {
+                (Math.PI / 6.0, "π/6"), (Math.PI / 4.0, "π/4"), (Math.PI / 3.0, "π/3"),
+                (Math.PI / 2.0, "π/2"), (Math.PI, "π"), (2 * Math.PI, "2π")
+            };
+            foreach (var sp in specials)
+            {
+                if (Math.Abs(abs - sp.Target) < 0.04)
+                    return sign + sp.Label;
+            }
+            return sign + FormatNumber(abs);
         }
 
         private static string FormatNumber(double value)
