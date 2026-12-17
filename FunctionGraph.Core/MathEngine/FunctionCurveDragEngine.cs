@@ -231,7 +231,15 @@ namespace FunctionGraph.Core.MathEngine
             }
             else if (curve.Family == FunctionFamily.General)
             {
-                if (TryExtractCubic(curve, out double a, out double b, out double c, out double d))
+                if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
+                {
+                    session.GeneralIsCubic = true;
+                    session.CubicA = curve.GetParam("a", 1.0);
+                    session.CubicB = curve.GetParam("b", 0.0);
+                    session.CubicC = curve.GetParam("c", 0.0);
+                    session.CubicD = curve.GetParam("d", 0.0);
+                }
+                else if (TryExtractCubic(curve, out double a, out double b, out double c, out double d))
                 {
                     session.GeneralIsCubic = true;
                     session.CubicA = a;
@@ -341,9 +349,13 @@ namespace FunctionGraph.Core.MathEngine
                 case CurveDragHandleKind.CurveBody when curve.Family == FunctionFamily.Trigonometric:
                     return $"平移波形 φ = {FormatPlain(curve.GetParam("p", 0))}, k = {FormatPlain(curve.GetParam("k", 0))}";
                 case CurveDragHandleKind.GeneralScale:
-                    return "调节未知数首项系数";
+                    return FunctionFamilyAnalyzer.IsParameterizedCubic(curve)
+                        ? $"调节三次项系数 a = {FormatPlain(curve.GetParam("a", 1))}"
+                        : "调节未知数首项系数";
                 case CurveDragHandleKind.GeneralIntercept:
-                    return "平移常数项";
+                    return FunctionFamilyAnalyzer.IsParameterizedCubic(curve)
+                        ? $"平移常数项 d = {FormatPlain(curve.GetParam("d", 0))}"
+                        : "平移常数项";
                 default:
                     return string.Empty;
             }
@@ -536,6 +548,13 @@ namespace FunctionGraph.Core.MathEngine
                 else
                 {
                     d = ClampAndRound(session.CubicD + dy, -50.0, 50.0, 0.1);
+                }
+
+                if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
+                {
+                    return session.HandleKind == CurveDragHandleKind.GeneralScale
+                        ? SetIfChanged(curve, "a", a)
+                        : SetIfChanged(curve, "d", d);
                 }
 
                 string cubicExpr = FormatCubicTemplate(a, b, c, d);
@@ -797,7 +816,7 @@ namespace FunctionGraph.Core.MathEngine
             double prev = curve.GetParam(name, double.NaN);
             if (!double.IsNaN(prev) && Math.Abs(prev - value) < 1e-6)
                 return false;
-            curve.SetParam(name, value);
+            curve.SetParamExpanding(name, value);
             return true;
         }
 

@@ -57,7 +57,7 @@ namespace FunctionGraph.Core.MathEngine
                     return BuildTrigonometricCurve(fnLower, 1.0, 1.0, 0.0, 0.0, color);
             }
 
-            // 2. Concrete expression (no symbolic parameters): detect exact Linear or Quadratic polynomial numerically
+            // 2. Concrete expression (no symbolic parameters): detect exact Linear, Quadratic, or Cubic polynomial numerically
             if (expr.ParametersUsed.Count == 0 && expr.FunctionsUsed.Count == 0)
             {
                 if (TryExtractPolynomial(expr, out double a, out double b, out double c))
@@ -66,6 +66,11 @@ namespace FunctionGraph.Core.MathEngine
                         return BuildQuadraticCurve(a, b, c, color);
                     if (Math.Abs(b) > 1e-6 || cleaned.IndexOf('x') >= 0 || cleaned.IndexOf('X') >= 0)
                         return BuildLinearCurve(b, c, color);
+                }
+
+                if (TryExtractCubicPolynomial(expr, out double ca, out double cb, out double cc, out double cd))
+                {
+                    return BuildCubicCurve(ca, cb, cc, cd, color);
                 }
             }
 
@@ -109,8 +114,44 @@ namespace FunctionGraph.Core.MathEngine
             {
                 Family = FunctionFamily.General,
                 TemplateExpression = cleaned,
+                InitialTemplateExpression = cleaned,
                 Parameters = generalParams,
                 ColorHex = color
+            };
+        }
+
+        public static bool IsParameterizedCubic(FunctionCurveState curve)
+        {
+            return curve != null &&
+                   curve.Family == FunctionFamily.General &&
+                   string.Equals(curve.TemplateExpression, "a*x^3+b*x^2+c*x+d", StringComparison.Ordinal) &&
+                   curve.Parameters != null &&
+                   curve.Parameters.Count == 4;
+        }
+
+        public static FunctionCurveState BuildCubicCurve(double a, double b, double c, double d, string colorHex = "#FF2563EB")
+        {
+            double ra = RoundParam(a);
+            double rb = RoundParam(b);
+            double rc = RoundParam(c);
+            double rd = RoundParam(d);
+            double aBound = Math.Max(5, Math.Ceiling(Math.Abs(ra) + 2));
+            double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
+            double cBound = Math.Max(6, Math.Ceiling(Math.Abs(rc) + 2));
+            double dBound = Math.Max(6, Math.Ceiling(Math.Abs(rd) + 2));
+            return new FunctionCurveState
+            {
+                Family = FunctionFamily.General,
+                TemplateExpression = "a*x^3+b*x^2+c*x+d",
+                InitialTemplateExpression = "a*x^3+b*x^2+c*x+d",
+                ColorHex = colorHex,
+                Parameters = new List<FunctionParameterSpec>
+                {
+                    new FunctionParameterSpec { Name = "a", DisplaySymbol = "a", Description = "三次项系数", Value = ra, DefaultValue = ra, Minimum = -aBound, Maximum = aBound, Step = 0.1 },
+                    new FunctionParameterSpec { Name = "b", DisplaySymbol = "b", Description = "二次项系数", Value = rb, DefaultValue = rb, Minimum = -bBound, Maximum = bBound, Step = 0.1 },
+                    new FunctionParameterSpec { Name = "c", DisplaySymbol = "c", Description = "一次项系数", Value = rc, DefaultValue = rc, Minimum = -cBound, Maximum = cBound, Step = 0.1 },
+                    new FunctionParameterSpec { Name = "d", DisplaySymbol = "d", Description = "常数项（上下平移）", Value = rd, DefaultValue = rd, Minimum = -dBound, Maximum = dBound, Step = 0.1 }
+                }
             };
         }
 
@@ -311,6 +352,21 @@ namespace FunctionGraph.Core.MathEngine
                 sb.Append("(").Append(inner).Append(")");
                 if (Math.Abs(shift) > 1e-6)
                     sb.Append(FormatConstantTerm(shift, first: false));
+                return sb.ToString();
+            }
+
+            if (IsParameterizedCubic(curve))
+            {
+                double a = curve.GetParam("a", 1);
+                double b = curve.GetParam("b", 0);
+                double c = curve.GetParam("c", 0);
+                double d = curve.GetParam("d", 0);
+                var sb = new StringBuilder("y = ");
+                bool hasTerm = false;
+                if (Math.Abs(a) > 1e-6) { sb.Append(FormatCoeff(a, first: true, variable: "x³")); hasTerm = true; }
+                if (Math.Abs(b) > 1e-6) { sb.Append(FormatCoeff(b, first: !hasTerm, variable: "x²")); hasTerm = true; }
+                if (Math.Abs(c) > 1e-6) { sb.Append(FormatCoeff(c, first: !hasTerm, variable: "x")); hasTerm = true; }
+                if (Math.Abs(d) > 1e-6 || !hasTerm) { sb.Append(FormatConstantTerm(d, first: !hasTerm)); }
                 return sb.ToString();
             }
 
@@ -616,6 +672,43 @@ namespace FunctionGraph.Core.MathEngine
         {
             double r = Math.Round(value, 2);
             return Math.Abs(r) < 1e-6 ? 0.0 : r;
+        }
+
+        private static bool TryExtractCubicPolynomial(MathFunctionExpression expr, out double a, out double b, out double c, out double d)
+        {
+            a = b = c = d = 0;
+            try
+            {
+                double f0 = expr.Evaluate(0);
+                double f1 = expr.Evaluate(1);
+                double fm1 = expr.Evaluate(-1);
+                double f2 = expr.Evaluate(2);
+                double fm2 = expr.Evaluate(-2);
+                if (double.IsNaN(f0) || double.IsNaN(f1) || double.IsNaN(fm1) || double.IsNaN(f2) || double.IsNaN(fm2) ||
+                    double.IsInfinity(f0) || double.IsInfinity(f1) || double.IsInfinity(fm1) || double.IsInfinity(f2) || double.IsInfinity(fm2))
+                {
+                    return false;
+                }
+
+                d = f0;
+                b = (f1 + fm1 - 2.0 * d) * 0.5;
+                a = ((f2 - fm2) * 0.5 - (f1 - fm1)) / 6.0;
+                c = (f1 - fm1) * 0.5 - a;
+                if (Math.Abs(a) < 1e-5) return false;
+
+                foreach (double x in new[] { 0.5, -1.5, 2.5, -3.0 })
+                {
+                    double actual = expr.Evaluate(x);
+                    double expected = ((a * x + b) * x + c) * x + d;
+                    if (double.IsNaN(actual) || Math.Abs(actual - expected) > 1e-4)
+                        return false;
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }

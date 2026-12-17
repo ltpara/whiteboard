@@ -364,7 +364,9 @@ namespace FunctionGraph.Core.Recognition
             {
                 // Drop noisy General fallback candidates with accidental parameter letters (e.g. "2x+i", "(0six)")
                 scored = scored
-                    .Where(c => c.Family != FunctionFamily.General || c.CurveState.Parameters.Count == 0)
+                    .Where(c => c.Family != FunctionFamily.General ||
+                                c.CurveState.Parameters.Count == 0 ||
+                                FunctionFamilyAnalyzer.IsParameterizedCubic(c.CurveState))
                     .ToList();
             }
             scored = scored.Take(4).ToList();

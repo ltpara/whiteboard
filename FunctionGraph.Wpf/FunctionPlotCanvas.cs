@@ -33,6 +33,8 @@ namespace FunctionGraph.Wpf
         private Point _activeDragScreenPoint;
         private CurveDragHandleKind _hoveredHandle = CurveDragHandleKind.None;
         private bool _isHoveringCurve;
+        private DateTime _lastTapUtc = DateTime.MinValue;
+        private Point _lastTapPoint;
 
         public event Action ViewportChanged;
         public event Action<string> ActiveCurveSelected;
@@ -658,7 +660,24 @@ namespace FunctionGraph.Wpf
             Point pos = e.GetPosition(this);
             FunctionCurveState active = GetActiveCurve();
 
-            if (e.ClickCount == 2)
+            // Support both standard mouse double-click and touch-friendly double-tap (tolerates up to 28px finger drift within 420ms)
+            DateTime nowUtc = DateTime.UtcNow;
+            double tapDist = (_lastTapPoint - pos).Length;
+            bool isTouchDoubleTap = _lastTapUtc != DateTime.MinValue &&
+                                    (nowUtc - _lastTapUtc).TotalMilliseconds <= 420 &&
+                                    tapDist <= 28.0;
+            bool isDoubleTap = e.ClickCount == 2 || isTouchDoubleTap;
+            if (isDoubleTap)
+            {
+                _lastTapUtc = DateTime.MinValue;
+            }
+            else
+            {
+                _lastTapUtc = nowUtc;
+                _lastTapPoint = pos;
+            }
+
+            if (isDoubleTap)
             {
                 if (active != null)
                 {

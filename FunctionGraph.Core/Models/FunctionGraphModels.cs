@@ -82,6 +82,7 @@ namespace FunctionGraph.Core.Models
         [DataMember(Order = 5)] public string ColorHex { get; set; } = "#FF2563EB";
         [DataMember(Order = 6)] public bool IsVisible { get; set; } = true;
         [DataMember(Order = 7)] public bool ShowKeyPoints { get; set; } = true;
+        [DataMember(Order = 8)] public string InitialTemplateExpression { get; set; } = string.Empty;
 
         public Dictionary<string, double> BuildParameterMap()
         {
@@ -110,11 +111,26 @@ namespace FunctionGraph.Core.Models
                 spec.Value = Math.Max(spec.Minimum, Math.Min(spec.Maximum, value));
         }
 
+        public void SetParamExpanding(string name, double value)
+        {
+            FunctionParameterSpec spec = Parameters?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+            if (spec == null) return;
+            if (value < spec.Minimum)
+                spec.Minimum = Math.Floor(value - Math.Max(2.0, spec.Step * 10));
+            if (value > spec.Maximum)
+                spec.Maximum = Math.Ceiling(value + Math.Max(2.0, spec.Step * 10));
+            spec.Value = value;
+        }
+
         public void ResetParameters()
         {
-            if (Parameters == null) return;
-            foreach (FunctionParameterSpec p in Parameters)
-                p.Value = p.DefaultValue;
+            if (Parameters != null)
+            {
+                foreach (FunctionParameterSpec p in Parameters)
+                    p.Value = p.DefaultValue;
+            }
+            if (!string.IsNullOrWhiteSpace(InitialTemplateExpression))
+                TemplateExpression = InitialTemplateExpression;
         }
 
         public FunctionCurveState Clone() => new FunctionCurveState
@@ -122,6 +138,7 @@ namespace FunctionGraph.Core.Models
             Id = Id,
             Family = Family,
             TemplateExpression = TemplateExpression,
+            InitialTemplateExpression = InitialTemplateExpression,
             TrigKind = TrigKind,
             Parameters = Parameters?.Select(p => p.Clone()).ToList() ?? new List<FunctionParameterSpec>(),
             ColorHex = ColorHex,

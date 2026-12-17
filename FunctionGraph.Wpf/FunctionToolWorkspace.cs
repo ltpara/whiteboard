@@ -60,7 +60,8 @@ namespace FunctionGraph.Wpf
         private Button _themeToggleButton;
         private Button _piTickToggleButton;
         private Button _keyPointToggleButton;
-        private Button _dragModeToggleButton;
+        private Button _panModeSegmentButton;
+        private Button _dragModeSegmentButton;
         private TextBlock _headerStatusText;
 
         private FunctionRecognitionCandidate _currentCandidate;
@@ -703,14 +704,48 @@ namespace FunctionGraph.Wpf
             };
             plotButtons.Children.Add(_keyPointToggleButton);
 
-            _dragModeToggleButton = CreateTinyButton("模式: 漫游");
-            _dragModeToggleButton.Margin = new Thickness(0, 0, 5, 0);
-            _dragModeToggleButton.Click += (s, e) =>
+            var modeSegmentBorder = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
+                Padding = new Thickness(2),
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var modeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal };
+            _panModeSegmentButton = new Button
+            {
+                Content = "漫游",
+                Padding = new Thickness(9, 3, 9, 3),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            _panModeSegmentButton.Click += (s, e) =>
+            {
+                _plotCanvas.IsCurveEditMode = false;
+            };
+            _dragModeSegmentButton = new Button
+            {
+                Content = "拖线改参",
+                Padding = new Thickness(9, 3, 9, 3),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            _dragModeSegmentButton.Click += (s, e) =>
             {
                 if (_activeCurve == null) return;
-                _plotCanvas.IsCurveEditMode = !_plotCanvas.IsCurveEditMode;
+                _plotCanvas.IsCurveEditMode = true;
             };
-            plotButtons.Children.Add(_dragModeToggleButton);
+            modeSegmentStack.Children.Add(_panModeSegmentButton);
+            modeSegmentStack.Children.Add(_dragModeSegmentButton);
+            modeSegmentBorder.Child = modeSegmentStack;
+            plotButtons.Children.Add(modeSegmentBorder);
 
             Button clearCurvesBtn = CreateTinyButton("清空图像");
             clearCurvesBtn.Click += (s, e) =>
@@ -1259,11 +1294,13 @@ namespace FunctionGraph.Wpf
         private void ResetActiveParameters()
         {
             if (_activeCurve == null) return;
+            _activeCurve.ResetParameters();
             List<FunctionParameterSpec> specs = _activeCurve.Parameters ?? new List<FunctionParameterSpec>();
             foreach (FunctionParameterSpec spec in specs)
             {
                 SetActiveParameter(spec.Name, spec.DefaultValue);
             }
+            UpdateLiveCurveVisuals();
             _plotCanvas.ResetViewportForActiveCurve();
             SyncToggleButtons();
         }
@@ -1387,7 +1424,13 @@ namespace FunctionGraph.Wpf
                     return $"三角函数特征：振幅 |A| = {FormatNumber(Math.Abs(amp))} · 最小正周期 T = {period} · 初相 φ = {FormatNumber(p)} · {range}";
                 }
                 default:
-                    return "已绘制函数图像，单击拖拽可漫游坐标系，双击进入拖线改参模式，拖动曲线可实时反推函数表达式。";
+                    if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
+                    {
+                        double a = curve.GetParam("a", 1);
+                        double d = curve.GetParam("d", 0);
+                        return $"三次函数特征：三次项系数 a = {FormatNumber(a)} · y 轴截距 (0, {FormatNumber(d)}) · 可拖滑块或曲线两侧直接调节系数与常数";
+                    }
+                    return "已绘制函数图像，单击拖拽可漫游坐标系，双击或点击「拖线改参」可拖动曲线实时反推公式。";
             }
         }
 
@@ -1396,13 +1439,13 @@ namespace FunctionGraph.Wpf
             _themeToggleButton.Content = _plotCanvas.IsDarkBoard ? "浅色白板背景" : "黑板深色背景";
             _piTickToggleButton.Content = _plotCanvas.Viewport.UsePiTicks ? "π 刻度: 开" : "π 刻度: 关";
             _keyPointToggleButton.Content = _plotCanvas.ShowKeyPoints ? "关键点: 开" : "关键点: 关";
-            if (_dragModeToggleButton != null)
+            if (_panModeSegmentButton != null && _dragModeSegmentButton != null)
             {
                 bool edit = _plotCanvas.IsCurveEditMode;
-                _dragModeToggleButton.Content = edit ? "模式: 拖线改参" : "模式: 漫游";
-                _dragModeToggleButton.Background = new SolidColorBrush(edit ? Color.FromRgb(239, 246, 255) : Color.FromRgb(248, 250, 252));
-                _dragModeToggleButton.BorderBrush = new SolidColorBrush(edit ? Color.FromRgb(37, 99, 235) : Color.FromRgb(203, 213, 225));
-                _dragModeToggleButton.Foreground = new SolidColorBrush(edit ? Color.FromRgb(29, 78, 216) : Color.FromRgb(51, 65, 85));
+                _panModeSegmentButton.Background = new SolidColorBrush(!edit ? Color.FromRgb(37, 99, 235) : Colors.Transparent);
+                _panModeSegmentButton.Foreground = new SolidColorBrush(!edit ? Colors.White : Color.FromRgb(71, 85, 105));
+                _dragModeSegmentButton.Background = new SolidColorBrush(edit ? Color.FromRgb(37, 99, 235) : Colors.Transparent);
+                _dragModeSegmentButton.Foreground = new SolidColorBrush(edit ? Colors.White : Color.FromRgb(71, 85, 105));
             }
         }
 

@@ -235,17 +235,37 @@ namespace Whiteboard.App.Tests
                 "Quadratic arm CurveBody drag did not change x^2 coefficient a: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
             // Direct curve-dragging reverse-sync test on Cubic/General:
-            // (1) near x=0 shifts constant d; (2) on wing (x=1) scales leading x^3 coefficient a!
+            // (1) Cubic gets 4 interactive parameters (a, b, c, d);
+            // (2) near x=0 shifts constant d; (3) on wing (x=1) scales leading x^3 coefficient a; (4) Reset restores original!
             ws.LoadFormula("y = x^3 + x^2 + 1", autoPlot: true);
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.IsParameterizedCubic(ws.ActiveCurve) &&
+                   ws.ActiveCurve.Parameters.Count == 4,
+                "Cubic polynomial y = x^3 + x^2 + 1 did not expose 4 interactive parameters (a, b, c, d).");
             ws.PlotCanvas.IsCurveEditMode = true;
             Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 0, 2.5),
                 "Cubic/General curve center drag did not update constant.");
-            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + x² + 2.5",
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("d") - 2.5) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + x² + 2.5",
                 "Cubic/General curve center drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
             Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 1.0, 4.5, 1.0, 6.0),
                 "Cubic/General curve wing drag did not update leading x^3 coefficient.");
-            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2.5x³ + x² + 2.5",
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 2.5) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2.5x³ + x² + 2.5",
                 "Cubic/General curve wing drag did not change x^3 coefficient: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            ws.ActiveCurve.ResetParameters();
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve) == "y = x³ + x² + 1",
+                "Resetting cubic parameters did not restore original formula.");
+
+            // Non-cubic general function (y = x^4 + 1) drag + reset restores InitialTemplateExpression
+            ws.LoadFormula("y = x^4 + 1", autoPlot: true);
+            ws.PlotCanvas.IsCurveEditMode = true;
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 0, 3.0),
+                "Quartic general center drag did not update constant.");
+            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = x⁴ + 3",
+                "Quartic general center drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            ws.ActiveCurve.ResetParameters();
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve) == "y = x⁴ + 1",
+                "Resetting non-cubic general curve did not restore InitialTemplateExpression.");
 
             // ②-C Trigonometric function -> click to plot -> adjust A, w, p, k
             var trigRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2 5in x 十 1" });
