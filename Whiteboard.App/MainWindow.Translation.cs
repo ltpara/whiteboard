@@ -774,9 +774,9 @@ namespace Whiteboard.App
             try { _onnxSketchClassifier?.Dispose(); }
             catch { }
             _onnxSketchClassifier = null;
-            try { _onnxMathCharClassifier?.Dispose(); }
+            try { _onnxMathFormulaRecognizer?.Dispose(); }
             catch { }
-            _onnxMathCharClassifier = null;
+            _onnxMathFormulaRecognizer = null;
             if (tutor != null)
                 _ = DisposeSharedTutorAsync(tutor);
 

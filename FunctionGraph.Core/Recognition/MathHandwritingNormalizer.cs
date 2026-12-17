@@ -132,10 +132,145 @@ namespace FunctionGraph.Core.Recognition
             return hint;
         }
 
-        public static string NormalizeRawMathText(string raw, bool hasElevatedSuperscriptHint = false)
+        /// <summary>
+        /// Converts LaTeX math strings emitted by end-to-end formula OCR models (e.g. Pix2Text-MFR)
+        /// into standard ASCII math expression syntax before general handwriting cleanup.
+        /// </summary>
+        public static string NormalizeLatexFormula(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
             string s = raw.Trim();
+
+            // Strip outer $...$ or \(...\) math delimiters
+            s = s.Trim('$');
+            s = Regex.Replace(s, @"^\\\(|\\\)$|^\\\[|\\\]$", string.Empty);
+
+            // Convert \operatorname { c o s }, \mathrm { s i n }, \text { t a n } etc. into compact tokens
+            s = Regex.Replace(s, @"\\(?:operatorname\*?|mathrm|text|mathbf|mathit|mathsf)\s*\{([^{}]*)\}",
+                m => Regex.Replace(m.Groups[1].Value, @"\s+", string.Empty));
+
+            // Remove sizing & spacing commands
+            s = Regex.Replace(s, @"\\(?:left|right|big|Big|bigg|Bigg|displaystyle|textstyle|scriptstyle|quad|qquad|limits|nolimits)\b", string.Empty);
+            s = Regex.Replace(s, @"\\[,;:!\s]", string.Empty);
+
+            // Convert \frac { num } { den } -> ((num)/(den)) (supports nested fractions)
+            s = ReplaceLatexBinaryCommand(s, @"\frac", (num, den) => "((" + num + ")/(" + den + "))");
+            s = ReplaceLatexBinaryCommand(s, @"\dfrac", (num, den) => "((" + num + ")/(" + den + "))");
+            s = ReplaceLatexBinaryCommand(s, @"\tfrac", (num, den) => "((" + num + ")/(" + den + "))");
+
+            // Convert \sqrt { expr } -> sqrt(expr)
+            s = ReplaceLatexUnaryCommand(s, @"\sqrt", arg => "sqrt(" + arg + ")");
+
+            // Standard LaTeX math commands
+            s = Regex.Replace(s, @"\\(sin|cos|tan|abs|ln|log|exp)\b", "$1", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"\\pi\b", "pi", RegexOptions.IgnoreCase);
+            // Handwritten delimiter & Greek lookalikes frequently emitted by formula OCR models
+            // e.g. hand-drawn '(' -> \langle, ')' -> \rangle, cursive 'x' -> \chi, handwritten 's' -> \varsigma
+            s = Regex.Replace(s, @"\\(?:langle|lbrace|lfloor|lceil)\b", "(");
+            s = Regex.Replace(s, @"\\(?:rangle|rbrace|rfloor|rceil)\b", ")");
+            s = Regex.Replace(s, @"\\chi\b", "x", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"\\varsigma\b", "s");
+            s = Regex.Replace(s, @"\\iota\b", "i");
+            s = Regex.Replace(s, @"\\eta\b", "n");
+            s = Regex.Replace(s, @"\\tau\b(?=\s*a\s*n)", "t");
+            // Straight-crossed handwritten 'x' is frequently emitted as \times by formula OCR models.
+            // Treat \times as variable 'x' whenever it cannot be a binary multiplication operator
+            // (e.g. "2 \times + 1", "\times ^ { 2 }", "\sin ( \times )", "y = 2 \times").
+            s = Regex.Replace(s, @"(?<=^|[=+\-*/(^,])(\s*)\\times\b", "$1x");
+            s = Regex.Replace(s, @"\\times\b(?=\s*(?:$|[+\-^)=,]))", "x");
+            // Keep remaining \times between two operands (e.g. "2 \times x", "2 \times \sin(x)") as '*'
+            s = Regex.Replace(s, @"\\(?:cdot|times|ast)\b", "*");
+            s = Regex.Replace(s, @"\\div\b", "/");
+            s = Regex.Replace(s, @"\\(?:pm|mp)\b", "+");
+
+            // Exponents: ^ { 2 } -> ^2, ^ { - 1 } -> ^(-1)
+            s = Regex.Replace(s, @"\^\s*\{\s*([0-9])\s*\}", "^$1");
+            s = Regex.Replace(s, @"\^\s*\{([^{}]*)\}", m => "^(" + Regex.Replace(m.Groups[1].Value, @"\s+", string.Empty) + ")");
+
+            // Remove remaining simple grouping braces { ... }
+            s = s.Replace("{", string.Empty).Replace("}", string.Empty);
+
+            // Strip any unrecognized leftover LaTeX control words (e.g. \quad-like tokens)
+            s = Regex.Replace(s, @"\\[a-zA-Z]+", string.Empty);
+
+            // Fix OCR confusion where standalone vertical stroke '1' is emitted as 'I' or '|' after an operator
+            // e.g. "y = 2 \sin(x) + I" -> "y = 2 sin(x) + 1"
+            s = Regex.Replace(s, @"(?<=^|[=+\-*/(,\s])(?:I|\|)(?=$|[+\-*/),\s])", "1");
+
+            return s;
+        }
+
+        private static string ReplaceLatexBinaryCommand(string input, string command, Func<string, string, string> formatter)
+        {
+            string s = input;
+            int guard = 0;
+            while (guard++ < 16)
+            {
+                int idx = s.IndexOf(command, StringComparison.Ordinal);
+                if (idx < 0) break;
+                int pos = idx + command.Length;
+                if (!TryReadBraceGroup(s, ref pos, out string first) ||
+                    !TryReadBraceGroup(s, ref pos, out string second))
+                {
+                    break;
+                }
+                s = s.Substring(0, idx) + formatter(first.Trim(), second.Trim()) + s.Substring(pos);
+            }
+            return s;
+        }
+
+        private static string ReplaceLatexUnaryCommand(string input, string command, Func<string, string> formatter)
+        {
+            string s = input;
+            int guard = 0;
+            while (guard++ < 16)
+            {
+                int idx = s.IndexOf(command, StringComparison.Ordinal);
+                if (idx < 0) break;
+                int pos = idx + command.Length;
+                if (!TryReadBraceGroup(s, ref pos, out string arg))
+                    break;
+                s = s.Substring(0, idx) + formatter(arg.Trim()) + s.Substring(pos);
+            }
+            return s;
+        }
+
+        private static bool TryReadBraceGroup(string s, ref int pos, out string content)
+        {
+            content = null;
+            while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
+            if (pos >= s.Length) return false;
+            if (s[pos] != '{')
+            {
+                // Single-char argument like \frac 1 2
+                content = s[pos].ToString();
+                pos++;
+                return true;
+            }
+
+            int start = pos + 1;
+            int depth = 0;
+            for (int i = pos; i < s.Length; i++)
+            {
+                if (s[i] == '{') depth++;
+                else if (s[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        content = s.Substring(start, i - start);
+                        pos = i + 1;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public static string NormalizeRawMathText(string raw, bool hasElevatedSuperscriptHint = false)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string s = NormalizeLatexFormula(raw);
             s = s.Replace(" ", string.Empty);
 
             foreach (var (pattern, replacement) in MathCorrections)
@@ -198,8 +333,8 @@ namespace FunctionGraph.Core.Recognition
                 string norm = NormalizeRawMathText(raw, supHint.HasElevatedSuperscript);
                 TryAdd(raw, norm, baseScore);
 
-                // Generate smart mathematical disambiguation alternatives
-                if (norm.Contains("x^2"))
+                // Generate smart mathematical disambiguation alternatives (only for pure quadratic, not cubic/higher polynomials)
+                if (norm.Contains("x^2") && !norm.Contains("^3") && !norm.Contains("^4"))
                 {
                     // Alternative: linear if 2 wasn't actually superscript (skip degenerate constant cancellations like 2x - 2x)
                     string linAlt = norm.Replace("x^2", "2x");

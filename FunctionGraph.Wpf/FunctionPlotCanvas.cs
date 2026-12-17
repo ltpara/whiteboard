@@ -28,9 +28,15 @@ namespace FunctionGraph.Wpf
         private bool _isPanning;
         private Point _panStartPoint;
         private double _panStartXMin, _panStartXMax, _panStartYMin, _panStartYMax;
+        private bool _isCurveEditMode;
+        private CurveDragSession _activeDragSession;
+        private CurveDragHandleKind _hoveredHandle = CurveDragHandleKind.None;
+        private bool _isHoveringCurve;
 
         public event Action ViewportChanged;
         public event Action<string> ActiveCurveSelected;
+        public event Action<bool> CurveEditModeChanged;
+        public event Action<FunctionCurveState> CurveDragged;
 
         public FunctionPlotCanvas()
         {
@@ -75,6 +81,49 @@ namespace FunctionGraph.Wpf
                 InvalidateVisual();
             }
         }
+
+        public bool IsCurveEditMode
+        {
+            get => _isCurveEditMode;
+            set
+            {
+                if (_isCurveEditMode == value) return;
+                _isCurveEditMode = value;
+                if (!value)
+                {
+                    _activeDragSession = null;
+                    _hoveredHandle = CurveDragHandleKind.None;
+                    _isHoveringCurve = false;
+                    Cursor = Cursors.Hand;
+                }
+                else
+                {
+                    Cursor = Cursors.Arrow;
+                }
+                InvalidateVisual();
+                CurveEditModeChanged?.Invoke(value);
+            }
+        }
+
+        /// <summary>
+        /// Programmatically applies a curve-drag gesture in world coordinates (used for automated verification).
+        /// </summary>
+        public bool DragActiveCurve(CurveDragHandleKind handleKind, double startWorldX, double startWorldY, double endWorldX, double endWorldY)
+        {
+            FunctionCurveState active = GetActiveCurve();
+            if (active == null) return false;
+            CurveDragSession session = FunctionCurveDragEngine.BeginDrag(active, handleKind, startWorldX, startWorldY);
+            bool changed = FunctionCurveDragEngine.ApplyDrag(active, session, endWorldX, endWorldY);
+            if (changed)
+            {
+                InvalidateVisual();
+                CurveDragged?.Invoke(active);
+            }
+            return changed;
+        }
+
+        private FunctionCurveState GetActiveCurve() =>
+            _curves.FirstOrDefault(c => c.Id == _activeCurveId) ?? _curves.LastOrDefault();
 
         public string ActiveCurveId
         {
@@ -319,10 +368,17 @@ namespace FunctionGraph.Wpf
                 DrawKeyPoints(dc, active, ParseColor(active.ColorHex, _isDarkBoard), width, height, ToScreenX, ToScreenY, uiTypeface, dpi);
             }
 
+            // Render interactive curve-drag control handles when in Curve Edit Mode
+            if (_isCurveEditMode && active != null)
+            {
+                DrawCurveEditHandles(dc, active, ParseColor(active.ColorHex, _isDarkBoard), width, height, ToScreenX, ToScreenY, uiTypeface, dpi);
+            }
+
             // Top-left floating legend pill for active curve
             if (active != null)
             {
                 DrawActiveFormulaBadge(dc, active, ParseColor(active.ColorHex, _isDarkBoard), dpi);
+                DrawInteractionHint(dc, width, height, ParseColor(active.ColorHex, _isDarkBoard), uiTypeface, dpi);
             }
         }
 
@@ -388,7 +444,9 @@ namespace FunctionGraph.Wpf
 
             if (isActive)
             {
-                var glowPen = new Pen(new SolidColorBrush(Color.FromArgb(60, curveColor.R, curveColor.G, curveColor.B)), 7.0)
+                double haloWidth = _isCurveEditMode ? (_isHoveringCurve || _activeDragSession != null ? 13.0 : 10.5) : 7.0;
+                byte haloAlpha = (byte)(_isCurveEditMode ? (_isHoveringCurve || _activeDragSession != null ? 105 : 80) : 60);
+                var glowPen = new Pen(new SolidColorBrush(Color.FromArgb(haloAlpha, curveColor.R, curveColor.G, curveColor.B)), haloWidth)
                 {
                     StartLineCap = PenLineCap.Round,
                     EndLineCap = PenLineCap.Round,
@@ -398,7 +456,7 @@ namespace FunctionGraph.Wpf
                 dc.DrawGeometry(null, glowPen, geometry);
             }
 
-            var strokePen = new Pen(new SolidColorBrush(curveColor), isActive ? 3.1 : 2.1)
+            var strokePen = new Pen(new SolidColorBrush(curveColor), isActive ? (_isCurveEditMode ? 3.8 : 3.1) : 2.1)
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
@@ -480,17 +538,139 @@ namespace FunctionGraph.Wpf
             dc.DrawText(ft, new Point(36, 20));
         }
 
+        private void DrawCurveEditHandles(
+            DrawingContext dc,
+            FunctionCurveState active,
+            Color curveColor,
+            double width,
+            double height,
+            Func<double, double> toScreenX,
+            Func<double, double> toScreenY,
+            Typeface uiTypeface,
+            double dpi)
+        {
+            List<CurveDragHandle> handles = FunctionCurveDragEngine.GetControlHandles(active, _viewport);
+            var labelBg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(232, 30, 41, 59) : Color.FromArgb(242, 15, 23, 42));
+            var labelFg = Brushes.White;
+
+            foreach (CurveDragHandle h in handles)
+            {
+                double px = toScreenX(h.X);
+                double py = toScreenY(h.Y);
+                if (px < 6 || px > width - 6 || py < 6 || py > height - 6) continue;
+
+                bool highlighted = _hoveredHandle == h.Kind || (_activeDragSession != null && _activeDragSession.HandleKind == h.Kind);
+                double outerR = highlighted ? 13.5 : 11.0;
+                double coreR = highlighted ? 7.5 : 6.5;
+
+                var haloBrush = new SolidColorBrush(Color.FromArgb(highlighted ? (byte)95 : (byte)55, curveColor.R, curveColor.G, curveColor.B));
+                dc.DrawEllipse(haloBrush, null, new Point(px, py), outerR, outerR);
+
+                var ringPen = new Pen(new SolidColorBrush(curveColor), highlighted ? 3.2 : 2.6);
+                dc.DrawEllipse(Brushes.White, ringPen, new Point(px, py), coreR, coreR);
+
+                if (!string.IsNullOrEmpty(h.Label))
+                {
+                    var ft = CreateFormattedText("拖动" + h.Label, uiTypeface, 11, labelFg, dpi);
+                    double lx = px - ft.Width * 0.5 - 6;
+                    double ly = py + coreR + 6;
+                    if (lx < 6) lx = 6;
+                    if (lx + ft.Width + 12 > width - 6) lx = width - ft.Width - 18;
+                    if (ly + ft.Height + 6 > height - 38) ly = py - coreR - ft.Height - 12;
+                    dc.DrawRoundedRectangle(labelBg, null, new Rect(lx, ly, ft.Width + 12, ft.Height + 5), 6, 6);
+                    dc.DrawText(ft, new Point(lx + 6, ly + 2));
+                }
+            }
+        }
+
+        private void DrawInteractionHint(
+            DrawingContext dc,
+            double width,
+            double height,
+            Color curveColor,
+            Typeface uiTypeface,
+            double dpi)
+        {
+            if (_isCurveEditMode)
+            {
+                string msg = "拖线改参模式：拖动函数线条或圆点实时反推公式 · 双击空白切回漫游";
+                var fg = new SolidColorBrush(_isDarkBoard ? Color.FromRgb(254, 243, 199) : Color.FromRgb(30, 64, 175));
+                var bg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(228, 30, 41, 59) : Color.FromArgb(242, 239, 246, 255));
+                var border = new Pen(new SolidColorBrush(Color.FromArgb(190, curveColor.R, curveColor.G, curveColor.B)), 1.3);
+                var ft = CreateFormattedText(msg, uiTypeface, 11.5, fg, dpi);
+                double pw = ft.Width + 20;
+                double ph = ft.Height + 10;
+                double x = Math.Max(10, (width - pw) * 0.5);
+                double y = Math.Max(10, height - ph - 10);
+                dc.DrawRoundedRectangle(bg, border, new Rect(x, y, pw, ph), 12, 12);
+                dc.DrawText(ft, new Point(x + 10, y + 5));
+            }
+            else
+            {
+                string msg = "单击拖拽漫游 · 双击函数图进入拖线改参";
+                var fg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(185, 203, 235, 220) : Color.FromRgb(100, 116, 139));
+                var bg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(165, 15, 23, 42) : Color.FromArgb(210, 248, 250, 252));
+                var ft = CreateFormattedText(msg, uiTypeface, 11, fg, dpi);
+                double pw = ft.Width + 16;
+                double ph = ft.Height + 8;
+                double x = Math.Max(10, width - pw - 12);
+                double y = Math.Max(10, height - ph - 10);
+                dc.DrawRoundedRectangle(bg, null, new Rect(x, y, pw, ph), 8, 8);
+                dc.DrawText(ft, new Point(x + 8, y + 4));
+            }
+        }
+
         private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            Point pos = e.GetPosition(this);
+            FunctionCurveState active = GetActiveCurve();
+
             if (e.ClickCount == 2)
             {
-                ResetViewportForActiveCurve();
+                if (active != null)
+                {
+                    if (!_isCurveEditMode)
+                    {
+                        IsCurveEditMode = true;
+                        // Seamless double-click-and-hold: if pointer is on a handle or near the curve, start dragging immediately
+                        CurveDragHandleKind immediateHit = HitTestEditTarget(pos, active, curveTolerancePx: 26.0);
+                        if (immediateHit != CurveDragHandleKind.None)
+                        {
+                            BeginCurveDrag(active, immediateHit, pos);
+                        }
+                    }
+                    else
+                    {
+                        CurveDragHandleKind hit = HitTestEditTarget(pos, active, curveTolerancePx: 24.0);
+                        if (hit == CurveDragHandleKind.None)
+                        {
+                            IsCurveEditMode = false;
+                        }
+                        else
+                        {
+                            BeginCurveDrag(active, hit, pos);
+                        }
+                    }
+                }
                 e.Handled = true;
                 return;
             }
 
-            // Check if user clicked close to a curve to switch active curve
-            Point pos = e.GetPosition(this);
+            if (_isCurveEditMode && active != null)
+            {
+                CurveDragHandleKind hit = HitTestEditTarget(pos, active, curveTolerancePx: 26.0);
+                if (hit != CurveDragHandleKind.None)
+                {
+                    BeginCurveDrag(active, hit, pos);
+                    e.Handled = true;
+                    return;
+                }
+                // In curve-edit mode, clicking far from the curve keeps viewport steady (avoid accidental roam slip)
+                e.Handled = true;
+                return;
+            }
+
+            // Default Pan/Roam mode: single-click + drag pans the coordinate plane
             string hitId = HitTestCurve(pos);
             if (!string.IsNullOrEmpty(hitId) && hitId != _activeCurveId)
             {
@@ -509,27 +689,137 @@ namespace FunctionGraph.Wpf
             e.Handled = true;
         }
 
+        private void BeginCurveDrag(FunctionCurveState active, CurveDragHandleKind handleKind, Point screenPos)
+        {
+            (double wx, double wy) = ScreenToWorld(screenPos);
+            _activeDragSession = FunctionCurveDragEngine.BeginDrag(active, handleKind, wx, wy);
+            _hoveredHandle = handleKind == CurveDragHandleKind.CurveBody ? CurveDragHandleKind.None : handleKind;
+            _isHoveringCurve = handleKind == CurveDragHandleKind.CurveBody;
+            Cursor = Cursors.SizeAll;
+            CaptureMouse();
+            InvalidateVisual();
+        }
+
         private void OnMouseMove(object sender, MouseEventArgs e)
         {
-            if (!_isPanning || ActualWidth <= 4 || ActualHeight <= 4) return;
+            if (ActualWidth <= 4 || ActualHeight <= 4) return;
             Point cur = e.GetPosition(this);
-            double dxWorld = (cur.X - _panStartPoint.X) / ActualWidth * (_panStartXMax - _panStartXMin);
-            double dyWorld = (cur.Y - _panStartPoint.Y) / ActualHeight * (_panStartYMax - _panStartYMin);
 
-            _viewport.XMin = _panStartXMin - dxWorld;
-            _viewport.XMax = _panStartXMax - dxWorld;
-            _viewport.YMin = _panStartYMin + dyWorld;
-            _viewport.YMax = _panStartYMax + dyWorld;
-            InvalidateVisual();
-            ViewportChanged?.Invoke();
+            if (_activeDragSession != null)
+            {
+                FunctionCurveState active = GetActiveCurve();
+                if (active != null)
+                {
+                    (double wx, double wy) = ScreenToWorld(cur);
+                    if (FunctionCurveDragEngine.ApplyDrag(active, _activeDragSession, wx, wy))
+                    {
+                        InvalidateVisual();
+                        CurveDragged?.Invoke(active);
+                    }
+                }
+                return;
+            }
+
+            if (_isPanning)
+            {
+                double dxWorld = (cur.X - _panStartPoint.X) / ActualWidth * (_panStartXMax - _panStartXMin);
+                double dyWorld = (cur.Y - _panStartPoint.Y) / ActualHeight * (_panStartYMax - _panStartYMin);
+
+                _viewport.XMin = _panStartXMin - dxWorld;
+                _viewport.XMax = _panStartXMax - dxWorld;
+                _viewport.YMin = _panStartYMin + dyWorld;
+                _viewport.YMax = _panStartYMax + dyWorld;
+                InvalidateVisual();
+                ViewportChanged?.Invoke();
+                return;
+            }
+
+            if (_isCurveEditMode)
+            {
+                FunctionCurveState active = GetActiveCurve();
+                CurveDragHandleKind hit = active != null ? HitTestEditTarget(cur, active, curveTolerancePx: 22.0) : CurveDragHandleKind.None;
+                CurveDragHandleKind nextHandle = (hit != CurveDragHandleKind.None && hit != CurveDragHandleKind.CurveBody) ? hit : CurveDragHandleKind.None;
+                bool nextHoverCurve = hit == CurveDragHandleKind.CurveBody;
+                Cursor = hit != CurveDragHandleKind.None ? Cursors.SizeAll : Cursors.Arrow;
+                if (nextHandle != _hoveredHandle || nextHoverCurve != _isHoveringCurve)
+                {
+                    _hoveredHandle = nextHandle;
+                    _isHoveringCurve = nextHoverCurve;
+                    InvalidateVisual();
+                }
+            }
         }
 
         private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
+            if (_activeDragSession != null)
+            {
+                _activeDragSession = null;
+                ReleaseMouseCapture();
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
             if (!_isPanning) return;
             _isPanning = false;
             ReleaseMouseCapture();
             e.Handled = true;
+        }
+
+        private (double WorldX, double WorldY) ScreenToWorld(Point p)
+        {
+            double wx = _viewport.XMin + (p.X / Math.Max(1.0, ActualWidth)) * (_viewport.XMax - _viewport.XMin);
+            double wy = _viewport.YMax - (p.Y / Math.Max(1.0, ActualHeight)) * (_viewport.YMax - _viewport.YMin);
+            return (wx, wy);
+        }
+
+        private CurveDragHandleKind HitTestEditTarget(Point screenPt, FunctionCurveState active, double curveTolerancePx)
+        {
+            if (active == null || ActualWidth <= 4 || ActualHeight <= 4)
+                return CurveDragHandleKind.None;
+
+            double spanX = Math.Max(1e-6, _viewport.XMax - _viewport.XMin);
+            double spanY = Math.Max(1e-6, _viewport.YMax - _viewport.YMin);
+            double ToScreenX(double wx) => (wx - _viewport.XMin) / spanX * ActualWidth;
+            double ToScreenY(double wy) => ActualHeight - (wy - _viewport.YMin) / spanY * ActualHeight;
+
+            // 1. Prioritize explicit control handles (18px hit radius)
+            List<CurveDragHandle> handles = FunctionCurveDragEngine.GetControlHandles(active, _viewport);
+            double bestHandleDist = 18.0;
+            CurveDragHandleKind bestHandle = CurveDragHandleKind.None;
+            foreach (CurveDragHandle h in handles)
+            {
+                double dx = ToScreenX(h.X) - screenPt.X;
+                double dy = ToScreenY(h.Y) - screenPt.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist <= bestHandleDist)
+                {
+                    bestHandleDist = dist;
+                    bestHandle = h.Kind;
+                }
+            }
+            if (bestHandle != CurveDragHandleKind.None)
+                return bestHandle;
+
+            // 2. Sample curve around screenPt.X ± curveTolerancePx so even very steep curves are easy to grab
+            double minDist = double.MaxValue;
+            int stepPx = 2;
+            int minSx = Math.Max(0, (int)Math.Floor(screenPt.X - curveTolerancePx));
+            int maxSx = Math.Min((int)Math.Ceiling(ActualWidth), (int)Math.Ceiling(screenPt.X + curveTolerancePx));
+            for (int sx = minSx; sx <= maxSx; sx += stepPx)
+            {
+                double wx = _viewport.XMin + (sx / ActualWidth) * spanX;
+                double wy = FunctionFamilyAnalyzer.EvaluateCurve(active, wx);
+                if (double.IsNaN(wy) || double.IsInfinity(wy)) continue;
+                double sy = ToScreenY(wy);
+                double dx = sx - screenPt.X;
+                double dy = sy - screenPt.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist < minDist) minDist = dist;
+            }
+
+            return minDist <= curveTolerancePx ? CurveDragHandleKind.CurveBody : CurveDragHandleKind.None;
         }
 
         private void OnMouseWheel(object sender, MouseWheelEventArgs e)

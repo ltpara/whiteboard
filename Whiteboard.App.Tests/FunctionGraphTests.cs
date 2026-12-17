@@ -154,11 +154,26 @@ namespace Whiteboard.App.Tests
             var linCurve = ws.ClickPrintedFormulaToPlot();
             Assert(linCurve != null && linCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear,
                 "Clicking printed linear formula did not plot a Linear curve.");
+            Assert(ws.PlotCanvas.Curves.Count == 1,
+                "Plotting a new Linear curve should replace any initial/previous curve.");
             ws.SetActiveParameter("k", -1.5);
             ws.SetActiveParameter("b", 3.0);
             Assert(Math.Abs(ws.ActiveCurve.GetParam("k") + 1.5) < 1e-6 &&
                    Math.Abs(ws.ActiveCurve.GetParam("b") - 3.0) < 1e-6,
                 "Linear parameter adjustment (k, b) did not update active curve.");
+
+            // Direct curve-dragging reverse-sync test on Linear: shift line up by +1.0 and tilt slope to k=2
+            ws.PlotCanvas.IsCurveEditMode = true;
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.LinearIntercept, 0, 3.0, 0, 4.0),
+                "Linear intercept drag did not update curve.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("b") - 4.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = −1.5x + 4",
+                "Linear intercept drag did not reverse-sync printed formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.LinearSlope, 2.0, 1.0, 2.0, 8.0),
+                "Linear slope drag did not update curve.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("k") - 2.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x + 4",
+                "Linear slope drag did not reverse-sync printed formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
             // ②-B Quadratic function with spatial superscript stroke hint -> click to plot -> adjust a, b, c
             var strokeX1 = new FunctionGraph.Core.Models.HandwritingStroke2D(new[]
@@ -184,11 +199,36 @@ namespace Whiteboard.App.Tests
             var quadCurve = ws.ClickPrintedFormulaToPlot();
             Assert(quadCurve != null && quadCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Quadratic,
                 "Clicking printed quadratic formula did not plot a Quadratic curve.");
+            Assert(ws.PlotCanvas.Curves.Count == 1,
+                "Plotting a new Quadratic curve should replace the previous Linear curve.");
             ws.SetActiveParameter("a", -0.5);
             ws.SetActiveParameter("c", 2.0);
             Assert(Math.Abs(ws.ActiveCurve.GetParam("a") + 0.5) < 1e-6 &&
                    Math.Abs(ws.ActiveCurve.GetParam("c") - 2.0) < 1e-6,
                 "Quadratic parameter adjustment (a, b, c) did not update active curve.");
+
+            // Direct curve-dragging reverse-sync test on Quadratic: translate vertex of y = x^2 to (1, 2) -> y = x^2 - 2x + 3
+            ws.LoadFormula("y = x^2", autoPlot: true);
+            Assert(ws.PlotCanvas.Curves.Count == 1, "LoadFormula should replace previous curve.");
+            ws.PlotCanvas.IsCurveEditMode = true;
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticVertex, 0, 0, 1.0, 2.0),
+                "Quadratic vertex drag did not update curve.");
+            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = x² − 2x + 3",
+                "Quadratic vertex drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            // Drag opening arm at x=2 (dx=1 from vx=1) from y=3 to y=4 -> a = (4-2)/1^2 = 2, vertex stays at (1, 2) -> y = 2x^2 - 4x + 4
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticOpening, 2.0, 3.0, 2.0, 4.0),
+                "Quadratic opening drag did not update curve.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 2.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x² − 4x + 4",
+                "Quadratic opening drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+
+            // Direct curve-dragging reverse-sync test on Cubic/General: y = x^3 + x^2 + 1 shifted up by +1.5 -> y = x^3 + x^2 + 2.5
+            ws.LoadFormula("y = x^3 + x^2 + 1", autoPlot: true);
+            ws.PlotCanvas.IsCurveEditMode = true;
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 0, 2.5),
+                "Cubic/General curve body drag did not update curve.");
+            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + x² + 2.5",
+                "Cubic/General curve drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
             // ②-C Trigonometric function -> click to plot -> adjust A, w, p, k
             var trigRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2 5in x 十 1" });
@@ -197,6 +237,16 @@ namespace Whiteboard.App.Tests
             var trigCurve = ws.ClickPrintedFormulaToPlot();
             Assert(trigCurve != null && trigCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Trigonometric,
                 "Clicking printed trig formula did not plot a Trigonometric curve.");
+            Assert(ws.PlotCanvas.Curves.Count == 1,
+                "Plotting a new Trigonometric curve should replace the previous curve.");
+            // Direct curve-dragging reverse-sync test on Trig: drag amplitude crest from y=3 to y=4 (k=1 -> A=3)
+            ws.PlotCanvas.IsCurveEditMode = true;
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.TrigAmplitude, Math.PI / 2.0, 3.0, Math.PI / 2.0, 4.0),
+                "Trig amplitude drag did not update curve.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("A") - 3.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 3sin(x) + 1",
+                "Trig amplitude drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            ws.PlotCanvas.IsCurveEditMode = false;
             ws.SetActiveParameter("A", 3.0);
             ws.SetActiveParameter("w", 2.0);
             ws.SetActiveParameter("p", Math.PI / 2.0);
@@ -262,74 +312,125 @@ namespace Whiteboard.App.Tests
             Assert(hugeBoardGraph != null && (hugeBoardGraph.YMaximum - hugeBoardGraph.YMinimum) / hugeBoardGraph.YTick <= 45,
                 "Large quadratic curve did not produce safe validated axis ticks for whiteboard insertion.");
 
-            // ⑦ Real ONNX 29-class math character CNN verification (offline, zero dependency on English Windows Ink)
-            using (var mathOnnx = new OnnxMathCharClassifier())
+            // ⑦ LaTeX formula normalization (Pix2Text-MFR output compatibility)
+            var latexCases = new (string Latex, string ExpectedPrinted)[]
             {
-                Assert(mathOnnx.IsModelAvailable, "Bundled ONNX math_char_cnn.onnx model file was not found in output directory.");
-                var prevClassifier = FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier;
-                FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier = mathOnnx.ClassifyCluster;
-                try
+                (@"y = x ^ { 2 } + x + 1", "y = x² + x + 1"),
+                (@"y = - 0 . 5 x ^ { 2 } + 2 x - 3", "y = −0.5x² + 2x − 3"),
+                (@"y = 2 \sin ( x ) + I", "y = 2sin(x) + 1"),
+                (@"y = \operatorname { c o s } ( 2 x )", "y = cos(2x)"),
+                (@"y = \operatorname { t a n } ( x )", "y = tan(x)"),
+                (@"y = \sin \left( x + \pi / 2 \right)", "y = sin(x + π/2)"),
+                (@"y = \frac { 1 } { 2 } x ^ { 2 } + 1", "y = 0.5x² + 1"),
+                (@"y = { \varsigma } \, \mathrm { i n } \, \langle \, X \, \rangle", "y = sin(x)"),
+                (@"y = \chi ^ { 2 } + 2 \times - 1", "y = x² + 2x − 1"),
+                (@"y = x ^ { 3 } + x ^ { 2 } + 1", "y = x³ + x² + 1")
+            };
+            foreach (var tc in latexCases)
+            {
+                var r = FunctionGraph.Core.Recognition.MathHandwritingNormalizer.BuildCandidates(new[] { tc.Latex });
+                Assert(r.Success && r.Best.PrintedFormula == tc.ExpectedPrinted,
+                    $"LaTeX normalization failed for '{tc.Latex}': expected '{tc.ExpectedPrinted}', got '{r.Best?.PrintedFormula ?? r.ErrorMessage}'");
+            }
+
+            // ⑧ Real end-to-end Pix2Text-MFR 1.5 ONNX recognition verification (when local model is installed)
+            using (var mathOnnx = new OnnxMathFormulaRecognizer())
+            {
+                if (mathOnnx.IsModelAvailable)
                 {
-                    var rec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();
-                    FunctionGraph.Core.Models.HandwritingStroke2D Mk(params double[] xy)
+                    var prevRec = FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer;
+                    FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer = mathOnnx.RecognizeStrokes;
+                    try
                     {
-                        var pts = new System.Collections.Generic.List<FunctionGraph.Core.Models.HandwritingPoint2D>();
-                        for (int i = 0; i < xy.Length; i += 2)
-                            pts.Add(new FunctionGraph.Core.Models.HandwritingPoint2D(xy[i], xy[i + 1]));
-                        return new FunctionGraph.Core.Models.HandwritingStroke2D(pts);
+                        var rec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();
+                        FunctionGraph.Core.Models.HandwritingStroke2D Mk(params double[] xy)
+                        {
+                            var pts = new System.Collections.Generic.List<FunctionGraph.Core.Models.HandwritingPoint2D>();
+                            for (int i = 0; i < xy.Length; i += 2)
+                                pts.Add(new FunctionGraph.Core.Models.HandwritingPoint2D(xy[i], xy[i + 1]));
+                            return new FunctionGraph.Core.Models.HandwritingStroke2D(pts);
+                        }
+
+                        // Linear: y = 2x + 1
+                        var linStrokes = new[]
+                        {
+                            Mk(20,40, 30,65), Mk(42,40, 22,88),
+                            Mk(65,54, 92,54), Mk(65,66, 92,66),
+                            Mk(115,44, 128,36, 140,42, 138,54, 114,76, 144,76),
+                            Mk(162,44, 186,76), Mk(186,44, 162,76),
+                            Mk(206,60, 232,60), Mk(219,46, 219,74),
+                            Mk(256,40, 256,76)
+                        };
+                        var onnxLin = rec.RecognizeStrokesAsync(linStrokes).GetAwaiter().GetResult();
+                        Assert(onnxLin.Success && onnxLin.Best.PrintedFormula == "y = 2x + 1",
+                            "Pix2Text-MFR ONNX failed on y=2x+1: got=" + (onnxLin.Best?.PrintedFormula ?? onnxLin.ErrorMessage) +
+                            " raw=[" + onnxLin.RawRecognizerOutput + "] err=[" + mathOnnx.LastError + "]");
+
+                        // Quadratic with '+' tucked right under superscript '²' and Chinese cursive 'x': y = x² + x + 1
+                        var trickyQuadStrokes = new[]
+                        {
+                            // y
+                            Mk(20,45, 30,72), Mk(44,45, 22,96),
+                            // =
+                            Mk(62,58, 88,58), Mk(62,70, 88,70),
+                            // cursive Chinese x (curved hook + diagonal)
+                            Mk(104,54, 116,46, 128,50, 132,64, 142,84), Mk(140,48, 108,84),
+                            // superscript 2
+                            Mk(148,30, 158,25, 166,31, 162,40, 148,48, 168,48),
+                            // '+' tucked right below the right side of '²'
+                            Mk(158,72, 184,72), Mk(171,58, 171,86),
+                            // second cursive x
+                            Mk(200,54, 212,46, 224,50, 228,64, 238,84), Mk(236,48, 204,84),
+                            // '+'
+                            Mk(254,68, 280,68), Mk(267,54, 267,82),
+                            // '1'
+                            Mk(302,46, 302,84)
+                        };
+                        var onnxTrickyQuad = rec.RecognizeStrokesAsync(trickyQuadStrokes).GetAwaiter().GetResult();
+                        Assert(onnxTrickyQuad.Success && onnxTrickyQuad.Best.PrintedFormula == "y = x² + x + 1",
+                            "Pix2Text-MFR ONNX failed on tricky y=x^2+x+1: got=" + (onnxTrickyQuad.Best?.PrintedFormula ?? onnxTrickyQuad.ErrorMessage) +
+                            " raw=[" + onnxTrickyQuad.RawRecognizerOutput + "]");
+
+                        // Quadratic: y = x² - 1
+                        var quadStrokes = new[]
+                        {
+                            Mk(20,45, 30,70), Mk(42,45, 22,92),
+                            Mk(65,58, 92,58), Mk(65,70, 92,70),
+                            Mk(115,48, 145,84), Mk(145,48, 115,84),
+                            Mk(152,32, 162,28, 168,34, 164,42, 152,50, 170,50),
+                            Mk(188,64, 214,64),
+                            Mk(236,48, 236,84)
+                        };
+                        var onnxQuad = rec.RecognizeStrokesAsync(quadStrokes).GetAwaiter().GetResult();
+                        Assert(onnxQuad.Success && onnxQuad.Best.PrintedFormula == "y = x² − 1",
+                            "Pix2Text-MFR ONNX failed on y=x^2-1: got=" + (onnxQuad.Best?.PrintedFormula ?? onnxQuad.ErrorMessage) +
+                            " raw=[" + onnxQuad.RawRecognizerOutput + "]");
+
+                        // Trig: y = sin(x)
+                        var trigStrokes = new[]
+                        {
+                            Mk(16,45, 24,68), Mk(36,45, 18,90),
+                            Mk(56,58, 80,58), Mk(56,70, 80,70),
+                            Mk(118,50, 102,48, 98,56, 110,64, 120,72, 112,82, 96,80),
+                            Mk(138,54, 138,82), Mk(138,40, 139,42),
+                            Mk(158,52, 158,82), Mk(158,58, 168,50, 178,56, 178,82),
+                            Mk(204,44, 196,64, 204,84),
+                            Mk(218,50, 242,80), Mk(242,50, 218,80),
+                            Mk(256,44, 264,64, 256,84)
+                        };
+                        var onnxTrig = rec.RecognizeStrokesAsync(trigStrokes).GetAwaiter().GetResult();
+                        Assert(onnxTrig.Success && onnxTrig.Best.PrintedFormula == "y = sin(x)",
+                            "Pix2Text-MFR ONNX failed on y=sin(x): got=" + (onnxTrig.Best?.PrintedFormula ?? onnxTrig.ErrorMessage) +
+                            " raw=[" + onnxTrig.RawRecognizerOutput + "]");
                     }
-
-                    // Linear: y = 2x + 1
-                    var linStrokes = new[]
+                    finally
                     {
-                        Mk(20,40, 30,65), Mk(42,40, 22,88),
-                        Mk(65,54, 92,54), Mk(65,66, 92,66),
-                        Mk(115,44, 128,36, 140,42, 138,54, 114,76, 144,76),
-                        Mk(162,44, 186,76), Mk(186,44, 162,76),
-                        Mk(206,60, 232,60), Mk(219,46, 219,74),
-                        Mk(256,40, 256,76)
-                    };
-                    var onnxLin = rec.RecognizeStrokesAsync(linStrokes).GetAwaiter().GetResult();
-                    Assert(onnxLin.Success && onnxLin.Best.PrintedFormula == "y = 2x + 1",
-                        "ONNX math char CNN failed on y=2x+1: " + (onnxLin.Best?.PrintedFormula ?? onnxLin.ErrorMessage));
-
-                    // Quadratic: y = x² - 1
-                    var quadStrokes = new[]
-                    {
-                        Mk(20,45, 30,70), Mk(42,45, 22,92),
-                        Mk(65,58, 92,58), Mk(65,70, 92,70),
-                        Mk(115,48, 145,84), Mk(145,48, 115,84),
-                        Mk(152,32, 162,28, 168,34, 164,42, 152,50, 170,50),
-                        Mk(188,64, 214,64),
-                        Mk(236,48, 236,84)
-                    };
-                    var onnxQuad = rec.RecognizeStrokesAsync(quadStrokes).GetAwaiter().GetResult();
-                    Assert(onnxQuad.Success && onnxQuad.Best.PrintedFormula == "y = x² − 1",
-                        "ONNX math char CNN failed on y=x^2-1: " + (onnxQuad.Best?.PrintedFormula ?? onnxQuad.ErrorMessage));
-
-                    // Trig: y = sin(x)
-                    var trigStrokes = new[]
-                    {
-                        Mk(16,45, 24,68), Mk(36,45, 18,90),
-                        Mk(56,58, 80,58), Mk(56,70, 80,70),
-                        Mk(118,50, 102,48, 98,56, 110,64, 120,72, 112,82, 96,80),
-                        Mk(138,54, 138,82), Mk(138,40, 139,42),
-                        Mk(158,52, 158,82), Mk(158,58, 168,50, 178,56, 178,82),
-                        Mk(204,44, 196,64, 204,84),
-                        Mk(218,50, 242,80), Mk(242,50, 218,80),
-                        Mk(256,44, 264,64, 256,84)
-                    };
-                    var onnxTrig = rec.RecognizeStrokesAsync(trigStrokes).GetAwaiter().GetResult();
-                    Assert(onnxTrig.Success && onnxTrig.Best.PrintedFormula == "y = sin(x)",
-                        "ONNX math char CNN failed on y=sin(x): " + (onnxTrig.Best?.PrintedFormula ?? onnxTrig.ErrorMessage));
-                }
-                finally
-                {
-                    FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomClusterClassifier = prevClassifier;
+                        FunctionGraph.Wpf.WindowsInkMathRecognizer.CustomFormulaRecognizer = prevRec;
+                    }
                 }
             }
 
-            // ⑧ Live Windows Ink Recognizer smoke check when available on host Windows 10/11
+            // ⑨ Live Windows Ink Recognizer smoke check when available on host Windows 10/11
             if (FunctionGraph.Wpf.WindowsInkMathRecognizer.IsInkRecognizerAvailable(out _))
             {
                 var inkRec = new FunctionGraph.Wpf.WindowsInkMathRecognizer();

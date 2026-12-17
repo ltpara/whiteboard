@@ -11,24 +11,23 @@ using FunctionGraph.Core.Recognition;
 namespace FunctionGraph.Wpf
 {
     /// <summary>
-    /// Optional pluggable per-character neural classifier (e.g. local ONNX math character CNN)
-    /// that operates on spatially segmented clusters without coupling FunctionGraph.Wpf to ONNX Runtime.
+    /// Optional pluggable end-to-end offline formula recognizer (e.g. local Pix2Text-MFR ONNX model)
+    /// that converts the full set of handwriting strokes directly into LaTeX / math expressions
+    /// without coupling FunctionGraph.Wpf to ONNX Runtime.
     /// </summary>
-    public delegate IReadOnlyList<(string Token, double Confidence)> MathClusterClassifierDelegate(
-        IReadOnlyList<HandwritingStroke2D> clusterStrokes,
-        double clusterWidth,
-        double clusterHeight,
-        double medianClusterHeight);
+    public delegate IReadOnlyList<string> MathFormulaImageRecognizerDelegate(
+        IReadOnlyList<HandwritingStroke2D> strokes,
+        CancellationToken cancellationToken);
 
     /// <summary>
-    /// Zero-dependency offline mathematical handwriting recognizer backed by a pluggable local neural
-    /// math-character classifier (primary when registered) and Windows 10/11 built-in WinRT
+    /// Offline mathematical handwriting recognizer backed by a pluggable end-to-end neural
+    /// math formula recognizer (primary when registered) and Windows 10/11 built-in WinRT
     /// <c>Windows.UI.Input.Inking.InkRecognizerContainer</c> + spatial character-cluster
-    /// segmentation + <see cref="MathHandwritingNormalizer"/>.
+    /// segmentation + <see cref="MathHandwritingNormalizer"/> as fallback.
     /// </summary>
     public sealed class WindowsInkMathRecognizer
     {
-        public static MathClusterClassifierDelegate CustomClusterClassifier { get; set; }
+        public static MathFormulaImageRecognizerDelegate CustomFormulaRecognizer { get; set; }
         private sealed class StrokeCluster
         {
             public List<HandwritingStroke2D> Strokes { get; } = new List<HandwritingStroke2D>();
@@ -123,7 +122,7 @@ namespace FunctionGraph.Wpf
 
         public static bool IsInkRecognizerAvailable(out string description)
         {
-            if (CustomClusterClassifier != null)
+            if (CustomFormulaRecognizer != null)
             {
                 description = "离线手写识别就绪";
                 return true;
@@ -182,17 +181,27 @@ namespace FunctionGraph.Wpf
             cancellationToken.ThrowIfCancellationRequested();
             var rawHypotheses = new List<string>();
 
-            // 1. Primary path: Pluggable local ONNX math-character CNN over spatial clusters
-            MathClusterClassifierDelegate neuralClassifier = CustomClusterClassifier;
-            if (neuralClassifier != null)
+            // 1. Primary path: Pluggable end-to-end offline neural math formula recognizer (e.g. Pix2Text-MFR ONNX)
+            MathFormulaImageRecognizerDelegate formulaRecognizer = CustomFormulaRecognizer;
+            if (formulaRecognizer != null)
             {
                 try
                 {
-                    List<string> neuralHypotheses = RecognizeViaClusterClassifier(strokes, neuralClassifier, cancellationToken);
-                    foreach (string h in neuralHypotheses)
+                    IReadOnlyList<string> neuralHypotheses = formulaRecognizer(strokes, cancellationToken);
+                    if (neuralHypotheses != null)
                     {
-                        if (!string.IsNullOrWhiteSpace(h) && !rawHypotheses.Contains(h))
-                            rawHypotheses.Add(h);
+                        foreach (string h in neuralHypotheses)
+                        {
+                            if (!string.IsNullOrWhiteSpace(h) && !rawHypotheses.Contains(h))
+                                rawHypotheses.Add(h);
+                        }
+                    }
+
+                    if (rawHypotheses.Count > 0)
+                    {
+                        FunctionRecognitionResult primaryResult = MathHandwritingNormalizer.BuildCandidates(rawHypotheses, strokes);
+                        if (primaryResult.Success)
+                            return primaryResult;
                     }
                 }
                 catch (OperationCanceledException)
@@ -205,7 +214,7 @@ namespace FunctionGraph.Wpf
                 }
             }
 
-            // 2. Secondary backup (also covers cursive multi-letter words if written in one connected stroke)
+            // 2. Secondary backup (WinRT Ink when end-to-end model is not installed or failed to parse)
             try
             {
                 List<string> inkHypotheses = RecognizeViaWinRtInk(strokes, cancellationToken);
@@ -225,128 +234,6 @@ namespace FunctionGraph.Wpf
             }
 
             return MathHandwritingNormalizer.BuildCandidates(rawHypotheses, strokes);
-        }
-
-        private static List<string> RecognizeViaClusterClassifier(
-            IReadOnlyList<HandwritingStroke2D> strokes,
-            MathClusterClassifierDelegate classifier,
-            CancellationToken cancellationToken)
-        {
-            var results = new List<string>();
-            List<StrokeCluster> clusters = SegmentStrokeClusters(strokes);
-            if (clusters.Count == 0) return results;
-
-            var sortedHeights = clusters.Select(c => c.Height).OrderBy(h => h).ToList();
-            double medianHeight = sortedHeights[sortedHeights.Count / 2];
-
-            var tokenGroups = new List<List<(string Token, double Score)>>();
-            for (int idx = 0; idx < clusters.Count; idx++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                StrokeCluster cluster = clusters[idx];
-                var scored = new Dictionary<string, double>(StringComparer.Ordinal);
-                void Boost(string tok, double prob)
-                {
-                    if (string.IsNullOrEmpty(tok)) return;
-                    if (!scored.TryGetValue(tok, out double cur) || prob > cur)
-                        scored[tok] = prob;
-                }
-
-                // Unambiguous geometric priors for '=', '-', '+'
-                if (IsGeometricEquals(cluster)) Boost("=", 0.96);
-                else if (IsGeometricMinus(cluster)) Boost("-", 0.94);
-                else if (IsGeometricPlus(cluster)) Boost("+", 0.88);
-
-                IReadOnlyList<(string Token, double Confidence)> preds = classifier(
-                    cluster.Strokes, cluster.Width, cluster.Height, medianHeight);
-                if (preds != null)
-                {
-                    foreach (var p in preds)
-                    {
-                        if (!string.IsNullOrWhiteSpace(p.Token))
-                            Boost(p.Token.Trim(), p.Confidence);
-                    }
-                }
-
-                // Also add natural math confusions (0<->o, 5<->s, 1<->i, +<->t) as lower-priority beam options
-                if (scored.TryGetValue("0", out double p0)) Boost("o", Math.Min(0.45, p0 * 0.55));
-                if (scored.TryGetValue("o", out double po)) Boost("0", Math.Min(0.45, po * 0.55));
-                if (scored.TryGetValue("5", out double p5)) Boost("s", Math.Min(0.45, p5 * 0.55));
-                if (scored.TryGetValue("s", out double ps)) Boost("5", Math.Min(0.45, ps * 0.55));
-                if (scored.TryGetValue("1", out double p1)) Boost("i", Math.Min(0.42, p1 * 0.50));
-                if (scored.TryGetValue("i", out double pi)) Boost("1", Math.Min(0.42, pi * 0.50));
-                if (scored.TryGetValue("+", out double pp)) Boost("t", Math.Min(0.42, pp * 0.50));
-                if (scored.TryGetValue("t", out double pt)) Boost("+", Math.Min(0.42, pt * 0.50));
-
-                var ordered = scored.OrderByDescending(kv => kv.Value).Take(4)
-                    .Select(kv => (kv.Key, kv.Value)).ToList();
-                if (ordered.Count == 0) continue;
-
-                if (cluster.IsSuperscript)
-                {
-                    var supTokens = ordered.Where(t => t.Key == "2" || t.Key == "3")
-                        .Select(t => ("^" + t.Key, Math.Max(0.85, t.Value))).ToList();
-                    if (supTokens.Count == 0)
-                        supTokens.Add(("^2", 0.85));
-                    tokenGroups.Add(supTokens);
-                }
-                else
-                {
-                    tokenGroups.Add(ordered);
-                }
-            }
-
-            if (tokenGroups.Count == 0) return results;
-            return AssembleWeightedMathBeams(tokenGroups, maxBeams: 20);
-        }
-
-        private static List<string> AssembleWeightedMathBeams(
-            List<List<(string Token, double Score)>> tokenGroups, int maxBeams)
-        {
-            var beams = new List<(string Text, double Score)> { (string.Empty, 0.0) };
-            for (int g = 0; g < tokenGroups.Count; g++)
-            {
-                var group = tokenGroups[g];
-                var next = new List<(string Text, double Score)>();
-                foreach (var (prefix, score) in beams)
-                {
-                    int limit = Math.Min(group.Count, 4);
-                    for (int i = 0; i < limit; i++)
-                    {
-                        string tok = group[i].Token;
-                        double logProb = Math.Log(Math.Max(0.02, group[i].Score));
-                        double bonus = 0.0;
-
-                        // Equation prefix prior: leading "y="
-                        if (g == 0 && tok == "y") bonus += 0.35;
-                        if (prefix == "y" && tok == "=") bonus += 0.50;
-                        // Context-aware trig disambiguation: sin / cos / tan
-                        if (prefix.EndsWith("s", StringComparison.Ordinal) && tok == "i") bonus += 1.05;
-                        if (prefix.EndsWith("si", StringComparison.Ordinal) && tok == "n") bonus += 1.35;
-                        if (prefix.EndsWith("c", StringComparison.Ordinal) && tok == "o") bonus += 1.05;
-                        if (prefix.EndsWith("co", StringComparison.Ordinal) && tok == "s") bonus += 1.35;
-                        if (prefix.EndsWith("t", StringComparison.Ordinal) && tok == "a") bonus += 0.95;
-                        if (prefix.EndsWith("ta", StringComparison.Ordinal) && tok == "n") bonus += 1.35;
-                        // Numeric vs letter disambiguation
-                        bool afterOp = prefix.Length == 0 || prefix.EndsWith("=", StringComparison.Ordinal) ||
-                            prefix.EndsWith("+", StringComparison.Ordinal) || prefix.EndsWith("-", StringComparison.Ordinal) ||
-                            prefix.EndsWith("(", StringComparison.Ordinal);
-                        if (afterOp && (tok == "1" || tok == "2" || tok == "3" || tok == "5")) bonus += 0.18;
-                        if ((prefix.EndsWith("x", StringComparison.Ordinal) || prefix.EndsWith(")", StringComparison.Ordinal)) &&
-                            (tok == "+" || tok == "-" || tok == "^2" || tok == "^3")) bonus += 0.35;
-                        if (prefix.EndsWith("sin", StringComparison.Ordinal) || prefix.EndsWith("cos", StringComparison.Ordinal) ||
-                            prefix.EndsWith("tan", StringComparison.Ordinal))
-                        {
-                            if (tok == "(" || tok == "x") bonus += 0.45;
-                        }
-
-                        next.Add((prefix + tok, score + logProb + bonus));
-                    }
-                }
-                beams = next.OrderByDescending(b => b.Score).Take(maxBeams).ToList();
-            }
-
-            return beams.Select(b => b.Text).Distinct(StringComparer.Ordinal).ToList();
         }
 
         private static List<string> RecognizeViaWinRtInk(
@@ -624,6 +511,21 @@ namespace FunctionGraph.Wpf
                                           Math.Abs(cx - c.CenterX) <= Math.Max(14, c.Width * 1.2) &&
                                           it.MaxY <= c.MinY + 12 && it.MaxY >= c.MinY - c.Height * 0.9;
 
+                    // Stacked horizontal bars forming '=' (two non-touching flat strokes)
+                    bool isStackedEqualsPair =
+                        c.Strokes.Count == 1 &&
+                        c.Width >= 12 && c.Height <= c.Width * 0.45 &&
+                        w >= 12 && h <= w * 0.45 &&
+                        overlapRatio >= 0.40 &&
+                        verticalGap <= Math.Max(22.0, Math.Max(c.Width, w) * 0.75);
+
+                    // Top bar of 'π' resting just above two vertical legs
+                    bool isPiRoofOrLeg =
+                        overlapRatio >= 0.25 &&
+                        verticalGap <= 14.0 &&
+                        ((w >= 14 && h <= w * 0.45 && c.Height >= c.Width * 1.1) ||
+                         (c.Width >= 14 && c.Height <= c.Width * 0.45 && h >= w * 1.1));
+
                     // Right-shoulder elevated superscript (e.g. small '2' beside 'x') must NOT merge!
                     bool isRightShoulderSuperscript =
                         cx > c.CenterX + c.Width * 0.35 &&
@@ -631,7 +533,14 @@ namespace FunctionGraph.Wpf
                         h <= c.Height * 0.85 &&
                         (w > 8 || h > 8);
 
-                    if (isDotAboveStem || (overlapRatio > 0.22 && verticalGap <= maxAllowedVGap && !isRightShoulderSuperscript))
+                    // Prevent non-touching superscript '2' and a '+' tucked directly underneath it from merging:
+                    // multi-stroke glyphs (x, y, +, t, n) actually touch or come within ~10px!
+                    bool strokesActuallyTouch =
+                        overlapRatio > 0.15 &&
+                        verticalGap <= maxAllowedVGap &&
+                        MinStrokeToClusterDistance(it.Stroke, c.Strokes) <= 10.0;
+
+                    if (isDotAboveStem || isStackedEqualsPair || isPiRoofOrLeg || (strokesActuallyTouch && !isRightShoulderSuperscript))
                     {
                         target = c;
                         break;
@@ -677,6 +586,92 @@ namespace FunctionGraph.Wpf
             }
 
             return clusters;
+        }
+
+        private static double MinStrokeToClusterDistance(
+            HandwritingStroke2D stroke,
+            IReadOnlyList<HandwritingStroke2D> clusterStrokes)
+        {
+            double bestSq = double.MaxValue;
+            if (stroke?.Points == null || stroke.Points.Count == 0) return bestSq;
+
+            foreach (HandwritingStroke2D other in clusterStrokes)
+            {
+                if (other?.Points == null || other.Points.Count == 0) continue;
+                int n1 = stroke.Points.Count;
+                int n2 = other.Points.Count;
+
+                // Check segment intersections / segment-to-segment distance for crisp contact detection
+                int seg1Count = Math.Max(1, n1 - 1);
+                int seg2Count = Math.Max(1, n2 - 1);
+                for (int i = 0; i < seg1Count; i++)
+                {
+                    HandwritingPoint2D a0 = stroke.Points[i];
+                    HandwritingPoint2D a1 = stroke.Points[Math.Min(i + 1, n1 - 1)];
+                    for (int j = 0; j < seg2Count; j++)
+                    {
+                        HandwritingPoint2D b0 = other.Points[j];
+                        HandwritingPoint2D b1 = other.Points[Math.Min(j + 1, n2 - 1)];
+                        double dSq = SegmentToSegmentDistanceSquared(a0.X, a0.Y, a1.X, a1.Y, b0.X, b0.Y, b1.X, b1.Y);
+                        if (dSq < bestSq)
+                        {
+                            bestSq = dSq;
+                            if (bestSq <= 1.0) return Math.Sqrt(bestSq);
+                        }
+                    }
+                }
+            }
+
+            return Math.Sqrt(bestSq);
+        }
+
+        private static double SegmentToSegmentDistanceSquared(
+            double ax, double ay, double bx, double by,
+            double cx, double cy, double dx, double dy)
+        {
+            if (SegmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy))
+                return 0.0;
+
+            double d1 = PointToSegmentDistanceSquared(ax, ay, cx, cy, dx, dy);
+            double d2 = PointToSegmentDistanceSquared(bx, by, cx, cy, dx, dy);
+            double d3 = PointToSegmentDistanceSquared(cx, cy, ax, ay, bx, by);
+            double d4 = PointToSegmentDistanceSquared(dx, dy, ax, ay, bx, by);
+            return Math.Min(Math.Min(d1, d2), Math.Min(d3, d4));
+        }
+
+        private static bool SegmentsIntersect(
+            double ax, double ay, double bx, double by,
+            double cx, double cy, double dx, double dy)
+        {
+            double o1 = Cross(ax, ay, bx, by, cx, cy);
+            double o2 = Cross(ax, ay, bx, by, dx, dy);
+            double o3 = Cross(cx, cy, dx, dy, ax, ay);
+            double o4 = Cross(cx, cy, dx, dy, bx, by);
+            return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
+                   ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+        }
+
+        private static double Cross(double ax, double ay, double bx, double by, double px, double py) =>
+            (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+
+        private static double PointToSegmentDistanceSquared(double px, double py, double ax, double ay, double bx, double by)
+        {
+            double vx = bx - ax;
+            double vy = by - ay;
+            double lenSq = vx * vx + vy * vy;
+            if (lenSq < 1e-9)
+            {
+                double dx = px - ax, dy = py - ay;
+                return dx * dx + dy * dy;
+            }
+            double t = ((px - ax) * vx + (py - ay) * vy) / lenSq;
+            if (t < 0.0) t = 0.0;
+            else if (t > 1.0) t = 1.0;
+            double projX = ax + t * vx;
+            double projY = ay + t * vy;
+            double ex = px - projX;
+            double ey = py - projY;
+            return ex * ex + ey * ey;
         }
 
         private static List<string> ExtractMathTokensForCluster(StrokeCluster cluster, List<string> rawCandidates)

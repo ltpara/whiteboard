@@ -60,6 +60,7 @@ namespace FunctionGraph.Wpf
         private Button _themeToggleButton;
         private Button _piTickToggleButton;
         private Button _keyPointToggleButton;
+        private Button _dragModeToggleButton;
         private TextBlock _headerStatusText;
 
         private FunctionRecognitionCandidate _currentCandidate;
@@ -93,6 +94,7 @@ namespace FunctionGraph.Wpf
         }
 
         public FunctionCurveState ActiveCurve => _activeCurve;
+        public FunctionPlotCanvas PlotCanvas => _plotCanvas;
         public IReadOnlyList<FunctionCurveState> Curves => _curves;
         public FunctionRecognitionCandidate CurrentRecognizedCandidate => _currentCandidate;
 
@@ -156,28 +158,19 @@ namespace FunctionGraph.Wpf
             next.ColorHex = CurvePalette[_colorCursor % CurvePalette.Length];
             _colorCursor++;
 
-            // Avoid stacking identical printed formula duplicates; focus existing if already plotted
+            // Always replace any previous curve so generating a new function shows a clean single graph
             string targetPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(next);
-            FunctionCurveState existing = _curves.FirstOrDefault(c =>
-                string.Equals(FunctionFamilyAnalyzer.FormatPrintedFormula(c), targetPrinted, StringComparison.Ordinal));
-            if (existing != null)
-            {
-                _activeCurve = existing;
-            }
-            else
-            {
-                if (_curves.Count >= 5)
-                    _curves.RemoveAt(0);
-                _curves.Add(next);
-                _activeCurve = next;
-            }
+            _curves.Clear();
+            _curves.Add(next);
+            _activeCurve = next;
 
+            _plotCanvas.IsCurveEditMode = false;
             _plotCanvas.SetCurves(_curves, _activeCurve.Id);
             _plotCanvas.Viewport = FunctionFamilyAnalyzer.BuildRecommendedViewport(_activeCurve);
             SyncToggleButtons();
             RefreshCurveTabs();
             RebuildParameterStudio();
-            _headerStatusText.Text = "已生成函数图像：" + targetPrinted + " · 拖动下方参数滑块实时观察变化";
+            _headerStatusText.Text = "已生成函数图像：" + targetPrinted + " · 单击拖拽漫游，双击进入拖线改参";
             return _activeCurve;
         }
 
@@ -710,14 +703,25 @@ namespace FunctionGraph.Wpf
             };
             plotButtons.Children.Add(_keyPointToggleButton);
 
+            _dragModeToggleButton = CreateTinyButton("模式: 漫游");
+            _dragModeToggleButton.Margin = new Thickness(0, 0, 5, 0);
+            _dragModeToggleButton.Click += (s, e) =>
+            {
+                if (_activeCurve == null) return;
+                _plotCanvas.IsCurveEditMode = !_plotCanvas.IsCurveEditMode;
+            };
+            plotButtons.Children.Add(_dragModeToggleButton);
+
             Button clearCurvesBtn = CreateTinyButton("清空图像");
             clearCurvesBtn.Click += (s, e) =>
             {
                 _curves.Clear();
                 _activeCurve = null;
+                _plotCanvas.IsCurveEditMode = false;
                 _plotCanvas.SetCurves(_curves, null);
                 RefreshCurveTabs();
                 RebuildParameterStudio();
+                SyncToggleButtons();
             };
             plotButtons.Children.Add(clearCurvesBtn);
 
@@ -741,6 +745,18 @@ namespace FunctionGraph.Wpf
                     RebuildParameterStudio();
                 }
             };
+            _plotCanvas.CurveEditModeChanged += editMode =>
+            {
+                SyncToggleButtons();
+                if (_activeCurve != null)
+                {
+                    string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve);
+                    _headerStatusText.Text = editMode
+                        ? "拖线改参模式：" + printed + " · 直接拖动函数线条或控制点，右侧参数与左侧公式实时反推联动"
+                        : "漫游模式：" + printed + " · 单击拖拽漫游坐标系，双击可切回拖线改参";
+                }
+            };
+            _plotCanvas.CurveDragged += OnPlotCurveDragged;
             Grid.SetRow(_plotCanvas, 1);
             plotLayout.Children.Add(_plotCanvas);
 
@@ -1252,11 +1268,75 @@ namespace FunctionGraph.Wpf
             SyncToggleButtons();
         }
 
+        private void OnPlotCurveDragged(FunctionCurveState curve)
+        {
+            if (curve == null || _activeCurve == null || curve.Id != _activeCurve.Id)
+                return;
+
+            // 1. Reverse-sync parameter sliders and numeric badges (expanding bounds seamlessly if dragged far)
+            if (curve.Parameters != null)
+            {
+                _suppressSliderEvents = true;
+                try
+                {
+                    foreach (FunctionParameterSpec spec in curve.Parameters)
+                    {
+                        double val = spec.Value;
+                        if (_paramSliders.TryGetValue(spec.Name, out Slider slider))
+                        {
+                            if (val < slider.Minimum)
+                                slider.Minimum = Math.Floor(val - spec.Step * 10);
+                            if (val > slider.Maximum)
+                                slider.Maximum = Math.Ceiling(val + spec.Step * 10);
+                            slider.Value = val;
+                        }
+                        if (_paramValueLabels.TryGetValue(spec.Name, out TextBlock lbl))
+                        {
+                            lbl.Text = FormatParamValue(spec.Name, val);
+                        }
+                    }
+                }
+                finally
+                {
+                    _suppressSliderEvents = false;
+                }
+            }
+
+            // 2. Reverse-sync printed formulas across plot chip, parameter header, left printed card, and formula box
+            string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
+            _liveActiveFormulaView.Formula = printed;
+            _printedFormulaView.Formula = printed;
+            _manualFormulaBox.Text = printed;
+            _currentCandidate = new FunctionRecognitionCandidate(
+                printed,
+                curve.TemplateExpression,
+                printed,
+                curve.Family,
+                1.0,
+                curve.Clone());
+
+            RefreshCurveTabs();
+            _mathInsightText.Text = BuildMathInsightSummary(curve);
+            _headerStatusText.Text = "拖线联动中：" + printed + " · 拖动线条实时反推函数表达式与参数";
+        }
+
         private void UpdateLiveCurveVisuals()
         {
             if (_activeCurve == null) return;
             string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve);
             _liveActiveFormulaView.Formula = printed;
+            _printedFormulaView.Formula = printed;
+            _manualFormulaBox.Text = printed;
+            if (_currentCandidate != null)
+            {
+                _currentCandidate = new FunctionRecognitionCandidate(
+                    printed,
+                    _activeCurve.TemplateExpression,
+                    printed,
+                    _activeCurve.Family,
+                    1.0,
+                    _activeCurve.Clone());
+            }
             _plotCanvas.RefreshPlot();
             RefreshCurveTabs();
             _mathInsightText.Text = BuildMathInsightSummary(_activeCurve);
@@ -1307,7 +1387,7 @@ namespace FunctionGraph.Wpf
                     return $"三角函数特征：振幅 |A| = {FormatNumber(Math.Abs(amp))} · 最小正周期 T = {period} · 初相 φ = {FormatNumber(p)} · {range}";
                 }
                 default:
-                    return "已绘制函数图像，可拖动坐标系平移、滚轮缩放或双击复位视野。";
+                    return "已绘制函数图像，单击拖拽可漫游坐标系，双击进入拖线改参模式，拖动曲线可实时反推函数表达式。";
             }
         }
 
@@ -1316,6 +1396,14 @@ namespace FunctionGraph.Wpf
             _themeToggleButton.Content = _plotCanvas.IsDarkBoard ? "浅色白板背景" : "黑板深色背景";
             _piTickToggleButton.Content = _plotCanvas.Viewport.UsePiTicks ? "π 刻度: 开" : "π 刻度: 关";
             _keyPointToggleButton.Content = _plotCanvas.ShowKeyPoints ? "关键点: 开" : "关键点: 关";
+            if (_dragModeToggleButton != null)
+            {
+                bool edit = _plotCanvas.IsCurveEditMode;
+                _dragModeToggleButton.Content = edit ? "模式: 拖线改参" : "模式: 漫游";
+                _dragModeToggleButton.Background = new SolidColorBrush(edit ? Color.FromRgb(239, 246, 255) : Color.FromRgb(248, 250, 252));
+                _dragModeToggleButton.BorderBrush = new SolidColorBrush(edit ? Color.FromRgb(37, 99, 235) : Color.FromRgb(203, 213, 225));
+                _dragModeToggleButton.Foreground = new SolidColorBrush(edit ? Color.FromRgb(29, 78, 216) : Color.FromRgb(51, 65, 85));
+            }
         }
 
         private static FunctionRecognitionCandidate BuildCandidateFromExpression(string expr)

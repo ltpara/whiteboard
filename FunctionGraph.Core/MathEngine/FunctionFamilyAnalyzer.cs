@@ -69,8 +69,13 @@ namespace FunctionGraph.Core.MathEngine
                 }
             }
 
-            // 3. Symbolic Quadratic (contains ^2 or a, b, c)
-            if (cleaned.IndexOf("^2", StringComparison.Ordinal) >= 0 && expr.FunctionsUsed.Count == 0)
+            // 3. Symbolic Quadratic (e.g. ax^2 + bx + c; ONLY when symbolic parameters exist and no higher power/reciprocal)
+            if (expr.ParametersUsed.Count > 0 &&
+                cleaned.IndexOf("^2", StringComparison.Ordinal) >= 0 &&
+                cleaned.IndexOf("^3", StringComparison.Ordinal) < 0 &&
+                cleaned.IndexOf("^4", StringComparison.Ordinal) < 0 &&
+                cleaned.IndexOf("/x", StringComparison.OrdinalIgnoreCase) < 0 &&
+                expr.FunctionsUsed.Count == 0)
             {
                 return BuildQuadraticCurve(1.0, 0.0, 0.0, color);
             }
@@ -309,11 +314,16 @@ namespace FunctionGraph.Core.MathEngine
                 return sb.ToString();
             }
 
-            return "y = " + (curve.TemplateExpression ?? string.Empty)
+            string pretty = (curve.TemplateExpression ?? string.Empty)
                 .Replace("*", string.Empty)
                 .Replace("^2", "²")
                 .Replace("^3", "³")
-                .Replace("-", "−");
+                .Replace("^4", "⁴")
+                .Replace("pi", "π");
+            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-])\s*\+\s*", " + ");
+            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-])\s*-\s*", " − ");
+            pretty = pretty.Replace("-", "−");
+            return "y = " + pretty;
         }
 
         public static List<FunctionKeyPoint> ComputeKeyPoints(FunctionCurveState curve, FunctionViewportState viewport)
@@ -355,7 +365,8 @@ namespace FunctionGraph.Core.MathEngine
                         points.Add(new FunctionKeyPoint(r2, 0, $"({FormatNumPlain(r2)}, 0)", FunctionKeyPointKind.XIntercept));
                     }
                 }
-                points.Add(new FunctionKeyPoint(0, c, $"(0, {FormatNumPlain(c)})", FunctionKeyPointKind.YIntercept));
+                if (Math.Abs(a) <= 1e-6 || Math.Abs(-b / (2 * a)) >= 1e-4)
+                    points.Add(new FunctionKeyPoint(0, c, $"(0, {FormatNumPlain(c)})", FunctionKeyPointKind.YIntercept));
             }
             else if (curve.Family == FunctionFamily.Trigonometric)
             {

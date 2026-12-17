@@ -13,14 +13,17 @@ namespace Whiteboard.App
 {
     public partial class MainWindow
     {
-        private OnnxMathCharClassifier _onnxMathCharClassifier;
+        private OnnxMathFormulaRecognizer _onnxMathFormulaRecognizer;
 
-        private void EnsureOnnxMathCharClassifierRegistered()
+        private void EnsureOnnxMathFormulaRecognizerRegistered()
         {
-            if (_onnxMathCharClassifier == null)
-                _onnxMathCharClassifier = new OnnxMathCharClassifier();
-            if (_onnxMathCharClassifier.IsModelAvailable)
-                WindowsInkMathRecognizer.CustomClusterClassifier = _onnxMathCharClassifier.ClassifyCluster;
+            if (_onnxMathFormulaRecognizer == null)
+                _onnxMathFormulaRecognizer = new OnnxMathFormulaRecognizer();
+            if (_onnxMathFormulaRecognizer.IsModelAvailable)
+            {
+                WindowsInkMathRecognizer.CustomFormulaRecognizer = _onnxMathFormulaRecognizer.RecognizeStrokes;
+                _onnxMathFormulaRecognizer.WarmUpInBackground();
+            }
         }
 
         private void OpenFunctionTool_Click(object sender, RoutedEventArgs e)
@@ -39,7 +42,7 @@ namespace Whiteboard.App
         internal void OpenFunctionToolWindow(FunctionCurveState initialCurve = null, string editingElementId = null)
         {
             if (_isPreviewMode) return;
-            EnsureOnnxMathCharClassifierRegistered();
+            EnsureOnnxMathFormulaRecognizerRegistered();
             var toolWindow = new FunctionToolWindow(initialCurve);
             if (IsVisible) toolWindow.Owner = this;
 

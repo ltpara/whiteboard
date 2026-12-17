@@ -38,9 +38,6 @@
     <None Include="Assets\Models\sketch_shape_cnn.onnx" Condition="Exists('Assets\Models\sketch_shape_cnn.onnx')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
-    <None Include="Assets\Models\math_char_cnn.onnx" Condition="Exists('Assets\Models\math_char_cnn.onnx')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Net.Http" />
