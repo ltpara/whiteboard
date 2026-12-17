@@ -174,6 +174,12 @@ namespace Whiteboard.App.Tests
             Assert(Math.Abs(ws.ActiveCurve.GetParam("k") - 2.0) < 1e-6 &&
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x + 4",
                 "Linear slope drag did not reverse-sync printed formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            // Dragging Linear curve body directly on right wing (x=2) must also tilt slope coefficient k!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 2.0, 8.0, 2.0, 10.0),
+                "Linear wing CurveBody drag did not update slope k.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("k") - 3.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 3x + 4",
+                "Linear wing CurveBody drag did not change x-coefficient k: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
             // ②-B Quadratic function with spatial superscript stroke hint -> click to plot -> adjust a, b, c
             var strokeX1 = new FunctionGraph.Core.Models.HandwritingStroke2D(new[]
@@ -221,14 +227,25 @@ namespace Whiteboard.App.Tests
             Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 2.0) < 1e-6 &&
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x² − 4x + 4",
                 "Quadratic opening drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            // Dragging Quadratic curve body directly on right arm (x=3, dx=2 from vx=1) must also adjust x^2 coefficient a!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 3.0, 10.0, 3.0, 6.0),
+                "Quadratic arm CurveBody drag did not update opening a.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 1.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = x² − 2x + 3",
+                "Quadratic arm CurveBody drag did not change x^2 coefficient a: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
-            // Direct curve-dragging reverse-sync test on Cubic/General: y = x^3 + x^2 + 1 shifted up by +1.5 -> y = x^3 + x^2 + 2.5
+            // Direct curve-dragging reverse-sync test on Cubic/General:
+            // (1) near x=0 shifts constant d; (2) on wing (x=1) scales leading x^3 coefficient a!
             ws.LoadFormula("y = x^3 + x^2 + 1", autoPlot: true);
             ws.PlotCanvas.IsCurveEditMode = true;
             Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 0, 2.5),
-                "Cubic/General curve body drag did not update curve.");
+                "Cubic/General curve center drag did not update constant.");
             Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + x² + 2.5",
-                "Cubic/General curve drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+                "Cubic/General curve center drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 1.0, 4.5, 1.0, 6.0),
+                "Cubic/General curve wing drag did not update leading x^3 coefficient.");
+            Assert(ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2.5x³ + x² + 2.5",
+                "Cubic/General curve wing drag did not change x^3 coefficient: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
             // ②-C Trigonometric function -> click to plot -> adjust A, w, p, k
             var trigRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2 5in x 十 1" });
@@ -246,6 +263,17 @@ namespace Whiteboard.App.Tests
             Assert(Math.Abs(ws.ActiveCurve.GetParam("A") - 3.0) < 1e-6 &&
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = 3sin(x) + 1",
                 "Trig amplitude drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            // Dragging Trig curve body near crest must directly adjust amplitude coefficient A!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, Math.PI / 2.0, 4.0, Math.PI / 2.0, 2.5),
+                "Trig crest CurveBody drag did not update amplitude A.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("A") - 1.5) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 1.5sin(x) + 1",
+                "Trig crest CurveBody drag did not change A: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            // Dragging Trig frequency handle compresses period and increases x-coefficient ω!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.TrigFrequency, Math.PI, 1.0, Math.PI * 0.75, 1.0),
+                "Trig frequency handle drag did not update ω.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("w") - 2.0) < 1e-6,
+                "Trig frequency handle drag did not set ω=2: got " + ws.ActiveCurve.GetParam("w"));
             ws.PlotCanvas.IsCurveEditMode = false;
             ws.SetActiveParameter("A", 3.0);
             ws.SetActiveParameter("w", 2.0);

@@ -30,6 +30,7 @@ namespace FunctionGraph.Wpf
         private double _panStartXMin, _panStartXMax, _panStartYMin, _panStartYMax;
         private bool _isCurveEditMode;
         private CurveDragSession _activeDragSession;
+        private Point _activeDragScreenPoint;
         private CurveDragHandleKind _hoveredHandle = CurveDragHandleKind.None;
         private bool _isHoveringCurve;
 
@@ -112,7 +113,7 @@ namespace FunctionGraph.Wpf
         {
             FunctionCurveState active = GetActiveCurve();
             if (active == null) return false;
-            CurveDragSession session = FunctionCurveDragEngine.BeginDrag(active, handleKind, startWorldX, startWorldY);
+            CurveDragSession session = FunctionCurveDragEngine.BeginDrag(active, handleKind, startWorldX, startWorldY, _viewport);
             bool changed = FunctionCurveDragEngine.ApplyDrag(active, session, endWorldX, endWorldY);
             if (changed)
             {
@@ -372,6 +373,10 @@ namespace FunctionGraph.Wpf
             if (_isCurveEditMode && active != null)
             {
                 DrawCurveEditHandles(dc, active, ParseColor(active.ColorHex, _isDarkBoard), width, height, ToScreenX, ToScreenY, uiTypeface, dpi);
+                if (_activeDragSession != null)
+                {
+                    DrawLiveDragTooltip(dc, active, ParseColor(active.ColorHex, _isDarkBoard), width, height, uiTypeface, dpi);
+                }
             }
 
             // Top-left floating legend pill for active curve
@@ -583,6 +588,34 @@ namespace FunctionGraph.Wpf
             }
         }
 
+        private void DrawLiveDragTooltip(
+            DrawingContext dc,
+            FunctionCurveState active,
+            Color curveColor,
+            double width,
+            double height,
+            Typeface uiTypeface,
+            double dpi)
+        {
+            string label = FunctionCurveDragEngine.GetActiveDragLabel(active, _activeDragSession.HandleKind);
+            if (string.IsNullOrWhiteSpace(label)) return;
+
+            var ft = CreateFormattedText(label, uiTypeface, 12, Brushes.White, dpi);
+            double pw = ft.Width + 18;
+            double ph = ft.Height + 10;
+            double x = _activeDragScreenPoint.X + 16;
+            double y = _activeDragScreenPoint.Y - ph - 12;
+            if (x + pw > width - 8) x = _activeDragScreenPoint.X - pw - 16;
+            if (x < 8) x = 8;
+            if (y < 8) y = _activeDragScreenPoint.Y + 18;
+            if (y + ph > height - 42) y = height - ph - 42;
+
+            var bg = new SolidColorBrush(Color.FromArgb(238, 15, 23, 42));
+            var border = new Pen(new SolidColorBrush(curveColor), 1.5);
+            dc.DrawRoundedRectangle(bg, border, new Rect(x, y, pw, ph), 8, 8);
+            dc.DrawText(ft, new Point(x + 9, y + 5));
+        }
+
         private void DrawInteractionHint(
             DrawingContext dc,
             double width,
@@ -593,7 +626,7 @@ namespace FunctionGraph.Wpf
         {
             if (_isCurveEditMode)
             {
-                string msg = "拖线改参模式：拖动函数线条或圆点实时反推公式 · 双击空白切回漫游";
+                string msg = "拖线改参模式：拖曲线两侧/圆点改未知数系数，拖顶点/截距平移 · 双击空白切回漫游";
                 var fg = new SolidColorBrush(_isDarkBoard ? Color.FromRgb(254, 243, 199) : Color.FromRgb(30, 64, 175));
                 var bg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(228, 30, 41, 59) : Color.FromArgb(242, 239, 246, 255));
                 var border = new Pen(new SolidColorBrush(Color.FromArgb(190, curveColor.R, curveColor.G, curveColor.B)), 1.3);
@@ -692,9 +725,12 @@ namespace FunctionGraph.Wpf
         private void BeginCurveDrag(FunctionCurveState active, CurveDragHandleKind handleKind, Point screenPos)
         {
             (double wx, double wy) = ScreenToWorld(screenPos);
-            _activeDragSession = FunctionCurveDragEngine.BeginDrag(active, handleKind, wx, wy);
-            _hoveredHandle = handleKind == CurveDragHandleKind.CurveBody ? CurveDragHandleKind.None : handleKind;
-            _isHoveringCurve = handleKind == CurveDragHandleKind.CurveBody;
+            _activeDragSession = FunctionCurveDragEngine.BeginDrag(active, handleKind, wx, wy, _viewport);
+            _activeDragScreenPoint = screenPos;
+            _hoveredHandle = _activeDragSession.HandleKind == CurveDragHandleKind.CurveBody
+                ? CurveDragHandleKind.None
+                : _activeDragSession.HandleKind;
+            _isHoveringCurve = _activeDragSession.HandleKind == CurveDragHandleKind.CurveBody;
             Cursor = Cursors.SizeAll;
             CaptureMouse();
             InvalidateVisual();
@@ -707,6 +743,7 @@ namespace FunctionGraph.Wpf
 
             if (_activeDragSession != null)
             {
+                _activeDragScreenPoint = cur;
                 FunctionCurveState active = GetActiveCurve();
                 if (active != null)
                 {
@@ -715,6 +752,10 @@ namespace FunctionGraph.Wpf
                     {
                         InvalidateVisual();
                         CurveDragged?.Invoke(active);
+                    }
+                    else
+                    {
+                        InvalidateVisual();
                     }
                 }
                 return;
@@ -784,9 +825,9 @@ namespace FunctionGraph.Wpf
             double ToScreenX(double wx) => (wx - _viewport.XMin) / spanX * ActualWidth;
             double ToScreenY(double wy) => ActualHeight - (wy - _viewport.YMin) / spanY * ActualHeight;
 
-            // 1. Prioritize explicit control handles (18px hit radius)
+            // 1. Prioritize explicit control handles (22px hit radius for effortless touch/mouse grab)
             List<CurveDragHandle> handles = FunctionCurveDragEngine.GetControlHandles(active, _viewport);
-            double bestHandleDist = 18.0;
+            double bestHandleDist = 22.0;
             CurveDragHandleKind bestHandle = CurveDragHandleKind.None;
             foreach (CurveDragHandle h in handles)
             {

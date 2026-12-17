@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using FunctionGraph.Core.Models;
 
@@ -15,7 +16,9 @@ namespace FunctionGraph.Core.MathEngine
         QuadraticVertex,
         QuadraticOpening,
         TrigAmplitude,
-        TrigFrequency
+        TrigFrequency,
+        GeneralIntercept,
+        GeneralScale
     }
 
     public sealed class CurveDragHandle
@@ -43,18 +46,33 @@ namespace FunctionGraph.Core.MathEngine
         public double AnchorX { get; set; }
         public double AnchorAngle { get; set; }
         public double ReferenceDeltaAngle { get; set; }
+
+        // General / Cubic curve drag metadata
+        public bool GeneralIsCubic { get; set; }
+        public double CubicA { get; set; }
+        public double CubicB { get; set; }
+        public double CubicC { get; set; }
+        public double CubicD { get; set; }
         public string GeneralBaseExpression { get; set; }
+        public string GeneralCoreFactor { get; set; }
+        public double GeneralInitialScale { get; set; }
         public double GeneralInitialConstant { get; set; }
     }
 
     /// <summary>
     /// Computes interactive control handles on plotted function curves and reverse-maps
     /// pointer drags on curves/handles back into clean updated mathematical parameters and formulas.
+    /// Supports both explicit handle dragging and smart region-aware curve-body dragging
+    /// (dragging near center/vertex translates; dragging curve wings/arms adjusts x-coefficients).
     /// </summary>
     public static class FunctionCurveDragEngine
     {
         private static readonly Regex TrailingConstantRegex = new Regex(
             @"^(?<base>.+?)(?<sign>[+-])(?<num>\d+(?:\.\d+)?)$",
+            RegexOptions.Compiled);
+
+        private static readonly Regex LeadingScaleRegex = new Regex(
+            @"^(?<coeff>[+-]?\d+(?:\.\d+)?)\*?(?<core>.+)$",
             RegexOptions.Compiled);
 
         public static List<CurveDragHandle> GetControlHandles(FunctionCurveState curve, FunctionViewportState viewport)
@@ -71,12 +89,10 @@ namespace FunctionGraph.Core.MathEngine
                 double b = curve.GetParam("b", 0.0);
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.LinearIntercept, 0.0, b, "截距 b"));
 
-                // Choose a comfortable visible x away from 0 to control slope k
                 double hx = ChooseVisibleHandleX(0.0, spanX * 0.22, viewport, minOffset: 0.8);
                 double hy = k * hx + b;
                 if (hy < viewport.YMin + spanY * 0.08 || hy > viewport.YMax - spanY * 0.08)
                 {
-                    // Try opposite side or closer to intercept so the handle stays visible inside the canvas
                     double altX = -hx;
                     double altY = k * altX + b;
                     if (altY >= viewport.YMin + spanY * 0.08 && altY <= viewport.YMax - spanY * 0.08)
@@ -108,7 +124,6 @@ namespace FunctionGraph.Core.MathEngine
                 double vy = a * vx * vx + b * vx + c;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.QuadraticVertex, vx, vy, "顶点"));
 
-                // Opening width handle on the arm at a visible horizontal offset from the vertex
                 double idealDx = Math.Max(0.8, Math.Min(2.5, Math.Sqrt(Math.Max(0.2, spanY * 0.22 / Math.Abs(a)))));
                 double armX = vx + idealDx;
                 if (armX > viewport.XMax - spanX * 0.08)
@@ -129,14 +144,12 @@ namespace FunctionGraph.Core.MathEngine
                 double peakAngle = fn == "cos" ? 0.0 : (fn == "tan" ? Math.PI / 4.0 : Math.PI / 2.0);
                 double basePeakX = (peakAngle - p) / w;
 
-                // Pick peak nearest viewport center
                 double centerX = (viewport.XMin + viewport.XMax) * 0.5;
                 double shiftCycles = Math.Round((centerX - basePeakX) / period);
                 double peakX = basePeakX + shiftCycles * period;
                 double peakY = k + amp;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.TrigAmplitude, peakX, peakY, "振幅 A"));
 
-                // Pick frequency handle one quarter-period (or half-period for tan) to the right of the peak
                 double freqStep = fn == "tan" ? (Math.PI / 4.0) / Math.Abs(w) : (Math.PI / 2.0) / Math.Abs(w);
                 double freqX = peakX + freqStep;
                 if (freqX > viewport.XMax - spanX * 0.08)
@@ -146,6 +159,34 @@ namespace FunctionGraph.Core.MathEngine
                     freqY = k;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.TrigFrequency, freqX, freqY, "周期 ω"));
             }
+            else if (curve.Family == FunctionFamily.General)
+            {
+                double y0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
+                if (!double.IsNaN(y0) && !double.IsInfinity(y0))
+                {
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, y0, "常数项"));
+                }
+
+                // Choose a visible x away from 0 to adjust the leading coefficient of x
+                double[] candidateXs = { 1.0, -1.0, 1.5, -1.5, 0.8, -0.8, 2.0, -2.0 };
+                double bestX = double.NaN, bestY = double.NaN;
+                foreach (double cx in candidateXs)
+                {
+                    if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
+                    double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
+                    if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
+                    if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
+                    {
+                        bestX = cx;
+                        bestY = cy;
+                        break;
+                    }
+                }
+                if (!double.IsNaN(bestX))
+                {
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, bestX, bestY, "首项系数"));
+                }
+            }
 
             return handles;
         }
@@ -154,17 +195,21 @@ namespace FunctionGraph.Core.MathEngine
             FunctionCurveState curve,
             CurveDragHandleKind handleKind,
             double startWorldX,
-            double startWorldY)
+            double startWorldY,
+            FunctionViewportState viewport = null)
         {
+            double spanX = viewport != null ? Math.Max(2.0, viewport.XMax - viewport.XMin) : 12.0;
+            CurveDragHandleKind resolvedKind = ResolveSmartBodyHandle(curve, handleKind, startWorldX, startWorldY, spanX);
+
             var session = new CurveDragSession
             {
-                HandleKind = handleKind,
+                HandleKind = resolvedKind,
                 StartWorldX = startWorldX,
                 StartWorldY = startWorldY,
                 InitialSnapshot = curve.Clone()
             };
 
-            if (curve.Family == FunctionFamily.Trigonometric && handleKind == CurveDragHandleKind.TrigFrequency)
+            if (curve.Family == FunctionFamily.Trigonometric && resolvedKind == CurveDragHandleKind.TrigFrequency)
             {
                 double w = curve.GetParam("w", 1.0);
                 double p = curve.GetParam("p", 0.0);
@@ -175,7 +220,6 @@ namespace FunctionGraph.Core.MathEngine
                 double periodRad = fn == "tan" ? Math.PI : 2.0 * Math.PI;
                 double kCycle = Math.Round((curAngle - peakAngle) / periodRad);
                 double nearestPeakAngle = peakAngle + kCycle * periodRad;
-                // Anchor on the nearest peak to the left (or right) of the frequency handle
                 double anchorX = (nearestPeakAngle - p) / w;
                 double deltaAngle = curAngle - nearestPeakAngle;
                 if (Math.Abs(deltaAngle) < 0.25)
@@ -187,12 +231,122 @@ namespace FunctionGraph.Core.MathEngine
             }
             else if (curve.Family == FunctionFamily.General)
             {
-                SplitGeneralConstant(curve.TemplateExpression, out string baseExpr, out double constant);
-                session.GeneralBaseExpression = baseExpr;
-                session.GeneralInitialConstant = constant;
+                if (TryExtractCubic(curve, out double a, out double b, out double c, out double d))
+                {
+                    session.GeneralIsCubic = true;
+                    session.CubicA = a;
+                    session.CubicB = b;
+                    session.CubicC = c;
+                    session.CubicD = d;
+                }
+                else
+                {
+                    SplitGeneralConstant(curve.TemplateExpression, out string baseExpr, out double constant);
+                    SplitLeadingScale(baseExpr, out double scale, out string coreFactor);
+                    session.GeneralBaseExpression = baseExpr;
+                    session.GeneralInitialConstant = constant;
+                    session.GeneralInitialScale = scale;
+                    session.GeneralCoreFactor = coreFactor;
+                }
             }
 
             return session;
+        }
+
+        /// <summary>
+        /// When the user grabs the curve body directly (rather than a specific handle dot),
+        /// map outer wings/arms to coefficient adjustment and center/vertex to translation so
+        /// dragging the line naturally adjusts both coefficients and constants.
+        /// </summary>
+        private static CurveDragHandleKind ResolveSmartBodyHandle(
+            FunctionCurveState curve,
+            CurveDragHandleKind requested,
+            double startWorldX,
+            double startWorldY,
+            double spanX)
+        {
+            if (requested != CurveDragHandleKind.CurveBody || curve == null)
+                return requested;
+
+            if (curve.Family == FunctionFamily.Linear)
+            {
+                // Near y-intercept -> shift constant b; on left/right wings -> rotate slope k!
+                double centerBand = Math.Max(0.65, Math.Min(1.4, spanX * 0.09));
+                return Math.Abs(startWorldX) > centerBand
+                    ? CurveDragHandleKind.LinearSlope
+                    : CurveDragHandleKind.CurveBody;
+            }
+
+            if (curve.Family == FunctionFamily.Quadratic)
+            {
+                double a = curve.GetParam("a", 1.0);
+                double b = curve.GetParam("b", 0.0);
+                if (Math.Abs(a) < 1e-5) a = 0.1;
+                double vx = -b / (2.0 * a);
+                // Near vertex bowl -> translate parabola (changes b and c); on left/right arms -> adjust opening coefficient a!
+                double vertexBand = Math.Max(0.75, Math.Min(1.6, spanX * 0.10));
+                return Math.Abs(startWorldX - vx) > vertexBand
+                    ? CurveDragHandleKind.QuadraticOpening
+                    : CurveDragHandleKind.CurveBody;
+            }
+
+            if (curve.Family == FunctionFamily.Trigonometric)
+            {
+                double amp = curve.GetParam("A", 1.0);
+                double k = curve.GetParam("k", 0.0);
+                // Grabbing near a crest or trough adjusts amplitude coefficient A directly!
+                if (Math.Abs(amp) >= 0.25 && Math.Abs(startWorldY - k) >= Math.Abs(amp) * 0.68)
+                    return CurveDragHandleKind.TrigAmplitude;
+                return CurveDragHandleKind.CurveBody;
+            }
+
+            if (curve.Family == FunctionFamily.General)
+            {
+                // Near y-axis -> shift constant term; on left/right wings -> adjust leading x coefficient!
+                double centerBand = Math.Max(0.55, Math.Min(1.1, spanX * 0.08));
+                return Math.Abs(startWorldX) > centerBand
+                    ? CurveDragHandleKind.GeneralScale
+                    : CurveDragHandleKind.GeneralIntercept;
+            }
+
+            return requested;
+        }
+
+        public static string GetActiveDragLabel(FunctionCurveState curve, CurveDragHandleKind kind)
+        {
+            if (curve == null) return string.Empty;
+            switch (kind)
+            {
+                case CurveDragHandleKind.LinearSlope:
+                    return $"调节斜率系数 k = {FormatPlain(curve.GetParam("k", 1))}";
+                case CurveDragHandleKind.LinearIntercept:
+                case CurveDragHandleKind.CurveBody when curve.Family == FunctionFamily.Linear:
+                    return $"平移截距 b = {FormatPlain(curve.GetParam("b", 0))}";
+                case CurveDragHandleKind.QuadraticOpening:
+                    return $"调节开口系数 a = {FormatPlain(curve.GetParam("a", 1))}";
+                case CurveDragHandleKind.QuadraticVertex:
+                case CurveDragHandleKind.CurveBody when curve.Family == FunctionFamily.Quadratic:
+                {
+                    double a = curve.GetParam("a", 1);
+                    double b = curve.GetParam("b", 0);
+                    double c = curve.GetParam("c", 0);
+                    double vx = Math.Abs(a) > 1e-5 ? -b / (2 * a) : 0;
+                    double vy = a * vx * vx + b * vx + c;
+                    return $"平移顶点 ({FormatPlain(vx)}, {FormatPlain(vy)}) · b={FormatPlain(b)}, c={FormatPlain(c)}";
+                }
+                case CurveDragHandleKind.TrigAmplitude:
+                    return $"调节振幅系数 A = {FormatPlain(curve.GetParam("A", 1))}";
+                case CurveDragHandleKind.TrigFrequency:
+                    return $"调节频率系数 ω = {FormatPlain(curve.GetParam("w", 1))}";
+                case CurveDragHandleKind.CurveBody when curve.Family == FunctionFamily.Trigonometric:
+                    return $"平移波形 φ = {FormatPlain(curve.GetParam("p", 0))}, k = {FormatPlain(curve.GetParam("k", 0))}";
+                case CurveDragHandleKind.GeneralScale:
+                    return "调节未知数首项系数";
+                case CurveDragHandleKind.GeneralIntercept:
+                    return "平移常数项";
+                default:
+                    return string.Empty;
+            }
         }
 
         public static bool ApplyDrag(
@@ -217,7 +371,7 @@ namespace FunctionGraph.Core.MathEngine
                 case FunctionFamily.Trigonometric:
                     return ApplyTrigDrag(curve, init, session, curWorldX, curWorldY, dx, dy);
                 default:
-                    return ApplyGeneralDrag(curve, session, dy);
+                    return ApplyGeneralDrag(curve, session, curWorldX, curWorldY, dy);
             }
         }
 
@@ -248,7 +402,7 @@ namespace FunctionGraph.Core.MathEngine
                 return SetIfChanged(curve, "k", kNew);
             }
 
-            // Whole-line drag: keep slope fixed, shift intercept so grabbed point follows cursor
+            // Whole-line drag near y-intercept: keep slope fixed, shift intercept so grabbed point follows cursor
             double bShift = ClampAndRound(b0 + dy - k0 * dx, -50.0, 50.0, 0.1);
             return SetIfChanged(curve, "b", bShift);
         }
@@ -289,7 +443,7 @@ namespace FunctionGraph.Core.MathEngine
                 return changed;
             }
 
-            // Vertex or CurveBody drag: translate entire parabola rigidly so vertex follows pointer
+            // Vertex or center-bowl drag: translate entire parabola rigidly so vertex follows pointer (updates b and c)
             double vxNew = kind == CurveDragHandleKind.QuadraticVertex
                 ? ClampAndRound(curX, -30.0, 30.0, 0.1)
                 : ClampAndRound(vx0 + dx, -30.0, 30.0, 0.1);
@@ -322,9 +476,12 @@ namespace FunctionGraph.Core.MathEngine
 
             if (session.HandleKind == CurveDragHandleKind.TrigAmplitude)
             {
-                double aNew = ClampAndRound(curY - k0, -15.0, 15.0, 0.1);
+                // Preserve sign relative to whether user grabbed a peak (+1) or trough (-1)
+                double grabSign = session.StartWorldY >= k0 ? 1.0 : -1.0;
+                double rawAmp = (curY - k0) * grabSign * (a0 >= 0 ? 1.0 : -1.0);
+                double aNew = ClampAndRound(rawAmp, -15.0, 15.0, 0.1);
                 if (Math.Abs(aNew) < 0.1)
-                    aNew = curY >= k0 ? 0.1 : -0.1;
+                    aNew = rawAmp >= 0 ? 0.1 : -0.1;
                 return SetIfChanged(curve, "A", aNew);
             }
 
@@ -354,24 +511,72 @@ namespace FunctionGraph.Core.MathEngine
         private static bool ApplyGeneralDrag(
             FunctionCurveState curve,
             CurveDragSession session,
+            double curX,
+            double curY,
             double dy)
         {
+            if (session.GeneralIsCubic)
+            {
+                double a = session.CubicA;
+                double b = session.CubicB;
+                double c = session.CubicC;
+                double d = session.CubicD;
+
+                if (session.HandleKind == CurveDragHandleKind.GeneralScale)
+                {
+                    double x = curX;
+                    if (Math.Abs(x) < 0.45)
+                        x = x >= 0 ? 0.45 : -0.45;
+                    double rest = b * x * x + c * x + d;
+                    double rawA = (curY - rest) / (x * x * x);
+                    a = ClampAndRound(rawA, -12.0, 12.0, 0.1);
+                    if (Math.Abs(a) < 0.1)
+                        a = rawA >= 0 ? 0.1 : -0.1;
+                }
+                else
+                {
+                    d = ClampAndRound(session.CubicD + dy, -50.0, 50.0, 0.1);
+                }
+
+                string cubicExpr = FormatCubicTemplate(a, b, c, d);
+                if (string.Equals(curve.TemplateExpression, cubicExpr, StringComparison.Ordinal))
+                    return false;
+                if (!MathFunctionExpression.TryParse(cubicExpr, out _))
+                    return false;
+                curve.TemplateExpression = cubicExpr;
+                return true;
+            }
+
             if (string.IsNullOrWhiteSpace(session.GeneralBaseExpression))
                 return false;
 
-            double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -50.0, 50.0, 0.1);
             string nextExpr;
-            if (Math.Abs(newConst) < 1e-6)
+            if (session.HandleKind == CurveDragHandleKind.GeneralScale &&
+                !string.IsNullOrWhiteSpace(session.GeneralCoreFactor))
             {
-                nextExpr = session.GeneralBaseExpression;
-            }
-            else if (newConst > 0)
-            {
-                nextExpr = session.GeneralBaseExpression + "+" + newConst.ToString("0.##", CultureInfo.InvariantCulture);
+                if (!MathFunctionExpression.TryParse(session.GeneralCoreFactor, out MathFunctionExpression coreParsed))
+                    return false;
+                double x = Math.Abs(curX) < 0.35 ? (curX >= 0 ? 0.35 : -0.35) : curX;
+                double coreVal = coreParsed.Evaluate(x);
+                if (double.IsNaN(coreVal) || double.IsInfinity(coreVal) || Math.Abs(coreVal) < 0.15)
+                    return false;
+
+                double rawScale = (curY - session.GeneralInitialConstant) / coreVal;
+                double newScale = ClampAndRound(rawScale, -12.0, 12.0, 0.1);
+                if (Math.Abs(newScale) < 0.1)
+                    newScale = rawScale >= 0 ? 0.1 : -0.1;
+
+                string scaledBase;
+                if (Math.Abs(newScale - 1.0) < 1e-6) scaledBase = session.GeneralCoreFactor;
+                else if (Math.Abs(newScale + 1.0) < 1e-6) scaledBase = "-" + session.GeneralCoreFactor;
+                else scaledBase = newScale.ToString("0.##", CultureInfo.InvariantCulture) + "*" + session.GeneralCoreFactor;
+
+                nextExpr = AppendConstant(scaledBase, session.GeneralInitialConstant);
             }
             else
             {
-                nextExpr = session.GeneralBaseExpression + newConst.ToString("0.##", CultureInfo.InvariantCulture);
+                double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -50.0, 50.0, 0.1);
+                nextExpr = AppendConstant(session.GeneralBaseExpression, newConst);
             }
 
             if (string.Equals(curve.TemplateExpression, nextExpr, StringComparison.Ordinal))
@@ -384,6 +589,91 @@ namespace FunctionGraph.Core.MathEngine
             return true;
         }
 
+        private static bool TryExtractCubic(FunctionCurveState curve, out double a, out double b, out double c, out double d)
+        {
+            a = b = c = d = 0;
+            if (curve == null || (curve.Parameters != null && curve.Parameters.Count > 0))
+                return false;
+
+            double f0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
+            double f1 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 1.0);
+            double fm1 = FunctionFamilyAnalyzer.EvaluateCurve(curve, -1.0);
+            double f2 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 2.0);
+            double fm2 = FunctionFamilyAnalyzer.EvaluateCurve(curve, -2.0);
+
+            if (double.IsNaN(f0) || double.IsNaN(f1) || double.IsNaN(fm1) || double.IsNaN(f2) || double.IsNaN(fm2) ||
+                double.IsInfinity(f0) || double.IsInfinity(f1) || double.IsInfinity(fm1) || double.IsInfinity(f2) || double.IsInfinity(fm2))
+            {
+                return false;
+            }
+
+            d = f0;
+            b = (f1 + fm1 - 2.0 * d) * 0.5;
+            a = ((f2 - fm2) * 0.5 - (f1 - fm1)) / 6.0;
+            c = (f1 - fm1) * 0.5 - a;
+
+            if (Math.Abs(a) < 1e-5)
+                return false;
+
+            // Verify polynomial identity on additional non-grid points
+            double[] checks = { 0.5, -1.5, 2.5, -3.0 };
+            foreach (double x in checks)
+            {
+                double actual = FunctionFamilyAnalyzer.EvaluateCurve(curve, x);
+                double expected = ((a * x + b) * x + c) * x + d;
+                if (double.IsNaN(actual) || Math.Abs(actual - expected) > 1e-4)
+                    return false;
+            }
+
+            a = Math.Round(a, 4);
+            b = Math.Round(b, 4);
+            c = Math.Round(c, 4);
+            d = Math.Round(d, 4);
+            return true;
+        }
+
+        private static string FormatCubicTemplate(double a, double b, double c, double d)
+        {
+            var sb = new StringBuilder();
+            bool hasTerm = false;
+
+            void AppendTerm(double coeff, string variable)
+            {
+                if (Math.Abs(coeff) < 1e-6) return;
+                if (hasTerm) sb.Append(coeff > 0 ? "+" : "-");
+                else if (coeff < 0) sb.Append("-");
+
+                double abs = Math.Abs(coeff);
+                if (string.IsNullOrEmpty(variable))
+                {
+                    sb.Append(abs.ToString("0.##", CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    if (Math.Abs(abs - 1.0) >= 1e-6)
+                        sb.Append(abs.ToString("0.##", CultureInfo.InvariantCulture));
+                    sb.Append(variable);
+                }
+                hasTerm = true;
+            }
+
+            AppendTerm(a, "x^3");
+            AppendTerm(b, "x^2");
+            AppendTerm(c, "x");
+            AppendTerm(d, string.Empty);
+
+            return hasTerm ? sb.ToString() : "0";
+        }
+
+        private static string AppendConstant(string baseExpr, double constant)
+        {
+            if (Math.Abs(constant) < 1e-6)
+                return baseExpr;
+            if (constant > 0)
+                return baseExpr + "+" + constant.ToString("0.##", CultureInfo.InvariantCulture);
+            return baseExpr + constant.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
         private static void SplitGeneralConstant(string expression, out string baseExpr, out double constant)
         {
             string s = (expression ?? string.Empty).Replace(" ", string.Empty);
@@ -391,7 +681,6 @@ namespace FunctionGraph.Core.MathEngine
             if (m.Success &&
                 double.TryParse(m.Groups["num"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
             {
-                // Make sure the split is at parenthesis depth 0
                 string candidateBase = m.Groups["base"].Value;
                 int depth = 0;
                 foreach (char ch in candidateBase)
@@ -409,6 +698,51 @@ namespace FunctionGraph.Core.MathEngine
 
             baseExpr = s;
             constant = 0.0;
+        }
+
+        private static void SplitLeadingScale(string baseExpr, out double scale, out string coreFactor)
+        {
+            string s = (baseExpr ?? string.Empty).Trim();
+            if (s.StartsWith("-", StringComparison.Ordinal) && s.Length > 1 && !char.IsDigit(s[1]))
+            {
+                scale = -1.0;
+                coreFactor = WrapIfComposite(s.Substring(1));
+                return;
+            }
+            Match m = LeadingScaleRegex.Match(s);
+            if (m.Success &&
+                double.TryParse(m.Groups["coeff"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double c))
+            {
+                string rest = m.Groups["core"].Value;
+                if (!HasTopLevelAddSub(rest))
+                {
+                    scale = c;
+                    coreFactor = rest;
+                    return;
+                }
+            }
+
+            scale = 1.0;
+            coreFactor = WrapIfComposite(s);
+        }
+
+        private static string WrapIfComposite(string expr)
+        {
+            return HasTopLevelAddSub(expr) ? "(" + expr + ")" : expr;
+        }
+
+        private static bool HasTopLevelAddSub(string s)
+        {
+            int depth = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch == '(') depth++;
+                else if (ch == ')') depth--;
+                else if (depth == 0 && i > 0 && (ch == '+' || ch == '-'))
+                    return true;
+            }
+            return false;
         }
 
         private static double ChooseVisibleHandleX(double anchorX, double desiredOffset, FunctionViewportState vp, double minOffset)
@@ -450,7 +784,6 @@ namespace FunctionGraph.Core.MathEngine
 
         private static double SnapPhase(double phi)
         {
-            // Gently snap near clean π/4 multiples so dragged trig curves display neat textbook phases (π/2, -π/4, π...)
             double quarterPi = Math.PI / 4.0;
             double nearestQuarter = Math.Round(phi / quarterPi) * quarterPi;
             if (Math.Abs(phi - nearestQuarter) <= 0.085)
@@ -466,6 +799,12 @@ namespace FunctionGraph.Core.MathEngine
                 return false;
             curve.SetParam(name, value);
             return true;
+        }
+
+        private static string FormatPlain(double value)
+        {
+            if (Math.Abs(value) < 1e-6) return "0";
+            return Math.Round(value, 2).ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
     }
 }
