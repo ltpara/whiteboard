@@ -18,4 +18,11 @@
     <ProjectReference Include="../ClassroomAi.Windows/ClassroomAi.Windows.csproj" />
     <ProjectReference Include="../ClassroomAi.SystemSpeech/ClassroomAi.SystemSpeech.csproj" />
   </ItemGroup>
+  <Target Name="KeepPatchedSystemTextJson"
+          DependsOnTargets="AddPrunePackageReferences"
+          BeforeTargets="CollectPrunePackageReferences">
+    <ItemGroup>
+      <PrunePackageReference Remove="System.Text.Json" />
+    </ItemGroup>
+  </Target>
 </Project>
