@@ -117,8 +117,8 @@
             <StackPanel>
                 <TextBlock Text="🌐 中英实时互译" FontSize="23" FontWeight="Bold" Foreground="#0F172A" />
                 <TextBlock x:Name="EngineSubtitleText"
-                           Text="支持语音实时互译、在线 DeepSeek / OpenAI 兼容 API 与本地 Qwen / Marian 自动回退。"
-                           Margin="0,4,0,0" FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" />
+                           Text="" Visibility="Collapsed"
+                           Margin="0,4,0,0" FontSize="12" FontWeight="SemiBold" Foreground="#2563EB" TextWrapping="Wrap" />
             </StackPanel>
             <TextBlock x:Name="StatusText" HorizontalAlignment="Right" VerticalAlignment="Center"
                        Text="输入中文或英文，或点击下方麦克风实时翻译" FontSize="12.5" Foreground="#475569"

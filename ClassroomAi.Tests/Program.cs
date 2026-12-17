@@ -859,6 +859,14 @@ internal static class Program
             CancellationToken.None);
         True(failingTutor.CallCount == 1 && localStubTutor.CallCount == 1 && reply.Text == "Hello! How are you?",
             "Expected conversation fallback to recover from primary failure.");
+
+        // ReplyHint parser cleans markdown, numbering, quotes, and rejects Chinese hints
+        string rawHintJson = "```json\n{\"hints\":[\"1. I think Mars is super cool!\",\"- I love Saturn's rings.\",\"中文应该被过滤\",\"I want to see Jupiter!\"]}\n```";
+        IReadOnlyList<string> parsedHints = OpenAiCompatibleConversationService.ParseReplyHints(rawHintJson);
+        Equal(3, parsedHints.Count, "Expected 3 clean English reply hints");
+        Equal("I think Mars is super cool!", parsedHints[0], "Expected leading numbering stripped from hint");
+        Equal("I love Saturn's rings.", parsedHints[1], "Expected leading bullet stripped from hint");
+        Equal("I want to see Jupiter!", parsedHints[2], "Expected Chinese hint filtered out");
     }
 
     private static void RunK12SafetyGuardTests()
@@ -1121,6 +1129,21 @@ internal static class Program
                 True(realStd.ScoreSummary != null && realStd.ScoreSummary.OverallScore >= 85.0,
                     $"Expected real ONNX standard score >= 85, got {realStd.ScoreSummary?.OverallScore:F1}");
 
+                // Quiet USB microphone regression test (0.015x gain ≈ 0.001-0.002 RMS, plus Rejected SNR flag with valid ASR text)
+                AudioClip quietUsbClip = AttenuatePcm16Clip(stdAudio.Audio, 0.015);
+                AudioQualityReport rejectedQuality = new AudioQualityReport(
+                    AudioQualityStatus.Rejected,
+                    new[] { AudioQualityIssue.LowInputLevel, AudioQualityIssue.ExcessNoise },
+                    quietUsbClip.Duration, 0.001, 0.003, 0.0, 0.5, 0.0002, 12.0);
+                PronunciationAssessmentResult realQuiet = await scorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three books.", quietUsbClip,
+                        rejectedQuality, Guid.NewGuid(), Guid.NewGuid(), "I have three books"),
+                    CancellationToken.None);
+                Equal(PronunciationAssessmentStatus.Completed, realQuiet.Status,
+                    "Quiet USB mic with recognized speech must still complete scoring instead of AudioRejected");
+                True(realQuiet.ScoreSummary != null && realQuiet.ScoreSummary.OverallScore >= 80.0,
+                    $"Expected quiet USB mic score >= 80 after unit-variance normalization, got {realQuiet.ScoreSummary?.OverallScore:F1}");
+
                 SpeechSynthesisResult misAudio = await tts.SynthesizeAsync("I have free box.", CancellationToken.None);
                 PronunciationAssessmentResult realMis = await scorer.AssessAsync(
                     new PronunciationAssessmentRequest("I have three books.", misAudio.Audio,
@@ -1144,6 +1167,41 @@ internal static class Program
                     $"Expected real ONNX omitted completeness <= 75%, got {realOmit.ScoreSummary.CompletenessScore:F1}");
             }
         }
+    }
+
+    private static AudioClip AttenuatePcm16Clip(AudioClip clip, double gain)
+    {
+        byte[] raw = clip.CopyWaveData();
+        int dataOffset = 44;
+        if (raw.Length >= 12 && raw[0] == 'R' && raw[1] == 'I')
+        {
+            int pos = 12;
+            while (pos + 8 <= raw.Length)
+            {
+                int chunkSize = BitConverter.ToInt32(raw, pos + 4);
+                if (raw[pos] == 'd' && raw[pos + 1] == 'a' && raw[pos + 2] == 't' && raw[pos + 3] == 'a')
+                {
+                    dataOffset = pos + 8;
+                    break;
+                }
+                if (chunkSize < 0) break;
+                pos += 8 + chunkSize + (chunkSize & 1);
+            }
+        }
+        else
+        {
+            dataOffset = 0;
+        }
+        for (int i = dataOffset; i + 1 < raw.Length; i += 2)
+        {
+            short sample = BitConverter.ToInt16(raw, i);
+            int scaled = (int)Math.Round(sample * gain);
+            if (scaled > short.MaxValue) scaled = short.MaxValue;
+            else if (scaled < short.MinValue) scaled = short.MinValue;
+            raw[i] = (byte)(scaled & 0xFF);
+            raw[i + 1] = (byte)((scaled >> 8) & 0xFF);
+        }
+        return new AudioClip(raw, clip.SampleRate, clip.Channels, clip.BitsPerSample, clip.Duration);
     }
 
     private static float[] BuildSyntheticCtcLogits(

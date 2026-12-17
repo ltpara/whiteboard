@@ -118,10 +118,57 @@ namespace Whiteboard.App
             return new FollowAlongMatchResult(evaluated, matched, total);
         }
 
+        private static readonly Regex EitherOrQuestionRegex = new Regex(
+            @"(?:prefer|like|want|choose|pick|eat|drink|watch|play|visit|love)\s+([a-zA-Z][a-zA-Z\s'-]{0,20}?)\s+or\s+([a-zA-Z][a-zA-Z\s'-]{0,20}?)(?:\s+(?:better|more|best|first|today|now))?\s*\?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex AreOrIsChoiceRegex = new Regex(
+            @"(?:is|are|was|were)\s+(?:it|they|he|she|the\s+[a-zA-Z]+)\s+([a-zA-Z][a-zA-Z\s'-]{0,18}?)\s+or\s+([a-zA-Z][a-zA-Z\s'-]{0,18}?)\s*\?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public static string[] GenerateReplyHints(string tutorReply, string[] scenarioFallbacks, TutorDifficultyLevel difficulty)
         {
-            string lower = (tutorReply ?? string.Empty).ToLowerInvariant();
+            string raw = (tutorReply ?? string.Empty).Trim();
+            if (raw.Length == 0)
+            {
+                return scenarioFallbacks != null && scenarioFallbacks.Length > 0
+                    ? scenarioFallbacks.Take(3).ToArray()
+                    : Array.Empty<string>();
+            }
+
+            // Focus on the actual question sentence (if the tutor asked one) so earlier praise
+            // doesn't steer the reply hints off-topic.
+            string focusSentence = ExtractFocusQuestion(raw);
+            string lower = focusSentence.ToLowerInvariant();
+            string fullLower = raw.ToLowerInvariant();
             bool beginner = difficulty == TutorDifficultyLevel.Beginner;
+
+            // 1. Dynamic "A or B?" choice extraction directly from the tutor's exact question
+            Match choiceMatch = EitherOrQuestionRegex.Match(focusSentence);
+            if (choiceMatch.Success)
+            {
+                string optA = CleanChoiceOption(choiceMatch.Groups[1].Value);
+                string optB = CleanChoiceOption(choiceMatch.Groups[2].Value);
+                if (optA.Length > 0 && optB.Length > 0 && !string.Equals(optA, optB, StringComparison.OrdinalIgnoreCase))
+                {
+                    return beginner
+                        ? new[] { $"I like {optA}!", $"I like {optB}!", "I like both!" }
+                        : new[] { $"I prefer {optA}!", $"I like {optB} better.", $"Actually, I enjoy both {optA} and {optB}!" };
+                }
+            }
+
+            Match adjChoice = AreOrIsChoiceRegex.Match(focusSentence);
+            if (adjChoice.Success)
+            {
+                string optA = CleanChoiceOption(adjChoice.Groups[1].Value);
+                string optB = CleanChoiceOption(adjChoice.Groups[2].Value);
+                if (optA.Length > 0 && optB.Length > 0 && !string.Equals(optA, optB, StringComparison.OrdinalIgnoreCase))
+                {
+                    return beginner
+                        ? new[] { $"It is {optA}!", $"It is {optB}!", "A little of both!" }
+                        : new[] { $"I think it's {optA}!", $"It is definitely {optB}.", $"Sometimes {optA}, and sometimes {optB}." };
+                }
+            }
 
             if (lower.Contains("your name") || lower.Contains("who are you"))
             {
@@ -130,19 +177,40 @@ namespace Whiteboard.App
                     : new[] { "My name is Tom, nice to meet you!", "You can call me Lily.", "I'm a student in grade five." };
             }
 
+            if (lower.Contains("color") || lower.Contains("colour"))
+            {
+                return beginner
+                    ? new[] { "I like blue!", "My favorite color is green.", "It is red and yellow." }
+                    : new[] { "My favorite color is sky blue!", "I really like green because it feels fresh.", "I love bright yellow and orange." };
+            }
+
             if (lower.Contains("breakfast") || lower.Contains("lunch") || lower.Contains("dinner") ||
-                lower.Contains("eat") || lower.Contains("food") || lower.Contains("drink") || lower.Contains("menu") || lower.Contains("order"))
+                lower.Contains("eat") || lower.Contains("food") || lower.Contains("drink") || lower.Contains("menu") || lower.Contains("order") || lower.Contains("fruit"))
             {
                 return beginner
                     ? new[] { "I ate eggs and milk.", "I like apples!", "Some juice, please." }
                     : new[] { "I had eggs and milk for breakfast.", "My favorite food is noodles.", "I would like some orange juice, please." };
             }
 
-            if (lower.Contains("weather") || lower.Contains("sunny") || lower.Contains("rain"))
+            if (lower.Contains("weather") || lower.Contains("sunny") || lower.Contains("rain") || lower.Contains("season"))
             {
                 return beginner
-                    ? new[] { "It is sunny today!", "It is a little cold.", "I like warm days." }
-                    : new[] { "It is sunny and warm today!", "It's a bit windy outside.", "I like playing outside on sunny days." };
+                    ? new[] { "It is sunny today!", "I like spring best.", "It is a little cool." }
+                    : new[] { "It is sunny and warm today!", "My favorite season is autumn because it's cool.", "I like playing outside when it's sunny." };
+            }
+
+            if (lower.Contains("family") || lower.Contains("mother") || lower.Contains("father") || lower.Contains("mom") || lower.Contains("dad") || lower.Contains("brother") || lower.Contains("sister") || lower.Contains("friend"))
+            {
+                return beginner
+                    ? new[] { "I went with my mom.", "My best friend is Amy.", "We had a great time!" }
+                    : new[] { "I spent time with my family and it was fun!", "My best friend is very kind and funny.", "We love doing things together on weekends." };
+            }
+
+            if (lower.Contains("music") || lower.Contains("song") || lower.Contains("sing") || lower.Contains("movie") || lower.Contains("book") || lower.Contains("story") || lower.Contains("read"))
+            {
+                return beginner
+                    ? new[] { "I like fun stories!", "This song is great.", "I read it yesterday." }
+                    : new[] { "I love exciting adventure stories!", "I like listening to cheerful pop songs.", "My favorite part was the happy ending!" };
             }
 
             if (lower.Contains("school") || lower.Contains("subject") || lower.Contains("class") || lower.Contains("teacher") || lower.Contains("homework"))
@@ -152,45 +220,89 @@ namespace Whiteboard.App
                     : new[] { "My favorite subject is English.", "I had a great day at school today!", "I like reading stories in the library." };
             }
 
-            if (lower.Contains("hobby") || lower.Contains("weekend") || lower.Contains("free time") || lower.Contains("sport") || lower.Contains("play") || lower.Contains("game"))
+            if (lower.Contains("hobby") || lower.Contains("weekend") || lower.Contains("free time") || lower.Contains("sport") || lower.Contains("play") || lower.Contains("game") || lower.Contains("football") || lower.Contains("basketball"))
             {
                 return beginner
                     ? new[] { "I like basketball.", "I like drawing!", "I went to the park." }
                     : new[] { "I like playing basketball after school.", "I went to the park with my family.", "I enjoy reading and listening to music." };
             }
 
-            if (lower.Contains("animal") || lower.Contains("pet") || lower.Contains("dog") || lower.Contains("cat") || lower.Contains("panda"))
+            if (lower.Contains("animal") || lower.Contains("pet") || lower.Contains("dog") || lower.Contains("cat") || lower.Contains("panda") || lower.Contains("zoo"))
             {
                 return beginner
-                    ? new[] { "I like pandas!", "Dogs are cute.", "I have a little cat." }
-                    : new[] { "My favorite animal is the giant panda.", "I love dogs because they are friendly.", "I saw cute animals at the zoo!" };
+                    ? new[] { "I like pandas!", "I saw monkeys too.", "They were so cute!" }
+                    : new[] { "My favorite animal at the zoo was the giant panda.", "I also saw playful monkeys and tall giraffes!", "I love animals because they are so cute." };
             }
 
-            if (lower.Contains("travel") || lower.Contains("visit") || lower.Contains("london") || lower.Contains("subway") || lower.Contains("museum") || lower.Contains("trip"))
+            if (lower.Contains("travel") || lower.Contains("visit") || lower.Contains("london") || lower.Contains("subway") || lower.Contains("museum") || lower.Contains("trip") || lower.Contains("country") || lower.Contains("city"))
             {
                 return beginner
-                    ? new[] { "I want to visit London.", "Let's take the train!", "Where is the museum?" }
-                    : new[] { "I would love to visit London one day.", "We went there by train and had fun.", "Excuse me, how do I get to the museum?" };
+                    ? new[] { "I want to visit London.", "We went by train!", "It was so much fun!" }
+                    : new[] { "I would love to visit Beijing or London one day.", "We went there by train and took lots of photos.", "The best part of the trip was seeing new places!" };
             }
 
-            if (lower.Contains("how are you") || lower.Contains("how was your day") || lower.Contains("feeling"))
+            if (lower.Contains("how are you") || lower.Contains("how was your day") || lower.Contains("feeling") || lower.Contains("ready to"))
             {
                 return beginner
-                    ? new[] { "I am very happy!", "I'm fine, thank you!", "I had a good day." }
-                    : new[] { "I'm doing great today, thank you!", "I had a really fun day at school.", "I'm a little tired, but happy!" };
+                    ? new[] { "I am very happy!", "I'm fine, thank you!", "Yes, I am ready!" }
+                    : new[] { "I'm doing great today, thank you!", "I had a really fun day at school.", "Yes, I'm ready to practice speaking!" };
             }
 
-            if (lower.Contains("do you ") || lower.Contains("did you ") || lower.Contains("have you ") || lower.Contains("can you ") || lower.Contains("would you "))
+            if (lower.Contains("why ") || lower.Contains("what makes"))
             {
                 return beginner
-                    ? new[] { "Yes, I do!", "Yes, I did!", "No, not yet." }
-                    : new[] { "Yes, I really enjoy it!", "Yes, I did! It was a lot of fun.", "Not yet, but I would like to try!" };
+                    ? new[] { "Because it is fun!", "Because I like it!", "It makes me happy." }
+                    : new[] { "Because it's really interesting and fun!", "I love it because it makes me feel happy.", "It's a great way to learn something new." };
             }
 
-            if (scenarioFallbacks != null && scenarioFallbacks.Length > 0)
+            if (lower.Contains("when ") || lower.Contains("what time") || lower.Contains("how often"))
+            {
+                return beginner
+                    ? new[] { "Every day!", "On weekends.", "At seven o'clock." }
+                    : new[] { "I usually do it every weekend.", "I do it after school around five o'clock.", "About two or three times a week." };
+            }
+
+            if (lower.Contains("do you ") || lower.Contains("did you ") || lower.Contains("have you ") || lower.Contains("can you ") || lower.Contains("would you ") || lower.Contains("are you ") || lower.Contains("aren't they"))
+            {
+                return beginner
+                    ? new[] { "Yes, I do!", "Yes, I did!", "Not yet, I want to try!" }
+                    : new[] { "Yes, definitely! I really enjoyed it.", "Yes, I did! It was a lot of fun.", "Not yet, but I would love to try it!" };
+            }
+
+            // Only use static scenario starters for an initial greeting, never mid-conversation.
+            if ((fullLower.Contains("hi!") || fullLower.Contains("hello") || fullLower.Contains("welcome")) &&
+                scenarioFallbacks != null && scenarioFallbacks.Length > 0)
+            {
                 return scenarioFallbacks.Take(3).ToArray();
+            }
 
-            return new[] { "That sounds great!", "Can you tell me more?", "Let's practice another sentence!" };
+            return beginner
+                ? new[] { "Yes, I think so!", "That sounds fun!", "Can you tell me more?" }
+                : new[] { "That sounds really interesting!", "I think so too! Tell me more about it.", "I'd love to try that sometime!" };
+        }
+
+        private static string ExtractFocusQuestion(string text)
+        {
+            int qMark = text.LastIndexOf('?');
+            if (qMark < 0) return text;
+
+            int start = qMark - 1;
+            while (start > 0)
+            {
+                char ch = text[start - 1];
+                if (ch == '.' || ch == '!' || ch == '?' || ch == '\n')
+                    break;
+                start--;
+            }
+            return text.Substring(start, qMark - start + 1).Trim();
+        }
+
+        private static string CleanChoiceOption(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string s = raw.Trim(' ', ',', '.', '?', '!', '"', '\'');
+            if (s.Length > 24 || s.Split(' ').Length > 3) return string.Empty;
+            return s;
         }
 
         public static TutorCharacterKind ResolveCharacterForSpeaker(int speakerId, out string displayName, out string subtitle)
@@ -222,6 +334,24 @@ namespace Whiteboard.App
                     subtitle = "AI 卡通英语外教 · 课堂伴学";
                     return TutorCharacterKind.FemaleAcademy;
             }
+        }
+
+        /// <summary>
+        /// Sanitizes engine/provider labels for end-user UI: hides all local model names and
+        /// returns only "online" when an active online service produced the result.
+        /// </summary>
+        public static string FormatOnlineEngineTag(string rawProviderOrEngine)
+        {
+            if (string.IsNullOrWhiteSpace(rawProviderOrEngine)) return string.Empty;
+            string text = rawProviderOrEngine.Trim();
+            if (text.Contains("已回退")) return string.Empty;
+            if (text.IndexOf("online", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.Contains("在线") ||
+                text.IndexOf("azure", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "online";
+            }
+            return string.Empty;
         }
 
         private static string CleanToken(string raw)

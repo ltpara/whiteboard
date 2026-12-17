@@ -13,7 +13,7 @@ namespace Whiteboard.App
 {
     // LLamaSharp's native bindings require the modern .NET runtime. Keep one local
     // worker per tutor window and serialize inference so the weights stay loaded.
-    internal sealed class TutorProcessService : ILocalConversationService, IGrammarFeedbackService, ITranslationService
+    internal sealed class TutorProcessService : ILocalConversationService, IGrammarFeedbackService, ITranslationService, IReplyHintService
     {
         private readonly string _modelDirectory;
         private readonly SemaphoreSlim _queue = new SemaphoreSlim(1, 1);
@@ -48,6 +48,29 @@ namespace Whiteboard.App
 
         public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken token) =>
             ReplyAsync(request, null, token);
+
+        public async Task<System.Collections.Generic.IReadOnlyList<string>> SuggestRepliesAsync(
+            ReplyHintRequest request, CancellationToken token)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (!IsModelAvailable) return Array.Empty<string>();
+
+            JsonElement response = await ExchangeAsync(
+                new
+                {
+                    SuggestHintsTutorReply = request.TutorReply,
+                    request.LastStudentText,
+                    request.ClassroomTopic,
+                    Difficulty = (int)request.Difficulty,
+                    request.History
+                },
+                null,
+                token).ConfigureAwait(false);
+            string[] hints = response.TryGetProperty("Hints", out JsonElement hintsProp)
+                ? hintsProp.Deserialize<string[]>()
+                : null;
+            return hints ?? Array.Empty<string>();
+        }
 
         public async Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> progress, CancellationToken token)
         {

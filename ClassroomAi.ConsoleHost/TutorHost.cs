@@ -54,6 +54,24 @@ internal sealed class TutorHost : IProgress<string>
                     result.ProviderName
                 });
             }
+            else if (input.TryGetProperty("SuggestHintsTutorReply", out var hintTutorReply))
+            {
+                var history = input.TryGetProperty("History", out var histProp)
+                    ? histProp.Deserialize<ConversationMessage[]>()
+                    : Array.Empty<ConversationMessage>();
+                string lastStudent = input.TryGetProperty("LastStudentText", out var lastStuProp)
+                    ? lastStuProp.GetString()
+                    : string.Empty;
+                string topic = input.TryGetProperty("ClassroomTopic", out var topicProp)
+                    ? topicProp.GetString()
+                    : string.Empty;
+                TutorDifficultyLevel difficulty = input.TryGetProperty("Difficulty", out var diffProp)
+                    ? (TutorDifficultyLevel)diffProp.GetInt32()
+                    : TutorDifficultyLevel.Intermediate;
+                var request = new ReplyHintRequest(hintTutorReply.GetString(), lastStudent, topic, difficulty, history);
+                var hints = await service.SuggestRepliesAsync(request, token);
+                Send(new { Hints = hints });
+            }
             else if (input.TryGetProperty("StudentText", out var text))
             {
                 var history = input.GetProperty("History").Deserialize<ConversationMessage[]>();

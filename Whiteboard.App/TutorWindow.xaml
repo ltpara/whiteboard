@@ -2,12 +2,13 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Whiteboard.App"
-        Title="AI 英语外教" Width="1180" Height="800" MinWidth="920" MinHeight="650"
+        Title="AI 英语外教" Width="1220" Height="800" MinWidth="680" MinHeight="540"
         ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         FontFamily="{StaticResource UiFont}" Foreground="#0F172A"
         TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
         TextOptions.TextHintingMode="Fixed"
         SnapsToDevicePixels="True" UseLayoutRounding="True"
+        SizeChanged="Window_SizeChanged"
         PreviewKeyDown="Window_PreviewKeyDown" Closed="Window_Closed">
     <Window.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -411,22 +412,16 @@
         <!-- ================= Main Two-Row Storybook Classroom Layout ================= -->
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="64" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Row 0: Playful Storybook Top Header Bar -->
-            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2EAF6" BorderThickness="0,0,0,2" Padding="18,0">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: Storybook Brand Badge + Scenario Picker -->
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="38" Height="38" CornerRadius="13" Margin="0,0,10,0"
+            <!-- Row 0: Responsive Playful Storybook Top Header Bar (auto-wraps on narrow windows; never hides buttons) -->
+            <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2EAF6" BorderThickness="0,0,0,2" Padding="14,8">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Group 1: Storybook Brand Badge + Scenario Picker -->
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,12,3">
+                        <Border Width="36" Height="36" CornerRadius="12" Margin="0,0,8,0"
                                 BorderBrush="#1D4ED8" BorderThickness="1.5,1.5,1.5,3.5">
                             <Border.Background>
                                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -436,80 +431,83 @@
                             </Border.Background>
                             <Path Data="M12 3 A4 4 0 0 1 16 7 V12 A4 4 0 0 1 8 12 V7 A4 4 0 0 1 12 3 Z M6 11 A6 6 0 0 0 18 11 M12 17 V21 M9 21 H15"
                                   Stroke="White" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Width="19" Height="19" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                  Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
-                        <TextBlock Text="AI 英语外教" FontSize="18" FontWeight="Bold" Foreground="#0F172A"
-                                   VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBlock x:Name="HeaderBrandTitle" Text="AI 英语外教" FontSize="17" FontWeight="Bold" Foreground="#0F172A"
+                                   VerticalAlignment="Center" Margin="0,0,10,0" />
                         <ComboBox x:Name="ScenarioSelector" Style="{StaticResource FieldComboBox}"
-                                  Width="172" Height="36" FontSize="12.5"
+                                  Width="158" Height="34" FontSize="12.5"
                                   SelectionChanged="ScenarioSelector_SelectionChanged" />
                     </StackPanel>
 
-                    <!-- Center: Age-Graded Difficulty + Energy Star Pill -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
-                                HorizontalAlignment="Center" Margin="10,0">
+                    <!-- Group 2: K12 4-Level Difficulty (L1-L4) + Energy Star Pill -->
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,12,3">
                         <Border Background="#EEF4FC" BorderBrush="#D6E4F7" BorderThickness="1"
-                                CornerRadius="17" Padding="3" Margin="0,0,10,0">
+                                CornerRadius="17" Padding="3" Margin="0,0,8,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="DifficultyBeginnerRadio" GroupName="TutorDifficultyGroup"
-                                             Content="🌱 启蒙" Style="{StaticResource SegmentRadio}" Height="28"
+                                             Content="🌱 启蒙" Style="{StaticResource SegmentRadio}" Height="28" Padding="8,0"
                                              ToolTip="小学低年级（1-3年级）：超短句 + 慢速 0.85x + 双语提示"
                                              Checked="DifficultyRadio_Checked" />
                                 <RadioButton x:Name="DifficultyIntermediateRadio" GroupName="TutorDifficultyGroup"
-                                             Content="📘 进阶" IsChecked="True" Style="{StaticResource SegmentRadio}" Height="28"
+                                             Content="📘 进阶" IsChecked="True" Style="{StaticResource SegmentRadio}" Height="28" Padding="8,0"
                                              ToolTip="小学高年级（4-6年级）：日常口语对话 + 开口提示"
                                              Checked="DifficultyRadio_Checked" />
                                 <RadioButton x:Name="DifficultyAdvancedRadio" GroupName="TutorDifficultyGroup"
-                                             Content="🚀 初中" Style="{StaticResource SegmentRadio}" Height="28"
+                                             Content="🚀 初中" Style="{StaticResource SegmentRadio}" Height="28" Padding="8,0"
                                              ToolTip="初中口语（7-9年级）：丰富表达 + 独立听力挑战"
+                                             Checked="DifficultyRadio_Checked" />
+                                <RadioButton x:Name="DifficultyHighSchoolRadio" GroupName="TutorDifficultyGroup"
+                                             Content="🎓 高中" Style="{StaticResource SegmentRadio}" Height="28" Padding="8,0"
+                                             ToolTip="高中口语（10-12年级）：CEFR B1-B2 思辨表达 + 1.05x 语速 + 高考口语严评"
                                              Checked="DifficultyRadio_Checked" />
                             </StackPanel>
                         </Border>
 
                         <!-- Energy Star Counter Pill -->
                         <Border x:Name="EnergyStarPill" Background="#FFFBEB" BorderBrush="#FCD34D"
-                                BorderThickness="1.5,1.5,1.5,3" CornerRadius="17" Padding="11,4"
+                                BorderThickness="1.5,1.5,1.5,3" CornerRadius="17" Padding="10,4"
                                 VerticalAlignment="Center" ToolTip="每开口对话 1 轮 +1 星，完成跟读小挑战 +2 星！">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Path Data="M 8,0 L 10.3,5.2 L 16,5.9 L 11.8,9.8 L 12.9,15.4 L 8,12.6 L 3.1,15.4 L 4.2,9.8 L 0,5.9 L 5.7,5.2 Z"
                                       Fill="#FBBF24" Stroke="#D97706" StrokeThickness="1"
-                                      Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0" />
-                                <TextBlock x:Name="EnergyStarText" Text="0 / 5" FontSize="13" FontWeight="Bold"
+                                      Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                <TextBlock x:Name="EnergyStarText" Text="0 / 5" FontSize="12.5" FontWeight="Bold"
                                            Foreground="#B45309" VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
-                    </StackPanel>
+                    </WrapPanel>
 
-                    <!-- Right: Classroom Quick Actions -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <ToggleButton x:Name="LargeTextCheckBox" Style="{StaticResource PillToggleButton}"
+                    <!-- Group 3: Classroom Quick Actions (wraps cleanly; never clipped) -->
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,3">
+                        <ToggleButton x:Name="LargeTextCheckBox" Style="{StaticResource PillToggleButton}" Height="34" Padding="10,0"
                                       Content="大字" Margin="0,0,6,0" ToolTip="一键放大课堂字体，适合白板投屏后排观看"
                                       Checked="LargeText_Changed" Unchecked="LargeText_Changed" />
-                        <ToggleButton x:Name="ShowTranslationsCheckBox" Style="{StaticResource PillToggleButton}"
+                        <ToggleButton x:Name="ShowTranslationsCheckBox" Style="{StaticResource PillToggleButton}" Height="34" Padding="10,0"
                                       Content="双语" IsChecked="True" Margin="0,0,6,0"
                                       Checked="ShowTranslations_Checked" Unchecked="ShowTranslations_Unchecked" />
-                        <Button x:Name="TranscriptMenuButton" Style="{StaticResource PillButton}" Height="36"
+                        <Button x:Name="TranscriptMenuButton" Style="{StaticResource PillButton}" Height="34" Padding="10,0"
                                 Content="📄 记录" Margin="0,0,6,0" Click="TranscriptMenuButton_Click"
                                 ToolTip="导出 Word(.docx)/TXT/JSON 课堂记录、导入英语教案素材或汇总重点到白板" />
-                        <Button x:Name="SettingsDrawerButton" Style="{StaticResource PillButton}" Height="36"
+                        <Button x:Name="SettingsDrawerButton" Style="{StaticResource PillButton}" Height="34" Padding="10,0"
                                 Content="⚙ 设置" Margin="0,0,6,0" Click="SettingsDrawerButton_Click" />
-                        <Button x:Name="RestartButton" Style="{StaticResource PillButton}" Height="36"
+                        <Button x:Name="RestartButton" Style="{StaticResource PillButton}" Height="34" Padding="10,0"
                                 Content="新对话" Margin="0,0,6,0" Click="NewSession_Click" />
-                        <Button Style="{StaticResource PillButton}" Height="36" Content="关闭" Click="CloseButton_Click" />
-                    </StackPanel>
-                </Grid>
+                        <Button Style="{StaticResource PillButton}" Height="34" Padding="10,0" Content="关闭" Click="CloseButton_Click" />
+                    </WrapPanel>
+                </WrapPanel>
             </Border>
 
-            <!-- Row 1: Two-Column Storybook Stage -->
-            <Grid Grid.Row="1" Margin="18,14,18,16">
+            <!-- Row 1: Responsive Two-Column Storybook Stage -->
+            <Grid x:Name="MainStageGrid" Grid.Row="1" Margin="16,12,16,14">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="296" />
-                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition x:Name="LeftStageColumn" Width="286" />
+                    <ColumnDefinition x:Name="StageGapColumn" Width="14" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- ========== Left Column: Cartoon Virtual Tutor Stage ========== -->
-                <Border Grid.Column="0" CornerRadius="22" BorderBrush="#BFDBFE" BorderThickness="2,2,2,5" Padding="16,14">
+                <!-- ========== Left Column: Cartoon Virtual Tutor Stage (scrollable on short windows) ========== -->
+                <Border Grid.Column="0" CornerRadius="22" BorderBrush="#BFDBFE" BorderThickness="2,2,2,5" Padding="14,12">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                             <GradientStop Color="#FFFFFF" Offset="0" />
@@ -520,12 +518,13 @@
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="18" ShadowDepth="3" Direction="270" Opacity="0.07" Color="#1E3A8A" />
                     </Border.Effect>
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
                         <!-- Scene Theme Pill + Cartoon Avatar + Tutor Identity -->
                         <StackPanel Grid.Row="0" HorizontalAlignment="Center">
@@ -633,7 +632,8 @@
                                 </Grid>
                             </Button>
                         </StackPanel>
-                    </Grid>
+                        </Grid>
+                    </ScrollViewer>
                 </Border>
 
                 <!-- ========== Right Column: Challenge Card + Chat Stream + Hint Chips + Voice Dock ========== -->
@@ -777,28 +777,28 @@
                         <Border x:Name="WordSpotlightBanner" Grid.Row="1" Visibility="Collapsed"
                                 Background="#FFFBEB" BorderBrush="#FCD34D" BorderThickness="1.5"
                                 CornerRadius="14" Padding="12,8" Margin="0,0,0,8">
-                            <DockPanel LastChildFill="True">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="SpotlightSpeakButton" Content="🔊 慢读"
-                                            Style="{StaticResource PillButton}" Height="34" Padding="10,0" Margin="0,0,6,0"
-                                            Click="SpotlightSpeakWord_Click" />
-                                    <Button x:Name="SpotlightPinFlashcardButton" Content="🃏 生成闪卡到白板"
-                                            Style="{StaticResource PrimaryPillButton}" Height="34" Padding="12,0" Margin="0,0,6,0"
-                                            ToolTip="把该单词做成可翻面单词闪卡插入白板"
-                                            Click="SpotlightPinFlashcard_Click" />
-                                    <Button Content="✕" Style="{StaticResource PillButton}" Width="32" Height="32" Padding="0"
-                                            Click="CloseWordSpotlight_Click" />
-                                </StackPanel>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel VerticalAlignment="Center" Margin="0,2,12,2">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="📖 点词卡 · " FontSize="12" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center" />
                                         <TextBlock x:Name="SpotlightWordText" FontSize="17" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center" />
                                         <TextBlock x:Name="SpotlightPhoneticText" FontSize="13.5" Foreground="#2563EB" Margin="8,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock x:Name="SpotlightMeaningText" FontSize="13" Foreground="#334155"
-                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                               TextWrapping="Wrap" MaxWidth="420" Margin="0,2,0,0" />
                                 </StackPanel>
-                            </DockPanel>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,2">
+                                    <Button x:Name="SpotlightSpeakButton" Content="🔊 慢读"
+                                            Style="{StaticResource PillButton}" Height="32" Padding="10,0" Margin="0,0,6,0"
+                                            Click="SpotlightSpeakWord_Click" />
+                                    <Button x:Name="SpotlightPinFlashcardButton" Content="🃏 生成闪卡到白板"
+                                            Style="{StaticResource PrimaryPillButton}" Height="32" Padding="10,0" Margin="0,0,6,0"
+                                            ToolTip="把该单词做成可翻面单词闪卡插入白板"
+                                            Click="SpotlightPinFlashcard_Click" />
+                                    <Button Content="✕" Style="{StaticResource PillButton}" Width="30" Height="30" Padding="0"
+                                            Click="CloseWordSpotlight_Click" />
+                                </WrapPanel>
+                            </WrapPanel>
                         </Border>
 
                         <Border Grid.Row="2" Background="#FFFFFF" BorderBrush="#D8E5F7" BorderThickness="2,2,2,4"
@@ -936,18 +936,18 @@
                                                  VerticalScrollBarVisibility="Auto"
                                                  KeyDown="RecognitionReviewTextBox_KeyDown" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Right">
                                         <Button x:Name="SendReviewedVoiceButton" Content="✓ 发送"
-                                                Style="{StaticResource PrimaryPillButton}" Height="34" Padding="14,0"
-                                                Margin="0,0,6,0" Click="SendReviewedVoiceButton_Click" />
+                                                Style="{StaticResource PrimaryPillButton}" Height="34" Padding="12,0"
+                                                Margin="0,2,6,0" Click="SendReviewedVoiceButton_Click" />
                                         <Button x:Name="RetryReviewedVoiceButton" Content="🎤 重录"
-                                                Style="{StaticResource PillButton}" Height="34" Padding="12,0"
-                                                Margin="0,0,6,0" Background="#FFF1F2" BorderBrush="#FDA4AF" Foreground="#E11D48"
+                                                Style="{StaticResource PillButton}" Height="34" Padding="10,0"
+                                                Margin="0,2,6,0" Background="#FFF1F2" BorderBrush="#FDA4AF" Foreground="#E11D48"
                                                 Click="RetryReviewedVoiceButton_Click" />
                                         <Button x:Name="CancelReviewedVoiceButton" Content="✕ 取消"
-                                                Style="{StaticResource PillButton}" Height="34" Padding="11,0"
-                                                Click="CancelReviewedVoiceButton_Click" />
-                                    </StackPanel>
+                                                Style="{StaticResource PillButton}" Height="34" Padding="10,0"
+                                                Margin="0,2,0,0" Click="CancelReviewedVoiceButton_Click" />
+                                    </WrapPanel>
                                 </Grid>
                             </Border>
 
@@ -959,21 +959,21 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Left: Hold-to-Talk + Show Hints Pill + Cancel Active Turn -->
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                <!-- Left: Hold-to-Talk + Show Hints Pill + Cancel Active Turn (wraps cleanly on narrow windows) -->
+                                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                                     <ToggleButton x:Name="HoldToTalkCheckBox" Style="{StaticResource PillToggleButton}"
-                                                  Content="按住说话" Height="36" Padding="12,0" Margin="0,0,8,0"
+                                                  Content="按住说话" Height="36" Padding="10,0" Margin="0,2,6,2"
                                                   Checked="HoldToTalk_Changed" Unchecked="HoldToTalk_Changed" />
-                                    <Button x:Name="ShowHintsPillButton" Style="{StaticResource PillButton}" Height="36"
-                                            Content="💡 开口提示" Visibility="Collapsed" Margin="0,0,8,0"
+                                    <Button x:Name="ShowHintsPillButton" Style="{StaticResource PillButton}" Height="36" Padding="10,0"
+                                            Content="💡 开口提示" Visibility="Collapsed" Margin="0,2,6,2"
                                             Background="#FFFBEB" BorderBrush="#FCD34D" Foreground="#B45309"
                                             Click="ToggleHintsVisibility_Click" />
-                                    <Button x:Name="CancelTurnButton" Style="{StaticResource PillButton}" Height="36"
-                                            Content="✕ 取消重说" Visibility="Collapsed"
+                                    <Button x:Name="CancelTurnButton" Style="{StaticResource PillButton}" Height="36" Padding="10,0"
+                                            Content="✕ 取消重说" Visibility="Collapsed" Margin="0,2,6,2"
                                             Background="#FFF1F2" BorderBrush="#FDA4AF" Foreground="#E11D48"
                                             ToolTip="中止当前回复并撤回刚才的误识别发言"
                                             Click="CancelTurnButton_Click" />
-                                </StackPanel>
+                                </WrapPanel>
 
                                 <!-- Center: Prominent 3D Cartoon Circular Mic Button -->
                                 <StackPanel Grid.Column="1" HorizontalAlignment="Center">
@@ -1068,8 +1068,8 @@
                     <Grid Grid.Row="0" Margin="0,0,0,14">
                         <StackPanel>
                             <TextBlock Text="语音与翻译设置" FontSize="18" FontWeight="Bold" Foreground="#0F172A" />
-                            <TextBlock x:Name="EngineBadgeText" Text="SenseVoice · Kokoro · 本地 Qwen"
-                                       FontSize="11.5" Foreground="#64748B" Margin="0,3,0,0" />
+                            <TextBlock x:Name="EngineBadgeText" Text="" Visibility="Collapsed"
+                                       FontSize="11.5" FontWeight="SemiBold" Foreground="#2563EB" Margin="0,3,0,0" />
                         </StackPanel>
                         <Button Content="✕" Width="34" Height="34" HorizontalAlignment="Right" VerticalAlignment="Top"
                                 Style="{StaticResource PillButton}" Padding="0"
@@ -1080,9 +1080,9 @@
                         <StackPanel>
                             <!-- Neural Tutor Voice Section -->
                             <TextBlock Text="外教与中文语音合成" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
-                            <Border Background="#F0F7FF" BorderBrush="#BFDBFE" BorderThickness="1.2"
+                            <Border x:Name="DrawerVoiceEngineBanner" Visibility="Collapsed" Background="#F0F7FF" BorderBrush="#BFDBFE" BorderThickness="1.2"
                                     CornerRadius="12" Padding="12,9" Margin="0,0,0,12">
-                                <TextBlock x:Name="DrawerVoiceEngineText" Text="英文：Kokoro v1.0 · 中文：Kokoro v1.1-zh 专精普通话"
+                                <TextBlock x:Name="DrawerVoiceEngineText" Text=""
                                            FontSize="12.5" Foreground="#1E40AF" TextWrapping="Wrap" />
                             </Border>
 
@@ -1152,26 +1152,26 @@
                             <!-- Translation Backend Section -->
                             <Border Height="1" Background="#E2E8F0" Margin="0,0,0,18" />
                             <TextBlock Text="中英翻译引擎" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
-                            <Border Background="#F0F7FF" BorderBrush="#BFDBFE" BorderThickness="1.2"
-                                    CornerRadius="12" Padding="12,10" Margin="0,0,0,12">
-                                <TextBlock x:Name="DrawerTranslationBackendText" Text="本地 Qwen 离线翻译"
-                                           FontSize="12.5" Foreground="#1E40AF" TextWrapping="Wrap" />
+                            <Border x:Name="DrawerTranslationBackendBanner" Visibility="Collapsed" Background="#F0F7FF" BorderBrush="#BFDBFE" BorderThickness="1.2"
+                                    CornerRadius="12" Padding="12,8" Margin="0,0,0,12">
+                                <TextBlock x:Name="DrawerTranslationBackendText" Text=""
+                                           FontSize="12.5" FontWeight="SemiBold" Foreground="#1E40AF" TextWrapping="Wrap" />
                             </Border>
-                            <Button x:Name="TranslationSettingsButton" Content="配置 DeepSeek / OpenAI 翻译 API…"
+                            <Button x:Name="TranslationSettingsButton" Content="在线接口设置…"
                                     Style="{StaticResource PrimaryPillButton}" HorizontalAlignment="Stretch" Height="38"
                                     Visibility="Collapsed" Click="TranslationSettingsButton_Click" />
 
                             <!-- Pronunciation Assessment Engine Section -->
                             <Border Height="1" Background="#E2E8F0" Margin="0,20,0,18" />
-                            <TextBlock Text="发音准确性评测引擎" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
-                            <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1.2"
-                                    CornerRadius="12" Padding="12,10" Margin="0,0,0,12">
-                                <TextBlock x:Name="DrawerPronunciationBackendText" Text="本地离线 Wav2Vec2-GOP 声学评测"
-                                           FontSize="12.5" Foreground="#166534" TextWrapping="Wrap" />
+                            <TextBlock Text="发音准确性评测" FontSize="14" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,8" />
+                            <Border x:Name="DrawerPronunciationBackendBanner" Visibility="Collapsed" Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1.2"
+                                    CornerRadius="12" Padding="12,8" Margin="0,0,0,12">
+                                <TextBlock x:Name="DrawerPronunciationBackendText" Text=""
+                                           FontSize="12.5" FontWeight="SemiBold" Foreground="#166534" TextWrapping="Wrap" />
                             </Border>
                             <StackPanel x:Name="AzurePronunciationConfigPanel" Visibility="Collapsed">
                                 <CheckBox x:Name="AzurePronunciationEnabledCheckBox"
-                                          Content="启用在线 Azure 发音评测（可选，断网自动回退本地）"
+                                          Content="启用在线发音评测（可选，断网自动回退）"
                                           FontSize="12" Foreground="#334155" Margin="2,0,0,10"
                                           VerticalContentAlignment="Center" />
                                 <TextBlock Text="Azure 区域 (Region，如 eastasia)" FontSize="12" Foreground="#64748B" Margin="0,0,0,4" />

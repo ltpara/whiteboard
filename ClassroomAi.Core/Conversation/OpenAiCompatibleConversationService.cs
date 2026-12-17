@@ -19,7 +19,7 @@ namespace ClassroomAi.Core.Conversation
     /// endpoint with Server-Sent Events (SSE) streaming into <see cref="IProgress{T}"/> for low-latency
     /// sentence-by-sentence TTS synthesis.
     /// </summary>
-    public sealed class OpenAiCompatibleConversationService : ILocalConversationService
+    public sealed class OpenAiCompatibleConversationService : ILocalConversationService, IReplyHintService
     {
         private readonly Func<OpenAiCompatibleTranslationOptions> _optionsProvider;
         private readonly HttpClient _httpClient;
@@ -67,6 +67,203 @@ namespace ClassroomAi.Core.Conversation
         public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken)
         {
             return ReplyAsync(request, null, cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<string>> SuggestRepliesAsync(
+            ReplyHintRequest request, CancellationToken cancellationToken)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            ThrowIfDisposed();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string tutorReply = (request.TutorReply ?? string.Empty).Trim();
+            if (tutorReply.Length == 0)
+                return Array.Empty<string>();
+
+            OpenAiCompatibleTranslationOptions options = _optionsProvider();
+            if (options == null || !options.IsConfigured)
+                throw new InvalidOperationException("Online reply hint API is not configured.");
+
+            Uri endpoint = options.ResolveChatCompletionsUri();
+            string levelRule;
+            switch (request.Difficulty)
+            {
+                case TutorDifficultyLevel.Beginner:
+                    levelRule = "Each reply must be very short and simple (4-9 elementary words, grades 1-3).";
+                    break;
+                case TutorDifficultyLevel.Advanced:
+                    levelRule = "Each reply should be a natural, expressive sentence (9-16 words, grades 7-9).";
+                    break;
+                case TutorDifficultyLevel.HighSchool:
+                    levelRule = "Each reply should be a well-structured, idiomatic high-school speaking sentence (12-20 words, grades 10-12, CEFR B1-B2) giving a clear opinion with a brief reason.";
+                    break;
+                default:
+                    levelRule = "Each reply should be short and natural (6-12 words, grades 4-6).";
+                    break;
+            }
+
+            string systemPrompt =
+                "You help K12 English learners answer their English tutor's latest message. " +
+                "Generate exactly 3 distinct, natural spoken English replies that DIRECTLY answer the tutor's exact question or follow up on the exact topic just discussed. " +
+                levelRule + " " +
+                "Return ONLY strict JSON: {\"hints\":[\"reply 1\",\"reply 2\",\"reply 3\"]}. " +
+                "Rules: 1) Every reply must be directly relevant to the tutor's latest question; 2) Provide 3 different angles/choices; 3) Plain English ONLY, zero Chinese, zero numbering, zero markdown.";
+
+            var contextBuilder = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(request.ClassroomTopic))
+                contextBuilder.AppendLine("Topic: " + request.ClassroomTopic.Trim());
+            if (request.History != null && request.History.Count > 0)
+            {
+                int start = Math.Max(0, request.History.Count - 4);
+                contextBuilder.AppendLine("Recent dialogue:");
+                for (int i = start; i < request.History.Count; i++)
+                {
+                    ConversationMessage m = request.History[i];
+                    string speaker = m.Role == ClassroomRole.Tutor ? "Tutor" : (m.Role == ClassroomRole.Teacher ? "Teacher" : "Student");
+                    contextBuilder.AppendLine(speaker + ": " + LimitText(m.Text));
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(request.LastStudentText))
+            {
+                contextBuilder.AppendLine("Student: " + LimitText(request.LastStudentText));
+            }
+            contextBuilder.AppendLine("Tutor's latest message to answer: " + LimitText(tutorReply));
+            contextBuilder.Append("Return JSON with 3 direct student replies:");
+
+            var payload = new
+            {
+                model = options.Model,
+                temperature = 0.55,
+                max_tokens = 220,
+                stream = false,
+                messages = new[]
+                {
+                    new { role = "system", content = systemPrompt },
+                    new { role = "user", content = contextBuilder.ToString() }
+                }
+            };
+
+            string jsonBody = JsonSerializer.Serialize(payload);
+            using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                TimeSpan effectiveTimeout = options.Timeout < TimeSpan.FromSeconds(12)
+                    ? TimeSpan.FromSeconds(12)
+                    : options.Timeout;
+                timeoutCts.CancelAfter(effectiveTimeout);
+
+                using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                {
+                    httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+                    httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+
+                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
+                        .ConfigureAwait(false);
+                    using (response)
+                    {
+                        if (!response.IsSuccessStatusCode)
+                            throw new InvalidOperationException($"Online reply hint API returned HTTP {(int)response.StatusCode}.");
+
+                        string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        string content = ExtractAssistantContent(body);
+                        return ParseReplyHints(content);
+                    }
+                }
+            }
+        }
+
+        public static IReadOnlyList<string> ParseReplyHints(string rawContent)
+        {
+            if (string.IsNullOrWhiteSpace(rawContent)) return Array.Empty<string>();
+
+            var results = new List<string>();
+            int firstBrace = rawContent.IndexOf('{');
+            int lastBrace = rawContent.LastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace)
+            {
+                try
+                {
+                    using (JsonDocument doc = JsonDocument.Parse(rawContent.Substring(firstBrace, lastBrace - firstBrace + 1)))
+                    {
+                        if (doc.RootElement.TryGetProperty("hints", out JsonElement hintsEl) &&
+                            hintsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (JsonElement item in hintsEl.EnumerateArray())
+                            {
+                                if (item.ValueKind == JsonValueKind.String)
+                                    TryAddCleanHint(results, item.GetString());
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (results.Count == 0)
+            {
+                int firstBracket = rawContent.IndexOf('[');
+                int lastBracket = rawContent.LastIndexOf(']');
+                if (firstBracket >= 0 && lastBracket > firstBracket)
+                {
+                    try
+                    {
+                        using (JsonDocument doc = JsonDocument.Parse(rawContent.Substring(firstBracket, lastBracket - firstBracket + 1)))
+                        {
+                            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (JsonElement item in doc.RootElement.EnumerateArray())
+                                {
+                                    if (item.ValueKind == JsonValueKind.String)
+                                        TryAddCleanHint(results, item.GetString());
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            return results.AsReadOnly();
+        }
+
+        private static void TryAddCleanHint(List<string> list, string raw)
+        {
+            if (list.Count >= 3 || string.IsNullOrWhiteSpace(raw)) return;
+            string cleaned = raw.Replace("\r", " ").Replace("\n", " ").Trim();
+            cleaned = cleaned.Trim('"', '\'', '“', '”', ' ');
+            // Strip leading numbering like "1. " or "- "
+            while (cleaned.Length > 2 &&
+                   ((char.IsDigit(cleaned[0]) && (cleaned[1] == '.' || cleaned[1] == ')' || cleaned[1] == '、')) ||
+                    ((cleaned[0] == '-' || cleaned[0] == '•') && cleaned[1] == ' ')))
+            {
+                cleaned = cleaned.Substring(2).TrimStart();
+            }
+            while (cleaned.Contains("  "))
+                cleaned = cleaned.Replace("  ", " ");
+            if (cleaned.Length < 2 || cleaned.Length > 110) return;
+
+            bool hasAsciiLetter = false;
+            for (int i = 0; i < cleaned.Length; i++)
+            {
+                char ch = cleaned[i];
+                if ((ch >= '\u4E00' && ch <= '\u9FFF') || (ch >= '\u3400' && ch <= '\u4DBF'))
+                    return; // Reject Chinese characters in English reply hints
+                if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))
+                    hasAsciiLetter = true;
+            }
+            if (!hasAsciiLetter) return;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], cleaned, StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+
+            list.Add(cleaned);
         }
 
         public async Task<TutorReply> ReplyAsync(
@@ -307,6 +504,9 @@ namespace ClassroomAi.Core.Conversation
                     break;
                 case TutorDifficultyLevel.Advanced:
                     levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary (CEFR A2-B1) and one thoughtful follow-up question. ";
+                    break;
+                case TutorDifficultyLevel.HighSchool:
+                    levelRule = "Rule 1: The student is a senior high school learner (grades 10-12, CEFR B1-B2). Reply in 2 to 3 fluent, idiomatic English sentences using richer vocabulary, clauses, or logical transitions, plus one thought-provoking open-ended question encouraging reasoning or opinion sharing. ";
                     break;
                 default:
                     levelRule = "Rule 1: The student is an upper-elementary learner (grades 4-6). Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";

@@ -31,7 +31,8 @@ namespace ClassroomAi.Core.Conversation
     {
         Beginner = 0,
         Intermediate = 1,
-        Advanced = 2
+        Advanced = 2,
+        HighSchool = 3
     }
 
     public sealed class TutorRequest
@@ -84,6 +85,42 @@ namespace ClassroomAi.Core.Conversation
         Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> partialText,
             CancellationToken cancellationToken);
         Task DisposeAsync();
+    }
+
+    /// <summary>
+    /// Request for generating context-aware K12 student reply hints tailored to the tutor's latest utterance.
+    /// </summary>
+    public sealed class ReplyHintRequest
+    {
+        private readonly ConversationMessage[] _history;
+
+        public string TutorReply { get; }
+        public string LastStudentText { get; }
+        public string ClassroomTopic { get; }
+        public TutorDifficultyLevel Difficulty { get; }
+        public IReadOnlyList<ConversationMessage> History => Array.AsReadOnly(_history);
+
+        public ReplyHintRequest(
+            string tutorReply,
+            string lastStudentText = null,
+            string classroomTopic = null,
+            TutorDifficultyLevel difficulty = TutorDifficultyLevel.Intermediate,
+            IEnumerable<ConversationMessage> history = null)
+        {
+            TutorReply = tutorReply ?? string.Empty;
+            LastStudentText = lastStudentText ?? string.Empty;
+            ClassroomTopic = classroomTopic ?? string.Empty;
+            Difficulty = difficulty;
+            _history = history == null ? Array.Empty<ConversationMessage>() : new List<ConversationMessage>(history).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Generates natural, grade-appropriate English reply suggestions directly answering the tutor's latest turn.
+    /// </summary>
+    public interface IReplyHintService
+    {
+        Task<IReadOnlyList<string>> SuggestRepliesAsync(ReplyHintRequest request, CancellationToken cancellationToken);
     }
 
     public sealed class SpeechSynthesisResult

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -9,7 +10,7 @@ namespace ClassroomAi.Core.Conversation
     /// when configured and reachable, and falls back transparently to the local offline Qwen tutor
     /// if the primary call fails before completing.
     /// </summary>
-    public sealed class FallbackConversationService : ILocalConversationService
+    public sealed class FallbackConversationService : ILocalConversationService, IReplyHintService
     {
         private readonly ILocalConversationService _primary;
         private readonly ILocalConversationService _fallback;
@@ -37,6 +38,37 @@ namespace ClassroomAi.Core.Conversation
         public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken)
         {
             return ReplyAsync(request, null, cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<string>> SuggestRepliesAsync(
+            ReplyHintRequest request, CancellationToken cancellationToken)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (_canUsePrimary() && _primary is IReplyHintService primaryHints)
+            {
+                try
+                {
+                    IReadOnlyList<string> hints = await primaryHints.SuggestRepliesAsync(request, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (hints != null && hints.Count > 0)
+                        return hints;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _onPrimaryFailure?.Invoke(ex);
+                }
+            }
+
+            if (_fallback is IReplyHintService fallbackHints)
+                return await fallbackHints.SuggestRepliesAsync(request, cancellationToken).ConfigureAwait(false);
+
+            return Array.Empty<string>();
         }
 
         public async Task<TutorReply> ReplyAsync(

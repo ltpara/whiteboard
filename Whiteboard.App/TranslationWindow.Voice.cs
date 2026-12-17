@@ -62,7 +62,7 @@ namespace Whiteboard.App
             VoiceTranslateButton.IsEnabled = canVoice;
             if (!canVoice)
             {
-                VoiceTranslateButton.ToolTip = "未检测到离线语音识别模型包（SenseVoice / Vosk），可继续使用键盘实时翻译。";
+                VoiceTranslateButton.ToolTip = "未检测到离线语音识别资源，可继续使用键盘实时翻译。";
             }
             else
             {
@@ -211,9 +211,10 @@ namespace Whiteboard.App
                 {
                     _lastAppliedDirection = previewResult.Direction;
                     TranslationText.Text = previewResult.TranslatedText;
-                    TranslationStatusText.Text = "实时预览 · " + (string.IsNullOrWhiteSpace(previewResult.ProviderName)
-                        ? "离线快速预览"
-                        : previewResult.ProviderName);
+                    string previewTag = TutorK12Helpers.FormatOnlineEngineTag(previewResult.ProviderName);
+                    TranslationStatusText.Text = string.IsNullOrEmpty(previewTag)
+                        ? "实时预览"
+                        : "实时预览 · " + previewTag;
                     UpdateActionButtonsState();
                 }
             }

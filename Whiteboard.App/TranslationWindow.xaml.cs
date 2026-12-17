@@ -112,8 +112,11 @@ namespace Whiteboard.App
         internal void RefreshBackendStatus()
         {
             _debounceTimer.Interval = GetDebounceInterval();
-            if (_describeBackend != null)
-                EngineSubtitleText.Text = "当前引擎：" + _describeBackend();
+            string rawDesc = _describeBackend != null ? _describeBackend() : string.Empty;
+            string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(rawDesc);
+            bool isOnline = !string.IsNullOrEmpty(onlineTag) || (_isOnlineEnabled != null && _isOnlineEnabled());
+            EngineSubtitleText.Text = isOnline ? "online" : string.Empty;
+            EngineSubtitleText.Visibility = isOnline ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private TimeSpan GetDebounceInterval()
@@ -415,10 +418,9 @@ namespace Whiteboard.App
                         break;
                     default:
                         StatusText.Text = "翻译完成";
-                        string provider = string.IsNullOrWhiteSpace(result.ProviderName)
-                            ? "本机离线翻译"
-                            : result.ProviderName;
-                        TranslationStatusText.Text = $"{dirPrefix}{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
+                        string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
+                        string providerPart = string.IsNullOrEmpty(onlineTag) ? string.Empty : onlineTag + " · ";
+                        TranslationStatusText.Text = $"{dirPrefix}{providerPart}{result.Elapsed.TotalMilliseconds:F0} ms";
                         break;
                 }
 

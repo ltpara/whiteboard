@@ -504,7 +504,9 @@ namespace Whiteboard.App
                     sb.AppendLine($"    译文：{turn.Translation}");
                 if (turn.PronunciationOverallScore.HasValue)
                 {
-                    sb.AppendLine($"    发音评测：总分 {turn.PronunciationOverallScore.Value:F0} 分（准确度 {turn.PronunciationAccuracyScore:F0} / 完整度 {turn.PronunciationCompletenessScore:F0} / 流利度 {turn.PronunciationFluencyScore:F0}）[{turn.PronunciationEngineName}]");
+                    string engineTag = TutorK12Helpers.FormatOnlineEngineTag(turn.PronunciationEngineName);
+                    string engineSuffix = string.IsNullOrEmpty(engineTag) ? string.Empty : $" [{engineTag}]";
+                    sb.AppendLine($"    发音评测：总分 {turn.PronunciationOverallScore.Value:F0} 分（准确度 {turn.PronunciationAccuracyScore:F0} / 完整度 {turn.PronunciationCompletenessScore:F0} / 流利度 {turn.PronunciationFluencyScore:F0}）{engineSuffix}");
                     if (turn.PronunciationWeakWords != null && turn.PronunciationWeakWords.Count > 0)
                         sb.AppendLine($"    待加强单词：{string.Join("、", turn.PronunciationWeakWords)}");
                 }

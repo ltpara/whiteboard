@@ -17,7 +17,7 @@ using System.Threading.Tasks;
 
 namespace ClassroomAi.Llm
 {
-    public sealed class LocalEnglishTutorService : ILocalConversationService, IGrammarFeedbackService, ITranslationService
+    public sealed class LocalEnglishTutorService : ILocalConversationService, IGrammarFeedbackService, ITranslationService, IReplyHintService
     {
         private readonly LocalTutorOptions _options;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
@@ -36,6 +36,37 @@ namespace ClassroomAi.Llm
         public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken)
         {
             return ReplyAsync(request, null, cancellationToken);
+        }
+
+        public async Task<IReadOnlyList<string>> SuggestRepliesAsync(
+            ReplyHintRequest request, CancellationToken cancellationToken)
+        {
+            if (request == null) throw new ArgumentNullException(nameof(request));
+            string tutorReply = (request.TutorReply ?? string.Empty).Trim();
+            if (tutorReply.Length == 0) return Array.Empty<string>();
+            ThrowIfDisposing();
+
+            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ThrowIfDisposing();
+                cancellationToken.ThrowIfCancellationRequested();
+                string raw = await Task.Run(() => GenerateReplyHintsJsonAsync(request, tutorReply, cancellationToken),
+                    CancellationToken.None).ConfigureAwait(false);
+                return OpenAiCompatibleConversationService.ParseReplyHints(raw);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                return Array.Empty<string>();
+            }
+            finally
+            {
+                _workQueue.Release();
+            }
         }
 
         public async Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> partialText,
@@ -208,6 +239,45 @@ namespace ClassroomAi.Llm
             }
         }
 
+        private async Task<string> GenerateReplyHintsJsonAsync(ReplyHintRequest request, string tutorReply,
+            CancellationToken cancellationToken)
+        {
+            EnsureModelLoaded();
+            using (LLamaContext context = _model.CreateContext(_modelParameters))
+            {
+                var history = new ChatHistory();
+                string levelRule = request.Difficulty == TutorDifficultyLevel.Beginner
+                    ? "Keep each reply very simple (4-9 words)."
+                    : (request.Difficulty == TutorDifficultyLevel.HighSchool
+                        ? "Keep each reply well-structured and idiomatic (12-18 words, high-school speaking level with a clear opinion and brief reason)."
+                        : (request.Difficulty == TutorDifficultyLevel.Advanced
+                            ? "Keep each reply expressive and natural (9-15 words)."
+                            : "Keep each reply short and natural (6-12 words)."));
+                history.AddMessage(AuthorRole.System,
+                    "You suggest 3 short, natural English student replies that directly answer the English tutor's latest question. " +
+                    levelRule +
+                    " Output ONLY JSON: {\"hints\":[\"reply 1\",\"reply 2\",\"reply 3\"]}. English ONLY, zero Chinese.");
+
+                var prompt = new System.Text.StringBuilder();
+                if (!string.IsNullOrWhiteSpace(request.LastStudentText))
+                    prompt.AppendLine("Student just said: " + LimitText(request.LastStudentText));
+                prompt.AppendLine("Tutor replied: " + LimitText(tutorReply));
+                prompt.Append("Return JSON with 3 direct replies to the tutor's question:");
+
+                var session = new ChatSession(new InteractiveExecutor(context), history);
+                session.HistoryTransform = new PromptTemplateTransformer(_model);
+                using (var sampler = CreateSampler(temperature: 0.5f, repeatPenalty: 1.1f))
+                {
+                    var inference = CreateInferenceParameters(160, sampler);
+                    var output = new System.Text.StringBuilder();
+                    IAsyncEnumerable<string> generation = session.ChatAsync(
+                        new ChatHistory.Message(AuthorRole.User, prompt.ToString()), inference, cancellationToken);
+                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
+
         private async Task<string> GenerateGrammarJsonAsync(string source, string conversationContext,
             CancellationToken cancellationToken)
         {
@@ -302,6 +372,9 @@ namespace ClassroomAi.Llm
                     break;
                 case TutorDifficultyLevel.Advanced:
                     levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary (CEFR A2-B1) and one thoughtful follow-up question. ";
+                    break;
+                case TutorDifficultyLevel.HighSchool:
+                    levelRule = "Rule 1: The student is a senior high school learner (grades 10-12, CEFR B1-B2). Reply in 2 to 3 fluent, idiomatic English sentences using richer vocabulary and clauses, plus one thought-provoking open-ended question. ";
                     break;
                 default:
                     levelRule = "Rule 1: The student is an upper-elementary learner (grades 4-6). Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";

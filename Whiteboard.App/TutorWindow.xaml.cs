@@ -88,6 +88,7 @@ namespace Whiteboard.App
         private CancellationTokenSource _previewCancellation;
         private CancellationTokenSource _grammarCancellation;
         private CancellationTokenSource _translationToggleCancellation;
+        private CancellationTokenSource _replyHintCancellation;
         private MessageCard _activeTurnStudentCard;
         private PendingVoiceReview _pendingVoiceReview;
         private bool _turnCancelledByUser;
@@ -249,6 +250,48 @@ namespace Whiteboard.App
                         "This is my blue pencil.",
                         "I have a new schoolbag.",
                         "Let's read a book!"
+                    })
+                };
+            }
+
+            if (difficulty == TutorDifficultyLevel.HighSchool)
+            {
+                return new[]
+                {
+                    new ScenarioOption(freeLabel, freeTopic, new[]
+                    {
+                        "Let's discuss an engaging topic at a senior high school level.",
+                        "Could you challenge me with an open-ended question?",
+                        "I'd like to practice expressing opinions with clear reasons.",
+                        "Let's simulate a Gaokao English speaking interview."
+                    }),
+                    new ScenarioOption("🎓 高考听说与观点阐述", "senior high school English oral exam and structured opinion speaking", new[]
+                    {
+                        "In my opinion, developing good study habits is more important than memorizing facts.",
+                        "Could you ask me a typical high school oral exam question?",
+                        "On the one hand it saves time, but on the other hand it has drawbacks.",
+                        "What strategies help students speak more logically under exam pressure?"
+                    }),
+                    new ScenarioOption("🤖 人工智能与科技伦理", "artificial intelligence, digital life, and future technology ethics", new[]
+                    {
+                        "Artificial intelligence is transforming education, yet human teachers remain irreplaceable.",
+                        "Do you think AI tools help students think deeper or become overly dependent?",
+                        "How should teenagers protect their privacy in the digital era?",
+                        "I believe technology works best when it amplifies human creativity."
+                    }),
+                    new ScenarioOption("🌿 可持续发展与社会议题", "climate change, sustainable cities, and social responsibility", new[]
+                    {
+                        "Addressing climate change requires both government policy and individual action.",
+                        "What practical steps can high school students take to live more sustainably?",
+                        "Volunteering in local communities helps us understand real social challenges.",
+                        "How can cities balance rapid economic growth with environmental protection?"
+                    }),
+                    new ScenarioOption("🌐 跨文化交流与大学规划", "cross-cultural communication, global perspectives, and university major planning", new[]
+                    {
+                        "I'm interested in studying computer science because I enjoy solving real-world problems.",
+                        "How can we introduce traditional Chinese culture clearly to international friends?",
+                        "Learning a foreign language opens a window to different ways of thinking.",
+                        "What skills matter most when preparing for university life?"
                     })
                 };
             }
@@ -421,11 +464,9 @@ namespace Whiteboard.App
                 VoiceSpeedValueText.Text = "0.95x";
             }
             NeuralVoiceControlsPanel.Visibility = _services.HasNeuralSpeechModel ? Visibility.Visible : Visibility.Collapsed;
-            DrawerVoiceEngineText.Text = _services.HasNeuralSpeechModel
-                ? (_services.HasDedicatedChineseSpeechModel
-                    ? "英文：Kokoro v1.0（24 kHz）· 中文：Kokoro v1.1-zh 专精普通话"
-                    : "Kokoro 神经网络中英双语语音（24 kHz 自然流畅朗读）")
-                : "Windows 系统语音（未检测到本地 Kokoro 神经网络语音包）";
+            if (DrawerVoiceEngineBanner != null)
+                DrawerVoiceEngineBanner.Visibility = Visibility.Collapsed;
+            DrawerVoiceEngineText.Text = string.Empty;
         }
 
         private void RefreshMicrophones()
@@ -504,17 +545,21 @@ namespace Whiteboard.App
                 CalibrateButton.IsEnabled = hasMicrophone;
             }
 
-            string asrShort = _hasSenseVoiceModel ? "SenseVoice" : (HasAnySpeechModel ? "Vosk" : "无语音包");
-            string ttsShort = _services.HasNeuralSpeechModel ? "Kokoro" : "系统语音";
             string translationDesc = _services.DescribeTranslationBackend != null
                 ? _services.DescribeTranslationBackend()
-                : "本机离线翻译";
-            string translationShort = translationDesc.Contains("在线 API")
-                ? translationDesc.Split('·')[0].Trim()
-                : translationDesc.Contains("Qwen") ? "本地 Qwen" : "离线 Marian";
-            EngineBadgeText.Text = $"{asrShort} · {ttsShort} · {translationShort}";
-            EngineBadgeText.ToolTip = $"语音识别：{asrShort}\n语音合成：{ttsShort}\n对话/纠错/翻译策略：{translationDesc}\n发音评测：{GetPronunciationBackendDescription()}";
-            DrawerTranslationBackendText.Text = "当前策略：" + translationDesc;
+                : string.Empty;
+            string translationTag = TutorK12Helpers.FormatOnlineEngineTag(translationDesc);
+            bool hasOnlineTranslation = !string.IsNullOrEmpty(translationTag);
+            bool hasOnlinePronunciation = !string.IsNullOrEmpty(TutorK12Helpers.FormatOnlineEngineTag(GetPronunciationBackendDescription()));
+            bool anyOnline = hasOnlineTranslation || hasOnlinePronunciation;
+
+            EngineBadgeText.Text = anyOnline ? "online" : string.Empty;
+            EngineBadgeText.Visibility = anyOnline ? Visibility.Visible : Visibility.Collapsed;
+            EngineBadgeText.ToolTip = null;
+
+            DrawerTranslationBackendText.Text = hasOnlineTranslation ? "online" : string.Empty;
+            if (DrawerTranslationBackendBanner != null)
+                DrawerTranslationBackendBanner.Visibility = hasOnlineTranslation ? Visibility.Visible : Visibility.Collapsed;
             UpdatePronunciationReadinessDisplay();
 
             var messages = new List<string>();
@@ -572,6 +617,13 @@ namespace Whiteboard.App
                 if (ShowTranslationsCheckBox.IsChecked != true)
                     ShowTranslationsCheckBox.IsChecked = true;
                 SessionStatusText.Text = "🌱 已切换「启蒙难度」：超短句回复 + 慢速 0.85x + 双语字幕 + 开口提示。";
+            }
+            else if (DifficultyHighSchoolRadio != null && DifficultyHighSchoolRadio.IsChecked == true)
+            {
+                _difficulty = TutorDifficultyLevel.HighSchool;
+                _hintsExpanded = false;
+                recommendedSpeed = 1.05f;
+                SessionStatusText.Text = "🎓 已切换「高中难度」：B1-B2 思辨表达 + 1.05x 母语语速 + 高考口语严格评分，默认收起提示。";
             }
             else if (DifficultyAdvancedRadio.IsChecked == true)
             {
@@ -695,11 +747,19 @@ namespace Whiteboard.App
             if (SceneDecorationText == null) return;
             ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption;
             string label = scenario?.Label ?? "自由对话";
+            if (label.Length > 0 && char.IsSurrogate(label[0]))
+            {
+                SceneDecorationText.Text = label;
+                return;
+            }
             string icon = label.Contains("校园") ? "🏫"
                 : label.Contains("点餐") ? "🍔"
                 : label.Contains("旅行") ? "✈️"
                 : label.Contains("兴趣") ? "⚽"
                 : label.Contains("问候") ? "👋"
+                : label.Contains("高考") ? "🎓"
+                : label.Contains("科技") || label.Contains("智能") ? "🤖"
+                : label.Contains("环保") || label.Contains("可持续") ? "🌿"
                 : "🌈";
             SceneDecorationText.Text = $"{icon} {label}";
         }
@@ -730,11 +790,99 @@ namespace Whiteboard.App
             EnergyStarText.Text = $"{_energyStars} / {nextGoal}";
         }
 
-        private void UpdateReplyHintChips(string tutorReply)
+        private void UpdateReplyHintChips(string tutorReply, string lastStudentText = null, bool deferDynamicHint = false)
         {
+            _replyHintCancellation?.Cancel();
+            _replyHintCancellation?.Dispose();
+            _replyHintCancellation = null;
+
             ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption;
             string[] fallbacks = scenario?.Starters?.ToArray() ?? Array.Empty<string>();
-            _latestHints = TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty);
+
+            bool canUseAiHints = !string.IsNullOrWhiteSpace(tutorReply) &&
+                                 HasTutorEngine &&
+                                 _services.Conversation is IReplyHintService;
+
+            if (canUseAiHints && !deferDynamicHint)
+            {
+                ShowReplyHintLoadingState();
+                StartDynamicReplyHints(tutorReply, lastStudentText, fallbacks);
+                return;
+            }
+
+            if (canUseAiHints && deferDynamicHint)
+            {
+                // Avoid local CPU contention while Kokoro TTS is synthesizing; show loading strip and
+                // generate contextual hints right after synthesis finishes in TryStartPostReplyBackgroundTasks.
+                ShowReplyHintLoadingState();
+                return;
+            }
+
+            RenderReplyHintChips(TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty));
+        }
+
+        private void StartDynamicReplyHints(string tutorReply, string lastStudentText, string[] fallbacks)
+        {
+            if (_closing || string.IsNullOrWhiteSpace(tutorReply) || !(_services.Conversation is IReplyHintService hintService))
+                return;
+
+            _replyHintCancellation?.Cancel();
+            _replyHintCancellation?.Dispose();
+            var hintCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+            _replyHintCancellation = hintCts;
+            Guid sessionId = _sessionId;
+            IReadOnlyList<ConversationMessage> recentHistory = BuildConversationHistory();
+            var request = new ReplyHintRequest(tutorReply, lastStudentText, CurrentTopic, _difficulty, recentHistory);
+
+            StartOperation(async () =>
+            {
+                IReadOnlyList<string> dynamicHints = null;
+                try
+                {
+                    dynamicHints = await hintService.SuggestRepliesAsync(request, hintCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    ApplicationLog.Error("Dynamic reply hint generation failed; falling back to local heuristic.", ex);
+                }
+
+                if (_closing || hintCts.IsCancellationRequested || !IsCurrentSession(sessionId))
+                    return;
+
+                if (dynamicHints != null && dynamicHints.Count > 0)
+                {
+                    RenderReplyHintChips(dynamicHints);
+                }
+                else
+                {
+                    RenderReplyHintChips(TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty));
+                }
+            });
+        }
+
+        private void ShowReplyHintLoadingState()
+        {
+            _latestHints = Array.Empty<string>();
+            HintChipsPanel.Children.Clear();
+            HintChipsPanel.Children.Add(new TextBlock
+            {
+                Text = "✨ 正在结合当前对话生成推荐回答…",
+                FontSize = 12,
+                Foreground = SecondaryTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 4, 4, 4)
+            });
+            if (HintChipsBar != null && _practiceReference == null && _hintsExpanded)
+                HintChipsBar.Visibility = Visibility.Visible;
+        }
+
+        private void RenderReplyHintChips(IReadOnlyList<string> hints)
+        {
+            _latestHints = hints != null ? hints.Where(h => !string.IsNullOrWhiteSpace(h)).Take(3).ToArray() : Array.Empty<string>();
             HintChipsPanel.Children.Clear();
 
             foreach (string hint in _latestHints)
@@ -1403,6 +1551,12 @@ namespace Whiteboard.App
 
             MessageCard card = AddMessageCard(review.Role, edited, editable: true, rawTranscript: review.RawTranscript, review.Language);
             card.TurnId = review.TurnId;
+            if (review.Audio != null)
+            {
+                card.RecordedPracticeAudio = review.Audio;
+                card.RecordedAudioQuality = review.Quality;
+                TrimOldPracticeAudioClips();
+            }
             StartOperation(() => ProcessIncomingAsync(card, review.Language, review.SessionId));
         }
 
@@ -1662,7 +1816,7 @@ namespace Whiteboard.App
                 else if (ConfirmBeforeSendCheckBox.IsChecked == true)
                 {
                     _pendingVoiceReview = new PendingVoiceReview(
-                        _recordingRole, result.DetectedLanguage, request.TurnId, _sessionId, result.Text);
+                        _recordingRole, result.DetectedLanguage, request.TurnId, _sessionId, result.Text, audio, quality);
                     RecognitionReviewTextBox.Text = result.Text;
                     RecognitionReviewStrip.Visibility = Visibility.Visible;
                     RecognitionReviewTextBox.Focus();
@@ -1674,10 +1828,18 @@ namespace Whiteboard.App
                     ClassroomRole role = _recordingRole;
                     SpeechLanguage detectedLanguage = result.DetectedLanguage;
                     Guid turnId = request.TurnId;
+                    AudioClip spokenAudio = audio;
+                    AudioQualityReport spokenQuality = quality;
                     audio = null;
                     request = null;
                     MessageCard card = AddMessageCard(role, result.Text, editable: true, rawTranscript: result.Text, detectedLanguage);
                     card.TurnId = turnId;
+                    if (spokenAudio != null)
+                    {
+                        card.RecordedPracticeAudio = spokenAudio;
+                        card.RecordedAudioQuality = spokenQuality;
+                        TrimOldPracticeAudioClips();
+                    }
                     await ProcessIncomingAsync(card, detectedLanguage, _sessionId);
                 }
             }
@@ -1815,6 +1977,8 @@ namespace Whiteboard.App
                         {
                             SessionStatusText.Text = "已保留发言，请安装本地外教模型包并重新打开窗口。";
                             StartOperation(() => ReviewGrammarAsync(card, sessionId, token));
+                            if (card.RecordedPracticeAudio != null)
+                                StartOperation(() => ScoreSpokenConversationCardAsync(card, sessionId, _sessionCancellation.Token));
                             return;
                         }
 
@@ -1848,6 +2012,14 @@ namespace Whiteboard.App
                                     StartOperation(() => TranslateCardSafelyAsync(card, sessionId, _sessionCancellation.Token, language));
                                 }
                                 StartOperation(() => ReviewInBackgroundAsync(card, sessionId, _sessionCancellation.Token));
+                                if (card.RecordedPracticeAudio != null)
+                                    StartOperation(() => ScoreSpokenConversationCardAsync(card, sessionId, _sessionCancellation.Token));
+                                bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+                                if (!onlineApiActive && !string.IsNullOrWhiteSpace(tutorCard.SourceTextBox.Text))
+                                {
+                                    ScenarioOption sc = ScenarioSelector.SelectedItem as ScenarioOption;
+                                    StartDynamicReplyHints(tutorCard.SourceTextBox.Text, text, sc?.Starters?.ToArray() ?? Array.Empty<string>());
+                                }
                             }));
                         }
 
@@ -1916,7 +2088,8 @@ namespace Whiteboard.App
                                 tutorCard.SourceTextBox.Text = reply.Text;
                                 PopulateClickableEnglishWords(tutorCard, reply.Text);
                                 tutorCard.StatusText.Text = $"{reply.Elapsed.TotalMilliseconds:F0} ms";
-                                UpdateReplyHintChips(reply.Text);
+                                bool deferOfflineHints = !(_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled());
+                                UpdateReplyHintChips(reply.Text, text, deferDynamicHint: deferOfflineHints);
                                 AwardEnergyStars(1, null);
 
                                 if (streamedAnySentence)
@@ -2032,16 +2205,16 @@ namespace Whiteboard.App
                         : "🔊 读英文";
                     card.ReadTranslationButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
                 }
-                string providerLabel = string.IsNullOrWhiteSpace(result.ProviderName)
-                    ? "离线翻译"
-                    : result.ProviderName;
+                string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
                 card.TranslationStatusText.Text = result.Status == TranslationStatus.PhraseMatched
                     ? "课堂短语"
                     : result.Status == TranslationStatus.DirectionRequired
                         ? "方向不明确"
                         : result.Status == TranslationStatus.Unchanged
                             ? "原样保留"
-                            : $"{providerLabel} · {result.Elapsed.TotalMilliseconds:F0} ms";
+                            : (string.IsNullOrEmpty(onlineTag)
+                                ? $"{result.Elapsed.TotalMilliseconds:F0} ms"
+                                : $"{onlineTag} · {result.Elapsed.TotalMilliseconds:F0} ms");
                 card.TranslationPanel.Visibility = card.TranslationExpanded
                     ? Visibility.Visible
                     : Visibility.Collapsed;
@@ -2070,7 +2243,8 @@ namespace Whiteboard.App
             if (!ContainsEnglishWord(source))
             {
                 card.FeedbackPanel.Children.Clear();
-                card.StatusText.Text = "中文提问";
+                card.GrammarStatusLabel = "中文提问";
+                RefreshStudentCardStatusText(card);
                 return;
             }
             var request = new GrammarFeedbackRequest(source, BuildContextString(), sessionId, card.TurnId);
@@ -2096,12 +2270,6 @@ namespace Whiteboard.App
 
             IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
-            // K12 grade-aware psychological protection: avoid overwhelming younger learners with too many red marks at once
-            int maxCorrections = _difficulty == TutorDifficultyLevel.Beginner
-                ? 1
-                : (_difficulty == TutorDifficultyLevel.Intermediate ? 2 : valid.Count);
-            if (valid.Count > maxCorrections)
-                valid = valid.Take(maxCorrections).ToList();
 
             card.GrammarResult = valid.Count > 0
                 ? new GrammarFeedbackResult(request, valid, BuildPolishedSentence(source, valid), result.Elapsed)
@@ -2109,7 +2277,8 @@ namespace Whiteboard.App
             card.FeedbackPanel.Children.Clear();
             if (valid.Count == 0)
             {
-                card.StatusText.Text = "🌟 表达很棒！";
+                card.GrammarStatusLabel = "🌟 表达很棒";
+                RefreshStudentCardStatusText(card);
                 return;
             }
 
@@ -2248,7 +2417,8 @@ namespace Whiteboard.App
 
             feedbackCard.Child = stack;
             card.FeedbackPanel.Children.Add(feedbackCard);
-            card.StatusText.Text = $"✨ {valid.Count} 条魔法润色";
+            card.GrammarStatusLabel = $"✨ {valid.Count} 条魔法润色";
+            RefreshStudentCardStatusText(card);
             if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress)
                 TutorAvatar.SetState(TutorAvatarState.Encouraging);
             ConversationScrollViewer.ScrollToEnd();
@@ -2692,6 +2862,9 @@ namespace Whiteboard.App
             card.TurnId = Guid.NewGuid();
             card.TranslationCancellation?.Cancel();
             card.FeedbackPanel.Children.Clear();
+            card.PronunciationPanel?.Children.Clear();
+            card.PronunciationSummary = null;
+            card.GrammarStatusLabel = null;
             card.TranslationText.Text = string.Empty;
             card.StatusText.Text = "已修订，重新处理…";
             StartOperation(() => ProcessIncomingAsync(card, card.Language, _sessionId));
@@ -3150,6 +3323,7 @@ namespace Whiteboard.App
                 _playbackTimer.Stop();
                 _previewCancellation?.Cancel();
                 _translationToggleCancellation?.Cancel();
+                _replyHintCancellation?.Cancel();
                 _services.AudioPlayback.Stop();
 
                 if (_audioCapture != null)
@@ -3174,6 +3348,8 @@ namespace Whiteboard.App
                 _previewCancellation = null;
                 _translationToggleCancellation?.Dispose();
                 _translationToggleCancellation = null;
+                _replyHintCancellation?.Dispose();
+                _replyHintCancellation = null;
                 _sessionId = Guid.NewGuid();
                 _previewTask = Task.CompletedTask;
                 _history.Clear();
@@ -3275,6 +3451,41 @@ namespace Whiteboard.App
             }
         }
 
+        private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (_closing || LeftStageColumn == null || TutorAvatar == null) return;
+            double width = ActualWidth;
+            double height = ActualHeight;
+
+            if (width < 860)
+            {
+                LeftStageColumn.Width = new GridLength(210);
+                if (StageGapColumn != null) StageGapColumn.Width = new GridLength(10);
+                if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(10, 8, 10, 10);
+                if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Collapsed;
+                TutorAvatar.Width = 148;
+                TutorAvatar.Height = 160;
+            }
+            else if (width < 1040)
+            {
+                LeftStageColumn.Width = new GridLength(246);
+                if (StageGapColumn != null) StageGapColumn.Width = new GridLength(12);
+                if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(12, 10, 12, 12);
+                if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Visible;
+                TutorAvatar.Width = height < 680 ? 156 : 182;
+                TutorAvatar.Height = height < 680 ? 168 : 196;
+            }
+            else
+            {
+                LeftStageColumn.Width = new GridLength(286);
+                if (StageGapColumn != null) StageGapColumn.Width = new GridLength(14);
+                if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(16, 12, 16, 14);
+                if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Visible;
+                TutorAvatar.Width = height < 680 ? 164 : 218;
+                TutorAvatar.Height = height < 680 ? 176 : 234;
+            }
+        }
+
         private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -3287,6 +3498,7 @@ namespace Whiteboard.App
             _sessionCancellation.Cancel();
             _previewCancellation?.Cancel();
             _translationToggleCancellation?.Cancel();
+            _replyHintCancellation?.Cancel();
             _services.AudioPlayback.Stop();
             base.OnClosing(e);
         }
@@ -3315,6 +3527,7 @@ namespace Whiteboard.App
                 _sessionCancellation.Cancel();
                 _previewCancellation?.Cancel();
                 _translationToggleCancellation?.Cancel();
+                _replyHintCancellation?.Cancel();
                 foreach (MessageCard card in _cards)
                     card.TranslationCancellation?.Cancel();
                 _services.AudioPlayback.Stop();
@@ -3347,6 +3560,7 @@ namespace Whiteboard.App
             {
                 _previewCancellation?.Dispose();
                 _translationToggleCancellation?.Dispose();
+                _replyHintCancellation?.Dispose();
                 _sessionCancellation.Dispose();
                 _windowCancellation.Dispose();
             }
@@ -3588,6 +3802,10 @@ namespace Whiteboard.App
             // Grammar / Practice Feedback Area
             card.FeedbackPanel = new StackPanel();
             content.Children.Add(card.FeedbackPanel);
+
+            // Dedicated Pronunciation Score Panel (never cleared by grammar review)
+            card.PronunciationPanel = new StackPanel();
+            content.Children.Add(card.PronunciationPanel);
 
             // Compact Action Chip Bar
             card.NormalActionsPanel = new StackPanel
@@ -3853,14 +4071,19 @@ namespace Whiteboard.App
             public Guid TurnId { get; }
             public Guid SessionId { get; }
             public string RawTranscript { get; }
+            public AudioClip Audio { get; }
+            public AudioQualityReport Quality { get; }
 
-            public PendingVoiceReview(ClassroomRole role, SpeechLanguage language, Guid turnId, Guid sessionId, string rawTranscript)
+            public PendingVoiceReview(ClassroomRole role, SpeechLanguage language, Guid turnId, Guid sessionId,
+                string rawTranscript, AudioClip audio = null, AudioQualityReport quality = null)
             {
                 Role = role;
                 Language = language;
                 TurnId = turnId;
                 SessionId = sessionId;
                 RawTranscript = rawTranscript ?? string.Empty;
+                Audio = audio;
+                Quality = quality;
             }
         }
 
@@ -3884,13 +4107,16 @@ namespace Whiteboard.App
             public TextBlock TranslationText { get; set; }
             public Button ReadTranslationButton { get; set; }
             public StackPanel FeedbackPanel { get; set; }
+            public StackPanel PronunciationPanel { get; set; }
             public StackPanel NormalActionsPanel { get; set; }
             public StackPanel EditActionsPanel { get; set; }
             public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.Now;
             public GrammarFeedbackResult GrammarResult { get; set; }
+            public string GrammarStatusLabel { get; set; }
             public PronunciationScoreSummary PronunciationSummary { get; set; }
             public string PracticeReferenceText { get; set; }
             public AudioClip RecordedPracticeAudio { get; set; }
+            public AudioQualityReport RecordedAudioQuality { get; set; }
             public string StudentName { get; set; }
 
             public MessageCard(ClassroomRole role, Guid turnId, SpeechLanguage language)

@@ -16,7 +16,7 @@
 
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
             <TextBlock Text="在线 AI 引擎设置" FontSize="20" FontWeight="SemiBold" Foreground="#172033" />
-            <TextBlock Text="支持配置任意 OpenAI 兼容接口，同时加速中英互译、语法纠错与外教对话；未启用或断网时自动回退到本地 Qwen / 规则引擎 / 离线 Marian。"
+            <TextBlock Text="支持配置任意 OpenAI 兼容在线接口，用于加速中英互译、语法纠错与外教对话；未启用或断网时自动使用本地引擎。"
                        Margin="0,5,0,0" FontSize="12.5" Foreground="#667085" TextWrapping="Wrap" />
         </StackPanel>
 

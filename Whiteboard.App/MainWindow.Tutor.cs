@@ -134,14 +134,7 @@ namespace Whiteboard.App
             Func<string> describePronunciationBackend = () =>
             {
                 AzurePronunciationOptions azure = pronunciationSettings.Load();
-                bool hasLocal = LocalPronunciationOptions.IsModelAvailable(pronunciationDir);
-                if (azure.IsConfigured)
-                    return hasLocal
-                        ? $"在线 Azure 发音评测 ({azure.Region}) · 离线 Wav2Vec2-GOP 自动回退"
-                        : $"在线 Azure 发音评测 ({azure.Region})";
-                return hasLocal
-                    ? "本地离线 Wav2Vec2-GOP 声学评测"
-                    : "未安装本地发音模型（可运行 Get-PronunciationScorerModel.ps1 或配置 Azure）";
+                return azure != null && azure.IsConfigured ? "online" : string.Empty;
             };
 
             var profiles = new FileAudioQualityProfileStore(profilePath);

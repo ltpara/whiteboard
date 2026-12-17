@@ -31,6 +31,8 @@ namespace ClassroomAi.Onnx
                     return new GopCalibrationParameters { MidpointGop = -4.3, Steepness = 0.62 };
                 case TutorDifficultyLevel.Advanced:
                     return new GopCalibrationParameters { MidpointGop = -3.1, Steepness = 0.74 };
+                case TutorDifficultyLevel.HighSchool:
+                    return new GopCalibrationParameters { MidpointGop = -2.7, Steepness = 0.78 };
                 default:
                     return new GopCalibrationParameters { MidpointGop = -3.6, Steepness = 0.68 };
             }

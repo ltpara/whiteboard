@@ -375,10 +375,12 @@ namespace Whiteboard.App
                     ? "中 → 英"
                     : (result.Direction == TranslationDirection.EnglishToChinese ? "英 → 中" : "自动识别");
 
-                string provider = string.IsNullOrWhiteSpace(result.ProviderName) ? "离线翻译" : result.ProviderName;
+                string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
                 QuickTranslateStatusText.Text = result.Status == TranslationStatus.DirectionRequired
                     ? "请先打开完整翻译窗口手动选择方向"
-                    : $"{provider} · {result.Elapsed.TotalMilliseconds:F0} ms";
+                    : (string.IsNullOrEmpty(onlineTag)
+                        ? $"{result.Elapsed.TotalMilliseconds:F0} ms"
+                        : $"{onlineTag} · {result.Elapsed.TotalMilliseconds:F0} ms");
 
                 bool hasOutput = !string.IsNullOrWhiteSpace(_quickTranslatedText) &&
                                  result.Status != TranslationStatus.DirectionRequired;
@@ -644,14 +646,7 @@ namespace Whiteboard.App
         private string DescribeTranslationBackend()
         {
             OpenAiCompatibleTranslationOptions apiOptions = GetTranslationApiSettingsStore().Load();
-            bool hasLocalQwen = GetSharedTutorService().IsModelAvailable;
-            if (apiOptions != null && apiOptions.IsConfigured)
-                return hasLocalQwen
-                    ? $"在线 API ({apiOptions.Model}) · 断网回退本地 Qwen / Marian"
-                    : $"在线 API ({apiOptions.Model}) · 断网回退离线 Marian";
-            return hasLocalQwen
-                ? "本地 Qwen 离线翻译（回退离线 Marian）"
-                : "本机离线 Marian 翻译";
+            return apiOptions != null && apiOptions.IsConfigured ? "online" : string.Empty;
         }
 
         private void OpenTranslationApiSettings(Window owner)

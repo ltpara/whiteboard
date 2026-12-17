@@ -54,8 +54,11 @@ namespace ClassroomAi.Onnx
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (request.Quality.Status != AudioQualityStatus.Usable &&
-                request.Quality.Status != AudioQualityStatus.Uncalibrated)
+            bool hasRecognizedSpeech = !string.IsNullOrWhiteSpace(request.RecognizedText);
+            if (request.Quality.Status == AudioQualityStatus.UnsupportedFormat ||
+                (!hasRecognizedSpeech &&
+                 request.Quality.Status != AudioQualityStatus.Usable &&
+                 request.Quality.Status != AudioQualityStatus.Uncalibrated))
             {
                 return new PronunciationAssessmentResult(request, PronunciationAssessmentStatus.AudioRejected,
                     "当前录音未通过音频质量检查，请调整麦克风或重录。",
@@ -120,9 +123,11 @@ namespace ClassroomAi.Onnx
                     Array.Empty<PronunciationFeedback>(), stopwatch.Elapsed);
             }
 
-            // Trim leading/trailing silence and reject pure silence / ultra-low energy
+            // Trim leading/trailing silence and reject pure silence / ultra-low digital noise.
+            // Keep threshold low enough (0.00015 RMS ≈ -76 dBFS) so quiet USB microphones
+            // whose gain is 0.0003-0.003 RMS still get normalized and scored accurately.
             float[] trimmed = TrimSilenceAndCheckEnergy(samples, request.Audio.SampleRate, out TimeSpan trimOffset, out double activeRms);
-            if (trimmed.Length < 1600 || activeRms < 0.004)
+            if (trimmed.Length < 1600 || activeRms < 0.00015)
             {
                 return new PronunciationAssessmentResult(request, PronunciationAssessmentStatus.AudioRejected,
                     "未检测到有效人声，请靠近麦克风清晰朗读。",
@@ -390,7 +395,14 @@ namespace ClassroomAi.Onnx
                 if (rms[w] > peakRms) peakRms = rms[w];
             }
 
-            double threshold = Math.Max(0.005, peakRms * 0.08);
+            if (peakRms < 0.00025)
+            {
+                trimOffset = TimeSpan.Zero;
+                activeRms = peakRms;
+                return Array.Empty<float>();
+            }
+
+            double threshold = Math.Max(0.0002, peakRms * 0.10);
             int firstActive = -1;
             int lastActive = -1;
             for (int w = 0; w < windows; w++)
