@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using Whiteboard.Core.Commands;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
@@ -15,7 +16,37 @@ namespace Whiteboard.App
         {
             if (!CanUseTeachingTools) return;
             TeachingToolsPopup.IsOpen = false;
+            TeachingEraserPopup.IsOpen = false;
             SetActiveTool(BoardTool.PartialEraser);
+        }
+
+        private void SlideToClearInk_Cleared(object sender, EventArgs e)
+        {
+            if (PrepEraserPopup != null) PrepEraserPopup.IsOpen = false;
+            if (TeachingEraserPopup != null) TeachingEraserPopup.IsOpen = false;
+            if (_isPreviewMode || ActivePage == null) return;
+
+            FinishCanvasInteraction();
+            BoardPage page = ActivePage;
+            BoardStroke[] before = page.Strokes.ToArray();
+            if (before.Length == 0) return;
+
+            bool clearOnlyClassroomInk = _teachingSession != null &&
+                before.Any(s => !_teachingSession.PreparedStrokeIds.Contains(s.Id));
+            HashSet<string> prepared = clearOnlyClassroomInk ? _teachingSession.PreparedStrokeIds : null;
+
+            SelectOnly(null);
+            _history.Execute(new UndoableCommand("滑动清屏",
+                () =>
+                {
+                    if (prepared != null) page.Strokes.RemoveAll(s => !prepared.Contains(s.Id));
+                    else page.Strokes.Clear();
+                },
+                () =>
+                {
+                    page.Strokes.Clear();
+                    page.Strokes.AddRange(before);
+                }));
         }
 
         private void ErasePortion(int index, BoardStroke stroke, Point start, Point end, double radius)

@@ -37,13 +37,12 @@ namespace SolidGeometry.Core.Math3D
                 return empty;
 
             if (state.SectionMode == SolidSectionMode.Arbitrary &&
-                state.Kind == SolidGeometryKind.Cube &&
                 state.SectionAnchors != null && state.SectionAnchors.Count == 3)
             {
                 Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[0].EdgeIndex, state.SectionAnchors[0].Parameter);
                 Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[1].EdgeIndex, state.SectionAnchors[1].Parameter);
                 Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[2].EdgeIndex, state.SectionAnchors[2].Parameter);
-                return ComputePlaneSection(mesh, p1, p2, p3, state.SectionNormalOffset, isCube: true);
+                return ComputePlaneSection(mesh, p1, p2, p3, state.SectionNormalOffset, isCube: state.Kind == SolidGeometryKind.Cube);
             }
 
             // Horizontal section (works for all solids)
@@ -213,6 +212,15 @@ namespace SolidGeometry.Core.Math3D
 
             if (n == 5) return "五边形";
             if (n == 6) return allEqualSides ? "正六边形" : "六边形";
+            if (n >= 10)
+            {
+                double minX = poly.Min(p => p.X), maxX = poly.Max(p => p.X);
+                double minY = poly.Min(p => p.Y), maxY = poly.Max(p => p.Y);
+                double spanX = Math.Max(1e-5, maxX - minX);
+                double spanY = Math.Max(1e-5, maxY - minY);
+                double aspect = Math.Min(spanX, spanY) / Math.Max(spanX, spanY);
+                return aspect >= 0.90 ? "圆形" : "椭圆";
+            }
             return $"{n}边形";
         }
 

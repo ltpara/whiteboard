@@ -642,6 +642,41 @@ namespace Whiteboard.App
             InsertSolidGeometrySnapshotToBoard(sourceElement, e.Snapshot, e.SuggestedTitle);
         }
 
+        private void SolidGeometry_BringToFrontRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode) return;
+            string elementId = (sender as SolidGeometryControl)?.Tag as string;
+            BoardElement element = FindElement(elementId);
+            if (element == null) return;
+            SelectOnly(element.Id);
+            MoveLayerToFront_Click(this, new RoutedEventArgs());
+        }
+
+        private void SolidGeometry_CloneRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode || ActivePage == null) return;
+            string elementId = (sender as SolidGeometryControl)?.Tag as string;
+            BoardElement source = FindElement(elementId);
+            if (source == null) return;
+
+            BoardElement clone = CloneElement(source, Guid.NewGuid().ToString("N"));
+            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+            clone.Left = Math.Max(0, Math.Min(canvasW - clone.Width, source.Left + 24));
+            clone.Top = Math.Max(0, Math.Min(canvasH - clone.Height, source.Top + 24));
+            AddElement(clone, "克隆立体几何");
+        }
+
+        private void SolidGeometry_DeleteRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode) return;
+            string elementId = (sender as SolidGeometryControl)?.Tag as string;
+            BoardElement element = FindElement(elementId);
+            if (element == null) return;
+            SelectOnly(element.Id);
+            DeleteSelectedElement();
+        }
+
         internal BoardElement InsertSolidGeometrySnapshotToBoard(
             BoardElement sourceElement, BitmapSource snapshot, string suggestedTitle)
         {

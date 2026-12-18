@@ -265,6 +265,18 @@ namespace SolidGeometry.Core.Tests
             Vec2 faceCenter = new Vec2(topFace.Points.Average(p => p.X), topFace.Points.Average(p => p.Y));
             int hitFace = SolidSceneBuilder.HitTestFace(scene, faceCenter);
             Assert(hitFace == topFace.FaceIndex, $"Face hit test expected {topFace.FaceIndex}, got {hitFace}.");
+
+            // ZoomScale clamping, JSON round-trip, and exact proportional camera scaling
+            state.SetZoomScale(1.65);
+            SolidGeometryState roundTripped = SolidGeometryState.FromJson(state.ToJson());
+            Assert(Math.Abs(roundTripped.EffectiveZoom - 1.65) < 1e-6, "ZoomScale JSON round-trip failed.");
+            SolidRenderScene zoomedScene = SolidSceneBuilder.Build(roundTripped, new Rect2D(0, 0, 420, 320), includeInteractiveHandles: true);
+            Assert(Math.Abs(zoomedScene.Camera.Scale / scene.Camera.Scale - 1.65) < 1e-4,
+                $"Expected camera scale ratio 1.65, got {zoomedScene.Camera.Scale / scene.Camera.Scale:F4}.");
+            state.SetZoomScale(9.9);
+            Assert(Math.Abs(state.ZoomScale - SolidGeometryState.MaxZoomScale) < 1e-6, "ZoomScale upper clamp failed.");
+            state.SetZoomScale(0.05);
+            Assert(Math.Abs(state.ZoomScale - SolidGeometryState.MinZoomScale) < 1e-6, "ZoomScale lower clamp failed.");
         }
 
         private static void OfflineSketchRecognitionBenchmark()
@@ -449,6 +461,27 @@ namespace SolidGeometry.Core.Tests
             CrossSectionResult rotSec = CrossSectionSolver.ComputeSection(rotState, cube);
             Assert(rotSec.IsValid && rotSec.WorldPolygon.Count >= 3,
                 "Rotated section anchors produced invalid cross-section.");
+
+            // 2b. Arbitrary section + 3D split must work on non-cube solids (Cylinder, Sphere, Cone, SquarePyramid) without reverting to Cube
+            foreach (SolidGeometryKind nonCubeKind in new[]
+            {
+                SolidGeometryKind.Cylinder,
+                SolidGeometryKind.Sphere,
+                SolidGeometryKind.Cone,
+                SolidGeometryKind.SquarePyramid
+            })
+            {
+                var st = SolidGeometryState.CreateDefault(nonCubeKind);
+                st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("RegularHexagon"), 0.0);
+                Assert(st.Kind == nonCubeKind, $"Applying arbitrary section changed {nonCubeKind} to {st.Kind}.");
+                SolidMesh m = SolidMeshCatalog.CreateMesh(st);
+                CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, m);
+                Assert(sec.IsValid && sec.WorldPolygon.Count >= 3,
+                    $"Arbitrary section failed on non-cube solid {nonCubeKind}.");
+                SplitCubeResult sp = CrossSectionSolver.BuildSplitCubeMeshes(m, sec, 0.45);
+                Assert(sp != null && sp.PositiveHalf.Faces.Count > 0 && sp.NegativeHalf.Faces.Count > 0,
+                    $"3D split failed on non-cube solid {nonCubeKind}.");
+            }
 
             // 3. ThreeViewsSolver preserves FaceIndex on FilledFaces for per-face color sync
             var coloredCube = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);

@@ -1421,7 +1421,7 @@ namespace FunctionGraph.Wpf
                     string range = curve.TrigKind == "tan"
                         ? "值域 R（含垂直渐近线）"
                         : $"值域 [{FormatNumber(k - Math.Abs(amp))}, {FormatNumber(k + Math.Abs(amp))}]";
-                    return $"三角函数特征：振幅 |A| = {FormatNumber(Math.Abs(amp))} · 最小正周期 T = {period} · 初相 φ = {FormatNumber(p)} · {range}";
+                    return $"三角函数特征：振幅 |A| = {FormatNumber(Math.Abs(amp))} · 最小正周期 T = {period} · 初相 φ = {FormatParamValue("p", p)} · {range}";
                 }
                 default:
                     if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))

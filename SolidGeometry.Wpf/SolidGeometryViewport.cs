@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -12,15 +13,36 @@ using SolidGeometry.Core.Rendering;
 namespace SolidGeometry.Wpf
 {
     /// <summary>
-    /// Standalone interactive 3D solid geometry viewport supporting direct single-finger 360-degree rotation,
-    /// smooth unfolding/view animations, single-face coloring, 3-point &amp; line-cut arbitrary cross-section creation,
-    /// and edge-crossing anchor dragging.
+    /// Standalone interactive 3D solid geometry viewport powered by hardware-accelerated WPF Media3D
+    /// (DirectX GPU smooth shading, 3-point studio lighting, and specular materials) layered with
+    /// sub-pixel-aligned crisp vector edges, 3D section handles, and vertex annotations.
     /// </summary>
-    public sealed class SolidGeometryViewport : FrameworkElement
+    public sealed class SolidGeometryViewport : Grid
     {
+        private sealed class CallbackRenderLayer : FrameworkElement
+        {
+            private readonly Action<DrawingContext> _render;
+            public CallbackRenderLayer(Action<DrawingContext> render)
+            {
+                _render = render;
+                IsHitTestVisible = false;
+                SnapsToDevicePixels = true;
+            }
+            protected override void OnRender(DrawingContext drawingContext)
+            {
+                _render?.Invoke(drawingContext);
+            }
+        }
+
+        private readonly CallbackRenderLayer _shadowLayer;
+        private readonly Viewport3D _viewport3D;
+        private readonly CallbackRenderLayer _overlayLayer;
+        private readonly CallbackRenderLayer _zoomHandleLayer;
+
         private SolidGeometryState _state;
         private SolidRenderScene _lastScene;
         private bool _interactive;
+        private bool _isDarkBackground;
         private SolidViewportInteractionMode _interactionMode = SolidViewportInteractionMode.Rotate;
         private string _activePaintColorHex = "#EF4444";
 
@@ -35,6 +57,15 @@ namespace SolidGeometry.Wpf
         private Vec2 _normalDragAxis2D = new Vec2(0, -1);
         private double _normalDragMinOffset = -1.2;
         private double _normalDragMaxOffset = 1.2;
+
+        // Direct drag-to-scale corner grip & wheel zoom state
+        private bool _draggingZoomHandle;
+        private bool _hoverZoomHandle;
+        private Point _zoomDragStartPoint;
+        private double _zoomDragStartScale = 1.0;
+        private bool _showZoomBadge;
+        private readonly DispatcherTimer _zoomBadgeTimer;
+        private bool _suppressZoomHandle;
 
         // 3-point section picking state
         private readonly List<SolidEdgeAnchor> _pickedAnchors = new List<SolidEdgeAnchor>();
@@ -62,6 +93,8 @@ namespace SolidGeometry.Wpf
         {
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
             _interactive = interactive;
+            Background = Brushes.Transparent;
+            ClipToBounds = true;
             Focusable = interactive;
             SnapsToDevicePixels = true;
             IsManipulationEnabled = false;
@@ -69,8 +102,83 @@ namespace SolidGeometry.Wpf
             Stylus.SetIsFlicksEnabled(this, false);
             Cursor = interactive ? Cursors.Hand : Cursors.Arrow;
 
+            _shadowLayer = new CallbackRenderLayer(RenderShadowLayer);
+            _viewport3D = new Viewport3D
+            {
+                IsHitTestVisible = false,
+                ClipToBounds = false,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            _overlayLayer = new CallbackRenderLayer(RenderOverlayLayer);
+            _zoomHandleLayer = new CallbackRenderLayer(RenderZoomHandleLayer);
+
+            Children.Add(_shadowLayer);
+            Children.Add(_viewport3D);
+            Children.Add(_overlayLayer);
+            Children.Add(_zoomHandleLayer);
+
             _animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
             _animTimer.Tick += AnimTimer_Tick;
+            _zoomBadgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
+            _zoomBadgeTimer.Tick += (s, e) =>
+            {
+                _zoomBadgeTimer.Stop();
+                if (!_draggingZoomHandle)
+                {
+                    _showZoomBadge = false;
+                    _zoomHandleLayer.InvalidateVisual();
+                }
+            };
+        }
+
+        internal bool SuppressZoomHandle
+        {
+            get => _suppressZoomHandle;
+            set
+            {
+                if (_suppressZoomHandle == value) return;
+                _suppressZoomHandle = value;
+                _zoomHandleLayer.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+                _zoomHandleLayer.InvalidateVisual();
+            }
+        }
+
+        public bool IsDarkBackground
+        {
+            get => _isDarkBackground;
+            set
+            {
+                if (_isDarkBackground == value) return;
+                _isDarkBackground = value;
+                RefreshVisuals();
+            }
+        }
+
+        private void RefreshVisuals()
+        {
+            double w = ActualWidth;
+            double h = ActualHeight;
+            if (w <= 2 || h <= 2)
+            {
+                _shadowLayer.InvalidateVisual();
+                _overlayLayer.InvalidateVisual();
+                _zoomHandleLayer.InvalidateVisual();
+                return;
+            }
+
+            _lastScene = SolidSceneBuilder.Build(_state, new Rect2D(0, 0, w, h),
+                includeInteractiveHandles: _interactive, isDarkBackground: _isDarkBackground);
+            Solid3DSceneBuilder.PopulateViewport(_viewport3D, _state, _lastScene, w, h);
+            _shadowLayer.InvalidateVisual();
+            _overlayLayer.InvalidateVisual();
+            _zoomHandleLayer.InvalidateVisual();
+        }
+
+        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+        {
+            base.OnRenderSizeChanged(sizeInfo);
+            RefreshVisuals();
         }
 
         public event EventHandler<SolidGeometryStateChangedEventArgs> InteractionStarted;
@@ -92,7 +200,7 @@ namespace SolidGeometry.Wpf
                 ? "请依次在立方体的棱上点击 3 个不共线点（拖空白处可旋转）"
                 : $"已选 {_pickedAnchors.Count}/3 点，请继续点选棱上第 {_pickedAnchors.Count + 1} 个点";
             PickedAnchorCountChanged?.Invoke(this, _pickedAnchors.Count);
-            InvalidateVisual();
+            RefreshVisuals();
             return true;
         }
 
@@ -104,7 +212,7 @@ namespace SolidGeometry.Wpf
                 _interactive = value;
                 Focusable = value;
                 UpdateCursor();
-                InvalidateVisual();
+                RefreshVisuals();
             }
         }
 
@@ -128,7 +236,7 @@ namespace SolidGeometry.Wpf
                 UpdateCursor();
                 PickedAnchorCountChanged?.Invoke(this, 0);
                 InteractionModeChanged?.Invoke(this, value);
-                InvalidateVisual();
+                RefreshVisuals();
             }
         }
 
@@ -146,7 +254,7 @@ namespace SolidGeometry.Wpf
         {
             StopAnimation(commit: false);
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
-            InvalidateVisual();
+            RefreshVisuals();
         }
 
         public void AnimateUnfoldTo(double targetProgress, string operationName = null)
@@ -169,10 +277,15 @@ namespace SolidGeometry.Wpf
             _animTimer.Start();
         }
 
-        public void AnimateToViewPreset(SolidViewPreset preset)
+        public void AnimateToViewPreset(SolidViewPreset preset, bool resetZoom = false)
         {
             StopAnimation(commit: false);
             _animStartSnapshot = _state.Clone();
+            if (resetZoom && Math.Abs(_state.EffectiveZoom - SolidGeometryState.DefaultZoomScale) > 1e-3)
+            {
+                _state.SetZoomScale(SolidGeometryState.DefaultZoomScale);
+                ShowTransientZoomBadge();
+            }
             _animQuatFrom = _state.GetEffectiveOrientation();
             SolidGeometryState target = _state.Clone();
             target.ApplyViewPreset(preset);
@@ -183,7 +296,7 @@ namespace SolidGeometry.Wpf
             _animStartUtc = DateTime.UtcNow;
             _animatingView = true;
             _animatingUnfold = false;
-            _animOperation = "切换观察视角";
+            _animOperation = resetZoom ? "复位视角与缩放" : "切换观察视角";
             _animTimer.Start();
         }
 
@@ -201,7 +314,7 @@ namespace SolidGeometry.Wpf
         {
             if (_gestureStartState == null) return;
             _state.RotateFree(horizontalDelta * 0.72, verticalDelta * 0.62);
-            InvalidateVisual();
+            RefreshVisuals();
             StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
         }
 
@@ -216,12 +329,21 @@ namespace SolidGeometry.Wpf
                 StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(prev, _state, op));
         }
 
-        protected override void OnRender(DrawingContext drawingContext)
+        private void RenderShadowLayer(DrawingContext drawingContext)
         {
-            // Transparent hit-test surface so direct drags anywhere inside bounds are received
-            drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
-            _lastScene = SolidGeometryRenderer.Draw(drawingContext, _state,
-                new Rect(0, 0, ActualWidth, ActualHeight), includeInteractiveHandles: _interactive);
+            if (_lastScene == null && ActualWidth > 2 && ActualHeight > 2)
+                _lastScene = SolidSceneBuilder.Build(_state, new Rect2D(0, 0, ActualWidth, ActualHeight),
+                    includeInteractiveHandles: _interactive, isDarkBackground: _isDarkBackground);
+            SolidGeometryRenderer.DrawGroundShadowOnly(drawingContext, _lastScene);
+        }
+
+        private void RenderOverlayLayer(DrawingContext drawingContext)
+        {
+            if (_lastScene == null && ActualWidth > 2 && ActualHeight > 2)
+                _lastScene = SolidSceneBuilder.Build(_state, new Rect2D(0, 0, ActualWidth, ActualHeight),
+                    includeInteractiveHandles: _interactive, isDarkBackground: _isDarkBackground);
+
+            SolidGeometryRenderer.DrawOverlayOnly(drawingContext, _lastScene, _state.RenderMode == SolidRenderMode.Wireframe);
 
             // Overlay 3-point section picking preview (including touch-friendly edge midpoint guides)
             if (_interactionMode == SolidViewportInteractionMode.PickSectionPoints && _lastScene?.Camera != null)
@@ -278,6 +400,15 @@ namespace SolidGeometry.Wpf
             }
         }
 
+        private void RenderZoomHandleLayer(DrawingContext drawingContext)
+        {
+            // Sleek drag-to-scale corner grip & live zoom badge (works in both Prep & Teaching modes!)
+            if (_interactive && !_suppressZoomHandle && ActualWidth >= 140 && ActualHeight >= 110)
+            {
+                DrawZoomCornerHandle(drawingContext);
+            }
+        }
+
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (!_interactive)
@@ -291,6 +422,38 @@ namespace SolidGeometry.Wpf
             Vec2 vPos = new Vec2(pos.X, pos.Y);
             EnsureSceneUpToDate();
 
+            // 0. Direct drag-to-scale corner grip (drag outward to enlarge, inward to shrink; double-click resets 100%)
+            if (HitTestZoomHandle(pos))
+            {
+                if (e.ClickCount >= 2)
+                {
+                    if (Math.Abs(_state.EffectiveZoom - SolidGeometryState.DefaultZoomScale) > 1e-3)
+                    {
+                        SolidGeometryState prev = _state.Clone();
+                        _state.SetZoomScale(SolidGeometryState.DefaultZoomScale);
+                        ShowTransientZoomBadge();
+                        RefreshVisuals();
+                        RaiseDiscreteChange(prev, "重置立体缩放");
+                    }
+                    e.Handled = true;
+                    return;
+                }
+
+                _draggingZoomHandle = true;
+                _zoomDragStartPoint = pos;
+                _zoomDragStartScale = _state.EffectiveZoom;
+                _showZoomBadge = true;
+                _zoomBadgeTimer.Stop();
+                _gestureStartState = _state.Clone();
+                _gestureOperation = "缩放立体图形";
+                InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
+                CaptureMouse();
+                Cursor = Cursors.SizeNWSE;
+                _zoomHandleLayer.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
             // 1. Face paint click
             if (_interactionMode == SolidViewportInteractionMode.FacePaint)
             {
@@ -301,7 +464,7 @@ namespace SolidGeometry.Wpf
                     if (_state.RenderMode == SolidRenderMode.Wireframe)
                         _state.SetRenderMode(SolidRenderMode.Translucent);
                     _state.SetFaceColor(faceIdx, _activePaintColorHex);
-                    InvalidateVisual();
+                    RefreshVisuals();
                     RaiseDiscreteChange(prev, "单面填色");
                     e.Handled = true;
                     return;
@@ -320,22 +483,24 @@ namespace SolidGeometry.Wpf
                 }
             }
 
-            // 3. Line-cut arbitrary section drawing
-            if (_interactionMode == SolidViewportInteractionMode.LineCutSection && _state.Kind == SolidGeometryKind.Cube)
+            // 3. Line-cut arbitrary section drawing (works on all 9 solids!)
+            if (_interactionMode == SolidViewportInteractionMode.LineCutSection)
             {
                 _isLineCutting = true;
                 _cutLineStart = pos;
                 _cutLineEnd = pos;
                 CaptureMouse();
                 e.Handled = true;
-                InvalidateVisual();
+                RefreshVisuals();
                 return;
             }
 
-            // 4. Dragging arbitrary section handles (anchors or normal push handle)
-            if (_state.SectionMode == SolidSectionMode.Arbitrary && _state.Kind == SolidGeometryKind.Cube)
+            // 4. Dragging arbitrary section handles (edge anchors on Cube, normal push handle on all solids)
+            if (_state.SectionMode == SolidSectionMode.Arbitrary)
             {
-                int anchorIdx = SolidSceneBuilder.HitTestAnchorHandle(_lastScene, vPos, 18.0);
+                int anchorIdx = _state.Kind == SolidGeometryKind.Cube
+                    ? SolidSceneBuilder.HitTestAnchorHandle(_lastScene, vPos, 18.0)
+                    : -1;
                 if (anchorIdx >= 0)
                 {
                     _gestureStartState = _state.Clone();
@@ -394,18 +559,35 @@ namespace SolidGeometry.Wpf
             Point pos = e.GetPosition(this);
             Vec2 vPos = new Vec2(pos.X, pos.Y);
 
+            if (_draggingZoomHandle && e.LeftButton == MouseButtonState.Pressed)
+            {
+                double deltaDiag = ((pos.X - _zoomDragStartPoint.X) + (pos.Y - _zoomDragStartPoint.Y)) * 0.5;
+                double sensitivity = Math.Max(105.0, Math.Min(ActualWidth, ActualHeight) * 0.40);
+                double factor = Math.Exp(deltaDiag / sensitivity);
+                double nextZoom = SolidGeometryState.Clamp(_zoomDragStartScale * factor,
+                    SolidGeometryState.MinZoomScale, SolidGeometryState.MaxZoomScale);
+                if (Math.Abs(nextZoom - _state.EffectiveZoom) > 0.002)
+                {
+                    _state.SetZoomScale(nextZoom);
+                    RefreshVisuals();
+                    StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (_interactionMode == SolidViewportInteractionMode.PickSectionPoints && e.LeftButton == MouseButtonState.Released)
             {
                 EnsureSceneUpToDate();
                 _hoverSnap = SolidSceneBuilder.SnapPointToCubeEdge(_lastScene, vPos, 24.0);
-                InvalidateVisual();
+                RefreshVisuals();
                 return;
             }
 
             if (_isLineCutting && e.LeftButton == MouseButtonState.Pressed)
             {
                 _cutLineEnd = pos;
-                InvalidateVisual();
+                RefreshVisuals();
                 e.Handled = true;
                 return;
             }
@@ -416,7 +598,7 @@ namespace SolidGeometry.Wpf
                     _state.SectionAnchors, _draggedAnchorIndex, vPos, _lastScene.Camera.ProjectToScreen, enableSnapping: true);
                 _state.SectionAnchors[_draggedAnchorIndex] = moved;
                 _transientHint = CrossSectionSolver.DescribeSnapParameter(moved.EdgeIndex, moved.Parameter);
-                InvalidateVisual();
+                RefreshVisuals();
                 StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
                 e.Handled = true;
                 return;
@@ -430,7 +612,7 @@ namespace SolidGeometry.Wpf
                 double nextOffset = SolidGeometryState.Clamp(_normalDragStartOffset + worldDelta,
                     _normalDragMinOffset, _normalDragMaxOffset);
                 _state.SetSectionNormalOffset(nextOffset);
-                InvalidateVisual();
+                RefreshVisuals();
                 StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
                 e.Handled = true;
                 return;
@@ -445,7 +627,54 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
+            // Hover highlight & NWSE cursor over drag-to-scale corner grip
+            bool overZoom = e.LeftButton == MouseButtonState.Released && HitTestZoomHandle(pos);
+            if (overZoom != _hoverZoomHandle)
+            {
+                _hoverZoomHandle = overZoom;
+                UpdateCursor();
+                _zoomHandleLayer.InvalidateVisual();
+            }
+
             base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            if (_hoverZoomHandle)
+            {
+                _hoverZoomHandle = false;
+                UpdateCursor();
+                _zoomHandleLayer.InvalidateVisual();
+            }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            if (!_interactive || e.Delta == 0)
+            {
+                base.OnMouseWheel(e);
+                return;
+            }
+
+            StopAnimation(commit: true);
+            SolidGeometryState prev = _state.Clone();
+            double step = e.Delta > 0 ? 1.10 : (1.0 / 1.10);
+            double nextZoom = SolidGeometryState.Clamp(_state.EffectiveZoom * step,
+                SolidGeometryState.MinZoomScale, SolidGeometryState.MaxZoomScale);
+            if (Math.Abs(nextZoom - _state.EffectiveZoom) > 0.002)
+            {
+                _state.SetZoomScale(nextZoom);
+                ShowTransientZoomBadge();
+                RefreshVisuals();
+                RaiseDiscreteChange(prev, "缩放立体图形");
+            }
+            else
+            {
+                ShowTransientZoomBadge();
+            }
+            e.Handled = true;
         }
 
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -459,6 +688,18 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
+            if (_draggingZoomHandle)
+            {
+                _draggingZoomHandle = false;
+                EndRotationEdit();
+                ReleaseMouseCapture();
+                ShowTransientZoomBadge();
+                UpdateCursor();
+                _zoomHandleLayer.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+
             if (_draggedAnchorIndex >= 0 || _draggingNormalHandle)
             {
                 _draggedAnchorIndex = -1;
@@ -467,7 +708,7 @@ namespace SolidGeometry.Wpf
                 EndRotationEdit();
                 ReleaseMouseCapture();
                 UpdateCursor();
-                InvalidateVisual();
+                RefreshVisuals();
                 e.Handled = true;
                 return;
             }
@@ -500,6 +741,7 @@ namespace SolidGeometry.Wpf
             _isLineCutting = false;
             _draggedAnchorIndex = -1;
             _draggingNormalHandle = false;
+            _draggingZoomHandle = false;
             if (_gestureStartState != null) EndRotationEdit();
             UpdateCursor();
             base.OnLostMouseCapture(e);
@@ -514,7 +756,7 @@ namespace SolidGeometry.Wpf
                 if (Vec3.Distance(pt, newPt) < 0.08)
                 {
                     _transientHint = "该点与已选点重合，请选择其他位置";
-                    InvalidateVisual();
+                    RefreshVisuals();
                     return;
                 }
             }
@@ -526,7 +768,7 @@ namespace SolidGeometry.Wpf
                 if (Vec3.Cross(p2 - p1, newPt - p1).Length < 1e-3)
                 {
                     _transientHint = "三点共线无法成面，请选择不共线的第三点";
-                    InvalidateVisual();
+                    RefreshVisuals();
                     return;
                 }
             }
@@ -536,7 +778,7 @@ namespace SolidGeometry.Wpf
             if (_pickedAnchors.Count < 3)
             {
                 _transientHint = $"已选 {_pickedAnchors.Count}/3 点，请继续点选棱上第 {_pickedAnchors.Count + 1} 个点";
-                InvalidateVisual();
+                RefreshVisuals();
                 return;
             }
 
@@ -549,7 +791,7 @@ namespace SolidGeometry.Wpf
             _hoverSnap = null;
             _transientHint = null;
             InteractionMode = SolidViewportInteractionMode.Rotate;
-            InvalidateVisual();
+            RefreshVisuals();
             RaiseDiscreteChange(prev, "三点绘制任意切面");
         }
 
@@ -559,7 +801,7 @@ namespace SolidGeometry.Wpf
             if (_lastScene?.Camera == null || (end - start).Length < 20)
             {
                 _transientHint = "切割线过短，请划过立方体";
-                InvalidateVisual();
+                RefreshVisuals();
                 return;
             }
             Vec2 vStart = _lastScene.Camera.ScreenToView2D(new Vec2(start.X, start.Y));
@@ -569,7 +811,7 @@ namespace SolidGeometry.Wpf
             if (anchors == null || anchors.Count != 3)
             {
                 _transientHint = "未切中立方体，请重新划过模型内部";
-                InvalidateVisual();
+                RefreshVisuals();
                 return;
             }
 
@@ -579,7 +821,7 @@ namespace SolidGeometry.Wpf
                 _state.SetRenderMode(SolidRenderMode.Translucent);
             _transientHint = null;
             InteractionMode = SolidViewportInteractionMode.Rotate;
-            InvalidateVisual();
+            RefreshVisuals();
             RaiseDiscreteChange(prev, "划线绘制任意切面");
         }
 
@@ -605,7 +847,7 @@ namespace SolidGeometry.Wpf
                 }
             }
 
-            InvalidateVisual();
+            RefreshVisuals();
             StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_animStartSnapshot, _state, _animOperation));
 
             if (t >= 1.0)
@@ -641,14 +883,96 @@ namespace SolidGeometry.Wpf
             {
                 _lastScene = SolidSceneBuilder.Build(_state,
                     new Rect2D(0, 0, Math.Max(100, ActualWidth), Math.Max(100, ActualHeight)),
-                    includeInteractiveHandles: _interactive);
+                    includeInteractiveHandles: _interactive,
+                    isDarkBackground: _isDarkBackground);
             }
         }
 
         private void UpdateCursor()
         {
             if (!_interactive) { Cursor = Cursors.Arrow; return; }
+            if (_draggingZoomHandle || _hoverZoomHandle) { Cursor = Cursors.SizeNWSE; return; }
             Cursor = _interactionMode == SolidViewportInteractionMode.Rotate ? Cursors.Hand : Cursors.Cross;
+        }
+
+        private Rect GetZoomHandleRect()
+        {
+            const double size = 30.0;
+            const double margin = 10.0;
+            return new Rect(Math.Max(0, ActualWidth - size - margin), Math.Max(0, ActualHeight - size - margin), size, size);
+        }
+
+        private bool HitTestZoomHandle(Point pos)
+        {
+            if (!_interactive || _suppressZoomHandle || ActualWidth < 140 || ActualHeight < 110) return false;
+            Rect r = GetZoomHandleRect();
+            r.Inflate(5, 5);
+            return r.Contains(pos);
+        }
+
+        private void ShowTransientZoomBadge()
+        {
+            _showZoomBadge = true;
+            _zoomBadgeTimer.Stop();
+            _zoomBadgeTimer.Start();
+            _zoomHandleLayer.InvalidateVisual();
+        }
+
+        private void DrawZoomCornerHandle(DrawingContext dc)
+        {
+            Rect r = GetZoomHandleRect();
+            bool active = _draggingZoomHandle || _hoverZoomHandle;
+
+            Color bgCol = _isDarkBackground
+                ? (active ? Color.FromArgb(228, 37, 99, 235) : Color.FromArgb(148, 12, 36, 30))
+                : (active ? Color.FromArgb(232, 37, 99, 235) : Color.FromArgb(215, 255, 255, 255));
+            Color borderCol = _isDarkBackground
+                ? (active ? Color.FromArgb(235, 147, 197, 253) : Color.FromArgb(115, 125, 211, 252))
+                : (active ? Color.FromArgb(220, 29, 78, 216) : Color.FromArgb(190, 203, 213, 225));
+            Color strokeCol = active
+                ? Colors.White
+                : (_isDarkBackground ? Color.FromRgb(186, 230, 253) : Color.FromRgb(51, 65, 85));
+
+            dc.DrawRoundedRectangle(new SolidColorBrush(bgCol), new Pen(new SolidColorBrush(borderCol), 1.15), r, 9, 9);
+
+            // Crisp diagonal double-headed scale arrow (NW <-> SE)
+            var arrowPen = new Pen(new SolidColorBrush(strokeCol), 1.65)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            double p1 = r.Left + 8.5, q1 = r.Top + 8.5;
+            double p2 = r.Right - 8.5, q2 = r.Bottom - 8.5;
+            dc.DrawLine(arrowPen, new Point(p1, q1), new Point(p2, q2));
+            // Top-left arrowhead
+            dc.DrawLine(arrowPen, new Point(p1, q1), new Point(p1 + 4.8, q1));
+            dc.DrawLine(arrowPen, new Point(p1, q1), new Point(p1, q1 + 4.8));
+            // Bottom-right arrowhead
+            dc.DrawLine(arrowPen, new Point(p2, q2), new Point(p2 - 4.8, q2));
+            dc.DrawLine(arrowPen, new Point(p2, q2), new Point(p2, q2 - 4.8));
+
+            // Show live zoom percentage pill while dragging, wheel-zooming, hovering, or zoomed away from 100%
+            bool zoomed = Math.Abs(_state.EffectiveZoom - 1.0) > 0.015;
+            if (_showZoomBadge || active || zoomed)
+            {
+                int pct = (int)Math.Round(_state.EffectiveZoom * 100.0);
+                string label = active ? $"拖拉缩放 {pct}%" : $"{pct}%";
+                var ft = new FormattedText(label, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+                    11, new SolidColorBrush(_isDarkBackground || active ? Color.FromRgb(240, 249, 255) : Color.FromRgb(30, 41, 59)), 1.0);
+                double pillW = ft.Width + 14;
+                double pillH = 24;
+                var pillRect = new Rect(Math.Max(6, r.Left - pillW - 6), r.Top + (r.Height - pillH) * 0.5, pillW, pillH);
+                Color pillBg = _isDarkBackground
+                    ? Color.FromArgb(205, 12, 34, 29)
+                    : Color.FromArgb(228, 255, 255, 255);
+                Color pillBorder = _isDarkBackground
+                    ? Color.FromArgb(115, 125, 211, 252)
+                    : Color.FromArgb(185, 203, 213, 225);
+                dc.DrawRoundedRectangle(new SolidColorBrush(pillBg), new Pen(new SolidColorBrush(pillBorder), 1.0), pillRect, 8, 8);
+                dc.DrawText(ft, new Point(pillRect.Left + 7, pillRect.Top + (pillH - ft.Height) * 0.5 - 0.5));
+            }
         }
 
         private static void DrawHintPill(DrawingContext dc, string text, Point pos)

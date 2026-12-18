@@ -27,6 +27,16 @@ namespace SolidGeometry.Core.Rendering
             (byte)Math.Max(0, Math.Min(255, G * factor)),
             (byte)Math.Max(0, Math.Min(255, B * factor)),
             alpha);
+
+        public RgbaColor Blend(RgbaColor target, double amount, byte alpha)
+        {
+            double t = Math.Max(0.0, Math.Min(1.0, amount));
+            return new RgbaColor(
+                (byte)Math.Max(0, Math.Min(255, Math.Round(R + (target.R - R) * t))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(G + (target.G - G) * t))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round(B + (target.B - B) * t))),
+                alpha);
+        }
     }
 
     public sealed class SolidRenderPolygon
@@ -34,6 +44,11 @@ namespace SolidGeometry.Core.Rendering
         public int FaceIndex { get; set; }
         public List<Vec2> Points { get; } = new List<Vec2>();
         public RgbaColor Fill { get; set; }
+        public RgbaColor GradientStart { get; set; }
+        public RgbaColor GradientEnd { get; set; }
+        public bool UseGradient { get; set; }
+        public double SpecularIntensity { get; set; }
+        public bool HasHardEdges { get; set; } = true;
         public RgbaColor? Stroke { get; set; }
         public double StrokeThickness { get; set; }
         public double Depth { get; set; }
@@ -81,6 +96,13 @@ namespace SolidGeometry.Core.Rendering
 
     public sealed class SolidRenderScene
     {
+        public bool IsDarkBackground { get; set; }
+        public bool HasGroundShadow { get; set; }
+        public Vec2 ShadowCenter { get; set; }
+        public double ShadowRadiusX { get; set; }
+        public double ShadowRadiusY { get; set; }
+        public double ShadowOpacity { get; set; } = 1.0;
+        public bool HasHardEdges { get; set; } = true;
         public List<SolidRenderPolygon> BackFaces { get; } = new List<SolidRenderPolygon>();
         public List<SolidRenderSegment> HiddenEdges { get; } = new List<SolidRenderSegment>();
         public List<SolidRenderPolygon> SectionPolygons { get; } = new List<SolidRenderPolygon>();
@@ -98,14 +120,16 @@ namespace SolidGeometry.Core.Rendering
 
     public sealed class ViewCamera
     {
+        public const double CameraFocalDistance = 9.2;
         private readonly Quat _orientation;
         private readonly double _scale;
         private readonly double _centerX;
         private readonly double _centerY;
         private readonly double _offsetX;
         private readonly double _offsetY;
+        private readonly double _perspectiveStrength;
 
-        public ViewCamera(Quat orientation, double scale, double centerX, double centerY, double offsetX, double offsetY)
+        public ViewCamera(Quat orientation, double scale, double centerX, double centerY, double offsetX, double offsetY, double perspectiveStrength = 0.0)
         {
             _orientation = orientation.Normalized();
             _scale = scale;
@@ -113,17 +137,26 @@ namespace SolidGeometry.Core.Rendering
             _centerY = centerY;
             _offsetX = offsetX;
             _offsetY = offsetY;
+            _perspectiveStrength = Math.Max(0.0, Math.Min(1.0, perspectiveStrength));
         }
 
         public Quat Orientation => _orientation;
         public double Scale => _scale;
+        public double CenterX => _centerX;
+        public double CenterY => _centerY;
+        public double OffsetX => _offsetX;
+        public double OffsetY => _offsetY;
+        public double PerspectiveStrength => _perspectiveStrength;
 
         public (Vec2 Screen, double Depth) Project(Vec3 world)
         {
             Vec3 view = _orientation.Rotate(world);
             // View coordinates: X = right, Y = depth (larger Y = farther behind viewer; camera looks along +Y from -Y), Z = up
-            double sx = _offsetX + (view.X - _centerX) * _scale;
-            double sy = _offsetY + (-view.Z - _centerY) * _scale;
+            double persp = _perspectiveStrength > 1e-4
+                ? CameraFocalDistance / Math.Max(2.5, CameraFocalDistance + view.Y * _perspectiveStrength)
+                : 1.0;
+            double sx = _offsetX + (view.X - _centerX) * _scale * persp;
+            double sy = _offsetY + (-view.Z - _centerY) * _scale * persp;
             return (new Vec2(sx, sy), view.Y);
         }
 
@@ -137,16 +170,28 @@ namespace SolidGeometry.Core.Rendering
 
     public static class SolidSceneBuilder
     {
-        private static readonly RgbaColor VisibleEdgeColor = new RgbaColor(28, 53, 94, 255);
-        private static readonly RgbaColor HiddenEdgeColor = new RgbaColor(72, 102, 148, 175);
-        private static readonly RgbaColor GridLineColor = new RgbaColor(25, 47, 83, 130);
-        private static readonly RgbaColor SectionEdgeColor = new RgbaColor(186, 98, 18, 255);
-        private static readonly RgbaColor SectionHiddenEdgeColor = new RgbaColor(186, 98, 18, 155);
-        private static readonly RgbaColor LabelForeground = new RgbaColor(28, 43, 68, 255);
+        private static readonly RgbaColor VisibleEdgeColor = new RgbaColor(24, 52, 92, 245);
+        private static readonly RgbaColor HiddenEdgeColor = new RgbaColor(92, 124, 168, 145);
+        private static readonly RgbaColor GridLineColor = new RgbaColor(30, 58, 98, 118);
+        private static readonly RgbaColor SectionEdgeColor = new RgbaColor(217, 119, 6, 255);
+        private static readonly RgbaColor SectionHiddenEdgeColor = new RgbaColor(217, 119, 6, 150);
+        private static readonly RgbaColor LabelForeground = new RgbaColor(24, 42, 72, 255);
 
-        public static SolidRenderScene Build(SolidGeometryState state, Rect2D bounds, bool includeInteractiveHandles = false)
+        private static readonly RgbaColor DarkVisibleEdgeColor = new RgbaColor(224, 244, 255, 248);
+        private static readonly RgbaColor DarkHiddenEdgeColor = new RgbaColor(147, 197, 253, 158);
+        private static readonly RgbaColor DarkGridLineColor = new RgbaColor(203, 232, 255, 130);
+        private static readonly RgbaColor DarkSectionEdgeColor = new RgbaColor(253, 224, 71, 255);
+        private static readonly RgbaColor DarkSectionHiddenEdgeColor = new RgbaColor(251, 191, 36, 168);
+        private static readonly RgbaColor DarkLabelForeground = new RgbaColor(240, 249, 255, 255);
+
+        private static readonly RgbaColor WarmSunTint = new RgbaColor(255, 252, 244, 255);
+        private static readonly RgbaColor CoolSkyBounce = new RgbaColor(125, 185, 255, 255);
+        private static readonly RgbaColor DeepShadowTint = new RgbaColor(15, 28, 56, 255);
+
+        public static SolidRenderScene Build(SolidGeometryState state, Rect2D bounds,
+            bool includeInteractiveHandles = false, bool isDarkBackground = false)
         {
-            var scene = new SolidRenderScene();
+            var scene = new SolidRenderScene { IsDarkBackground = isDarkBackground };
             if (state == null || bounds.Width <= 2 || bounds.Height <= 2) return scene;
 
             SolidMesh mesh = SolidMeshCatalog.CreateMesh(state);
@@ -158,18 +203,58 @@ namespace SolidGeometry.Core.Rendering
             Quat orientation = state.GetEffectiveOrientation();
             ViewCamera camera = BuildStableCamera(state, mesh, section, orientation, bounds);
             scene.Camera = camera;
+            scene.HasHardEdges = mesh.HasHardEdges;
 
-            // P1: If 3D split cube mode is active, render the two clipped convex halves cleanly separated
-            if (state.Kind == SolidGeometryKind.Cube && section.IsValid && state.SectionSplitGap > 1e-4 && state.UnfoldProgress <= 1e-4)
+            // Compute dynamic floating ground shadow from projected solid silhouette
+            if (state.ShowGroundShadow && state.RenderMode != SolidRenderMode.Wireframe)
+            {
+                ComputeGroundShadow(scene, state, mesh, camera, bounds);
+            }
+
+            // P1: If 3D split mode is active, render the two clipped convex halves cleanly separated (works on all solids!)
+            if (section.IsValid && state.SectionSplitGap > 1e-4 && (state.Kind != SolidGeometryKind.Cube || state.UnfoldProgress <= 1e-4))
             {
                 SplitCubeResult split = CrossSectionSolver.BuildSplitCubeMeshes(mesh, section, state.SectionSplitGap);
                 if (split != null)
                 {
                     RenderSplitHalves(scene, state, split, camera);
+                    if (state.ShowVertexLabels && mesh.VertexLabels.Count > 0)
+                    {
+                        RgbaColor splitLabelFg = isDarkBackground ? DarkLabelForeground : LabelForeground;
+                        Vec3 center = new Vec3(
+                            mesh.VertexLabels.Average(v => v.Position.X),
+                            mesh.VertexLabels.Average(v => v.Position.Y),
+                            mesh.VertexLabels.Average(v => v.Position.Z));
+                        Vec2 center2D = camera.ProjectToScreen(center);
+                        double halfShift = state.SectionSplitGap * 0.55;
+                        foreach (SolidVertexLabel label in mesh.VertexLabels)
+                        {
+                            double signedDist = Vec3.Dot(label.Position - section.Centroid, section.PlaneNormal);
+                            Vec3 shiftedPos = label.Position + section.PlaneNormal * (signedDist >= 0 ? halfShift : -halfShift);
+                            Vec2 pt = camera.ProjectToScreen(shiftedPos);
+                            Vec2 outDir = (pt - center2D).Normalized();
+                            if (outDir.LengthSquared < 0.01) outDir = new Vec2(0.7, -0.7);
+                            scene.Labels.Add(new SolidRenderLabel
+                            {
+                                Text = label.Text,
+                                Position = pt + outDir * 13.0,
+                                Foreground = splitLabelFg,
+                                FontSize = 12,
+                                IsBadge = false
+                            });
+                        }
+                    }
                     AddSectionCaptionAndHandles(scene, state, section, camera, bounds, includeInteractiveHandles);
                     return scene;
                 }
             }
+
+            RgbaColor visEdgeCol = isDarkBackground ? DarkVisibleEdgeColor : VisibleEdgeColor;
+            RgbaColor hidEdgeCol = isDarkBackground ? DarkHiddenEdgeColor : HiddenEdgeColor;
+            RgbaColor gridCol = isDarkBackground ? DarkGridLineColor : GridLineColor;
+            RgbaColor secEdgeCol = isDarkBackground ? DarkSectionEdgeColor : SectionEdgeColor;
+            RgbaColor secHidEdgeCol = isDarkBackground ? DarkSectionHiddenEdgeColor : SectionHiddenEdgeColor;
+            RgbaColor labelFgCol = isDarkBackground ? DarkLabelForeground : LabelForeground;
 
             // Standard 6-layer rendering
             var faceFrontMap = new Dictionary<int, bool>();
@@ -198,16 +283,35 @@ namespace SolidGeometry.Core.Rendering
 
                 if (drawFaceFill)
                 {
-                    RgbaColor baseHex = RgbaColor.FromHex(state.GetFaceColorHex(face.FaceIndex), faceAlpha);
-                    double light = ComputeLightFactor(face.ComputeNormal(), viewNormal);
-                    RgbaColor fill = baseHex.ScaleBrightness(light, faceAlpha);
+                    byte baseFaceAlpha = isDarkBackground && state.RenderMode == SolidRenderMode.Translucent
+                        ? (byte)Math.Max((int)faceAlpha, hasInternalSection ? 105 : 155)
+                        : faceAlpha;
+                    byte effectiveAlpha = isFront
+                        ? baseFaceAlpha
+                        : (byte)Math.Max(26, (int)Math.Round(baseFaceAlpha * 0.72));
+                    RgbaColor baseHex = RgbaColor.FromHex(state.GetFaceColorHex(face.FaceIndex), effectiveAlpha);
+                    if (isDarkBackground)
+                        baseHex = baseHex.Blend(new RgbaColor(125, 211, 252, 255), 0.24, effectiveAlpha);
+                    ComputeStudioShading(baseHex, viewNormal, isFront, effectiveAlpha,
+                        out RgbaColor gradStart, out RgbaColor midFill, out RgbaColor gradEnd, out double specular);
+
+                    // For curved smooth solids (Sphere, Cylinder, Cone), blend Blinn-Phong specular smoothly into
+                    // the face color and avoid per-quad gradient seams so curved shells look liquid-smooth.
+                    RgbaColor smoothFill = !mesh.HasHardEdges && specular > 0.02
+                        ? midFill.Blend(WarmSunTint, Math.Min(0.62, specular * 0.72), effectiveAlpha)
+                        : midFill;
 
                     var poly = new SolidRenderPolygon
                     {
                         FaceIndex = face.FaceIndex,
-                        Fill = fill,
-                        Stroke = mesh.HasHardEdges ? (RgbaColor?)null : fill.ScaleBrightness(0.92, (byte)Math.Min(255, faceAlpha + 25)),
-                        StrokeThickness = mesh.HasHardEdges ? 0 : 0.6,
+                        Fill = mesh.HasHardEdges ? midFill : smoothFill,
+                        GradientStart = gradStart,
+                        GradientEnd = gradEnd,
+                        UseGradient = mesh.HasHardEdges,
+                        SpecularIntensity = mesh.HasHardEdges ? specular : 0.0,
+                        HasHardEdges = mesh.HasHardEdges,
+                        Stroke = (mesh.HasHardEdges || effectiveAlpha < 245) ? (RgbaColor?)null : smoothFill,
+                        StrokeThickness = (mesh.HasHardEdges || effectiveAlpha < 245) ? 0 : 0.45,
                         Depth = avgDepth,
                         IsFrontFacing = isFront
                     };
@@ -227,7 +331,7 @@ namespace SolidGeometry.Core.Rendering
                         {
                             Start = camera.ProjectToScreen(Vec3.Lerp(v0, v1, t)),
                             End = camera.ProjectToScreen(Vec3.Lerp(v3, v2, t)),
-                            Color = GridLineColor,
+                            Color = gridCol,
                             Thickness = 0.9
                         });
                     }
@@ -238,7 +342,7 @@ namespace SolidGeometry.Core.Rendering
                         {
                             Start = camera.ProjectToScreen(Vec3.Lerp(v0, v3, t)),
                             End = camera.ProjectToScreen(Vec3.Lerp(v1, v2, t)),
-                            Color = GridLineColor,
+                            Color = gridCol,
                             Thickness = 0.9
                         });
                     }
@@ -264,8 +368,8 @@ namespace SolidGeometry.Core.Rendering
                     {
                         Start = s,
                         End = e,
-                        Color = VisibleEdgeColor,
-                        Thickness = mesh.HasHardEdges ? 1.5 : 1.1,
+                        Color = visEdgeCol,
+                        Thickness = mesh.HasHardEdges ? 1.8 : 1.25,
                         IsDashed = false
                     });
                 }
@@ -275,8 +379,8 @@ namespace SolidGeometry.Core.Rendering
                     {
                         Start = s,
                         End = e,
-                        Color = HiddenEdgeColor,
-                        Thickness = 1.1,
+                        Color = hidEdgeCol,
+                        Thickness = 1.15,
                         IsDashed = true
                     });
                 }
@@ -285,11 +389,18 @@ namespace SolidGeometry.Core.Rendering
             // Layer 3: Internal cross-section polygon and edges
             if (section.IsValid && section.WorldPolygon.Count >= 3)
             {
-                RgbaColor secBase = RgbaColor.FromHex(state.SectionColorHex, 215);
+                RgbaColor secBase = RgbaColor.FromHex(state.SectionColorHex, 212);
+                RgbaColor secStart = secBase.Blend(WarmSunTint, 0.42, 224);
+                RgbaColor secEnd = secBase.Blend(new RgbaColor(194, 65, 12, 255), 0.30, 205);
                 var secPoly = new SolidRenderPolygon
                 {
                     FaceIndex = -1,
                     Fill = secBase,
+                    GradientStart = secStart,
+                    GradientEnd = secEnd,
+                    UseGradient = true,
+                    SpecularIntensity = 0.28,
+                    HasHardEdges = true,
                     Stroke = null,
                     IsSection = true
                 };
@@ -307,7 +418,7 @@ namespace SolidGeometry.Core.Rendering
                     {
                         Start = a,
                         End = b,
-                        Color = onFrontFace ? SectionEdgeColor : SectionHiddenEdgeColor,
+                        Color = onFrontFace ? secEdgeCol : secHidEdgeCol,
                         Thickness = onFrontFace ? 2.1 : 1.4,
                         IsDashed = !onFrontFace
                     });
@@ -334,7 +445,7 @@ namespace SolidGeometry.Core.Rendering
                     {
                         Text = label.Text,
                         Position = pt + outDir * 13.0,
-                        Foreground = LabelForeground,
+                        Foreground = labelFgCol,
                         FontSize = 12,
                         IsBadge = false
                     });
@@ -366,14 +477,21 @@ namespace SolidGeometry.Core.Rendering
 
                     if (state.RenderMode != SolidRenderMode.Wireframe)
                     {
+                        byte faceAlphaVal = face.IsSectionCap ? (byte)222 : (isFront ? alpha : (byte)Math.Max(22, (int)Math.Round(alpha * 0.72)));
                         RgbaColor baseColor = face.IsSectionCap
-                            ? RgbaColor.FromHex(state.SectionColorHex, 225)
-                            : RgbaColor.FromHex(state.GetFaceColorHex(face.FaceIndex), alpha);
-                        double light = ComputeLightFactor(face.ComputeNormal(), vn);
+                            ? RgbaColor.FromHex(state.SectionColorHex, faceAlphaVal)
+                            : RgbaColor.FromHex(state.GetFaceColorHex(face.FaceIndex), faceAlphaVal);
+                        ComputeStudioShading(baseColor, vn, isFront, faceAlphaVal,
+                            out RgbaColor gradStart, out RgbaColor midFill, out RgbaColor gradEnd, out double specular);
                         var poly = new SolidRenderPolygon
                         {
                             FaceIndex = face.FaceIndex,
-                            Fill = baseColor.ScaleBrightness(light, baseColor.A),
+                            Fill = midFill,
+                            GradientStart = gradStart,
+                            GradientEnd = gradEnd,
+                            UseGradient = true,
+                            SpecularIntensity = face.IsSectionCap ? Math.Max(0.25, specular) : specular,
+                            HasHardEdges = true,
                             Depth = projected.Average(p => p.Depth),
                             IsFrontFacing = isFront,
                             IsSection = face.IsSectionCap
@@ -392,8 +510,10 @@ namespace SolidGeometry.Core.Rendering
                     {
                         Start = camera.ProjectToScreen(edge.Start),
                         End = camera.ProjectToScreen(edge.End),
-                        Color = vis ? VisibleEdgeColor : HiddenEdgeColor,
-                        Thickness = vis ? 1.4 : 1.0,
+                        Color = vis
+                            ? (scene.IsDarkBackground ? DarkVisibleEdgeColor : VisibleEdgeColor)
+                            : (scene.IsDarkBackground ? DarkHiddenEdgeColor : HiddenEdgeColor),
+                        Thickness = vis ? 1.6 : 1.1,
                         IsDashed = !vis
                     };
                     if (vis) scene.VisibleEdges.Add(seg);
@@ -423,34 +543,37 @@ namespace SolidGeometry.Core.Rendering
             });
 
             if (includeInteractiveHandles && state.SectionMode == SolidSectionMode.Arbitrary &&
-                state.Kind == SolidGeometryKind.Cube && state.SectionAnchors != null && state.SectionAnchors.Count == 3 &&
+                state.SectionAnchors != null && state.SectionAnchors.Count == 3 &&
                 state.SectionSplitGap <= 1e-4)
             {
-                RgbaColor[] handleColors =
+                if (state.Kind == SolidGeometryKind.Cube)
                 {
-                    new RgbaColor(235, 87, 87, 255),
-                    new RgbaColor(39, 174, 96, 255),
-                    new RgbaColor(47, 128, 237, 255)
-                };
-                List<SolidEdgeAnchor> displayAnchors = Math.Abs(state.SectionNormalOffset) > 1e-4
-                    ? CrossSectionSolver.MaterializeShiftedAnchors(state.SectionAnchors, state.SectionNormalOffset)
-                    : state.SectionAnchors;
-                for (int i = 0; i < 3 && displayAnchors != null && i < displayAnchors.Count; i++)
-                {
-                    SolidEdgeAnchor a = displayAnchors[i];
-                    Vec3 pt = SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter);
-                    scene.AnchorHandles.Add(new SolidRenderHandle
+                    RgbaColor[] handleColors =
                     {
-                        Index = i,
-                        Position = camera.ProjectToScreen(pt),
-                        Fill = handleColors[i],
-                        Stroke = new RgbaColor(255, 255, 255, 255),
-                        Radius = 7.5,
-                        Tag = $"P{i + 1}"
-                    });
+                        new RgbaColor(235, 87, 87, 255),
+                        new RgbaColor(39, 174, 96, 255),
+                        new RgbaColor(47, 128, 237, 255)
+                    };
+                    List<SolidEdgeAnchor> displayAnchors = Math.Abs(state.SectionNormalOffset) > 1e-4
+                        ? CrossSectionSolver.MaterializeShiftedAnchors(state.SectionAnchors, state.SectionNormalOffset)
+                        : state.SectionAnchors;
+                    for (int i = 0; i < 3 && displayAnchors != null && i < displayAnchors.Count; i++)
+                    {
+                        SolidEdgeAnchor a = displayAnchors[i];
+                        Vec3 pt = SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter);
+                        scene.AnchorHandles.Add(new SolidRenderHandle
+                        {
+                            Index = i,
+                            Position = camera.ProjectToScreen(pt),
+                            Fill = handleColors[i],
+                            Stroke = new RgbaColor(255, 255, 255, 255),
+                            Radius = 7.5,
+                            Tag = $"P{i + 1}"
+                        });
+                    }
                 }
 
-                // Normal translation handle protruding slightly from section centroid
+                // Normal translation handle protruding slightly from section centroid (works for all solids!)
                 Vec2 origin2D = camera.ProjectToScreen(section.Centroid);
                 Vec2 tip2D = camera.ProjectToScreen(section.Centroid + section.PlaneNormal * 0.55);
                 if (Vec2.Distance(origin2D, tip2D) < 18)
@@ -477,9 +600,14 @@ namespace SolidGeometry.Core.Rendering
         {
             double pad = Math.Min(48.0, Math.Min(bounds.Width, bounds.Height) * 0.14);
             double availW = Math.Max(20.0, bounds.Width - pad * 2);
-            double availH = Math.Max(20.0, bounds.Height - pad * 2);
+            double bottomReserve = state.ShowGroundShadow ? Math.Min(22.0, bounds.Height * 0.065) : 0.0;
+            double availH = Math.Max(20.0, bounds.Height - pad * 2 - bottomReserve);
+            double centerY = bounds.CenterY - bottomReserve * 0.35;
 
-            // For Cube unfolding, smoothly interpolate reference radius so animation never jumps
+            double basePersp = state.UsePerspective ? 1.0 : 0.0;
+            double zoom = state.EffectiveZoom;
+
+            // For Cube unfolding, smoothly interpolate reference radius & blend perspective down to flat 2D net
             if (state.Kind == SolidGeometryKind.Cube && state.UnfoldProgress > 1e-4)
             {
                 var pts = mesh.Faces.SelectMany(f => f.Vertices).Select(v => orientation.Rotate(v)).ToList();
@@ -487,9 +615,10 @@ namespace SolidGeometry.Core.Rendering
                 double minY = pts.Min(p => -p.Z), maxY = pts.Max(p => -p.Z);
                 double w = Math.Max(3.46, maxX - minX);
                 double h = Math.Max(3.46, maxY - minY);
-                double scale = Math.Min(availW / w, availH / h);
+                double scale = Math.Min(availW / w, availH / h) * zoom;
+                double unfoldPersp = basePersp * Math.Max(0.0, 1.0 - state.UnfoldProgress);
                 return new ViewCamera(orientation, scale, (minX + maxX) * 0.5, (minY + maxY) * 0.5,
-                    bounds.CenterX, bounds.CenterY);
+                    bounds.CenterX, centerY, unfoldPersp);
             }
 
             // Use bounding sphere radius for rock-solid rotation without scale jitter
@@ -497,16 +626,90 @@ namespace SolidGeometry.Core.Rendering
             if (section != null && section.IsValid) vertices.AddRange(section.WorldPolygon);
             double maxRadius = vertices.Max(v => v.Length);
             double extraFactor = state.SectionSplitGap > 1e-4 ? (1.0 + state.SectionSplitGap * 0.35) : 1.0;
-            double diameter = Math.Max(1.0, maxRadius * 2.0 * extraFactor);
-            double fixedScale = Math.Min(availW, availH) / diameter;
-            return new ViewCamera(orientation, fixedScale, 0, 0, bounds.CenterX, bounds.CenterY);
+            double perspMargin = basePersp > 0.5 ? 1.12 : 1.0;
+            double diameter = Math.Max(1.0, maxRadius * 2.0 * extraFactor * perspMargin);
+            double fixedScale = (Math.Min(availW, availH) / diameter) * zoom;
+            return new ViewCamera(orientation, fixedScale, 0, 0, bounds.CenterX, centerY, basePersp);
         }
 
-        private static double ComputeLightFactor(Vec3 worldNormal, Vec3 viewNormal)
+        private static void ComputeGroundShadow(
+            SolidRenderScene scene,
+            SolidGeometryState state,
+            SolidMesh mesh,
+            ViewCamera camera,
+            Rect2D bounds)
         {
-            Vec3 lightDir = new Vec3(-0.35, -0.75, 0.56).Normalized();
-            double dot = Math.Abs(Vec3.Dot(viewNormal.Normalized(), lightDir));
-            return 0.62 + Math.Min(0.36, dot * 0.38);
+            double minX = double.MaxValue, maxX = double.MinValue;
+            double maxY = double.MinValue;
+            foreach (SolidMeshFace face in mesh.Faces)
+            {
+                foreach (Vec3 v in face.Vertices)
+                {
+                    Vec2 sp = camera.ProjectToScreen(v);
+                    if (sp.X < minX) minX = sp.X;
+                    if (sp.X > maxX) maxX = sp.X;
+                    if (sp.Y > maxY) maxY = sp.Y;
+                }
+            }
+            if (minX > maxX) return;
+
+            double spanX = Math.Max(28.0, maxX - minX);
+            double cx = (minX + maxX) * 0.5;
+            double cy = Math.Min(bounds.Bottom - 12.0, maxY + Math.Max(8.0, bounds.Height * 0.032));
+            double rx = Math.Min(bounds.Width * 0.44, spanX * 0.48);
+            double ry = Math.Max(7.0, Math.Min(22.0, rx * 0.19));
+
+            scene.HasGroundShadow = true;
+            scene.ShadowCenter = new Vec2(cx, cy);
+            scene.ShadowRadiusX = rx;
+            scene.ShadowRadiusY = ry;
+            scene.ShadowOpacity = state.Kind == SolidGeometryKind.Cube && state.UnfoldProgress > 0.05
+                ? Math.Max(0.25, 1.0 - state.UnfoldProgress * 0.65)
+                : 1.0;
+        }
+
+        private static void ComputeStudioShading(
+            RgbaColor baseColor,
+            Vec3 viewNormal,
+            bool isFront,
+            byte alpha,
+            out RgbaColor gradStart,
+            out RgbaColor midFill,
+            out RgbaColor gradEnd,
+            out double specular)
+        {
+            Vec3 n = viewNormal.Normalized();
+            if (!isFront) n = new Vec3(-n.X, -n.Y, -n.Z);
+
+            // 3-point studio lighting: warm key light (top-left-front) + cool rim fill (bottom-right)
+            Vec3 keyDir = new Vec3(-0.46, -0.72, 0.52).Normalized();
+            Vec3 fillDir = new Vec3(0.58, -0.22, -0.35).Normalized();
+            Vec3 viewDir = new Vec3(0, -1, 0);
+
+            double ndlKey = Math.Max(0.0, Vec3.Dot(n, keyDir));
+            double ndlFill = Math.Max(0.0, Vec3.Dot(n, fillDir));
+
+            // Blinn-Phong specular gloss for crisp acrylic-glass sheen
+            Vec3 halfVec = (keyDir + viewDir).Normalized();
+            double ndh = Math.Max(0.0, Vec3.Dot(n, halfVec));
+            specular = isFront ? Math.Pow(ndh, 18.0) * 0.85 : 0.0;
+
+            // Midtone: sunlit lift + cool sky fill so shadows stay jewel-like instead of muddy grey
+            RgbaColor lit = baseColor;
+            if (ndlKey > 0.45)
+                lit = lit.Blend(WarmSunTint, (ndlKey - 0.45) * 0.48, alpha);
+            else
+                lit = lit.Blend(DeepShadowTint, (0.45 - ndlKey) * 0.42, alpha);
+
+            if (ndlFill > 0.25)
+                lit = lit.Blend(CoolSkyBounce, (ndlFill - 0.25) * 0.22, alpha);
+
+            if (!isFront)
+                lit = lit.Blend(CoolSkyBounce, 0.16, alpha);
+
+            midFill = lit;
+            gradStart = lit.Blend(WarmSunTint, isFront ? (0.24 + ndlKey * 0.18) : 0.12, alpha);
+            gradEnd = lit.Blend(DeepShadowTint, isFront ? (0.14 + (1.0 - ndlKey) * 0.16) : 0.22, alpha);
         }
 
         // === Hit Testing & Snapping Helpers ===

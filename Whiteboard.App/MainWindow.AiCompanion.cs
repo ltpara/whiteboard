@@ -134,11 +134,26 @@ namespace Whiteboard.App
             UpdateAiOrbSelectedPracticeState();
         }
 
-        private static bool CanOcrImageElement(BoardElement element)
+        private bool CanOcrImageElement(BoardElement element)
         {
-            return element != null &&
-                   element.Type == BoardElementType.Image &&
-                   !string.IsNullOrWhiteSpace(element.AssetId);
+            if (element == null ||
+                element.Type != BoardElementType.Image ||
+                string.IsNullOrWhiteSpace(element.AssetId))
+                return false;
+
+            string assetName = _document?.Assets?.FirstOrDefault(a => a.Id == element.AssetId)?.FileName;
+            if (!string.IsNullOrWhiteSpace(assetName) &&
+                (assetName.Contains("定格") ||
+                 assetName.Contains("立体几何") ||
+                 assetName.Contains("立体图") ||
+                 assetName.Contains("展开图") ||
+                 assetName.Contains("三视图") ||
+                 assetName.Contains("切面") ||
+                 assetName.Contains("函数图像")))
+            {
+                return false;
+            }
+            return true;
         }
 
         private void UpdateAiOrbSelectedPracticeState()

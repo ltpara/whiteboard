@@ -35,6 +35,8 @@ internal static class Program
             await RunSpeechSynthesisFallbackTest();
             await RunCancellationTest();
             await RunMissingModelTest();
+            await RunLlmBindingAndMissingModelTest();
+            RunHunyuanTranslatorUnitTests();
 
             string modelDirectory = GetModelDirectory(args);
             if (modelDirectory != null)
@@ -55,6 +57,34 @@ internal static class Program
             Console.Error.WriteLine(exception);
             return 1;
         }
+    }
+
+    private static void RunHunyuanTranslatorUnitTests()
+    {
+        // 1. Glossary terminology intervention triggers cleanly on Chinese classics
+        string promptClassic = LocalHunyuanTranslationService.BuildHunyuanPrompt(
+            "《世说新语》二则：谢太傅寒雪日内集。", TranslationDirection.ChineseToEnglish);
+        True(promptClassic.Contains("参考下面的翻译：") &&
+             promptClassic.Contains("Shishuo Xinyu") &&
+             promptClassic.Contains("Grand Tutor Xie"),
+            "HY-MT prompt did not inject K12 classics terminology for Shishuo Xinyu / Xie An.");
+
+        // 2. Plain sentence without glossary terms uses clean native HY-MT template
+        string promptPlain = LocalHunyuanTranslationService.BuildHunyuanPrompt(
+            "Good morning, everyone!", TranslationDirection.EnglishToChinese);
+        True(!promptPlain.Contains("参考下面的翻译：") && promptPlain.Contains("翻译为中文"),
+            "Plain EN->ZH HY-MT prompt unexpectedly injected glossary block.");
+
+        // 3. Long multi-paragraph courseware splits cleanly without truncation
+        string longSlide = string.Join("\n", Enumerable.Repeat(
+            "谢太傅寒雪日内集，与儿女讲论文义。俄而雪骤，公欣然曰：“白雪纷纷何所似？”", 10));
+        List<string> chunks = LocalHunyuanTranslationService.SplitIntoChunks(longSlide, maxCharsPerChunk: 120);
+        True(chunks.Count >= 3 && chunks.All(c => c.Length <= 140),
+            $"Expected multi-chunk split for long slide, got {chunks.Count} chunks.");
+
+        // 4. Missing directory returns null cleanly
+        True(LocalHunyuanTranslationService.FindModelFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))) == null,
+            "FindModelFile should return null for nonexistent directory.");
     }
 
     private static async Task RunAudioQualityTests()
@@ -338,6 +368,54 @@ internal static class Program
         }
 
         True(unavailable, "Missing translation model status");
+    }
+
+    private static async Task RunLlmBindingAndMissingModelTest()
+    {
+        // Guard runtime assembly binding for ClassroomAi.Llm -> Microsoft.Bcl.AsyncInterfaces (IAsyncEnumerable<string>)
+        // and System.Text.Json 10.0.16 even when no external GGUF model is provided.
+        var collectMethod = typeof(LocalEnglishTutorService).GetMethod(
+            "CollectGenerationAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        True(collectMethod != null, "LocalEnglishTutorService.CollectGenerationAsync reflection lookup");
+
+        static async IAsyncEnumerable<string> FakeStream()
+        {
+            yield return "Hello ";
+            await Task.Yield();
+            yield return "class!";
+        }
+
+        var output = new StringBuilder();
+        var task = (Task<string>)collectMethod.Invoke(null, new object[] { FakeStream(), output, null, CancellationToken.None });
+        string collected = await task;
+        Equal("Hello class!", collected, "LocalEnglishTutorService IAsyncEnumerable binding check");
+
+        string jsonVersion = System.Diagnostics.FileVersionInfo
+            .GetVersionInfo(typeof(System.Text.Json.JsonDocument).Assembly.Location).ProductVersion ?? string.Empty;
+        True(jsonVersion.StartsWith("10.0.16", StringComparison.Ordinal),
+            "Runtime System.Text.Json should load patched 10.0.16, actual: " + jsonVersion);
+
+        string temporaryDirectory = CreateTemporaryDirectory();
+        var tutor = new LocalEnglishTutorService(new LocalTutorOptions(temporaryDirectory));
+        bool missingDetected = false;
+        try
+        {
+            await tutor.ReplyAsync(
+                new TutorRequest("Hello", "Greetings", Array.Empty<ConversationMessage>()),
+                CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is ModelResourceException || ex is FileNotFoundException || ex is InvalidOperationException)
+        {
+            missingDetected = true;
+        }
+        finally
+        {
+            await tutor.DisposeAsync();
+            Directory.Delete(temporaryDirectory, true);
+        }
+
+        True(missingDetected, "Missing local LLM model should fail gracefully");
     }
 
     private static async Task RunModelSmokeTest(string modelDirectory)

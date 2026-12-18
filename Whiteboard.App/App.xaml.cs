@@ -35,6 +35,7 @@ namespace Whiteboard.App
         private void Application_Startup(object sender, StartupEventArgs e)
         {
             ApplicationLog.Info("Application started.");
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
             var home = new HomeWindow();
             MainWindow = home;
             home.Show();

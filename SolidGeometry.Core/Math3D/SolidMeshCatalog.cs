@@ -160,7 +160,7 @@ namespace SolidGeometry.Core.Math3D
                     return CreateBoxMesh(2.6, 1.8, 1.45, 1, 1, 1, true);
                 case SolidGeometryKind.StackedCubes:
                     return CreateBoxMesh(state.StackColumns, state.StackRows, state.StackLayers,
-                        state.StackColumns, state.StackRows, state.StackLayers, false);
+                        state.StackColumns, state.StackRows, state.StackLayers, true);
                 case SolidGeometryKind.Cylinder:
                     return CreateCylinderMesh();
                 case SolidGeometryKind.TriangularPrism:

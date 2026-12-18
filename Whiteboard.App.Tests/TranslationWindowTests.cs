@@ -730,6 +730,9 @@ namespace Whiteboard.App.Tests
             Assert(snapEl != null && snapEl.Type == BoardElementType.Image &&
                    document.Pages[0].Elements.Count == beforeSolidSnap + 1,
                 "InsertSolidGeometrySnapshotToBoard did not insert image element onto active page.");
+            window.UpdateCanvasTextQuickBar();
+            Assert(((FrameworkElement)window.FindName("CanvasTextQuickBar")).Visibility == Visibility.Collapsed,
+                "Solid geometry snapshot should NOT trigger the English OCR reading/translation quick bar.");
             history.Undo();
             Assert(document.Pages[0].Elements.Count == beforeSolidSnap,
                 "Undo did not remove the inserted solid geometry snapshot image.");
@@ -757,8 +760,16 @@ namespace Whiteboard.App.Tests
                    string.Equals(Get<string>(window, "_activePenColor"), "#FFFFFFFF", StringComparison.OrdinalIgnoreCase),
                 "Selecting nano-chalkboard swatch did not apply dark green background and auto-select white chalk.");
             history.Undo();
-            Assert(string.Equals(document.Pages[0].BackgroundColor, "#FFFFFFFF", StringComparison.OrdinalIgnoreCase),
-                "Undo did not revert board theme swatch change.");
+            Assert(string.Equals(document.Pages[0].BackgroundColor, "#FFFFFFFF", StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(Get<string>(window, "_activePenColor"), "#FF202733", StringComparison.OrdinalIgnoreCase),
+                "Undo did not revert board theme swatch and auto-restore dark pen for light background.");
+
+            // Verify opening a document whose default page is already dark auto-selects white pen
+            var darkDoc = BoardDocument.CreateNew();
+            darkDoc.Pages[0].BackgroundColor = "#FF173B31";
+            var darkWin = CreateWindow(darkDoc, new RecoveryStore(Path.Combine(_directory, "dark-default-pen")), () => MessageBoxResult.Cancel);
+            Assert(string.Equals(Get<string>(darkWin, "_activePenColor"), "#FFFFFFFF", StringComparison.OrdinalIgnoreCase),
+                "Opening a dark-background board did not default pen color to white.");
 
             var homeCheck = new HomeWindow();
             Assert(homeCheck.FindName("QuickNewCoursewareCard") is Button &&

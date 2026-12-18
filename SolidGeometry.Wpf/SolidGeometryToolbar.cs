@@ -5,7 +5,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using SolidGeometry.Core.Math3D;
 using SolidGeometry.Core.Models;
 using SolidGeometry.Core.Recognition;
@@ -13,9 +16,9 @@ using SolidGeometry.Core.Recognition;
 namespace SolidGeometry.Wpf
 {
     /// <summary>
-    /// Touch-friendly floating toolbar for interactive solid geometry teaching operations:
-    /// shape switching, unfold/fold + 11 cube net templates, render mode &amp; per-face coloring,
-    /// three-view projections &amp; presets, arbitrary cross-sections (3-point / line-cut / presets / split / extract), and vertex labels.
+    /// Seewo-style clean white floating bottom action bar with vector icon-above-label buttons
+    /// for interactive 3D solid geometry teaching operations and board object actions.
+    /// Shown only when the 3D solid is selected; hidden when unselected so the board stays spotless.
     /// </summary>
     public sealed class SolidGeometryToolbar : Border
     {
@@ -25,21 +28,30 @@ namespace SolidGeometry.Wpf
             "#EC4899", "#06B6D4", "#84CC16", "#64748B", "#F97316"
         };
 
-        private readonly ComboBox _kindSelector;
-        private readonly Button _unfoldToggleBtn;
-        private readonly Button _unfoldOptionsBtn;
+        // Icon-above-label action buttons
+        private readonly Button _shapeBtn;
+        private readonly TextBlock _shapeBtnLabel;
+        private readonly Button _unfoldBtn;
+        private readonly TextBlock _unfoldBtnLabel;
         private readonly Button _fillBtn;
         private readonly Button _threeViewBtn;
         private readonly Button _sectionBtn;
         private readonly Button _labelsBtn;
         private readonly Button _resetViewBtn;
         private readonly Button _snapshotBtn;
+        private readonly Button _bringToFrontBtn;
+        private readonly Button _cloneBtn;
+        private readonly Button _deleteBtn;
+
+        // Backward-compatible controls (hosted inside the Shape / Section popups)
+        private readonly ComboBox _kindSelector;
         private readonly StackPanel _stackDimensions;
         private readonly ComboBox _columnsSelector;
         private readonly ComboBox _rowsSelector;
         private readonly ComboBox _layersSelector;
 
-        // Popups
+        // Popups (all open upward cleanly above the bottom action bar)
+        private readonly Popup _shapePopup;
         private readonly Popup _unfoldPopup;
         private readonly Slider _unfoldSlider;
         private readonly ComboBox _netPatternSelector;
@@ -48,6 +60,8 @@ namespace SolidGeometry.Wpf
         private readonly ComboBox _renderModeSelector;
         private readonly Slider _opacitySlider;
         private readonly CheckBox _hiddenEdgesCheck;
+        private readonly CheckBox _perspectiveCheck;
+        private readonly CheckBox _groundShadowCheck;
         private readonly RadioButton _paintWholeRadio;
         private readonly RadioButton _paintFaceRadio;
 
@@ -55,6 +69,7 @@ namespace SolidGeometry.Wpf
         private readonly CheckBox _threeViewsToggle;
 
         private readonly Popup _sectionPopup;
+        private readonly Button _pick3SectionBtn;
         private readonly CheckBox _horizontalSectionToggle;
         private readonly Slider _horizontalSectionSlider;
         private readonly Slider _normalOffsetSlider;
@@ -62,146 +77,196 @@ namespace SolidGeometry.Wpf
         private readonly CheckBox _extractCardToggle;
         private readonly UniformGrid _tiltButtonsGrid;
 
+        private readonly List<Button> _panelActionButtons = new List<Button>();
+        private readonly List<ComboBox> _styledCombos = new List<ComboBox>();
+
         private SolidGeometryState _state;
         private SolidGeometryState _sliderStartState;
         private string _sliderOperation;
         private bool _updating;
         private bool _interactive;
+        private bool _isDarkBackground;
         private string _selectedSwatchHex = "#EF4444";
 
-        public SolidGeometryToolbar(SolidGeometryState state, bool interactive)
+        public SolidGeometryToolbar(SolidGeometryState state, bool interactive, bool isDarkBackground = false)
         {
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
             _interactive = interactive;
+            _isDarkBackground = isDarkBackground;
 
-            Background = new SolidColorBrush(Color.FromArgb(245, 255, 255, 255));
-            BorderBrush = new SolidColorBrush(Color.FromRgb(215, 224, 236));
-            BorderThickness = new Thickness(1);
-            CornerRadius = new CornerRadius(10);
-            Padding = new Thickness(6, 4, 6, 4);
+            // Crisp Seewo-style floating capsule: shadow lives on a separate empty layer so WPF NEVER
+            // bitmap-rasterizes or blurs the vector icons and ClearType text!
+            HorizontalAlignment = HorizontalAlignment.Center;
+            VerticalAlignment = VerticalAlignment.Bottom;
+            Background = Brushes.Transparent;
+            BorderThickness = new Thickness(0);
+            Padding = new Thickness(0);
+            SnapsToDevicePixels = true;
+            UseLayoutRounding = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
 
-            var rootPanel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var rowPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
 
-            // 0. Drag-to-move grip (touch-friendly 36 DIP height for 4K smart blackboards)
+            // 0. Subtle drag-to-move grip
             var moveGrip = new Border
             {
-                Height = 36,
-                Padding = new Thickness(8, 0, 8, 0),
-                Margin = new Thickness(0, 2, 4, 2),
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Color.FromRgb(239, 244, 250)),
+                Width = 14,
+                Height = 44,
+                Margin = new Thickness(0, 0, 1, 0),
+                Background = Brushes.Transparent,
                 Cursor = Cursors.SizeAll,
                 ToolTip = "按住此处拖动移动立体对象位置",
                 Child = new TextBlock
                 {
                     Text = "⠿",
-                    FontSize = 15,
-                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                    VerticalAlignment = VerticalAlignment.Center
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(176, 186, 198)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
                 }
             };
-            rootPanel.Children.Add(moveGrip);
+            rowPanel.Children.Add(moveGrip);
 
-            // 1. Shape selector (all 9 solids)
-            _kindSelector = new ComboBox
-            {
-                Width = 104,
-                Height = 36,
-                Margin = new Thickness(2),
-                VerticalAlignment = VerticalAlignment.Center,
-                FontSize = 12.5,
-                IsEnabled = interactive,
-                ItemsSource = Enum.GetValues(typeof(SolidGeometryKind))
-                    .Cast<SolidGeometryKind>()
-                    .Select(SolidSketchRecognizer.GetKindDisplayName)
-                    .ToList(),
-                SelectedIndex = (int)_state.Kind
-            };
-            _kindSelector.SelectionChanged += KindSelector_SelectionChanged;
-            rootPanel.Children.Add(_kindSelector);
+            // 1. Shape selector button (opens 9-solid picker popup + stacked dimensions)
+            (_shapeBtn, _shapeBtnLabel) = CreateIconLabelButton(
+                "M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M12 12 L20 7.5 M12 12 L4 7.5 M12 12 V21",
+                SolidSketchRecognizer.GetKindDisplayName(_state.Kind),
+                "切换 9 种立体几何形状");
+            _shapeBtn.Click += (s, e) => TogglePopup(_shapePopup);
+            rowPanel.Children.Add(_shapeBtn);
 
-            // 2. Unfold / Fold quick toggle + options popup
-            _unfoldToggleBtn = CreateToolButton("展开", "一键展开/收起立方体");
-            _unfoldToggleBtn.Click += (s, e) => UnfoldAnimationRequested?.Invoke(this, _state.UnfoldProgress > 0.5 ? 0.0 : 1.0);
-            rootPanel.Children.Add(_unfoldToggleBtn);
+            // 2. Unfold / Fold (opens unfold/fold + slider + 11 nets popup)
+            (_unfoldBtn, _unfoldBtnLabel) = CreateIconLabelButton(
+                "M9 3 H15 V9 H9 Z M3 9 H9 V15 H3 Z M9 9 H15 V15 H9 Z M15 9 H21 V15 H15 Z M9 15 H15 V21 H9 Z",
+                "展开",
+                "一键展开/收起立方体、调节进度与切换 11 种展开图");
+            _unfoldBtn.Click += (s, e) => TogglePopup(_unfoldPopup);
+            rowPanel.Children.Add(_unfoldBtn);
 
-            _unfoldOptionsBtn = CreateToolButton("展开图▾", "调节展开进度和展开图模板");
-            _unfoldOptionsBtn.Click += (s, e) => TogglePopup(_unfoldPopup);
-            rootPanel.Children.Add(_unfoldOptionsBtn);
-
-            // 3. Fill / Material
-            _fillBtn = CreateToolButton("填充▾", "切换透明/实心/线框，支持整体与单面填色");
+            // 3. Fill / Material (paint bucket icon matching reference!)
+            (_fillBtn, _) = CreateIconLabelButton(
+                "M12 3 L4.5 10.5 L11.5 17.5 L19 10 Z M19.5 15 C19.5 15 21 17 21 18.2 A1.5 1.5 0 0 1 18 18.2 C18 17 19.5 15 19.5 15 Z M8 7 L14 13",
+                "填充",
+                "切换透明/实心/线框，支持整体与单面填色");
             _fillBtn.Click += (s, e) => TogglePopup(_fillPopup);
-            rootPanel.Children.Add(_fillBtn);
+            rowPanel.Children.Add(_fillBtn);
 
             // 4. Three Views
-            _threeViewBtn = CreateToolButton("三视图▾", "切换主/左/俯视图及三视图联动面板");
+            (_threeViewBtn, _) = CreateIconLabelButton(
+                "M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z",
+                "三视图",
+                "切换主/左/俯视图及三视图联动面板");
             _threeViewBtn.Click += (s, e) => TogglePopup(_threeViewPopup);
-            rootPanel.Children.Add(_threeViewBtn);
+            rowPanel.Children.Add(_threeViewBtn);
 
             // 5. Cross-Section
-            _sectionBtn = CreateToolButton("切面▾", "绘制立方体内部任意切面与自由调节");
+            (_sectionBtn, _) = CreateIconLabelButton(
+                "M5 19 L19 5 M6 6 H14 L18 10 V18 H10 L6 14 Z",
+                "切面",
+                "绘制立体图形内部任意切面、平移/倾角调节与 3D 剖开");
             _sectionBtn.Click += (s, e) => TogglePopup(_sectionPopup);
-            rootPanel.Children.Add(_sectionBtn);
+            rowPanel.Children.Add(_sectionBtn);
 
             // 6. Vertex Labels
-            _labelsBtn = CreateToolButton("标注", "显示/隐藏 A-D₁ 顶点字母");
+            (_labelsBtn, _) = CreateIconLabelButton(
+                "M5 19 L10.5 5 H13.5 L19 19 M7.5 14 H16.5",
+                "标注",
+                "显示/隐藏 A-D₁ 顶点字母标注");
             _labelsBtn.Click += (s, e) => ApplyDiscreteEdit("切换顶点标注", st => st.ShowVertexLabels = !st.ShowVertexLabels);
-            rootPanel.Children.Add(_labelsBtn);
+            rowPanel.Children.Add(_labelsBtn);
 
-            // 7. Reset Rotation (also exits special paint / section-picking modes cleanly)
-            _resetViewBtn = CreateToolButton("复位", "恢复标准立体视角并回到旋转模式");
+            // 7. Reset Rotation + Zoom (matching reference rotate icon!)
+            (_resetViewBtn, _) = CreateIconLabelButton(
+                "M4.5 12 A7.5 7.5 0 1 1 7.2 17.8 M4.5 12 V7.5 M4.5 12 H9",
+                "复位",
+                "恢复标准立体视角与 100% 缩放，并回到旋转模式");
             _resetViewBtn.Click += (s, e) =>
             {
                 _paintWholeRadio.IsChecked = true;
                 InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.Rotate);
-                ViewPresetRequested?.Invoke(this, SolidViewPreset.Isometric);
+                ResetViewRequested?.Invoke(this, EventArgs.Empty);
             };
-            rootPanel.Children.Add(_resetViewBtn);
+            rowPanel.Children.Add(_resetViewBtn);
 
-            // 7b. One-click High-DPI Snapshot to Whiteboard for direct red-pen auxiliary-line annotation
-            _snapshotBtn = CreateToolButton("📌 定格贴图", "将当前立体图/展开图/切面/三视图高清定格到白板，直接画辅助线与公式批注");
-            _snapshotBtn.Background = new SolidColorBrush(Color.FromRgb(239, 246, 255));
-            _snapshotBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(96, 165, 250));
-            _snapshotBtn.Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216));
-            _snapshotBtn.FontWeight = FontWeights.SemiBold;
+            rowPanel.Children.Add(CreateDivider());
+
+            // 8. Board & Object Actions (matching reference: 贴图 | 置顶 | 克隆 | 删除)
+            (_snapshotBtn, _) = CreateIconLabelButton(
+                "M4 7 H7.5 L9.5 4.5 H14.5 L16.5 7 H20 V19 H4 Z M12 10 A3.5 3.5 0 1 0 12 17 A3.5 3.5 0 1 0 12 10",
+                "贴图",
+                "将当前立体图/展开图/切面/三视图高清定格到白板，方便画辅助线");
             _snapshotBtn.Click += (s, e) => SnapshotToBoardRequested?.Invoke(this, EventArgs.Empty);
-            rootPanel.Children.Add(_snapshotBtn);
+            rowPanel.Children.Add(_snapshotBtn);
 
-            // 8. Stacked cubes dimensions (visible only for StackedCubes)
-            _stackDimensions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(4, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _stackDimensions.Children.Add(new TextBlock
-            {
-                Text = "列×行×层",
-                FontSize = 11,
-                Margin = new Thickness(0, 0, 3, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(Color.FromRgb(82, 94, 112))
-            });
-            _columnsSelector = CreateDimBox("堆叠列数");
-            _rowsSelector = CreateDimBox("堆叠行数");
-            _layersSelector = CreateDimBox("堆叠层数");
-            _columnsSelector.SelectionChanged += StackDim_SelectionChanged;
-            _rowsSelector.SelectionChanged += StackDim_SelectionChanged;
-            _layersSelector.SelectionChanged += StackDim_SelectionChanged;
-            _stackDimensions.Children.Add(_columnsSelector);
-            _stackDimensions.Children.Add(_rowsSelector);
-            _stackDimensions.Children.Add(_layersSelector);
-            rootPanel.Children.Add(_stackDimensions);
+            (_bringToFrontBtn, _) = CreateIconLabelButton(
+                "M12 19 V6 M7.5 10.5 L12 6 L16.5 10.5 M5 4 H19",
+                "置顶",
+                "将立体图形置于顶层");
+            _bringToFrontBtn.Click += (s, e) => BringToFrontRequested?.Invoke(this, EventArgs.Empty);
+            rowPanel.Children.Add(_bringToFrontBtn);
 
-            // === Build Popups ===
-            (_unfoldPopup, _unfoldSlider, _netPatternSelector) = BuildUnfoldPopup(_unfoldOptionsBtn);
-            (_fillPopup, _renderModeSelector, _opacitySlider, _hiddenEdgesCheck, _paintWholeRadio, _paintFaceRadio) = BuildFillPopup(_fillBtn);
+            (_cloneBtn, _) = CreateIconLabelButton(
+                "M8 8 H19 V19 H8 Z M5 16 H4 V4 H16 V5 M13.5 11 V16 M11 13.5 H16",
+                "克隆",
+                "快速克隆一个相同的立体图形");
+            _cloneBtn.Click += (s, e) => CloneRequested?.Invoke(this, EventArgs.Empty);
+            rowPanel.Children.Add(_cloneBtn);
+
+            (_deleteBtn, _) = CreateIconLabelButton(
+                "M5 7 H19 M9 7 V4.5 H15 V7 M7.5 7 L8.5 19.5 H15.5 L16.5 7 M10.5 10.5 V16 M13.5 10.5 V16",
+                "删除",
+                "删除此立体图形",
+                isDanger: true);
+            _deleteBtn.Click += (s, e) => DeleteRequested?.Invoke(this, EventArgs.Empty);
+            rowPanel.Children.Add(_deleteBtn);
+
+            // === Build Popups (all open upward cleanly above the bottom bar) ===
+            (_shapePopup, _kindSelector, _stackDimensions, _columnsSelector, _rowsSelector, _layersSelector) = BuildShapePopup(_shapeBtn);
+            (_unfoldPopup, _unfoldSlider, _netPatternSelector) = BuildUnfoldPopup(_unfoldBtn);
+            (_fillPopup, _renderModeSelector, _opacitySlider, _hiddenEdgesCheck, _perspectiveCheck, _groundShadowCheck, _paintWholeRadio, _paintFaceRadio) = BuildFillPopup(_fillBtn);
             (_threeViewPopup, _threeViewsToggle) = BuildThreeViewPopup(_threeViewBtn);
-            (_sectionPopup, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
+            (_sectionPopup, _pick3SectionBtn, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
+
+            Style panelBtnStyle = BuildPopupActionButtonStyle();
+            foreach (Button b in _panelActionButtons) b.Style = panelBtnStyle;
+            Style comboStyle = BuildLightComboBoxStyle();
+            foreach (ComboBox cb in _styledCombos) cb.Style = comboStyle;
+
+            // Empty shadowed backdrop sibling (keeps icons & text 100% vector-crisp, zero DropShadowEffect blur!)
+            var backdrop = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+                Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(15, 23, 42),
+                    BlurRadius = 16,
+                    ShadowDepth = 3,
+                    Direction = 270,
+                    Opacity = 0.16
+                }
+            };
+
+            var contentPad = new Border
+            {
+                Padding = new Thickness(6, 3, 6, 3),
+                Background = Brushes.Transparent,
+                Child = rowPanel
+            };
 
             var host = new Grid();
-            host.Children.Add(rootPanel);
+            host.Children.Add(backdrop);
+            host.Children.Add(contentPad);
+            host.Children.Add(_shapePopup);
             host.Children.Add(_unfoldPopup);
             host.Children.Add(_fillPopup);
             host.Children.Add(_threeViewPopup);
@@ -215,12 +280,22 @@ namespace SolidGeometry.Wpf
         public event EventHandler<SolidGeometryStateChangedEventArgs> StateCommitted;
         public event EventHandler<double> UnfoldAnimationRequested;
         public event EventHandler<SolidViewPreset> ViewPresetRequested;
+        public event EventHandler ResetViewRequested;
         public event EventHandler<SolidViewportInteractionMode> InteractionModeRequested;
         public event EventHandler<string> PaintColorSelected;
         public event EventHandler<bool> ExtractSectionCardToggled;
         public event EventHandler SnapshotToBoardRequested;
+        public event EventHandler BringToFrontRequested;
+        public event EventHandler CloneRequested;
+        public event EventHandler DeleteRequested;
 
-        // Public accessors for thin host adapters and automated UI verification
+        public bool IsDarkBackground
+        {
+            get => _isDarkBackground;
+            set => _isDarkBackground = value;
+        }
+
+        // Public accessors preserved for thin host adapters and automated UI verification
         public ComboBox KindSelector => _kindSelector;
         public Button SnapshotButton => _snapshotBtn;
         public ComboBox ColumnsSelector => _columnsSelector;
@@ -228,6 +303,15 @@ namespace SolidGeometry.Wpf
         public ComboBox LayersSelector => _layersSelector;
         public CheckBox HorizontalSectionToggle => _horizontalSectionToggle;
         public Slider HorizontalSectionSlider => _horizontalSectionSlider;
+
+        public void CloseAllPopups()
+        {
+            _shapePopup.IsOpen = false;
+            _unfoldPopup.IsOpen = false;
+            _fillPopup.IsOpen = false;
+            _threeViewPopup.IsOpen = false;
+            _sectionPopup.IsOpen = false;
+        }
 
         public void SetState(SolidGeometryState state)
         {
@@ -278,12 +362,81 @@ namespace SolidGeometry.Wpf
                 StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(prev, _state, op));
         }
 
+        private (Popup, ComboBox, StackPanel, ComboBox, ComboBox, ComboBox) BuildShapePopup(UIElement target)
+        {
+            var panel = new StackPanel { Width = 282 };
+            panel.Children.Add(CreateSectionHeader("切换立体图形"));
+
+            var grid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 4, 0, 6) };
+            foreach (SolidGeometryKind kind in Enum.GetValues(typeof(SolidGeometryKind)).Cast<SolidGeometryKind>())
+            {
+                SolidGeometryKind captured = kind;
+                string fullName = SolidSketchRecognizer.GetKindDisplayName(kind);
+                string shortName = kind == SolidGeometryKind.StackedCubes ? "立方体堆叠" : fullName;
+                var btn = CreatePanelActionButton(shortName);
+                btn.Height = 33;
+                btn.FontSize = 12;
+                btn.ToolTip = fullName;
+                btn.Click += (s, e) =>
+                {
+                    _shapePopup.IsOpen = false;
+                    ApplyDiscreteEdit("更改立体类型", st => st.SetKind(captured));
+                };
+                grid.Children.Add(btn);
+            }
+            panel.Children.Add(grid);
+
+            // Hidden/synced ComboBox preserved for legacy automation/reflection accessors
+            var kindCombo = new ComboBox
+            {
+                Height = 30,
+                FontSize = 12,
+                Visibility = Visibility.Collapsed,
+                IsEnabled = _interactive,
+                ItemsSource = Enum.GetValues(typeof(SolidGeometryKind))
+                    .Cast<SolidGeometryKind>()
+                    .Select(SolidSketchRecognizer.GetKindDisplayName)
+                    .ToList(),
+                SelectedIndex = (int)_state.Kind
+            };
+            kindCombo.SelectionChanged += KindSelector_SelectionChanged;
+            _styledCombos.Add(kindCombo);
+            panel.Children.Add(kindCombo);
+
+            var stackDim = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 4, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stackDim.Children.Add(new TextBlock
+            {
+                Text = "堆叠 列×行×层",
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105))
+            });
+            var cols = CreateDimBox("堆叠列数");
+            var rows = CreateDimBox("堆叠行数");
+            var layers = CreateDimBox("堆叠层数");
+            cols.SelectionChanged += StackDim_SelectionChanged;
+            rows.SelectionChanged += StackDim_SelectionChanged;
+            layers.SelectionChanged += StackDim_SelectionChanged;
+            stackDim.Children.Add(cols);
+            stackDim.Children.Add(rows);
+            stackDim.Children.Add(layers);
+            panel.Children.Add(stackDim);
+
+            return (WrapPopup(target, panel), kindCombo, stackDim, cols, rows, layers);
+        }
+
         private (Popup, Slider, ComboBox) BuildUnfoldPopup(UIElement target)
         {
-            var panel = new StackPanel { Width = 220 };
+            var panel = new StackPanel { Width = 232 };
             panel.Children.Add(CreateSectionHeader("立方体展开与收起"));
 
-            var quickRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 6) };
+            var quickRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 8) };
             var unfoldBtn = CreatePanelActionButton("一键展开");
             unfoldBtn.Click += (s, e) => { _unfoldPopup.IsOpen = false; UnfoldAnimationRequested?.Invoke(this, 1.0); };
             var foldBtn = CreatePanelActionButton("一键收起");
@@ -293,14 +446,16 @@ namespace SolidGeometry.Wpf
             panel.Children.Add(quickRow);
 
             panel.Children.Add(CreateFieldLabel("展开进度"));
-            var slider = new Slider { Minimum = 0, Maximum = 1, Height = 24, Margin = new Thickness(0, 0, 0, 6) };
+            var slider = new Slider { Minimum = 0, Maximum = 1, Height = 24, Margin = new Thickness(0, 0, 0, 8) };
             HookSlider(slider, "调节展开进度", val => _state.SetUnfoldProgress(val));
             panel.Children.Add(slider);
 
             panel.Children.Add(CreateFieldLabel("展开图类型（全部 11 种）"));
             var netCombo = new ComboBox
             {
-                Height = 28,
+                Height = 32,
+                FontSize = 12,
+                Margin = new Thickness(0, 2, 0, 0),
                 ItemsSource = Enum.GetValues(typeof(CubeNetPattern))
                     .Cast<CubeNetPattern>()
                     .Select(CubeUnfoldSolver.GetPatternDisplayName)
@@ -311,20 +466,28 @@ namespace SolidGeometry.Wpf
                 if (_updating || netCombo.SelectedIndex < 0) return;
                 ApplyDiscreteEdit("切换正方体展开图", st => st.SetCubeNetPattern((CubeNetPattern)netCombo.SelectedIndex));
             };
+            _styledCombos.Add(netCombo);
             panel.Children.Add(netCombo);
 
             return (WrapPopup(target, panel), slider, netCombo);
         }
 
-        private (Popup, ComboBox, Slider, CheckBox, RadioButton, RadioButton) BuildFillPopup(UIElement target)
+        private (Popup, ComboBox, Slider, CheckBox, CheckBox, CheckBox, RadioButton, RadioButton) BuildFillPopup(UIElement target)
         {
-            var panel = new StackPanel { Width = 236 };
+            var panel = new StackPanel { Width = 304 };
             panel.Children.Add(CreateSectionHeader("材质与填充"));
+
+            // Row 1: Display mode + Opacity side-by-side (compact & clean)
+            var topRow = new Grid { Margin = new Thickness(0, 2, 0, 6) };
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(122) });
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var modeCombo = new ComboBox
             {
-                Height = 28,
-                Margin = new Thickness(0, 4, 0, 6),
+                Height = 30,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
                 ItemsSource = new[] { "半透明填充", "实心填充", "纯线框模式" }
             };
             modeCombo.SelectionChanged += (s, e) =>
@@ -332,23 +495,53 @@ namespace SolidGeometry.Wpf
                 if (_updating || modeCombo.SelectedIndex < 0) return;
                 ApplyDiscreteEdit("切换显示模式", st => st.SetRenderMode((SolidRenderMode)modeCombo.SelectedIndex));
             };
-            panel.Children.Add(modeCombo);
+            _styledCombos.Add(modeCombo);
+            Grid.SetColumn(modeCombo, 0);
+            topRow.Children.Add(modeCombo);
 
-            panel.Children.Add(CreateFieldLabel("面透明度"));
-            var opacitySlider = new Slider { Minimum = 0.15, Maximum = 1.0, Height = 24, Margin = new Thickness(0, 0, 0, 4) };
+            var opacityBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            opacityBox.Children.Add(new TextBlock
+            {
+                Text = "面透明度",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                Margin = new Thickness(2, 0, 0, 1)
+            });
+            var opacitySlider = new Slider { Minimum = 0.15, Maximum = 1.0, Height = 20 };
             HookSlider(opacitySlider, "调整填充透明度", val => _state.SetFillOpacity(val));
-            panel.Children.Add(opacitySlider);
+            opacityBox.Children.Add(opacitySlider);
+            Grid.SetColumn(opacityBox, 2);
+            topRow.Children.Add(opacityBox);
+            panel.Children.Add(topRow);
 
-            var hiddenCheck = new CheckBox { Content = "显示背面隐藏虚线棱", Margin = new Thickness(0, 2, 0, 8), FontSize = 11.5 };
+            // Row 2: All 3 display checkboxes on 1 clean horizontal row
+            var checkRow = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 6) };
+            var hiddenCheck = new CheckBox { Content = "隐藏虚线棱", FontSize = 11.5 };
             hiddenCheck.Click += (s, e) =>
             {
                 if (_updating) return;
                 ApplyDiscreteEdit("切换隐藏虚线棱", st => st.ShowHiddenEdges = hiddenCheck.IsChecked == true);
             };
-            panel.Children.Add(hiddenCheck);
+            var perspectiveCheck = new CheckBox { Content = "3D 轻透视", FontSize = 11.5 };
+            perspectiveCheck.Click += (s, e) =>
+            {
+                if (_updating) return;
+                ApplyDiscreteEdit("切换 3D 透视效果", st => st.UsePerspective = perspectiveCheck.IsChecked == true);
+            };
+            var shadowCheck = new CheckBox { Content = "悬浮软阴影", FontSize = 11.5 };
+            shadowCheck.Click += (s, e) =>
+            {
+                if (_updating) return;
+                ApplyDiscreteEdit("切换底部软阴影", st => st.ShowGroundShadow = shadowCheck.IsChecked == true);
+            };
+            checkRow.Children.Add(hiddenCheck);
+            checkRow.Children.Add(perspectiveCheck);
+            checkRow.Children.Add(shadowCheck);
+            panel.Children.Add(checkRow);
 
-            var paintModeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-            var wholeRadio = new RadioButton { Content = "整体填色", IsChecked = true, Margin = new Thickness(0, 0, 12, 0), FontSize = 11.5 };
+            // Row 3: Paint mode radio row + compact 10-color swatch strip (5x2, 22px tall)
+            var paintModeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
+            var wholeRadio = new RadioButton { Content = "整体填色", IsChecked = true, Margin = new Thickness(0, 0, 14, 0), FontSize = 11.5 };
             var faceRadio = new RadioButton { Content = "点击单面填色", FontSize = 11.5 };
             wholeRadio.Checked += (s, e) => InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.Rotate);
             faceRadio.Checked += (s, e) =>
@@ -363,15 +556,11 @@ namespace SolidGeometry.Wpf
             var swatches = new UniformGrid { Columns = 5, Margin = new Thickness(0, 0, 0, 6) };
             foreach (string hex in PaletteColors)
             {
-                var color = (Color)ColorConverter.ConvertFromString(hex);
                 var btn = new Button
                 {
-                    Width = 34,
-                    Height = 26,
+                    Height = 23,
                     Margin = new Thickness(2),
-                    Background = new SolidColorBrush(color),
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                    BorderThickness = new Thickness(1),
+                    Style = BuildSwatchButtonStyle(hex),
                     Cursor = Cursors.Hand,
                     ToolTip = hex
                 };
@@ -389,6 +578,7 @@ namespace SolidGeometry.Wpf
                     {
                         ApplyDiscreteEdit("更改整体填充色", st =>
                         {
+                            st.ClearFaceColors();
                             st.SetBaseColor(capturedHex);
                             if (st.RenderMode == SolidRenderMode.Wireframe)
                                 st.SetRenderMode(SolidRenderMode.Translucent);
@@ -399,47 +589,116 @@ namespace SolidGeometry.Wpf
             }
             panel.Children.Add(swatches);
 
-            var actionRow = new UniformGrid { Columns = 2 };
-            var oppositeBtn = CreatePanelActionButton("相对面同色");
-            oppositeBtn.ToolTip = "一键将上下/前后/左右三组相对面涂成不同颜色，便于展开图找对面与三视图对照";
-            oppositeBtn.Click += (s, e) =>
+            panel.Children.Add(CreateFieldLabel("多面晶体配色方案"));
+            var schemeGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 1, 0, 0) };
+
+            var oppositeBtn = CreatePalettePresetButton("相对面三色", new[] { "#3B82F6", "#EF4444", "#10B981" });
+            oppositeBtn.ToolTip = "上下/前后/左右三组相对面同色，便于展开图找对面与三视图对照";
+            oppositeBtn.Click += (s, e) => ApplyFaceColorPreset("相对面三色填充", new[]
             {
-                ApplyDiscreteEdit("相对面同色填充", st =>
-                {
-                    st.ClearFaceColors();
-                    st.SetFaceColor(0, "#3B82F6"); // Bottom
-                    st.SetFaceColor(5, "#3B82F6"); // Top
-                    st.SetFaceColor(1, "#EF4444"); // Front
-                    st.SetFaceColor(3, "#EF4444"); // Back
-                    st.SetFaceColor(2, "#10B981"); // Right
-                    st.SetFaceColor(4, "#10B981"); // Left
-                    if (st.RenderMode == SolidRenderMode.Wireframe)
-                        st.SetRenderMode(SolidRenderMode.Translucent);
-                });
-            };
-            var clearBtn = CreatePanelActionButton("清除单面色");
+                "#3B82F6", "#EF4444", "#10B981", "#EF4444", "#10B981", "#3B82F6"
+            });
+
+            var rainbowBtn = CreatePalettePresetButton("六面彩虹晶", new[] { "#3B82F6", "#EF4444", "#10B981", "#F59E0B", "#8B5CF6", "#06B6D4" });
+            rainbowBtn.ToolTip = "六个面分别使用不同宝石色，立体感与空间方位辨识更清晰";
+            rainbowBtn.Click += (s, e) => ApplyFaceColorPreset("六面彩虹晶体配色", new[]
+            {
+                "#3B82F6", "#EF4444", "#10B981", "#F59E0B", "#8B5CF6", "#06B6D4"
+            });
+
+            var pastelBtn = CreatePalettePresetButton("马卡龙六色", new[] { "#38BDF8", "#FB7185", "#34D399", "#FBBF24", "#A78BFA", "#2DD4BF" });
+            pastelBtn.ToolTip = "柔和 K12 糖果六面亚克力配色，白板与深绿黑板皆清晰通透";
+            pastelBtn.Click += (s, e) => ApplyFaceColorPreset("马卡龙六色配色", new[]
+            {
+                "#38BDF8", "#FB7185", "#34D399", "#FBBF24", "#A78BFA", "#2DD4BF"
+            });
+
+            var clearBtn = CreatePalettePresetButton("恢复纯色晶", new[] { "#487CCB" });
+            clearBtn.ToolTip = "清除单面多色，恢复统一纯色亚克力晶体";
             clearBtn.Click += (s, e) =>
             {
-                ApplyDiscreteEdit("清除单面填色", st => st.ClearFaceColors());
+                ApplyDiscreteEdit("恢复单色晶体", st => st.ClearFaceColors());
                 wholeRadio.IsChecked = true;
             };
-            actionRow.Children.Add(oppositeBtn);
-            actionRow.Children.Add(clearBtn);
-            panel.Children.Add(actionRow);
 
-            return (WrapPopup(target, panel), modeCombo, opacitySlider, hiddenCheck, wholeRadio, faceRadio);
+            schemeGrid.Children.Add(oppositeBtn);
+            schemeGrid.Children.Add(rainbowBtn);
+            schemeGrid.Children.Add(pastelBtn);
+            schemeGrid.Children.Add(clearBtn);
+            panel.Children.Add(schemeGrid);
+
+            return (WrapPopup(target, panel), modeCombo, opacitySlider, hiddenCheck, perspectiveCheck, shadowCheck, wholeRadio, faceRadio);
+        }
+
+        private void ApplyFaceColorPreset(string operation, string[] faceHexes)
+        {
+            ApplyDiscreteEdit(operation, st =>
+            {
+                st.ClearFaceColors();
+                for (int i = 0; i < faceHexes.Length; i++)
+                    st.SetFaceColor(i, faceHexes[i]);
+                if (st.RenderMode == SolidRenderMode.Wireframe)
+                    st.SetRenderMode(SolidRenderMode.Translucent);
+            });
+        }
+
+        private Button CreatePalettePresetButton(string title, string[] previewHexes)
+        {
+            var dots = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            int dotCount = Math.Min(3, previewHexes.Length);
+            for (int i = 0; i < dotCount; i++)
+            {
+                dots.Children.Add(new Ellipse
+                {
+                    Width = 7,
+                    Height = 7,
+                    Margin = new Thickness(i == 0 ? 0 : -1.5, 0, 0, 0),
+                    Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(previewHexes[i])),
+                    Stroke = Brushes.White,
+                    StrokeThickness = 0.8
+                });
+            }
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(dots);
+            row.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var btn = new Button
+            {
+                Content = row,
+                Height = 34,
+                Margin = new Thickness(2.5),
+                Padding = new Thickness(6, 0, 6, 0),
+                Cursor = Cursors.Hand
+            };
+            _panelActionButtons.Add(btn);
+            return btn;
         }
 
         private (Popup, CheckBox) BuildThreeViewPopup(UIElement target)
         {
-            var panel = new StackPanel { Width = 210 };
+            var panel = new StackPanel { Width = 224 };
             panel.Children.Add(CreateSectionHeader("三视图与标准视角"));
 
             var viewsCheck = new CheckBox
             {
                 Content = "显示三视图联动面板（主/左/俯）",
                 Margin = new Thickness(0, 4, 0, 8),
-                FontSize = 11.5
+                FontSize = 12
             };
             viewsCheck.Click += (s, e) =>
             {
@@ -469,24 +728,29 @@ namespace SolidGeometry.Wpf
             container.Children.Add(btn);
         }
 
-        private (Popup, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
+        private (Popup, Button, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
         {
-            var panel = new StackPanel { Width = 250 };
+            var panel = new StackPanel { Width = 314 };
             panel.Children.Add(CreateSectionHeader("任意切面绘制与调节"));
 
-            var drawRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 6) };
+            var drawRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 5) };
             var pick3Btn = CreatePanelActionButton("三点绘制切面");
+            pick3Btn.Height = 32;
+            pick3Btn.ToolTip = "在正方体棱上点选 3 个点确定任意切面（非正方体请使用右侧「一笔划线切割」）";
             pick3Btn.Click += (s, e) =>
             {
                 _sectionPopup.IsOpen = false;
-                PrepareCubeForArbitrarySection();
-                InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.PickSectionPoints);
+                PrepareSolidForArbitrarySection();
+                InteractionModeRequested?.Invoke(this, _state.Kind == SolidGeometryKind.Cube
+                    ? SolidViewportInteractionMode.PickSectionPoints
+                    : SolidViewportInteractionMode.LineCutSection);
             };
             var lineCutBtn = CreatePanelActionButton("一笔划线切割");
+            lineCutBtn.Height = 32;
             lineCutBtn.Click += (s, e) =>
             {
                 _sectionPopup.IsOpen = false;
-                PrepareCubeForArbitrarySection();
+                PrepareSolidForArbitrarySection();
                 InteractionModeRequested?.Invoke(this, SolidViewportInteractionMode.LineCutSection);
             };
             drawRow.Children.Add(pick3Btn);
@@ -494,13 +758,14 @@ namespace SolidGeometry.Wpf
             panel.Children.Add(drawRow);
 
             panel.Children.Add(CreateFieldLabel("经典截面快捷预设"));
-            var presetGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 2, 0, 6) };
+            var presetGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 1, 0, 5) };
             AddSectionPresetButton(presetGrid, "正三角形", "EquilateralTriangle");
             AddSectionPresetButton(presetGrid, "对角矩形", "DiagonalRectangle");
             AddSectionPresetButton(presetGrid, "等腰梯形", "Trapezoid");
             AddSectionPresetButton(presetGrid, "五边形", "Pentagon");
             AddSectionPresetButton(presetGrid, "正六边形", "RegularHexagon");
             var clearSecBtn = CreatePanelActionButton("清除切面");
+            clearSecBtn.Height = 30;
             clearSecBtn.Click += (s, e) =>
             {
                 ApplyDiscreteEdit("清除切面", st => st.ClearSection());
@@ -510,38 +775,47 @@ namespace SolidGeometry.Wpf
             presetGrid.Children.Add(clearSecBtn);
             panel.Children.Add(presetGrid);
 
-            panel.Children.Add(CreateFieldLabel("切面法向平移"));
-            var normalSlider = new Slider { Minimum = -1.25, Maximum = 1.25, Value = 0, Height = 24, Margin = new Thickness(0, 0, 0, 4) };
+            // Place Normal Translate & 3D Split sliders side-by-side to keep popup compact
+            var sliderGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 4) };
+            var normalCol = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            normalCol.Children.Add(CreateFieldLabel("切面法向平移"));
+            var normalSlider = new Slider { Minimum = -1.25, Maximum = 1.25, Value = 0, Height = 20 };
             HookSlider(normalSlider, "平移切面", val =>
             {
                 var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
                 _state.SetSectionNormalOffset(SolidGeometryState.Clamp(val, minOff, maxOff));
             });
-            panel.Children.Add(normalSlider);
+            normalCol.Children.Add(normalSlider);
 
-            panel.Children.Add(CreateFieldLabel("切面倾角自由微调"));
-            var tiltGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 6) };
+            var splitCol = new StackPanel { Margin = new Thickness(6, 0, 0, 0) };
+            splitCol.Children.Add(CreateFieldLabel("3D 沿切面剖开"));
+            var splitSlider = new Slider { Minimum = 0, Maximum = 1, Value = 0, Height = 20 };
+            HookSlider(splitSlider, "3D 剖开立体", val => _state.SetSectionSplitGap(val));
+            splitCol.Children.Add(splitSlider);
+
+            sliderGrid.Children.Add(normalCol);
+            sliderGrid.Children.Add(splitCol);
+            panel.Children.Add(sliderGrid);
+
+            panel.Children.Add(CreateFieldLabel("切面倾角微调"));
+            var tiltGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 1, 0, 5) };
             AddTiltButton(tiltGrid, "俯仰-", -12, 0);
             AddTiltButton(tiltGrid, "俯仰+", 12, 0);
             AddTiltButton(tiltGrid, "左旋", 0, -15);
             AddTiltButton(tiltGrid, "右旋", 0, 15);
             panel.Children.Add(tiltGrid);
 
-            panel.Children.Add(CreateFieldLabel("3D 沿切面剖开 / 合拢"));
-            var splitSlider = new Slider { Minimum = 0, Maximum = 1, Value = 0, Height = 24, Margin = new Thickness(0, 0, 0, 6) };
-            HookSlider(splitSlider, "3D 剖开立体", val => _state.SetSectionSplitGap(val));
-            panel.Children.Add(splitSlider);
-
-            var extractCheck = new CheckBox { Content = "取出截面单独观察（2D 真实比例）", Margin = new Thickness(0, 0, 0, 8), FontSize = 11.5 };
+            var extractCheck = new CheckBox { Content = "取出截面单独观察（2D 真实比例）", Margin = new Thickness(0, 0, 0, 5), FontSize = 11.5 };
             extractCheck.Click += (s, e) =>
             {
                 if (_updating) return;
-                ExtractSectionCardToggled?.Invoke(this, extractCheck.IsChecked == true);
+                bool show = extractCheck.IsChecked == true;
+                ApplyDiscreteEdit("切换 2D 截面观察卡", st => st.ShowSectionCard = show);
+                ExtractSectionCardToggled?.Invoke(this, show);
             };
             panel.Children.Add(extractCheck);
 
-            // Legacy horizontal section toggle & height slider (for all solids & backward compatibility)
-            var horizRow = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var horizRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
             var horizToggle = new CheckBox { Content = "水平截面", VerticalAlignment = VerticalAlignment.Center, FontSize = 11.5, Margin = new Thickness(0, 0, 8, 0) };
             horizToggle.Click += (s, e) =>
             {
@@ -553,14 +827,14 @@ namespace SolidGeometry.Wpf
                     if (on) st.SectionMode = SolidSectionMode.Horizontal;
                 });
             };
-            var horizSlider = new Slider { Minimum = 0.1, Maximum = 0.9, Value = 0.5, Height = 24, VerticalAlignment = VerticalAlignment.Center };
+            var horizSlider = new Slider { Minimum = 0.1, Maximum = 0.9, Value = 0.5, Height = 20, VerticalAlignment = VerticalAlignment.Center };
             HookSlider(horizSlider, "调整截面高度", val => _state.SetSectionPosition(val));
             DockPanel.SetDock(horizToggle, Dock.Left);
             horizRow.Children.Add(horizToggle);
             horizRow.Children.Add(horizSlider);
             panel.Children.Add(horizRow);
 
-            return (WrapPopup(target, panel), horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
+            return (WrapPopup(target, panel), pick3Btn, horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
         }
 
         private void AddTiltButton(Panel container, string text, double deltaPitchDeg, double deltaYawDeg)
@@ -571,7 +845,7 @@ namespace SolidGeometry.Wpf
             btn.Padding = new Thickness(4, 0, 4, 0);
             btn.Click += (s, e) =>
             {
-                if (_state.Kind != SolidGeometryKind.Cube || _state.SectionMode != SolidSectionMode.Arbitrary) return;
+                if (_state.SectionMode != SolidSectionMode.Arbitrary) return;
                 var rotated = CrossSectionSolver.RotateArbitrarySectionPlane(
                     _state.SectionAnchors, _state.SectionNormalOffset, deltaPitchDeg, deltaYawDeg);
                 if (rotated == null || rotated.Count != 3) return;
@@ -580,13 +854,11 @@ namespace SolidGeometry.Wpf
             container.Children.Add(btn);
         }
 
-        private void PrepareCubeForArbitrarySection()
+        private void PrepareSolidForArbitrarySection()
         {
-            // Ensure the solid is a closed, translucent cube with visible hidden edges before picking/cutting a section.
             ApplyDiscreteEdit("准备切面绘制", st =>
             {
-                if (st.Kind != SolidGeometryKind.Cube) st.SetKind(SolidGeometryKind.Cube);
-                if (st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
+                if (st.Kind == SolidGeometryKind.Cube && st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
                 if (st.SectionSplitGap > 1e-4) st.SetSectionSplitGap(0.0);
                 if (st.RenderMode == SolidRenderMode.Solid) st.SetRenderMode(SolidRenderMode.Translucent);
                 st.ShowHiddenEdges = true;
@@ -596,11 +868,12 @@ namespace SolidGeometry.Wpf
         private void AddSectionPresetButton(Panel container, string text, string presetKey)
         {
             var btn = CreatePanelActionButton(text);
+            btn.Height = 30;
             btn.Click += (s, e) =>
             {
                 ApplyDiscreteEdit("应用" + text + "截面", st =>
                 {
-                    st.SetKind(SolidGeometryKind.Cube);
+                    if (st.Kind == SolidGeometryKind.Cube && st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
                     st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(presetKey), 0.0);
                     if (st.RenderMode == SolidRenderMode.Solid)
                         st.SetRenderMode(SolidRenderMode.Translucent);
@@ -655,9 +928,11 @@ namespace SolidGeometry.Wpf
         {
             _updating = true;
             _kindSelector.SelectedIndex = (int)_state.Kind;
+            _shapeBtnLabel.Text = _state.Kind == SolidGeometryKind.StackedCubes
+                ? "堆叠体"
+                : SolidSketchRecognizer.GetKindDisplayName(_state.Kind);
             bool isCube = _state.Kind == SolidGeometryKind.Cube;
-            _unfoldToggleBtn.Visibility = isCube ? Visibility.Visible : Visibility.Collapsed;
-            _unfoldOptionsBtn.Visibility = isCube ? Visibility.Visible : Visibility.Collapsed;
+            _unfoldBtn.Visibility = isCube ? Visibility.Visible : Visibility.Collapsed;
             _stackDimensions.Visibility = _state.Kind == SolidGeometryKind.StackedCubes ? Visibility.Visible : Visibility.Collapsed;
 
             _columnsSelector.SelectedIndex = _state.StackColumns - 1;
@@ -674,13 +949,16 @@ namespace SolidGeometry.Wpf
             _opacitySlider.Value = _state.FillOpacity;
             _opacitySlider.IsEnabled = _interactive && _state.RenderMode == SolidRenderMode.Translucent;
             _hiddenEdgesCheck.IsChecked = _state.ShowHiddenEdges;
+            _perspectiveCheck.IsChecked = _state.UsePerspective;
+            _groundShadowCheck.IsChecked = _state.ShowGroundShadow;
             _threeViewsToggle.IsChecked = _state.ShowThreeViews;
 
             _horizontalSectionToggle.IsChecked = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Horizontal;
             _horizontalSectionSlider.Value = _state.SectionPosition;
             _horizontalSectionSlider.IsEnabled = _interactive && _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Horizontal;
 
-            bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary && isCube;
+            _pick3SectionBtn.IsEnabled = _interactive && isCube;
+            bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary;
             if (hasArbitrary && _state.SectionAnchors != null && _state.SectionAnchors.Count == 3)
             {
                 var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
@@ -699,7 +977,7 @@ namespace SolidGeometry.Wpf
             _splitGapSlider.Value = _state.SectionSplitGap;
             _splitGapSlider.IsEnabled = _interactive && hasArbitrary;
             _extractCardToggle.IsEnabled = _interactive && _state.SectionEnabled;
-            if (!_state.SectionEnabled) _extractCardToggle.IsChecked = false;
+            _extractCardToggle.IsChecked = _state.SectionEnabled && _state.ShowSectionCard;
 
             SyncButtonLabelsOnly();
             _updating = false;
@@ -707,110 +985,425 @@ namespace SolidGeometry.Wpf
 
         private void SyncButtonLabelsOnly()
         {
-            _unfoldToggleBtn.Content = _state.UnfoldProgress > 0.5 ? "收起" : "展开";
-            HighlightButton(_labelsBtn, _state.ShowVertexLabels);
-            HighlightButton(_threeViewBtn, _state.ShowThreeViews);
-            HighlightButton(_sectionBtn, _state.SectionEnabled);
+            _unfoldBtnLabel.Text = _state.UnfoldProgress > 0.5 ? "收起" : "展开";
+            HighlightIconButton(_unfoldBtn, _state.Kind == SolidGeometryKind.Cube && _state.UnfoldProgress > 0.05);
+            HighlightIconButton(_labelsBtn, _state.ShowVertexLabels);
+            HighlightIconButton(_threeViewBtn, _state.ShowThreeViews);
+            HighlightIconButton(_sectionBtn, _state.SectionEnabled);
         }
 
         private void TogglePopup(Popup target)
         {
             bool wasOpen = target.IsOpen;
-            _unfoldPopup.IsOpen = false;
-            _fillPopup.IsOpen = false;
-            _threeViewPopup.IsOpen = false;
-            _sectionPopup.IsOpen = false;
+            CloseAllPopups();
             target.IsOpen = !wasOpen;
         }
 
         private static Popup WrapPopup(UIElement target, UIElement content)
         {
-            return new Popup
+            var scroll = new ScrollViewer
             {
-                PlacementTarget = target,
-                Placement = PlacementMode.Bottom,
-                VerticalOffset = 4,
-                StaysOpen = false,
-                AllowsTransparency = true,
-                Child = new Border
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = 420,
+                Content = content
+            };
+            // Separate shadow layer inside Popup card so popup text stays razor-sharp ClearType too
+            var cardShadow = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(219, 228, 240)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                IsHitTestVisible = false,
+                SnapsToDevicePixels = true,
+                Effect = new DropShadowEffect
                 {
-                    Background = Brushes.White,
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(209, 219, 232)),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 10, 12, 10),
-                    Margin = new Thickness(4),
-                    Child = content
+                    Color = Color.FromRgb(15, 23, 42),
+                    BlurRadius = 20,
+                    ShadowDepth = 4,
+                    Direction = 270,
+                    Opacity = 0.16
                 }
             };
+            var cardContent = new Border
+            {
+                Background = Brushes.Transparent,
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = scroll
+            };
+            var card = new Grid { Margin = new Thickness(8) };
+            TextOptions.SetTextFormattingMode(card, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(card, TextRenderingMode.ClearType);
+            card.Children.Add(cardShadow);
+            card.Children.Add(cardContent);
+            var popup = new Popup
+            {
+                PlacementTarget = target,
+                Placement = PlacementMode.Top,
+                VerticalOffset = -8,
+                StaysOpen = false,
+                AllowsTransparency = true,
+                Child = card
+            };
+            // Clamp ScrollViewer MaxHeight to available screen space without shrinking the popup's native 1:1 scale
+            popup.Opened += (s, e) =>
+            {
+                try
+                {
+                    double maxScreenAvail = Math.Max(260.0, SystemParameters.WorkArea.Height * 0.72);
+                    Window owner = Window.GetWindow(target);
+                    if (owner != null && PresentationSource.FromVisual(target) != null && PresentationSource.FromVisual(owner) != null)
+                    {
+                        GeneralTransform xf = target.TransformToAncestor(owner);
+                        Point p0 = xf.Transform(new Point(0, 0));
+                        if (p0.Y > 180)
+                            maxScreenAvail = Math.Min(maxScreenAvail, p0.Y - 24.0);
+                    }
+                    scroll.MaxHeight = Math.Max(220.0, maxScreenAvail - 24.0);
+                }
+                catch
+                {
+                    scroll.MaxHeight = 420.0;
+                }
+            };
+            return popup;
         }
 
-        private static Button CreateToolButton(string text, string toolTip) => new Button
+        private static Border CreateDivider() => new Border
         {
-            Content = text,
-            Height = 36,
-            MinWidth = 44,
-            Padding = new Thickness(10, 0, 10, 0),
-            Margin = new Thickness(2),
-            FontSize = 12.5,
-            Background = new SolidColorBrush(Color.FromRgb(245, 248, 252)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(215, 224, 236)),
-            BorderThickness = new Thickness(1),
-            Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-            Cursor = Cursors.Hand,
-            ToolTip = toolTip
+            Width = 1,
+            Height = 22,
+            Margin = new Thickness(4, 0, 4, 0),
+            Background = new SolidColorBrush(Color.FromRgb(229, 234, 240)),
+            VerticalAlignment = VerticalAlignment.Center
         };
 
-        private static Button CreatePanelActionButton(string text) => new Button
+        private static (Button, TextBlock) CreateIconLabelButton(string svgPath, string label, string toolTip, bool isDanger = false)
         {
-            Content = text,
-            Height = 38,
-            MinWidth = 44,
-            Margin = new Thickness(2),
-            Padding = new Thickness(8, 0, 8, 0),
-            FontSize = 12.5,
-            Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-            BorderThickness = new Thickness(1),
-            Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-            Cursor = Cursors.Hand
-        };
+            var iconPath = new Path
+            {
+                Data = Geometry.Parse(svgPath),
+                StrokeThickness = 1.4,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            iconPath.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+            });
 
-        private static void HighlightButton(Button btn, bool active)
-        {
-            btn.Background = active
-                ? new SolidColorBrush(Color.FromRgb(219, 234, 254))
-                : new SolidColorBrush(Color.FromRgb(245, 248, 252));
-            btn.BorderBrush = active
-                ? new SolidColorBrush(Color.FromRgb(59, 130, 246))
-                : new SolidColorBrush(Color.FromRgb(215, 224, 236));
+            var textBlock = new TextBlock
+            {
+                Text = label,
+                FontFamily = new FontFamily("Microsoft YaHei UI"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Normal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            textBlock.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+            });
+
+            var stack = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stack.Children.Add(iconPath);
+            stack.Children.Add(textBlock);
+
+            var btn = new Button
+            {
+                Content = stack,
+                Height = 44,
+                MinWidth = 42,
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(1, 0, 1, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = toolTip,
+                Style = BuildSeewoIconButtonStyle(active: false, isDanger: isDanger)
+            };
+            return (btn, textBlock);
         }
 
-        private static ComboBox CreateDimBox(string tip) => new ComboBox
+        private static void HighlightIconButton(Button btn, bool active)
         {
-            Width = 42,
-            Height = 34,
-            FontSize = 12,
-            Margin = new Thickness(1, 0, 1, 0),
-            ItemsSource = new[] { "1", "2", "3", "4", "5" },
-            ToolTip = tip
-        };
+            btn.Style = BuildSeewoIconButtonStyle(active: active, isDanger: false);
+        }
+
+        private Button CreatePanelActionButton(string text)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Height = 36,
+                MinWidth = 44,
+                Margin = new Thickness(2.5),
+                Padding = new Thickness(8, 0, 8, 0),
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Cursor = Cursors.Hand
+            };
+            _panelActionButtons.Add(btn);
+            return btn;
+        }
+
+        private ComboBox CreateDimBox(string tip)
+        {
+            var cb = new ComboBox
+            {
+                Width = 46,
+                Height = 30,
+                FontSize = 12,
+                Margin = new Thickness(1.5, 0, 1.5, 0),
+                ItemsSource = new[] { "1", "2", "3", "4", "5" },
+                ToolTip = tip
+            };
+            _styledCombos.Add(cb);
+            return cb;
+        }
 
         private static TextBlock CreateSectionHeader(string text) => new TextBlock
         {
             Text = text,
             FontWeight = FontWeights.SemiBold,
-            FontSize = 12.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+            FontSize = 13,
+            Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
             Margin = new Thickness(0, 0, 0, 4)
         };
 
         private static TextBlock CreateFieldLabel(string text) => new TextBlock
         {
             Text = text,
-            FontSize = 11,
+            FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
-            Margin = new Thickness(0, 2, 0, 2)
+            Margin = new Thickness(0, 2, 0, 3)
         };
+
+        // === Seewo-Style Clean Custom WPF ControlTemplates ===
+
+        private static Style BuildSeewoIconButtonStyle(bool active, bool isDanger)
+        {
+            string idleBg = active ? "#EFF6FF" : "#00FFFFFF";
+            string hoverBg = isDanger ? "#FEF2F2" : (active ? "#DBEAFE" : "#F1F5F9");
+            string pressBg = isDanger ? "#FEE2E2" : "#DBEAFE";
+            string idleFg = active ? "#2563EB" : "#334155";
+            string hoverFg = isDanger ? "#DC2626" : (active ? "#1D4ED8" : "#0F172A");
+
+            string xaml =
+$@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+          xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+          TargetType='Button'>
+    <Setter Property='Background' Value='{idleBg}'/>
+    <Setter Property='Foreground' Value='{idleFg}'/>
+    <Setter Property='BorderThickness' Value='0'/>
+    <Setter Property='FocusVisualStyle' Value='{{x:Null}}'/>
+    <Setter Property='Template'>
+        <Setter.Value>
+            <ControlTemplate TargetType='Button'>
+                <Border x:Name='Bd'
+                        Background='{{TemplateBinding Background}}'
+                        CornerRadius='9'
+                        Padding='{{TemplateBinding Padding}}'
+                        SnapsToDevicePixels='True'>
+                    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property='IsMouseOver' Value='True'>
+                        <Setter TargetName='Bd' Property='Background' Value='{hoverBg}'/>
+                        <Setter Property='Foreground' Value='{hoverFg}'/>
+                    </Trigger>
+                    <Trigger Property='IsPressed' Value='True'>
+                        <Setter TargetName='Bd' Property='Background' Value='{pressBg}'/>
+                    </Trigger>
+                    <Trigger Property='IsEnabled' Value='False'>
+                        <Setter TargetName='Bd' Property='Opacity' Value='0.36'/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value>
+    </Setter>
+</Style>";
+            return (Style)XamlReader.Parse(xaml);
+        }
+
+        private static Style BuildPopupActionButtonStyle()
+        {
+            string xaml =
+@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+         TargetType='Button'>
+    <Setter Property='Background' Value='#F4F7FB'/>
+    <Setter Property='BorderBrush' Value='#D8E2F0'/>
+    <Setter Property='BorderThickness' Value='1'/>
+    <Setter Property='Foreground' Value='#1E293B'/>
+    <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+    <Setter Property='Template'>
+        <Setter.Value>
+            <ControlTemplate TargetType='Button'>
+                <Border x:Name='Bd'
+                        Background='{TemplateBinding Background}'
+                        BorderBrush='{TemplateBinding BorderBrush}'
+                        BorderThickness='{TemplateBinding BorderThickness}'
+                        CornerRadius='8'
+                        Padding='{TemplateBinding Padding}'
+                        SnapsToDevicePixels='True'>
+                    <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property='IsMouseOver' Value='True'>
+                        <Setter TargetName='Bd' Property='Background' Value='#EFF6FF'/>
+                        <Setter TargetName='Bd' Property='BorderBrush' Value='#60A5FA'/>
+                        <Setter Property='Foreground' Value='#1D4ED8'/>
+                    </Trigger>
+                    <Trigger Property='IsPressed' Value='True'>
+                        <Setter TargetName='Bd' Property='Background' Value='#DBEAFE'/>
+                    </Trigger>
+                    <Trigger Property='IsEnabled' Value='False'>
+                        <Setter TargetName='Bd' Property='Opacity' Value='0.40'/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value>
+    </Setter>
+</Style>";
+            return (Style)XamlReader.Parse(xaml);
+        }
+
+        private static Style BuildSwatchButtonStyle(string hex)
+        {
+            string xaml =
+$@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+          xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+          TargetType='Button'>
+    <Setter Property='FocusVisualStyle' Value='{{x:Null}}'/>
+    <Setter Property='Template'>
+        <Setter.Value>
+            <ControlTemplate TargetType='Button'>
+                <Border x:Name='Bd'
+                        Background='{hex}'
+                        BorderBrush='#CBD5E1'
+                        BorderThickness='1.2'
+                        CornerRadius='7'
+                        SnapsToDevicePixels='True'/>
+                <ControlTemplate.Triggers>
+                    <Trigger Property='IsMouseOver' Value='True'>
+                        <Setter TargetName='Bd' Property='BorderBrush' Value='#2563EB'/>
+                        <Setter TargetName='Bd' Property='BorderThickness' Value='2.2'/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value>
+    </Setter>
+</Style>";
+            return (Style)XamlReader.Parse(xaml);
+        }
+
+        private static Style BuildLightComboBoxStyle()
+        {
+            string xaml =
+@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+         TargetType='ComboBox'>
+    <Setter Property='Foreground' Value='#0F172A'/>
+    <Setter Property='Background' Value='#F4F7FB'/>
+    <Setter Property='BorderBrush' Value='#CBD8EA'/>
+    <Setter Property='BorderThickness' Value='1'/>
+    <Setter Property='VerticalContentAlignment' Value='Center'/>
+    <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+    <Setter Property='ItemContainerStyle'>
+        <Setter.Value>
+            <Style TargetType='ComboBoxItem'>
+                <Setter Property='Foreground' Value='#1E293B'/>
+                <Setter Property='FontSize' Value='12.5'/>
+                <Setter Property='Padding' Value='10,6,10,6'/>
+                <Setter Property='Cursor' Value='Hand'/>
+                <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+                <Setter Property='Template'>
+                    <Setter.Value>
+                        <ControlTemplate TargetType='ComboBoxItem'>
+                            <Border x:Name='ItemBd' Background='Transparent' CornerRadius='7'
+                                    Margin='2,1' Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>
+                                <ContentPresenter VerticalAlignment='Center'/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property='IsHighlighted' Value='True'>
+                                    <Setter TargetName='ItemBd' Property='Background' Value='#EEF5FF'/>
+                                </Trigger>
+                                <Trigger Property='IsSelected' Value='True'>
+                                    <Setter TargetName='ItemBd' Property='Background' Value='#DBEAFE'/>
+                                    <Setter Property='Foreground' Value='#1D4ED8'/>
+                                    <Setter Property='FontWeight' Value='SemiBold'/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Setter.Value>
+    </Setter>
+    <Setter Property='Template'>
+        <Setter.Value>
+            <ControlTemplate TargetType='ComboBox'>
+                <Grid SnapsToDevicePixels='True'>
+                    <ToggleButton x:Name='ToggleBtn' Focusable='False'
+                                  IsChecked='{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'
+                                  ClickMode='Press'>
+                        <ToggleButton.Template>
+                            <ControlTemplate TargetType='ToggleButton'>
+                                <Border x:Name='BoxBd' Background='#F4F7FB' BorderBrush='#CBD8EA'
+                                        BorderThickness='1' CornerRadius='8' SnapsToDevicePixels='True'>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width='*'/>
+                                            <ColumnDefinition Width='22'/>
+                                        </Grid.ColumnDefinitions>
+                                        <Path Grid.Column='1' Data='M 0 0 L 4 4 L 8 0'
+                                              Stroke='#475569' StrokeThickness='1.7'
+                                              StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'
+                                              HorizontalAlignment='Center' VerticalAlignment='Center'/>
+                                    </Grid>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property='IsMouseOver' Value='True'>
+                                        <Setter TargetName='BoxBd' Property='Background' Value='#EAF2FE'/>
+                                        <Setter TargetName='BoxBd' Property='BorderBrush' Value='#60A5FA'/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </ToggleButton.Template>
+                    </ToggleButton>
+                    <ContentPresenter IsHitTestVisible='False'
+                                      Content='{TemplateBinding SelectionBoxItem}'
+                                      ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}'
+                                      Margin='10,0,22,0' VerticalAlignment='Center' HorizontalAlignment='Left'/>
+                    <Popup Placement='Bottom' VerticalOffset='4'
+                           IsOpen='{TemplateBinding IsDropDownOpen}'
+                           AllowsTransparency='True' Focusable='False' PopupAnimation='Fade'>
+                        <Border Background='#FFFFFFFF' BorderBrush='#CBD8EA' BorderThickness='1'
+                                CornerRadius='10' Padding='4' MinWidth='{TemplateBinding ActualWidth}' MaxHeight='260'>
+                            <Border.Effect>
+                                <DropShadowEffect Color='#0F172A' BlurRadius='18' ShadowDepth='4' Opacity='0.18'/>
+                            </Border.Effect>
+                            <ScrollViewer VerticalScrollBarVisibility='Auto'>
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation='Contained'/>
+                            </ScrollViewer>
+                        </Border>
+                    </Popup>
+                </Grid>
+            </ControlTemplate>
+        </Setter.Value>
+    </Setter>
+</Style>";
+            return (Style)XamlReader.Parse(xaml);
+        }
     }
 }

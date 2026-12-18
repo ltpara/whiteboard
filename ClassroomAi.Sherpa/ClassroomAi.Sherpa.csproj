@@ -18,7 +18,6 @@
     <ProjectReference Include="../ClassroomAi.Core/ClassroomAi.Core.csproj" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
     <PackageReference Include="Vosk" Version="0.3.38" />
-    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

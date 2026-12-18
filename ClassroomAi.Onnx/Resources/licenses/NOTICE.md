@@ -22,7 +22,8 @@ The offline translation bundle contains quantized ONNX conversions of two Marian
 
 - ONNX Runtime, version 1.32.0, Microsoft, MIT license. <https://github.com/microsoft/onnxruntime>
 - Tokenizers.DotNet, version 1.4.1, Taein Kim, MIT license. Its native library binds Hugging Face Tokenizers, which is distributed under Apache License 2.0. <https://github.com/sappho192/Tokenizers.DotNet> and <https://github.com/huggingface/tokenizers>
-- System.Text.Json, version 8.0.5, Microsoft, MIT license. <https://github.com/dotnet/runtime>
+- System.Text.Json, version 10.0.16, Microsoft, MIT license. <https://github.com/dotnet/runtime>
+- System.IO.Pipelines, version 10.0.16, Microsoft, MIT license. <https://github.com/dotnet/runtime>
 
 The installed application must retain this notice together with the dependency notices included in the corresponding NuGet packages. The original model cards and repository snapshots are the authoritative sources for model attribution and terms.
 

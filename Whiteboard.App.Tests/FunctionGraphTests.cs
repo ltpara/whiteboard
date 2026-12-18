@@ -307,6 +307,9 @@ namespace Whiteboard.App.Tests
             string trigPrintedWithPi = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve);
             Assert(trigPrintedWithPi.Contains("π/2"),
                 "Trigonometric printed formula did not format π/2 cleanly: " + trigPrintedWithPi);
+            TextBlock mathInsightText = Get<TextBlock>(ws, "_mathInsightText");
+            Assert(mathInsightText != null && mathInsightText.Text.Contains("初相 φ = π/2"),
+                "Trigonometric insight summary did not format phase φ as π/2: " + mathInsightText?.Text);
 
             // Verify tightened π tolerance (0.006): 0.5 / 0.8 / 1.6 must stay decimal, while 0.79 / 1.57 / π still format as π multiples
             foreach (double nonPi in new[] { 0.5, 0.8, 1.6 })

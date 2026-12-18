@@ -415,7 +415,7 @@ namespace ClassroomAi.Llm
                 history.AddMessage(AuthorRole.System, systemPrompt);
                 var session = new ChatSession(new InteractiveExecutor(context), history);
                 session.HistoryTransform = new PromptTemplateTransformer(_model);
-                int maxTokens = Math.Min(384, Math.Max(64, source.Length * 3));
+                int maxTokens = Math.Min(768, Math.Max(96, source.Length * 4));
                 using (var sampler = CreateSampler(temperature: 0.1f, repeatPenalty: 1.1f))
                 {
                     var inference = CreateInferenceParameters(maxTokens, sampler);

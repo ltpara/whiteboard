@@ -125,7 +125,13 @@ namespace Whiteboard.App.Tests
             history.Redo();
             Assert(page.Strokes.SequenceEqual(cut), "Redo changed fragment identities.");
             ClickInspector(window.TeachingEraserButton);
-            Assert(Get<object>(window, "_activeTool").ToString() == "Eraser", "Failed to return to whole stroke erasing.");
+            Assert(Get<object>(window, "_activeTool").ToString() == "PartialEraser", "Second eraser click should keep PartialEraser active.");
+            Assert(window.LastTeachingEraserClearPopupRequested, "Second eraser click did not trigger the slide-to-clear popup.");
+            window.TeachingSlideToClear.TriggerClearForTest();
+            Assert(!window.TeachingEraserPopup.IsOpen && page.Strokes.Count == 1 && page.Strokes[0].Id == original.Id,
+                "Slide-to-clear did not clear classroom ink while keeping prepared ink.");
+            history.Undo();
+            Assert(page.Strokes.Count == 4, "Undo did not restore slide-cleared classroom ink.");
             SetTeachingExit(window, TeachingExitChoice.KeepInk);
             Call(window, "ExitTeachingMode");
             doc.Validate();

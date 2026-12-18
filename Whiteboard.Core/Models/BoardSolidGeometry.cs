@@ -123,6 +123,10 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 21)] public double SectionNormalOffset { get; set; }
         [DataMember(Order = 22)] public double SectionSplitGap { get; set; }
         [DataMember(Order = 23)] public string SectionColorHex { get; set; } = CoreModels.SolidGeometryState.DefaultSectionColorHex;
+        [DataMember(Order = 24)] public bool OrthographicProjection { get; set; }
+        [DataMember(Order = 25)] public bool HideGroundShadow { get; set; }
+        [DataMember(Order = 26)] public double ZoomScale { get; set; } = CoreModels.SolidGeometryState.DefaultZoomScale;
+        [DataMember(Order = 27)] public bool ShowSectionCard { get; set; }
 
         public BoardSolidGeometry Clone() => new BoardSolidGeometry
         {
@@ -149,7 +153,11 @@ namespace Whiteboard.Core.Models
             SectionAnchors = SectionAnchors?.Select(item => item.Clone()).ToList() ?? new List<BoardSolidEdgeAnchor>(),
             SectionNormalOffset = SectionNormalOffset,
             SectionSplitGap = SectionSplitGap,
-            SectionColorHex = SectionColorHex
+            SectionColorHex = SectionColorHex,
+            OrthographicProjection = OrthographicProjection,
+            HideGroundShadow = HideGroundShadow,
+            ZoomScale = ZoomScale > 0 ? ZoomScale : CoreModels.SolidGeometryState.DefaultZoomScale,
+            ShowSectionCard = ShowSectionCard
         };
 
         public CoreModels.SolidGeometryState ToCoreState()
@@ -181,7 +189,11 @@ namespace Whiteboard.Core.Models
                     ?? new List<CoreModels.SolidEdgeAnchor>(),
                 SectionNormalOffset = SectionNormalOffset,
                 SectionSplitGap = SectionSplitGap,
-                SectionColorHex = string.IsNullOrWhiteSpace(SectionColorHex) ? CoreModels.SolidGeometryState.DefaultSectionColorHex : SectionColorHex
+                SectionColorHex = string.IsNullOrWhiteSpace(SectionColorHex) ? CoreModels.SolidGeometryState.DefaultSectionColorHex : SectionColorHex,
+                OrthographicProjection = OrthographicProjection,
+                HideGroundShadow = HideGroundShadow,
+                ZoomScale = ZoomScale > 0 ? ZoomScale : CoreModels.SolidGeometryState.DefaultZoomScale,
+                ShowSectionCard = ShowSectionCard
             };
             state.NormalizeAfterDeserialize();
             return state;
@@ -216,6 +228,10 @@ namespace Whiteboard.Core.Models
             SectionNormalOffset = state.SectionNormalOffset;
             SectionSplitGap = state.SectionSplitGap;
             SectionColorHex = state.SectionColorHex;
+            OrthographicProjection = state.OrthographicProjection;
+            HideGroundShadow = state.HideGroundShadow;
+            ZoomScale = state.EffectiveZoom;
+            ShowSectionCard = state.ShowSectionCard;
         }
 
         public static BoardSolidGeometry FromCoreState(CoreModels.SolidGeometryState state)
@@ -241,6 +257,8 @@ namespace Whiteboard.Core.Models
             ShowVertexLabels = false;
             SectionNormalOffset = 0;
             SectionSplitGap = 0;
+            ZoomScale = CoreModels.SolidGeometryState.DefaultZoomScale;
+            ShowSectionCard = false;
         }
 
         public void SetKind(SolidGeometryKind kind)

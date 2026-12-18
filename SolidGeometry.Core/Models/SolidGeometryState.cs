@@ -145,6 +145,36 @@ namespace SolidGeometry.Core.Models
         [DataMember(Order = 21)] public double SectionNormalOffset { get; set; }
         [DataMember(Order = 22)] public double SectionSplitGap { get; set; }
         [DataMember(Order = 23)] public string SectionColorHex { get; set; } = DefaultSectionColorHex;
+        public const double MinZoomScale = 0.45;
+        public const double MaxZoomScale = 2.20;
+        public const double DefaultZoomScale = 1.0;
+
+        [DataMember(Order = 24)] public bool OrthographicProjection { get; set; }
+        [DataMember(Order = 25)] public bool HideGroundShadow { get; set; }
+        [DataMember(Order = 26)] public double ZoomScale { get; set; } = DefaultZoomScale;
+        [DataMember(Order = 27)] public bool ShowSectionCard { get; set; }
+
+        public double EffectiveZoom => (IsFinite(ZoomScale) && ZoomScale >= MinZoomScale && ZoomScale <= MaxZoomScale)
+            ? ZoomScale
+            : DefaultZoomScale;
+
+        public void SetZoomScale(double zoom)
+        {
+            if (!IsFinite(zoom)) throw new ArgumentOutOfRangeException(nameof(zoom));
+            ZoomScale = Clamp(zoom, MinZoomScale, MaxZoomScale);
+        }
+
+        public bool UsePerspective
+        {
+            get => !OrthographicProjection;
+            set => OrthographicProjection = !value;
+        }
+
+        public bool ShowGroundShadow
+        {
+            get => !HideGroundShadow;
+            set => HideGroundShadow = !value;
+        }
 
         public static SolidGeometryState CreateDefault(SolidGeometryKind kind = SolidGeometryKind.Cube)
         {
@@ -177,7 +207,11 @@ namespace SolidGeometry.Core.Models
             SectionAnchors = SectionAnchors?.Select(item => item.Clone()).ToList() ?? new List<SolidEdgeAnchor>(),
             SectionNormalOffset = SectionNormalOffset,
             SectionSplitGap = SectionSplitGap,
-            SectionColorHex = SectionColorHex
+            SectionColorHex = SectionColorHex,
+            OrthographicProjection = OrthographicProjection,
+            HideGroundShadow = HideGroundShadow,
+            ZoomScale = EffectiveZoom,
+            ShowSectionCard = ShowSectionCard
         };
 
         public void SetKind(SolidGeometryKind kind)
@@ -188,13 +222,6 @@ namespace SolidGeometry.Core.Models
             if (Kind != SolidGeometryKind.Cube)
             {
                 UnfoldProgress = 0;
-                if (SectionMode == SolidSectionMode.Arbitrary)
-                {
-                    SectionMode = SectionEnabled ? SolidSectionMode.Horizontal : SolidSectionMode.None;
-                    SectionAnchors.Clear();
-                    SectionNormalOffset = 0;
-                    SectionSplitGap = 0;
-                }
             }
         }
 
@@ -361,6 +388,7 @@ namespace SolidGeometry.Core.Models
             {
                 SectionMode = SolidSectionMode.None;
                 SectionSplitGap = 0;
+                ShowSectionCard = false;
             }
         }
 
@@ -409,6 +437,7 @@ namespace SolidGeometry.Core.Models
             SectionAnchors?.Clear();
             SectionNormalOffset = 0;
             SectionSplitGap = 0;
+            ShowSectionCard = false;
         }
 
         public void SetStackDimensions(int columns, int rows, int layers)
@@ -435,6 +464,7 @@ namespace SolidGeometry.Core.Models
                 !IsFinite(UnfoldProgress) || UnfoldProgress < 0.0 || UnfoldProgress > 1.0 ||
                 !IsFinite(SectionNormalOffset) || SectionNormalOffset < -1.5 || SectionNormalOffset > 1.5 ||
                 !IsFinite(SectionSplitGap) || SectionSplitGap < 0.0 || SectionSplitGap > 1.0 ||
+                !IsFinite(ZoomScale) || (ZoomScale != 0.0 && (ZoomScale < MinZoomScale || ZoomScale > MaxZoomScale)) ||
                 StackColumns < 1 || StackColumns > 5 ||
                 StackRows < 1 || StackRows > 5 ||
                 StackLayers < 1 || StackLayers > 5 ||
@@ -514,6 +544,8 @@ namespace SolidGeometry.Core.Models
             if (string.IsNullOrWhiteSpace(BaseColorHex)) BaseColorHex = DefaultBaseColorHex;
             if (string.IsNullOrWhiteSpace(SectionColorHex)) SectionColorHex = DefaultSectionColorHex;
             if (FillOpacity <= 0) FillOpacity = 0.44;
+            if (!IsFinite(ZoomScale) || ZoomScale <= 0) ZoomScale = DefaultZoomScale;
+            else ZoomScale = Clamp(ZoomScale, MinZoomScale, MaxZoomScale);
             if (FaceColors == null) FaceColors = new List<SolidFaceColor>();
             if (SectionAnchors == null) SectionAnchors = new List<SolidEdgeAnchor>();
             if (SectionEnabled && SectionMode == SolidSectionMode.None)

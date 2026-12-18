@@ -55,8 +55,9 @@ namespace Whiteboard.App
                 drawing.PushTransform(new MatrixTransform(new Matrix(scale, 0, 0, scale, offsetX, offsetY)));
 
                 DrawPageBackground(drawing, preview, assets, bitmapCache);
+                bool isDarkBoard = SolidGeometryView.IsDarkColorHex(preview.FirstPage.BackgroundColor);
                 foreach (BoardElement element in preview.FirstPage.Elements ?? new List<BoardElement>())
-                    if (element != null) DrawElement(drawing, element, assets, bitmapCache);
+                    if (element != null) DrawElement(drawing, element, assets, bitmapCache, isDarkBoard);
                 foreach (BoardStroke stroke in preview.FirstPage.Strokes ?? new List<BoardStroke>())
                     if (stroke != null) DrawStroke(drawing, stroke);
 
@@ -91,7 +92,7 @@ namespace Whiteboard.App
         }
 
         private static void DrawElement(DrawingContext drawing, BoardElement element,
-            IDictionary<string, BoardAsset> assets, IDictionary<string, BitmapSource> bitmapCache)
+            IDictionary<string, BoardAsset> assets, IDictionary<string, BitmapSource> bitmapCache, bool isDarkBackground = false)
         {
             Rect bounds = new Rect(element.Left, element.Top, Math.Max(0, element.Width), Math.Max(0, element.Height));
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -117,7 +118,7 @@ namespace Whiteboard.App
             else if (element.Type == BoardElementType.SolidGeometry)
             {
                 drawing.PushOpacity(element.Opacity);
-                SolidGeometryView.Draw(drawing, element.SolidGeometry, bounds);
+                SolidGeometryView.Draw(drawing, element.SolidGeometry, bounds, isDarkBackground);
                 drawing.Pop();
             }
             else if (element.Type == BoardElementType.DynamicGeometry)

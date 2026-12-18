@@ -212,6 +212,7 @@ namespace Whiteboard.App
                     _imageSources.Add(pair.Key, pair.Value);
             }
             _activePageId = _document.Pages[0].Id;
+            SyncDefaultPenColorForPage(ActivePage);
             RenderAll();
             _autoSaveTimer.Tick += AutoSaveTimer_Tick;
             _autoSaveTimer.Start();
@@ -266,6 +267,7 @@ namespace Whiteboard.App
                         foreach (var pair in imageSources) _imageSources.Add(pair.Key, pair.Value);
                         _documentPath = null;
                         _activePageId = _document.Pages[0].Id;
+                        SyncDefaultPenColorForPage(ActivePage);
                         SelectOnly(null);
                         _isDirty = false;
                         _isRecoveredDocument = true;
@@ -782,6 +784,7 @@ namespace Whiteboard.App
             bool collapse = TeachingToolbar.Visibility == Visibility.Visible;
             TeachingMenuPopup.IsOpen = false;
             TeachingPenOptionsPopup.IsOpen = false;
+            TeachingEraserPopup.IsOpen = false;
             TeachingPageNavigationPopup.IsOpen = false;
             TeachingToolsPopup.IsOpen = false;
             TeachingToolbar.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
@@ -891,14 +894,61 @@ namespace Whiteboard.App
                 () => ApplyPageBackground(page, newColor, null, null, null),
                 () => ApplyPageBackground(page, oldColor, oldAssetId, oldAsset, oldSource)));
 
-            // If teacher selects a dark chalkboard or night sky board, auto-switch pen to crisp chalk white
-            if (string.Equals(newColor, "#FF173B31", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(newColor, "#FF132238", StringComparison.OrdinalIgnoreCase))
+            // Auto-adapt default black/white pen contrast to dark vs light board background
+            SyncDefaultPenColorForPage(page);
+            UpdateBoardThemeSwatchHighlights();
+        }
+
+        private void SyncDefaultPenColorForPage(BoardPage page)
+        {
+            if (page == null) return;
+            bool isDarkBoard = SolidGeometryView.IsDarkColorHex(page.BackgroundColor);
+            if (isDarkBoard && IsDarkNeutralPenColor(_activePenColor))
             {
                 _activePenColor = "#FFFFFFFF";
                 UpdateTeachingPenPaletteState();
             }
-            UpdateBoardThemeSwatchHighlights();
+            else if (!isDarkBoard && IsLightNeutralPenColor(_activePenColor))
+            {
+                _activePenColor = "#FF202733";
+                UpdateTeachingPenPaletteState();
+            }
+        }
+
+        private static bool IsDarkNeutralPenColor(string hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return true;
+            try
+            {
+                object obj = ColorConverter.ConvertFromString(hex.Trim());
+                if (obj is Color c)
+                {
+                    int max = Math.Max(c.R, Math.Max(c.G, c.B));
+                    int min = Math.Min(c.R, Math.Min(c.G, c.B));
+                    double lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                    return lum < 75.0 && (max - min) <= 45;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool IsLightNeutralPenColor(string hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return false;
+            try
+            {
+                object obj = ColorConverter.ConvertFromString(hex.Trim());
+                if (obj is Color c)
+                {
+                    int max = Math.Max(c.R, Math.Max(c.G, c.B));
+                    int min = Math.Min(c.R, Math.Min(c.G, c.B));
+                    double lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                    return lum > 225.0 && (max - min) <= 25;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private void UpdateBoardThemeSwatchHighlights()
@@ -1044,6 +1094,7 @@ namespace Whiteboard.App
             FileMenuPopup.IsOpen = false;
             ShapeMenuPopup.IsOpen = false;
             TeachingPenOptionsPopup.IsOpen = false;
+            TeachingEraserPopup.IsOpen = false;
             TeachingMenuPopup.IsOpen = false;
             CommitSelectedTextEdit();
             CommitPageTitleEdit();
@@ -1091,6 +1142,7 @@ namespace Whiteboard.App
             ZoomControlsPanel.Visibility = Visibility.Collapsed;
             BoardScrollViewer.Padding = new Thickness(0);
             BoardViewportFrame.CornerRadius = new CornerRadius(0);
+            UpdateTeachingStageBackdrop(ActivePage);
             BoardCanvas.IsHitTestVisible = !_isPreviewMode;
             TeachingToolbar.Visibility = _isPreviewMode ? Visibility.Collapsed : Visibility.Visible;
             PreviewToolbar.Visibility = _isPreviewMode ? Visibility.Visible : Visibility.Collapsed;
@@ -1103,6 +1155,7 @@ namespace Whiteboard.App
         {
             if (!_isTeachingMode) return true;
             TeachingPenOptionsPopup.IsOpen = false;
+            TeachingEraserPopup.IsOpen = false;
             TeachingMenuPopup.IsOpen = false;
             TeachingPageNavigationPopup.IsOpen = false;
             TeachingToolsPopup.IsOpen = false;
@@ -1130,6 +1183,7 @@ namespace Whiteboard.App
             WindowState = _previousWindowState;
             _isTeachingMode = false;
             _isPreviewMode = false;
+            RestoreEditorStageBackdrop();
             UpdateEditorLayout();
             RenderAll();
             return true;
@@ -1407,9 +1461,64 @@ namespace Whiteboard.App
             }
         }
 
+        private DateTime _teachingEraserPopupClosedUtc;
+        private DateTime _prepEraserPopupClosedUtc;
+        private bool _teachingEraserPopupHooked;
+        private bool _prepEraserPopupHooked;
+        internal bool LastTeachingEraserClearPopupRequested { get; private set; }
+
         private void TeachingEraser_Click(object sender, RoutedEventArgs e)
         {
-            SetActiveTool(BoardTool.Eraser);
+            if (!_teachingEraserPopupHooked && TeachingEraserPopup != null)
+            {
+                _teachingEraserPopupHooked = true;
+                TeachingEraserPopup.Closed += (s, args) => _teachingEraserPopupClosedUtc = DateTime.UtcNow;
+            }
+            if (_activeTool == BoardTool.PartialEraser)
+            {
+                TeachingMenuPopup.IsOpen = false;
+                TeachingToolsPopup.IsOpen = false;
+                TeachingPenOptionsPopup.IsOpen = false;
+                if (TeachingEraserPopup.IsOpen || (DateTime.UtcNow - _teachingEraserPopupClosedUtc).TotalMilliseconds < 220)
+                {
+                    TeachingEraserPopup.IsOpen = false;
+                    LastTeachingEraserClearPopupRequested = false;
+                    return;
+                }
+                TeachingSlideToClear.Reset();
+                TeachingEraserPopup.PlacementTarget = TeachingEraserButton;
+                LastTeachingEraserClearPopupRequested = true;
+                TeachingEraserPopup.IsOpen = true;
+                return;
+            }
+            LastTeachingEraserClearPopupRequested = false;
+            TeachingEraserPopup.IsOpen = false;
+            SetActiveTool(BoardTool.PartialEraser);
+        }
+
+        private void UpdateTeachingStageBackdrop(BoardPage page)
+        {
+            if (!_isTeachingMode) return;
+            if (ViewportDotGrid != null) ViewportDotGrid.Visibility = Visibility.Collapsed;
+            Brush pageBrush = page != null ? CreatePageBackgroundBrush(page) : (Brush)FindResource("CanvasBackBrush");
+            BoardViewportFrame.Background = pageBrush;
+            TeachingToolbar.Background = pageBrush;
+            PreviewToolbar.Background = pageBrush;
+            BoardPageFrame.BorderThickness = new Thickness(0);
+            BoardPageFrame.CornerRadius = new CornerRadius(0);
+            BoardPageFrame.Effect = null;
+        }
+
+        private void RestoreEditorStageBackdrop()
+        {
+            if (ViewportDotGrid != null) ViewportDotGrid.Visibility = Visibility.Visible;
+            Brush editorBack = (Brush)FindResource("CanvasBackBrush");
+            BoardViewportFrame.Background = editorBack;
+            TeachingToolbar.Background = editorBack;
+            PreviewToolbar.Background = editorBack;
+            BoardPageFrame.BorderThickness = new Thickness(1);
+            BoardPageFrame.CornerRadius = new CornerRadius(4);
+            BoardPageFrame.Effect = (System.Windows.Media.Effects.Effect)FindResource("PageShadow");
         }
 
         private void UpdateTeachingToolbarState()
@@ -1450,14 +1559,14 @@ namespace Whiteboard.App
             TeachingSelectButton.Background = _activeTool == BoardTool.Select ? selected : inactive;
             TeachingPenButton.Background = _activeTool == BoardTool.Pen ? selected : inactive;
             TeachingHighlighterButton.Background = _activeTool == BoardTool.Highlighter ? selected : inactive;
-            bool partial = _activeTool == BoardTool.PartialEraser;
-            TeachingEraserButton.Content = partial ? "局部橡皮" : "橡皮";
-            TeachingEraserButton.ToolTip = partial ? "点击切回整笔擦除" : "整笔擦除";
-            TeachingEraserButton.Background = partial || _activeTool == BoardTool.Eraser ? selected : inactive;
+            bool eraserActive = _activeTool == BoardTool.PartialEraser || _activeTool == BoardTool.Eraser;
+            TeachingEraserButton.Content = "橡皮";
+            TeachingEraserButton.ToolTip = "局部橡皮擦；再次点击弹出「滑动清屏」";
+            TeachingEraserButton.Background = eraserActive ? selected : inactive;
             TeachingSelectButton.Foreground = _activeTool == BoardTool.Select ? activeForeground : inactiveForeground;
             TeachingPenButton.Foreground = _activeTool == BoardTool.Pen ? activeForeground : inactiveForeground;
             TeachingHighlighterButton.Foreground = _activeTool == BoardTool.Highlighter ? activeForeground : inactiveForeground;
-            TeachingEraserButton.Foreground = partial || _activeTool == BoardTool.Eraser ? activeForeground : inactiveForeground;
+            TeachingEraserButton.Foreground = eraserActive ? activeForeground : inactiveForeground;
             UpdateTeachingPenPaletteState();
         }
 
@@ -1570,6 +1679,24 @@ namespace Whiteboard.App
             BoardPageFrame.Width = _document.CanvasWidth;
             BoardPageFrame.Height = _document.CanvasHeight;
             BoardPageFrame.LayoutTransform = new ScaleTransform(fitScale * _zoom, fitScale * _zoom);
+            double effectiveCanvasScale = fitScale * _zoom;
+            foreach (FrameworkElement child in BoardCanvas.Children)
+            {
+                if (child is Border b && b.Child is SolidGeometryControl solidCtrl)
+                {
+                    var el = FindElement(b.Tag as string);
+                    if (el != null)
+                    {
+                        double neededBelow = 68.0 / Math.Max(1.0, effectiveCanvasScale);
+                        bool placeBelow = el.Top + el.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                        solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveCanvasScale);
+                    }
+                    else
+                    {
+                        solidCtrl.SetCanvasScale(effectiveCanvasScale);
+                    }
+                }
+            }
             ZoomLevelText.Text = Math.Round(_zoom * 100).ToString("0") + "%";
             UpdateStatusBar();
         }
@@ -1966,6 +2093,8 @@ namespace Whiteboard.App
             page.BackgroundAssetId = assetId;
             if (!string.Equals(previousAssetId, assetId, StringComparison.Ordinal))
                 RemoveAssetIfUnused(previousAssetId);
+            if (_document != null && ReferenceEquals(page, ActivePage))
+                SyncDefaultPenColorForPage(page);
         }
 
         private bool IsAssetUsed(string assetId)
@@ -2663,7 +2792,25 @@ namespace Whiteboard.App
 
         private void EraserTool_Click(object sender, RoutedEventArgs e)
         {
-            SetActiveTool(BoardTool.Eraser);
+            if (!_prepEraserPopupHooked && PrepEraserPopup != null)
+            {
+                _prepEraserPopupHooked = true;
+                PrepEraserPopup.Closed += (s, args) => _prepEraserPopupClosedUtc = DateTime.UtcNow;
+            }
+            if (_activeTool == BoardTool.PartialEraser)
+            {
+                if (PrepEraserPopup.IsOpen || (DateTime.UtcNow - _prepEraserPopupClosedUtc).TotalMilliseconds < 220)
+                {
+                    PrepEraserPopup.IsOpen = false;
+                    return;
+                }
+                PrepSlideToClear.Reset();
+                PrepEraserPopup.PlacementTarget = EraserToolButton;
+                PrepEraserPopup.IsOpen = true;
+                return;
+            }
+            PrepEraserPopup.IsOpen = false;
+            SetActiveTool(BoardTool.PartialEraser);
         }
 
         private void SetActiveTool(BoardTool tool)
@@ -2674,6 +2821,11 @@ namespace Whiteboard.App
             if (_inputGesture) FinishInputGesture();
             if (tool != BoardTool.Pen)
                 TeachingPenOptionsPopup.IsOpen = false;
+            if (tool != BoardTool.PartialEraser && tool != BoardTool.Eraser)
+            {
+                if (PrepEraserPopup != null) PrepEraserPopup.IsOpen = false;
+                if (TeachingEraserPopup != null) TeachingEraserPopup.IsOpen = false;
+            }
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
             _activeTool = tool;
@@ -2691,8 +2843,9 @@ namespace Whiteboard.App
             SelectToolButton.Foreground = tool == BoardTool.Select ? (Brush)FindResource("AccentBrush") : inactiveForeground;
             PenToolButton.Background = tool == BoardTool.Pen ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
             PenToolButton.Foreground = tool == BoardTool.Pen ? (Brush)FindResource("AccentBrush") : inactiveForeground;
-            EraserToolButton.Background = tool == BoardTool.Eraser ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
-            EraserToolButton.Foreground = tool == BoardTool.Eraser ? (Brush)FindResource("AccentBrush") : inactiveForeground;
+            bool eraserActive = tool == BoardTool.PartialEraser || tool == BoardTool.Eraser;
+            EraserToolButton.Background = eraserActive ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
+            EraserToolButton.Foreground = eraserActive ? (Brush)FindResource("AccentBrush") : inactiveForeground;
             ShapeMenuButton.Background = IsLineTool(tool)
                 ? new SolidColorBrush(Color.FromRgb(234, 242, 252)) : Brushes.Transparent;
             ShapeMenuButton.Foreground = IsLineTool(tool)
@@ -3707,7 +3860,17 @@ namespace Whiteboard.App
             }
             if (_activeTool == BoardTool.Select)
             {
-                if (_isTeachingMode || e.OriginalSource != BoardCanvas) return;
+                if (_isTeachingMode)
+                {
+                    if (e.OriginalSource == BoardCanvas && _selectedElementIds.Count > 0)
+                    {
+                        SelectOnly(null);
+                        UpdateSelectionPanel();
+                        UpdateElementSelectionVisuals();
+                    }
+                    return;
+                }
+                if (e.OriginalSource != BoardCanvas) return;
                 _marqueeSelectionStart = e.GetPosition(BoardCanvas);
                 _marqueeSelectionMoved = false;
                 _isMarqueeSelecting = true;
@@ -4718,7 +4881,7 @@ namespace Whiteboard.App
                 e.Handled = true;
                 return;
             }
-            if (!_isTeachingMode && _activeTool == BoardTool.Select &&
+            if (_activeTool == BoardTool.Select &&
                 element.Type == BoardElementType.FunctionGraph && e.ClickCount == 2)
             {
                 EditFunctionGraph(element);
@@ -5022,7 +5185,10 @@ namespace Whiteboard.App
 
         private void ResizeElement(BoardElement element, double dx, double dy)
         {
-            const double minimumSize = 24;
+            double minWidth = element.Type == BoardElementType.SolidGeometry
+                ? BoardSolidGeometry.MinimumWidth : 24;
+            double minHeight = element.Type == BoardElementType.SolidGeometry
+                ? BoardSolidGeometry.MinimumHeight : 24;
             double left = _transformStartLeft;
             double top = _transformStartTop;
             double width = _transformStartWidth;
@@ -5042,25 +5208,25 @@ namespace Whiteboard.App
 
             if (west)
             {
-                left = Math.Max(0, Math.Min(_transformStartLeft + _transformStartWidth - minimumSize,
+                left = Math.Max(0, Math.Min(_transformStartLeft + _transformStartWidth - minWidth,
                     _transformStartLeft + dx));
                 width = _transformStartLeft + _transformStartWidth - left;
             }
             else if (east)
             {
-                width = Math.Max(minimumSize, Math.Min(_document.CanvasWidth - _transformStartLeft,
+                width = Math.Max(minWidth, Math.Min(_document.CanvasWidth - _transformStartLeft,
                     _transformStartWidth + dx));
             }
 
             if (north)
             {
-                top = Math.Max(0, Math.Min(_transformStartTop + _transformStartHeight - minimumSize,
+                top = Math.Max(0, Math.Min(_transformStartTop + _transformStartHeight - minHeight,
                     _transformStartTop + dy));
                 height = _transformStartTop + _transformStartHeight - top;
             }
             else if (south)
             {
-                height = Math.Max(minimumSize, Math.Min(_document.CanvasHeight - _transformStartTop,
+                height = Math.Max(minHeight, Math.Min(_document.CanvasHeight - _transformStartTop,
                     _transformStartHeight + dy));
             }
 
@@ -5092,6 +5258,14 @@ namespace Whiteboard.App
             UpdateElementVisualSize(element, visual);
             Canvas.SetLeft(visual, element.Left);
             Canvas.SetTop(visual, element.Top);
+            if (element.Type == BoardElementType.SolidGeometry && visual is Border solidBorder &&
+                solidBorder.Child is SolidGeometryControl solidCtrl)
+            {
+                double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
+                bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveScale);
+            }
             visual.RenderTransform = Math.Abs(element.Rotation) < 0.01
                 ? Transform.Identity : new RotateTransform(element.Rotation);
             visual.RenderTransformOrigin = PivotPoint(element);
@@ -5593,6 +5767,7 @@ namespace Whiteboard.App
                 PrepareTransition(target.Transition);
             }
             _activePageId = pageId;
+            SyncDefaultPenColorForPage(target);
             if (_isTeachingMode)
             {
                 OpenPlaybackPage();
@@ -5894,6 +6069,10 @@ namespace Whiteboard.App
                     Number(element.SolidGeometry.UnfoldProgress); Number((int)element.SolidGeometry.CubeNetPattern);
                     Number(element.SolidGeometry.ShowThreeViews ? 1 : 0);
                     Number(element.SolidGeometry.ShowVertexLabels ? 1 : 0);
+                    Number(element.SolidGeometry.ZoomScale);
+                    Number(element.SolidGeometry.OrthographicProjection ? 1 : 0);
+                    Number(element.SolidGeometry.HideGroundShadow ? 1 : 0);
+                    Number(element.SolidGeometry.ShowSectionCard ? 1 : 0);
                 }
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);
@@ -6031,11 +6210,12 @@ namespace Whiteboard.App
                 }
                 else if (element.Type == BoardElementType.SolidGeometry)
                 {
+                    bool thumbDarkBoard = SolidGeometryView.IsDarkColorHex(page.BackgroundColor);
                     thumbnail = new Viewbox
                     {
                         Width = element.Width * scale,
                         Height = element.Height * scale,
-                        Child = new SolidGeometryThumbnailView(element.SolidGeometry, element.Width, element.Height)
+                        Child = new SolidGeometryThumbnailView(element.SolidGeometry, element.Width, element.Height, thumbDarkBoard)
                     };
                 }
                 else if (element.Type == BoardElementType.DynamicGeometry)
@@ -6184,6 +6364,7 @@ namespace Whiteboard.App
             BoardPageFrame.Width = _document.CanvasWidth;
             BoardPageFrame.Height = _document.CanvasHeight;
             BoardCanvas.Background = CreatePageBackgroundBrush(page);
+            if (_isTeachingMode) UpdateTeachingStageBackdrop(page);
             BeginGifRender(page);
             DetachInlineVideo();
             HideGuides();
@@ -6232,12 +6413,21 @@ namespace Whiteboard.App
                 }
                 else if (element.Type == BoardElementType.SolidGeometry)
                 {
+                    bool isDarkBoard = SolidGeometryView.IsDarkColorHex(ActivePage?.BackgroundColor);
                     var geometryControl = new SolidGeometryControl(element.SolidGeometry,
-                        !element.IsLocked && !_isPreviewMode, element.Width, element.Height) { Tag = element.Id };
+                        !element.IsLocked && !_isPreviewMode, element.Width, element.Height, isDarkBoard) { Tag = element.Id };
                     geometryControl.RotationStarted += SolidGeometry_RotationStarted;
                     geometryControl.PreviewChanged += SolidGeometry_PreviewChanged;
                     geometryControl.Committed += SolidGeometry_Committed;
                     geometryControl.SnapshotRequested += SolidGeometry_SnapshotRequested;
+                    geometryControl.BringToFrontRequested += SolidGeometry_BringToFrontRequested;
+                    geometryControl.CloneRequested += SolidGeometry_CloneRequested;
+                    geometryControl.DeleteRequested += SolidGeometry_DeleteRequested;
+                    bool showChrome = _selectedElementIds.Contains(element.Id) && _activeTool == BoardTool.Select && !_isPreviewMode;
+                    double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                    double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
+                    bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                    geometryControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale);
                     visual = new Border
                     {
                         Width = element.Width,
@@ -6790,6 +6980,23 @@ namespace Whiteboard.App
                     {
                         border.BorderBrush = Brushes.Transparent;
                         border.BorderThickness = new Thickness(0);
+                    }
+                }
+                else if (element.Type == BoardElementType.SolidGeometry)
+                {
+                    var border = visual as Border;
+                    if (border != null)
+                    {
+                        border.BorderBrush = Brushes.Transparent;
+                        border.BorderThickness = new Thickness(0);
+                        if (border.Child is SolidGeometryControl solidControl)
+                        {
+                            bool showChrome = selected && _activeTool == BoardTool.Select && !_isPreviewMode && _selectedElementIds.Count == 1;
+                            double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                            double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
+                            bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                            solidControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale);
+                        }
                     }
                 }
                 else

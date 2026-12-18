@@ -3,6 +3,7 @@ using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Translation;
 using ClassroomAi.Llm;
 using System;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -16,13 +17,20 @@ internal sealed class TutorHost : IProgress<string>
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
+        string parentDir = Path.GetDirectoryName(Path.GetFullPath(modelDirectory));
+        string translatorDir = string.IsNullOrWhiteSpace(parentDir)
+            ? null
+            : Path.Combine(parentDir, "Translator");
+        using var dedicatedTranslator = LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
+            ? new LocalHunyuanTranslationService(translatorDir)
+            : null;
         var progress = new TutorHost();
         string line;
         while ((line = Console.ReadLine()) != null)
         {
             using var cancellation = new CancellationTokenSource();
             // Keep stdin responsive during model loading and prompt evaluation.
-            Task current = Task.Run(() => ProcessAsync(service, progress, line, cancellation.Token));
+            Task current = Task.Run(() => ProcessAsync(service, dedicatedTranslator, progress, line, cancellation.Token));
             string command = Console.ReadLine();
             if (command != "done") cancellation.Cancel();
             await current;
@@ -31,8 +39,12 @@ internal sealed class TutorHost : IProgress<string>
         return 0;
     }
 
-    private static async Task ProcessAsync(LocalEnglishTutorService service, TutorHost progress,
-        string line, CancellationToken token)
+    private static async Task ProcessAsync(
+        LocalEnglishTutorService service,
+        LocalHunyuanTranslationService dedicatedTranslator,
+        TutorHost progress,
+        string line,
+        CancellationToken token)
     {
         try
         {
@@ -50,7 +62,9 @@ internal sealed class TutorHost : IProgress<string>
                     ? (TranslationDirection)dirProp.GetInt32()
                     : TranslationDirection.Auto;
                 var request = new TranslationRequest(translateText.GetString(), direction);
-                var result = await service.TranslateAsync(request, token);
+                var result = dedicatedTranslator != null
+                    ? await dedicatedTranslator.TranslateAsync(request, token)
+                    : await service.TranslateAsync(request, token);
                 Send(new
                 {
                     result.TranslatedText,

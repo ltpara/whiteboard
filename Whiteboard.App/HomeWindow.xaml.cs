@@ -163,7 +163,7 @@ namespace Whiteboard.App
             {
                 doc.Pages[0].Title = "正方体探究";
                 doc.Pages[0].BackgroundColor = "#FF173B31";
-                BoardElement solid = BoardElement.CreateSolidGeometry(180, 60);
+                BoardElement solid = BoardElement.CreateSolidGeometry(180, 42);
                 solid.Width = 600;
                 solid.Height = 420;
                 doc.Pages[0].Elements.Add(solid);

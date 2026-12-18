@@ -366,8 +366,6 @@ namespace Whiteboard.App
 
         private InferenceSession EnsureSession()
         {
-            if (_disposed) return null;
-            if (_session != null || _loadAttempted) return _session;
             lock (_lock)
             {
                 if (_disposed || _session != null || _loadAttempted) return _session;
@@ -375,12 +373,14 @@ namespace Whiteboard.App
                 if (!IsModelAvailable) return null;
                 try
                 {
-                    var opts = new SessionOptions
+                    using (var opts = new SessionOptions
                     {
                         GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
                         IntraOpNumThreads = 2
-                    };
-                    _session = new InferenceSession(_modelPath, opts);
+                    })
+                    {
+                        _session = new InferenceSession(_modelPath, opts);
+                    }
                 }
                 catch (Exception ex)
                 {

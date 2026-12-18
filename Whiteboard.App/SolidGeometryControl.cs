@@ -38,18 +38,26 @@ namespace Whiteboard.App
         private readonly ComboBox _layersSelector;
 
         public SolidGeometryControl(BoardSolidGeometry geometry, bool interactive,
-            double width = BoardSolidGeometry.DrawingWidth, double height = BoardSolidGeometry.DefaultElementHeight)
+            double width = BoardSolidGeometry.DrawingWidth, double height = BoardSolidGeometry.DefaultElementHeight,
+            bool isDarkBackground = false)
         {
             _geometry = (geometry ?? new BoardSolidGeometry()).Clone();
             Width = Math.Max(BoardSolidGeometry.MinimumWidth, width);
             Height = Math.Max(BoardSolidGeometry.MinimumHeight, height);
             Background = System.Windows.Media.Brushes.Transparent;
 
-            _workspace = new SolidGeometryWorkspace(_geometry.ToCoreState(), interactive);
+            _workspace = new SolidGeometryWorkspace(_geometry.ToCoreState(), interactive)
+            {
+                IsDarkBackground = isDarkBackground
+            };
             _workspace.InteractionStarted += Workspace_InteractionStarted;
             _workspace.StatePreviewChanged += Workspace_StatePreviewChanged;
             _workspace.StateCommitted += Workspace_StateCommitted;
             _workspace.SnapshotRequested += (s, e) => SnapshotRequested?.Invoke(this, e);
+            _workspace.BringToFrontRequested += (s, e) => BringToFrontRequested?.Invoke(this, EventArgs.Empty);
+            _workspace.CloneRequested += (s, e) => CloneRequested?.Invoke(this, EventArgs.Empty);
+            _workspace.DeleteRequested += (s, e) => DeleteRequested?.Invoke(this, EventArgs.Empty);
+            _workspace.ShowSelectionChrome = false;
             Children.Add(_workspace);
 
             _kindSelector = _workspace.Toolbar.KindSelector;
@@ -64,9 +72,23 @@ namespace Whiteboard.App
         public event EventHandler<SolidGeometryChangedEventArgs> PreviewChanged;
         public event EventHandler<SolidGeometryChangedEventArgs> Committed;
         public event EventHandler<SolidGeometrySnapshotEventArgs> SnapshotRequested;
+        public event EventHandler BringToFrontRequested;
+        public event EventHandler CloneRequested;
+        public event EventHandler DeleteRequested;
 
         public BoardSolidGeometry Geometry => _geometry.Clone();
         public SolidGeometryWorkspace Workspace => _workspace;
+
+        public void SetSelectionChrome(bool selected, bool placeToolbarBelowBox, double canvasScale = 1.0)
+        {
+            _workspace.ShowSelectionChrome = selected;
+            _workspace.SetToolbarBelowBox(placeToolbarBelowBox, canvasScale);
+        }
+
+        public void SetCanvasScale(double canvasScale)
+        {
+            _workspace.SetCanvasScale(canvasScale);
+        }
 
         public void SetGeometry(BoardSolidGeometry geometry)
         {

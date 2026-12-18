@@ -39,7 +39,7 @@ namespace Whiteboard.App
         private string _decoderEncoderStatesName;
         private bool _loadAttempted;
         private volatile bool _isReady;
-        private bool _disposed;
+        private volatile bool _disposed;
 
         private static readonly Dictionary<char, byte> Gpt2UnicodeToByte = BuildGpt2UnicodeToByteMap();
 

@@ -17,6 +17,11 @@ namespace SolidGeometry.Wpf
     public sealed class SolidGeometryWorkspace : Grid
     {
         private readonly SolidGeometryToolbar _toolbar;
+        private readonly ScaleTransform _toolbarScaleTransform = new ScaleTransform(1.0, 1.0);
+        private readonly TranslateTransform _toolbarOffsetTransform = new TranslateTransform(0, 0);
+        private readonly TransformGroup _toolbarTransformGroup = new TransformGroup();
+        private double _canvasScale = 1.0;
+        private bool _placeToolbarBelowBox = true;
         private readonly Grid _bodyGrid;
         private readonly SolidGeometryViewport _viewport;
         private readonly SolidGeometryThreeViewsPanel _threeViewsPanel;
@@ -29,34 +34,14 @@ namespace SolidGeometry.Wpf
         private readonly Button _undoPickBtn;
         private SolidGeometryState _state;
         private bool _showSectionCard;
+        private bool _showSelectionChrome;
 
         public SolidGeometryWorkspace(SolidGeometryState state = null, bool interactive = true)
         {
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
+            _showSelectionChrome = interactive;
             Background = Brushes.Transparent;
-
-            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            _toolbar = new SolidGeometryToolbar(_state, interactive)
-            {
-                Margin = new Thickness(4, 2, 4, 4),
-                Visibility = interactive ? Visibility.Visible : Visibility.Collapsed
-            };
-            _toolbar.StatePreviewChanged += Toolbar_StatePreviewChanged;
-            _toolbar.StateCommitted += Toolbar_StateCommitted;
-            _toolbar.UnfoldAnimationRequested += (s, target) => _viewport.AnimateUnfoldTo(target);
-            _toolbar.ViewPresetRequested += (s, preset) => _viewport.AnimateToViewPreset(preset);
-            _toolbar.InteractionModeRequested += (s, mode) => _viewport.InteractionMode = mode;
-            _toolbar.PaintColorSelected += (s, hex) => _viewport.ActivePaintColorHex = hex;
-            _toolbar.ExtractSectionCardToggled += (s, show) =>
-            {
-                _showSectionCard = show;
-                RefreshSidePanels();
-            };
-            _toolbar.SnapshotToBoardRequested += (s, e) => RequestSnapshotToBoard();
-            Grid.SetRow(_toolbar, 0);
-            Children.Add(_toolbar);
+            ClipToBounds = false;
 
             _bodyGrid = new Grid();
             _bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -136,9 +121,17 @@ namespace SolidGeometry.Wpf
             _sectionCard = new SolidGeometrySectionCard { Margin = new Thickness(0, 2, 0, 0) };
             _sectionCard.CloseRequested += (s, e) =>
             {
+                SolidGeometryState prev = _state.Clone();
                 _showSectionCard = false;
-                _toolbar.SetExtractCardChecked(false);
+                _state.ShowSectionCard = false;
+                _toolbar.SetState(_state);
                 RefreshSidePanels();
+                if (!string.Equals(prev.ToJson(), _state.ToJson(), StringComparison.Ordinal))
+                {
+                    var args = new SolidGeometryStateChangedEventArgs(prev, _state, "关闭 2D 截面观察卡");
+                    StatePreviewChanged?.Invoke(this, args);
+                    StateCommitted?.Invoke(this, args);
+                }
             };
             Grid.SetRow(_threeViewsPanel, 0);
             Grid.SetRow(_sectionCard, 1);
@@ -147,8 +140,39 @@ namespace SolidGeometry.Wpf
             Grid.SetColumn(_sidePanel, 1);
             _bodyGrid.Children.Add(_sidePanel);
 
-            Grid.SetRow(_bodyGrid, 1);
             Children.Add(_bodyGrid);
+
+            // Seewo-style bottom floating action bar (overlaid so selecting/deselecting NEVER jumps the 3D graphic)
+            _toolbarTransformGroup.Children.Add(_toolbarScaleTransform);
+            _toolbarTransformGroup.Children.Add(_toolbarOffsetTransform);
+            _toolbar = new SolidGeometryToolbar(_state, interactive)
+            {
+                Margin = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                RenderTransformOrigin = new Point(0.5, 1.0),
+                RenderTransform = _toolbarTransformGroup,
+                Visibility = interactive ? Visibility.Visible : Visibility.Collapsed
+            };
+            _toolbar.StatePreviewChanged += Toolbar_StatePreviewChanged;
+            _toolbar.StateCommitted += Toolbar_StateCommitted;
+            _toolbar.UnfoldAnimationRequested += (s, target) => _viewport.AnimateUnfoldTo(target);
+            _toolbar.ViewPresetRequested += (s, preset) => _viewport.AnimateToViewPreset(preset);
+            _toolbar.ResetViewRequested += (s, e) => _viewport.AnimateToViewPreset(SolidViewPreset.Isometric, resetZoom: true);
+            _toolbar.InteractionModeRequested += (s, mode) => _viewport.InteractionMode = mode;
+            _toolbar.PaintColorSelected += (s, hex) => _viewport.ActivePaintColorHex = hex;
+            _toolbar.ExtractSectionCardToggled += (s, show) =>
+            {
+                _showSectionCard = show;
+                _state.ShowSectionCard = show;
+                RefreshSidePanels();
+            };
+            _toolbar.SnapshotToBoardRequested += (s, e) => RequestSnapshotToBoard();
+            _toolbar.BringToFrontRequested += (s, e) => BringToFrontRequested?.Invoke(this, EventArgs.Empty);
+            _toolbar.CloneRequested += (s, e) => CloneRequested?.Invoke(this, EventArgs.Empty);
+            _toolbar.DeleteRequested += (s, e) => DeleteRequested?.Invoke(this, EventArgs.Empty);
+            Panel.SetZIndex(_toolbar, 25);
+            Children.Add(_toolbar);
 
             RefreshSidePanels();
         }
@@ -157,10 +181,29 @@ namespace SolidGeometry.Wpf
         public event EventHandler<SolidGeometryStateChangedEventArgs> StatePreviewChanged;
         public event EventHandler<SolidGeometryStateChangedEventArgs> StateCommitted;
         public event EventHandler<SolidGeometrySnapshotEventArgs> SnapshotRequested;
+        public event EventHandler BringToFrontRequested;
+        public event EventHandler CloneRequested;
+        public event EventHandler DeleteRequested;
 
         public SolidGeometryState State => _state.Clone();
         public SolidGeometryViewport Viewport => _viewport;
         public SolidGeometryToolbar Toolbar => _toolbar;
+
+        public bool IsDarkBackground
+        {
+            get => _viewport.IsDarkBackground;
+            set
+            {
+                _viewport.IsDarkBackground = value;
+                _toolbar.IsDarkBackground = value;
+                _modeActionBar.Background = new SolidColorBrush(value
+                    ? Color.FromArgb(232, 12, 35, 29)
+                    : Color.FromArgb(240, 255, 255, 255));
+                _modeActionBar.BorderBrush = new SolidColorBrush(value
+                    ? Color.FromArgb(120, 125, 211, 252)
+                    : Color.FromRgb(191, 219, 254));
+            }
+        }
 
         public static string BuildSnapshotTitle(SolidGeometryState state)
         {
@@ -196,22 +239,36 @@ namespace SolidGeometry.Wpf
             int pxW = Math.Max(64, (int)Math.Ceiling(totalW * scale));
             int pxH = Math.Max(64, (int)Math.Ceiling(totalH * scale));
 
-            var visual = new DrawingVisual();
-            using (DrawingContext dc = visual.RenderOpen())
+            bool prevSuppress = _viewport.SuppressZoomHandle;
+            _viewport.SuppressZoomHandle = true;
+            _bodyGrid.UpdateLayout();
+            try
             {
-                var cardRect = new Rect(1, 1, totalW - 2, totalH - 2);
-                var bgBrush = new SolidColorBrush(Color.FromArgb(250, 255, 255, 255));
-                var borderPen = new Pen(new SolidColorBrush(Color.FromRgb(203, 213, 225)), 1.5);
-                dc.DrawRoundedRectangle(bgBrush, borderPen, cardRect, 12, 12);
+                var visual = new DrawingVisual();
+                using (DrawingContext dc = visual.RenderOpen())
+                {
+                    var cardRect = new Rect(1, 1, totalW - 2, totalH - 2);
+                    var bgBrush = new SolidColorBrush(IsDarkBackground
+                        ? Color.FromArgb(250, 23, 59, 49)
+                        : Color.FromArgb(250, 255, 255, 255));
+                    var borderPen = new Pen(new SolidColorBrush(IsDarkBackground
+                        ? Color.FromRgb(86, 152, 134)
+                        : Color.FromRgb(203, 213, 225)), 1.5);
+                    dc.DrawRoundedRectangle(bgBrush, borderPen, cardRect, 12, 12);
 
-                var bodyBrush = new VisualBrush(_bodyGrid) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
-                dc.DrawRectangle(bodyBrush, null, new Rect(pad, pad, contentW, contentH));
+                    var bodyBrush = new VisualBrush(_bodyGrid) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
+                    dc.DrawRectangle(bodyBrush, null, new Rect(pad, pad, contentW, contentH));
+                }
+
+                var rtb = new RenderTargetBitmap(pxW, pxH, 96.0 * scale, 96.0 * scale, PixelFormats.Pbgra32);
+                rtb.Render(visual);
+                rtb.Freeze();
+                return rtb;
             }
-
-            var rtb = new RenderTargetBitmap(pxW, pxH, 96.0 * scale, 96.0 * scale, PixelFormats.Pbgra32);
-            rtb.Render(visual);
-            rtb.Freeze();
-            return rtb;
+            finally
+            {
+                _viewport.SuppressZoomHandle = prevSuppress;
+            }
         }
 
         public void RequestSnapshotToBoard()
@@ -228,6 +285,50 @@ namespace SolidGeometry.Wpf
             set => _toolbar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        public bool ShowSelectionChrome
+        {
+            get => _showSelectionChrome;
+            set
+            {
+                _showSelectionChrome = value && _viewport.IsInteractive;
+                if (!_showSelectionChrome) _toolbar.CloseAllPopups();
+                _toolbar.Visibility = _showSelectionChrome ? Visibility.Visible : Visibility.Collapsed;
+                _viewport.SuppressZoomHandle = !_showSelectionChrome;
+            }
+        }
+
+        public void SetToolbarBelowBox(bool placeBelowBox, double canvasScale = 1.0)
+        {
+            _placeToolbarBelowBox = placeBelowBox;
+            if (!double.IsNaN(canvasScale) && !double.IsInfinity(canvasScale) && canvasScale > 0.25 && canvasScale < 6.0)
+                _canvasScale = canvasScale;
+            UpdateToolbarTransform();
+        }
+
+        public void SetCanvasScale(double canvasScale)
+        {
+            if (double.IsNaN(canvasScale) || double.IsInfinity(canvasScale) || canvasScale <= 0.25 || canvasScale >= 6.0)
+                return;
+            _canvasScale = canvasScale;
+            UpdateToolbarTransform();
+        }
+
+        private void UpdateToolbarTransform()
+        {
+            // Keep the Seewo toolbar at razor-sharp 1:1 native screen pixels regardless of how much
+            // BoardPageFrame zooms up (e.g. 1.5x on 1080p/1440p). Clamp inv so it never blows up on tiny windows.
+            double inv = _canvasScale > 1.0 ? (1.0 / _canvasScale) : 1.0;
+            _toolbarScaleTransform.ScaleX = inv;
+            _toolbarScaleTransform.ScaleY = inv;
+
+            // Bar native height is ~50px; keep a clean 12px native-pixel gap below (or above) the selection frame!
+            double nativeBarHeight = 52.0;
+            double nativeGap = 12.0;
+            _toolbarOffsetTransform.Y = _placeToolbarBelowBox
+                ? (nativeBarHeight + nativeGap) * inv
+                : -nativeGap * inv;
+        }
+
         public bool IsInteractive
         {
             get => _viewport.IsInteractive;
@@ -235,7 +336,7 @@ namespace SolidGeometry.Wpf
             {
                 _viewport.IsInteractive = value;
                 _toolbar.SetInteractive(value);
-                _toolbar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+                ShowSelectionChrome = value && _showSelectionChrome;
             }
         }
 
@@ -305,7 +406,7 @@ namespace SolidGeometry.Wpf
             bool showThreeViews = _state.ShowThreeViews;
             SolidMesh mesh = SolidMeshCatalog.CreateMesh(_state);
             CrossSectionResult sec = CrossSectionSolver.ComputeSection(_state, mesh);
-            bool showSectionCard = _showSectionCard && sec != null && sec.IsValid;
+            bool showSectionCard = _state.ShowSectionCard && sec != null && sec.IsValid;
 
             _threeViewsPanel.Visibility = showThreeViews ? Visibility.Visible : Visibility.Collapsed;
             _sectionCard.Visibility = showSectionCard ? Visibility.Visible : Visibility.Collapsed;
