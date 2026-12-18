@@ -630,19 +630,19 @@ namespace Whiteboard.App
 
                     var grammarNote = new Border
                     {
-                        Background = GrammarCardBg,
-                        BorderBrush = GrammarCardBorder,
-                        BorderThickness = new Thickness(1.2),
-                        CornerRadius = new CornerRadius(12),
+                        Background = ErrorCardBg,
+                        BorderBrush = ErrorCardBorder,
+                        BorderThickness = new Thickness(3.5, 1.2, 1.2, 1.2),
+                        CornerRadius = new CornerRadius(10),
                         Padding = new Thickness(10, 7, 10, 7),
                         Margin = new Thickness(0, 6, 0, 0),
                         Child = new TextBlock
                         {
-                            Text = "✨ 地道建议：" + (string.IsNullOrWhiteSpace(turn.GrammarCorrectedText)
-                                ? string.Join("；", turn.GrammarCorrections.Select(g => $"{g.Original} → {g.Suggestion}"))
-                                : turn.GrammarCorrectedText),
+                            Text = "❌ 语法纠错：" + string.Join("；", turn.GrammarCorrections.Select(g => $"错在「{g.Original}」→ 应改为「{g.Suggestion}」")) +
+                                (string.IsNullOrWhiteSpace(turn.GrammarCorrectedText) ? string.Empty : $"（正确说法：{turn.GrammarCorrectedText}）"),
                             FontSize = 12,
-                            Foreground = GrammarTextBrush,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = ErrorTitleBrush,
                             TextWrapping = TextWrapping.Wrap
                         }
                     };

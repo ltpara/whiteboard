@@ -40,6 +40,13 @@ namespace Whiteboard.App
         private static readonly Brush GrammarCardBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 251, 235)));
         private static readonly Brush GrammarCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(252, 211, 77)));
         private static readonly Brush GrammarTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(146, 64, 14)));
+        private static readonly Brush ErrorCardBg = Freeze(new SolidColorBrush(Color.FromRgb(254, 242, 242)));
+        private static readonly Brush ErrorCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
+        private static readonly Brush ErrorAccentBarBrush = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
+        private static readonly Brush ErrorTitleBrush = Freeze(new SolidColorBrush(Color.FromRgb(185, 28, 28)));
+        private static readonly Brush ErrorBodyBrush = Freeze(new SolidColorBrush(Color.FromRgb(127, 29, 29)));
+        private static readonly Brush ErrorWrongBg = Freeze(new SolidColorBrush(Color.FromRgb(254, 226, 226)));
+        private static readonly Brush ErrorFixBg = Freeze(new SolidColorBrush(Color.FromRgb(220, 252, 231)));
         private static readonly Brush SuccessBgBrush = Freeze(new SolidColorBrush(Color.FromRgb(240, 253, 244)));
         private static readonly Brush SuccessBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(134, 239, 172)));
         private static readonly Brush SuccessTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(21, 128, 61)));
@@ -68,6 +75,7 @@ namespace Whiteboard.App
         private static readonly double[] WaveBarWeights = { 0.45, 0.72, 0.95, 0.65, 1.0, 0.78, 0.88, 0.60, 0.42 };
 
         private readonly TutorWindowServices _services;
+        private readonly RuleBasedGrammarFeedbackService _instantRuleGrammar = new RuleBasedGrammarFeedbackService();
         private readonly List<ConversationHistoryEntry> _history = new List<ConversationHistoryEntry>();
         private readonly List<MessageCard> _cards = new List<MessageCard>();
         private readonly List<Task> _backgroundTasks = new List<Task>();
@@ -2022,6 +2030,9 @@ namespace Whiteboard.App
                         _grammarCancellation?.Cancel();
                         IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
                         AddHistoryEntry(card.TurnId, ClassroomRole.Student, text);
+                        // Instant (<1ms) offline K12 rule pre-check: surface obvious errors immediately
+                        // before waiting for tutor reply, TTS playback, or background LLM review.
+                        TryApplyInstantRuleGrammarPreview(card, sessionId);
                         if (!HasTutorEngine)
                         {
                             SessionStatusText.Text = "已保留发言，请安装本地外教模型包并重新打开窗口。";
@@ -2033,7 +2044,26 @@ namespace Whiteboard.App
 
                         TutorAvatar.SetState(TutorAvatarState.Thinking);
                         SessionStatusText.Text = $"{_activeTutorName} 正在思考回复…（识别有误可点左下「✕ 取消重说」）";
-                        card.StatusText.Text = "已发送";
+                        if (string.IsNullOrEmpty(card.GrammarStatusLabel))
+                            card.StatusText.Text = "已发送";
+
+                        bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+                        int grammarReviewStarted = 0;
+                        void TryStartGrammarReviewNow()
+                        {
+                            if (token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
+                            if (Interlocked.Exchange(ref grammarReviewStarted, 1) != 0) return;
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                StartOperation(() => ReviewInBackgroundAsync(card, sessionId, _sessionCancellation.Token));
+                            }));
+                        }
+
+                        // Online APIs handle concurrent requests cleanly: run full LLM grammar review
+                        // in true parallel with the tutor's reply instead of waiting until after speech ends.
+                        if (onlineApiActive)
+                            TryStartGrammarReviewNow();
 
                         var request = new TutorRequest(text, CurrentTopic, previousMessages, sessionId, card.TurnId, _difficulty, _activeTutorName);
                         MessageCard tutorCard = AddMessageCard(ClassroomRole.Tutor, string.Empty, editable: false, rawTranscript: null, SpeechLanguage.English);
@@ -2053,6 +2083,7 @@ namespace Whiteboard.App
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
                                 if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                TryStartGrammarReviewNow();
                                 if (ShowTranslationsCheckBox.IsChecked == true)
                                 {
                                     tutorCard.TranslationExpanded = true;
@@ -2060,10 +2091,8 @@ namespace Whiteboard.App
                                     card.TranslationExpanded = true;
                                     StartOperation(() => TranslateCardSafelyAsync(card, sessionId, _sessionCancellation.Token, language));
                                 }
-                                StartOperation(() => ReviewInBackgroundAsync(card, sessionId, _sessionCancellation.Token));
                                 if (card.RecordedPracticeAudio != null)
                                     StartOperation(() => ScoreSpokenConversationCardAsync(card, sessionId, _sessionCancellation.Token));
-                                bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
                                 if (!onlineApiActive && !string.IsNullOrWhiteSpace(tutorCard.SourceTextBox.Text))
                                 {
                                     ScenarioOption sc = ScenarioSelector.SelectedItem as ScenarioOption;
@@ -2155,6 +2184,9 @@ namespace Whiteboard.App
 
                                 replyFinished = true;
                                 speechStream.CompleteInput();
+                                // Local mode priority: kick off LLM grammar review immediately once the tutor reply
+                                // releases the local worker queue, ahead of translations/hints and without waiting for TTS.
+                                TryStartGrammarReviewNow();
                                 UpdateStageSubtitle($"🤖 {_activeTutorName}", reply.Text, string.Empty);
                                 TryStartPostReplyBackgroundTasks();
                                 await playbackTask;
@@ -2196,7 +2228,8 @@ namespace Whiteboard.App
                     if (IsCurrentSession(sessionId))
                     {
                         RestoreRecordControls();
-                        TutorAvatar.SetState(TutorAvatarState.Idle);
+                        bool hasGrammarErrors = card.GrammarResult != null && card.GrammarResult.Corrections.Count > 0;
+                        TutorAvatar.SetState(hasGrammarErrors ? TutorAvatarState.Encouraging : TutorAvatarState.Idle);
                     }
                 }
             }
@@ -2286,16 +2319,64 @@ namespace Whiteboard.App
             return TranslationDirection.Auto;
         }
 
+        private IReadOnlyList<GrammarCorrection> TryApplyInstantRuleGrammarPreview(MessageCard card, Guid sessionId)
+        {
+            if (card == null || card.Role != ClassroomRole.Student || !IsCurrentSession(sessionId))
+                return Array.Empty<GrammarCorrection>();
+            string source = card.SourceTextBox.Text.Trim();
+            if (!ContainsEnglishWord(source))
+                return Array.Empty<GrammarCorrection>();
+
+            var ruleReq = new GrammarFeedbackRequest(source, string.Empty, sessionId, card.TurnId);
+            GrammarFeedbackResult ruleResult = _instantRuleGrammar.ReviewAsync(ruleReq, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            IReadOnlyList<GrammarCorrection> ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(
+                source, ruleResult?.Corrections);
+            if (ruleValid.Count > 0)
+                RenderGrammarFeedbackCard(card, source, ruleReq, ruleValid, ruleResult?.Elapsed ?? TimeSpan.Zero);
+            return ruleValid;
+        }
+
+        private static bool AreSameGrammarCorrections(
+            IReadOnlyList<GrammarCorrection> left,
+            IReadOnlyList<GrammarCorrection> right)
+        {
+            if (left == null || right == null) return false;
+            if (left.Count != right.Count) return false;
+            for (int i = 0; i < left.Count; i++)
+            {
+                if (left[i].StartIndex != right[i].StartIndex ||
+                    left[i].Length != right[i].Length ||
+                    !string.Equals(left[i].SuggestedFragment, right[i].SuggestedFragment, StringComparison.Ordinal) ||
+                    !string.Equals(left[i].Explanation, right[i].Explanation, StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
         private async Task ReviewGrammarAsync(MessageCard card, Guid sessionId, CancellationToken token)
         {
             string source = card.SourceTextBox.Text.Trim();
             if (!ContainsEnglishWord(source))
             {
+                card.GrammarResult = null;
                 card.FeedbackPanel.Children.Clear();
                 card.GrammarStatusLabel = "中文提问";
                 RefreshStudentCardStatusText(card);
                 return;
             }
+
+            // Ensure edits ("订正") also get instant <1ms rule feedback while the full LLM review runs
+            IReadOnlyList<GrammarCorrection> ruleValid = Array.Empty<GrammarCorrection>();
+            if (card.GrammarResult == null || !string.Equals(card.GrammarResult.OriginalText, source, StringComparison.Ordinal))
+                ruleValid = TryApplyInstantRuleGrammarPreview(card, sessionId);
+            else
+            {
+                var quickReq = new GrammarFeedbackRequest(source, string.Empty, sessionId, card.TurnId);
+                GrammarFeedbackResult quickRes = _instantRuleGrammar.ReviewAsync(quickReq, CancellationToken.None).GetAwaiter().GetResult();
+                ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(source, quickRes?.Corrections);
+            }
+
             var request = new GrammarFeedbackRequest(source, BuildContextString(), sessionId, card.TurnId);
             GrammarFeedbackResult result;
             try
@@ -2308,7 +2389,8 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
-                card.StatusText.Text = "语法分析暂不可用";
+                if (ruleValid.Count == 0)
+                    card.StatusText.Text = "语法分析暂不可用";
                 ApplicationLog.Error("Local grammar feedback failed.", exception);
                 return;
             }
@@ -2317,11 +2399,32 @@ namespace Whiteboard.App
                 source != card.SourceTextBox.Text.Trim())
                 return;
 
-            IReadOnlyList<GrammarCorrection> valid = GrammarCorrectionValidator.KeepMatchingRanges(
+            IReadOnlyList<GrammarCorrection> modelValid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
+            IReadOnlyList<GrammarCorrection> merged = ruleValid.Count > 0
+                ? GrammarCorrectionValidator.Merge(source, modelValid, ruleValid)
+                : modelValid;
 
+            // Avoid unnecessary UI redraw / flicker if the instant rule preview already displayed identical results
+            if (merged.Count > 0 && card.GrammarResult != null &&
+                string.Equals(card.GrammarResult.OriginalText, source, StringComparison.Ordinal) &&
+                AreSameGrammarCorrections(card.GrammarResult.Corrections, merged))
+            {
+                return;
+            }
+
+            RenderGrammarFeedbackCard(card, source, request, merged, result.Elapsed);
+        }
+
+        private void RenderGrammarFeedbackCard(
+            MessageCard card,
+            string source,
+            GrammarFeedbackRequest request,
+            IReadOnlyList<GrammarCorrection> valid,
+            TimeSpan elapsed)
+        {
             card.GrammarResult = valid.Count > 0
-                ? new GrammarFeedbackResult(request, valid, BuildPolishedSentence(source, valid), result.Elapsed)
+                ? new GrammarFeedbackResult(request, valid, BuildPolishedSentence(source, valid), elapsed)
                 : null;
             card.FeedbackPanel.Children.Clear();
             if (valid.Count == 0)
@@ -2334,30 +2437,60 @@ namespace Whiteboard.App
             string polishedSentence = BuildPolishedSentence(source, valid);
             var feedbackCard = new Border
             {
-                Background = GrammarCardBg,
-                BorderBrush = GrammarCardBorder,
-                BorderThickness = new Thickness(1.5, 1.5, 1.5, 3),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(12, 9, 12, 9),
+                Background = ErrorCardBg,
+                BorderBrush = ErrorCardBorder,
+                BorderThickness = new Thickness(4, 1.5, 1.5, 2),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(0, 8, 0, 0)
             };
             var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
-            {
-                Text = "✨ 魔法润色 · 这样说更地道",
-                FontSize = 12.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = GrammarTextBrush,
-                Margin = new Thickness(0, 0, 0, 5)
-            });
 
-            // Inline diff preview: red strikethrough for mistake + green bold for fix
+            var headerRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            headerRow.Children.Add(new Border
+            {
+                Background = ErrorAccentBarBrush,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "语法错误",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.White
+                }
+            });
+            headerRow.Children.Add(new TextBlock
+            {
+                Text = $"发现 {valid.Count} 处错误 · 请按下方红绿对照改正",
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Foreground = ErrorTitleBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            stack.Children.Add(headerRow);
+
+            // Explicit inline error comparison: red highlight + strikethrough for mistake, green highlight + bold for fix
+            var diffBorder = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = ErrorCardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 6, 9, 6),
+                Margin = new Thickness(0, 0, 0, 7)
+            };
             var diffBlock = new TextBlock
             {
-                FontSize = 13.5,
+                FontSize = 14,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = PrimaryTextBrush,
-                Margin = new Thickness(0, 0, 0, 6)
+                Foreground = PrimaryTextBrush
             };
             int cursor = 0;
             foreach (GrammarCorrection correction in valid)
@@ -2365,15 +2498,18 @@ namespace Whiteboard.App
                 if (correction.StartIndex > cursor)
                     diffBlock.Inlines.Add(new Run(source.Substring(cursor, correction.StartIndex - cursor)));
 
-                var wrongRun = new Run(correction.OriginalFragment)
+                var wrongRun = new Run(" " + correction.OriginalFragment + " ")
                 {
+                    Background = ErrorWrongBg,
                     Foreground = DiffWrongBrush,
+                    FontWeight = FontWeights.Bold,
                     TextDecorations = TextDecorations.Strikethrough
                 };
                 diffBlock.Inlines.Add(wrongRun);
-                diffBlock.Inlines.Add(new Run(" → ") { Foreground = SecondaryTextBrush });
-                diffBlock.Inlines.Add(new Run(correction.SuggestedFragment)
+                diffBlock.Inlines.Add(new Run(" → ") { Foreground = ErrorTitleBrush, FontWeight = FontWeights.Bold });
+                diffBlock.Inlines.Add(new Run(" " + correction.SuggestedFragment + " ")
                 {
+                    Background = ErrorFixBg,
                     Foreground = DiffFixBrush,
                     FontWeight = FontWeights.Bold
                 });
@@ -2381,24 +2517,25 @@ namespace Whiteboard.App
             }
             if (cursor < source.Length)
                 diffBlock.Inlines.Add(new Run(source.Substring(cursor)));
-            stack.Children.Add(diffBlock);
+            diffBorder.Child = diffBlock;
+            stack.Children.Add(diffBorder);
 
             foreach (GrammarCorrection correction in valid)
             {
                 string cat = GrammarCorrectionValidator.NormalizeCategory(correction.Category);
                 Tuple<Brush, Brush> badgeColors = GetGrammarCategoryBadgeColors(cat);
 
-                var row = new StackPanel
+                var row = new DockPanel
                 {
-                    Orientation = Orientation.Horizontal,
-                    Margin = new Thickness(0, 2, 0, 2)
+                    LastChildFill = true,
+                    Margin = new Thickness(0, 2, 0, 3)
                 };
                 var badge = new Border
                 {
                     Background = badgeColors.Item1,
                     CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(6, 1, 6, 1),
-                    Margin = new Thickness(0, 1, 6, 0),
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    Margin = new Thickness(0, 1, 7, 0),
                     VerticalAlignment = VerticalAlignment.Top,
                     Child = new TextBlock
                     {
@@ -2408,49 +2545,78 @@ namespace Whiteboard.App
                         Foreground = badgeColors.Item2
                     }
                 };
+                DockPanel.SetDock(badge, Dock.Left);
                 row.Children.Add(badge);
 
-                string detailText = string.IsNullOrWhiteSpace(correction.Explanation)
-                    ? $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」"
-                    : $"「{correction.OriginalFragment}」→「{correction.SuggestedFragment}」：{correction.Explanation}";
-                row.Children.Add(new TextBlock
+                var detailBlock = new TextBlock
                 {
-                    Text = detailText,
-                    FontSize = 12,
+                    FontSize = 12.5,
                     TextWrapping = TextWrapping.Wrap,
-                    Foreground = GrammarTextBrush,
-                    MaxWidth = 420
-                });
+                    Foreground = ErrorBodyBrush,
+                    LineHeight = 19
+                };
+                detailBlock.Inlines.Add(new Run("错在：") { FontWeight = FontWeights.Bold, Foreground = ErrorTitleBrush });
+                detailBlock.Inlines.Add(new Run($"「{correction.OriginalFragment}」") { FontWeight = FontWeights.Bold, Foreground = DiffWrongBrush });
+                detailBlock.Inlines.Add(new Run("，应改为：") { Foreground = ErrorBodyBrush });
+                detailBlock.Inlines.Add(new Run($"「{correction.SuggestedFragment}」") { FontWeight = FontWeights.Bold, Foreground = DiffFixBrush });
+                if (!string.IsNullOrWhiteSpace(correction.Explanation))
+                {
+                    detailBlock.Inlines.Add(new Run("（" + correction.Explanation.Trim() + "）")
+                    {
+                        Foreground = PrimaryTextBrush
+                    });
+                }
+                row.Children.Add(detailBlock);
                 stack.Children.Add(row);
             }
 
             if (!string.IsNullOrWhiteSpace(polishedSentence))
             {
-                var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+                var correctBox = new Border
+                {
+                    Background = SuccessBgBrush,
+                    BorderBrush = SuccessBorderBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Margin = new Thickness(0, 4, 0, 0)
+                };
+                var correctText = new TextBlock
+                {
+                    FontSize = 13,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = SuccessTextBrush
+                };
+                correctText.Inlines.Add(new Run("✅ 正确说法：") { FontWeight = FontWeights.Bold });
+                correctText.Inlines.Add(new Run(polishedSentence) { FontWeight = FontWeights.SemiBold, Foreground = PrimaryTextBrush });
+                correctBox.Child = correctText;
+                stack.Children.Add(correctBox);
+
+                var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
                 var chipStyle = (Style)FindResource("BubbleActionButton");
                 var listenBetterBtn = new Button
                 {
-                    Content = "🔊 听地道说法",
+                    Content = "🔊 听正确读法",
                     Style = chipStyle,
-                    Height = 26,
+                    Height = 27,
                     FontSize = 11.5,
                     Margin = new Thickness(0, 0, 6, 0),
                     Background = Brushes.White,
-                    BorderBrush = GrammarCardBorder,
-                    Foreground = GrammarTextBrush,
+                    BorderBrush = ErrorCardBorder,
+                    Foreground = ErrorTitleBrush,
                     Tag = polishedSentence
                 };
                 listenBetterBtn.Click += HintPreviewSpeak_Click;
 
                 var practiceBetterBtn = new Button
                 {
-                    Content = "🎤 照着说一遍",
+                    Content = "🎤 照着改读一遍",
                     Style = chipStyle,
-                    Height = 26,
+                    Height = 27,
                     FontSize = 11.5,
                     Background = Brushes.White,
-                    BorderBrush = GrammarCardBorder,
-                    Foreground = GrammarTextBrush,
+                    BorderBrush = SuccessBorderBrush,
+                    Foreground = SuccessTextBrush,
                     Tag = polishedSentence
                 };
                 practiceBetterBtn.Click += (s, args) =>
@@ -2466,8 +2632,9 @@ namespace Whiteboard.App
 
             feedbackCard.Child = stack;
             card.FeedbackPanel.Children.Add(feedbackCard);
-            card.GrammarStatusLabel = $"✨ {valid.Count} 条魔法润色";
+            card.GrammarStatusLabel = $"❌ 发现 {valid.Count} 处语法错误";
             RefreshStudentCardStatusText(card);
+            card.StatusText.Foreground = ErrorTitleBrush;
             if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress)
                 TutorAvatar.SetState(TutorAvatarState.Encouraging);
             ConversationScrollViewer.ScrollToEnd();
@@ -3848,13 +4015,14 @@ namespace Whiteboard.App
             card.TranslationPanel.Children.Add(translationFooter);
             content.Children.Add(card.TranslationPanel);
 
-            // Grammar / Practice Feedback Area
-            card.FeedbackPanel = new StackPanel();
-            content.Children.Add(card.FeedbackPanel);
-
-            // Dedicated Pronunciation Score Panel (never cleared by grammar review)
+            // Dedicated Pronunciation Score Panel (placed above grammar error alert so grammar corrections
+            // stay pinned at the bottom of the student bubble right above the tutor reply and never scroll out of view)
             card.PronunciationPanel = new StackPanel();
             content.Children.Add(card.PronunciationPanel);
+
+            // Grammar / Practice Feedback Area (high-visibility error alert stays immediately visible)
+            card.FeedbackPanel = new StackPanel();
+            content.Children.Add(card.FeedbackPanel);
 
             // Compact Action Chip Bar
             card.NormalActionsPanel = new StackPanel

@@ -1507,6 +1507,8 @@ namespace Whiteboard.App
             BoardPageFrame.BorderThickness = new Thickness(0);
             BoardPageFrame.CornerRadius = new CornerRadius(0);
             BoardPageFrame.Effect = null;
+            if (BoardPageShadowBackdrop != null)
+                BoardPageShadowBackdrop.Visibility = Visibility.Collapsed;
         }
 
         private void RestoreEditorStageBackdrop()
@@ -1518,7 +1520,9 @@ namespace Whiteboard.App
             PreviewToolbar.Background = editorBack;
             BoardPageFrame.BorderThickness = new Thickness(1);
             BoardPageFrame.CornerRadius = new CornerRadius(4);
-            BoardPageFrame.Effect = (System.Windows.Media.Effects.Effect)FindResource("PageShadow");
+            BoardPageFrame.Effect = null;
+            if (BoardPageShadowBackdrop != null)
+                BoardPageShadowBackdrop.Visibility = Visibility.Visible;
         }
 
         private void UpdateTeachingToolbarState()
@@ -1687,13 +1691,29 @@ namespace Whiteboard.App
                     var el = FindElement(b.Tag as string);
                     if (el != null)
                     {
+                        double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+                        double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
                         double neededBelow = 68.0 / Math.Max(1.0, effectiveCanvasScale);
-                        bool placeBelow = el.Top + el.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
-                        solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveCanvasScale);
+                        bool placeBelow = el.Top + el.Height + neededBelow <= canvasH;
+                        solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveCanvasScale, el.Left, el.Width, canvasW);
                     }
                     else
                     {
                         solidCtrl.SetCanvasScale(effectiveCanvasScale);
+                    }
+                }
+                else if (child is Border fgBorder && fgBorder.Child is FunctionGraphControl fgCtrl)
+                {
+                    var el = FindElement(fgBorder.Tag as string);
+                    if (el != null)
+                    {
+                        double neededBelow = 68.0 / Math.Max(1.0, effectiveCanvasScale);
+                        bool placeBelow = el.Top + el.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                        fgCtrl.SetSelectionChrome(fgCtrl.IsActionToolbarVisible, placeBelow, effectiveCanvasScale);
+                    }
+                    else
+                    {
+                        fgCtrl.SetCanvasScale(effectiveCanvasScale);
                     }
                 }
             }
@@ -5262,9 +5282,19 @@ namespace Whiteboard.App
                 solidBorder.Child is SolidGeometryControl solidCtrl)
             {
                 double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+                double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+                double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
+                bool placeBelow = element.Top + element.Height + neededBelow <= canvasH;
+                solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveScale, element.Left, element.Width, canvasW);
+            }
+            if (element.Type == BoardElementType.FunctionGraph && visual is Border fgBorder &&
+                fgBorder.Child is FunctionGraphControl fgCtrl)
+            {
+                double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
                 double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
                 bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
-                solidCtrl.Workspace.SetToolbarBelowBox(placeBelow, effectiveScale);
+                fgCtrl.SetSelectionChrome(fgCtrl.IsActionToolbarVisible, placeBelow, effectiveScale);
             }
             visual.RenderTransform = Math.Abs(element.Rotation) < 0.01
                 ? Transform.Identity : new RotateTransform(element.Rotation);
@@ -6400,6 +6430,10 @@ namespace Whiteboard.App
                         !element.IsLocked && !_isPreviewMode) { Tag = element.Id };
                     graphControl.ParametersPreviewChanged += FunctionGraphParameters_PreviewChanged;
                     graphControl.ParametersCommitted += FunctionGraphParameters_Committed;
+                    graphControl.EditRequested += FunctionGraph_EditRequested;
+                    graphControl.BringToFrontRequested += FunctionGraph_BringToFrontRequested;
+                    graphControl.CloneRequested += FunctionGraph_CloneRequested;
+                    graphControl.DeleteRequested += FunctionGraph_DeleteRequested;
                     visual = new Border
                     {
                         Width = element.Width,
@@ -6407,6 +6441,7 @@ namespace Whiteboard.App
                         Background = Brushes.Transparent,
                         BorderBrush = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
+                        ClipToBounds = false,
                         Child = graphControl,
                         Opacity = element.Opacity
                     };
@@ -6425,9 +6460,11 @@ namespace Whiteboard.App
                     geometryControl.DeleteRequested += SolidGeometry_DeleteRequested;
                     bool showChrome = _selectedElementIds.Contains(element.Id) && _activeTool == BoardTool.Select && !_isPreviewMode;
                     double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                    double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+                    double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
                     double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
-                    bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
-                    geometryControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale);
+                    bool placeBelow = element.Top + element.Height + neededBelow <= canvasH;
+                    geometryControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale, element.Left, element.Width, canvasW);
                     visual = new Border
                     {
                         Width = element.Width,
@@ -6435,6 +6472,7 @@ namespace Whiteboard.App
                         Background = Brushes.Transparent,
                         BorderBrush = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
+                        ClipToBounds = false,
                         Child = geometryControl,
                         Opacity = element.Opacity
                     };
@@ -6982,6 +7020,23 @@ namespace Whiteboard.App
                         border.BorderThickness = new Thickness(0);
                     }
                 }
+                else if (element.Type == BoardElementType.FunctionGraph)
+                {
+                    var border = visual as Border;
+                    if (border != null)
+                    {
+                        border.BorderBrush = Brushes.Transparent;
+                        border.BorderThickness = new Thickness(0);
+                        if (border.Child is FunctionGraphControl fgControl)
+                        {
+                            bool showChrome = selected && _activeTool == BoardTool.Select && !_isPreviewMode && _selectedElementIds.Count == 1;
+                            double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                            double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
+                            bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
+                            fgControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale);
+                        }
+                    }
+                }
                 else if (element.Type == BoardElementType.SolidGeometry)
                 {
                     var border = visual as Border;
@@ -6993,9 +7048,11 @@ namespace Whiteboard.App
                         {
                             bool showChrome = selected && _activeTool == BoardTool.Select && !_isPreviewMode && _selectedElementIds.Count == 1;
                             double effectiveScale = Math.Max(0.25, _fitScale * _zoom);
+                            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+                            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
                             double neededBelow = 68.0 / Math.Max(1.0, effectiveScale);
-                            bool placeBelow = element.Top + element.Height + neededBelow <= (_document?.CanvasHeight > 100 ? _document.CanvasHeight : 540);
-                            solidControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale);
+                            bool placeBelow = element.Top + element.Height + neededBelow <= canvasH;
+                            solidControl.SetSelectionChrome(showChrome, placeBelow, effectiveScale, element.Left, element.Width, canvasW);
                         }
                     }
                 }

@@ -12,32 +12,41 @@ namespace Whiteboard.App
     /// <summary>Vector function plot shared by the canvas, editor preview and courseware thumbnails.</summary>
     internal sealed class FunctionGraphView : FrameworkElement
     {
-        private static readonly Brush GridBrush = Brush("#FFE4E9F0");
-        private static readonly Brush AxisBrush = Brush("#FF46556A");
+        private static readonly Brush MinorGridBrush = Brush("#FFEAEFF5");
+        private static readonly Brush MajorGridBrush = Brush("#FFC6CFD9");
+        private static readonly Brush AxisBrush = Brush("#FF2D3748");
+        private static readonly Brush TickTextBrush = Brush("#FF374151");
         private static readonly Brush CurveBrush = Brush("#FF2672CE");
-        private static readonly Brush BorderBrushValue = Brush("#FFB9C3D1");
+        private static readonly Brush BorderBrushValue = Brush("#FFCBD5E1");
+
         private BoardFunctionGraph _graph;
         private BoardFunctionExpression _expression;
         private FunctionCurveState _curveState;
-        private readonly Typeface _typeface = new Typeface(new FontFamily("Microsoft YaHei UI"),
+        private readonly Typeface _typeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"),
             FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         private readonly Typeface _mathTypeface = new Typeface(new FontFamily("Cambria Math, Georgia, Microsoft YaHei UI"),
             FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-        public FunctionGraphView(BoardFunctionGraph graph, double width = 480, double height = 320)
+        public FunctionGraphView(BoardFunctionGraph graph, double width = 480, double height = 320, bool showFormulaFooter = true)
         {
             if (graph == null) throw new ArgumentNullException(nameof(graph));
+            ShowFormulaFooter = showFormulaFooter;
             SetGraph(graph);
             Width = width;
             Height = height;
             SnapsToDevicePixels = true;
+            UseLayoutRounding = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+            TextOptions.SetTextHintingMode(this, TextHintingMode.Animated);
         }
 
         public static FunctionGraphView ForElement(BoardElement element)
         {
-            return new FunctionGraphView(element.FunctionGraph, Math.Max(1, element.Width), Math.Max(1, element.Height));
+            return new FunctionGraphView(element.FunctionGraph, Math.Max(1, element.Width), Math.Max(1, element.Height), showFormulaFooter: true);
         }
 
+        public bool ShowFormulaFooter { get; set; }
         public IReadOnlyList<string> ParametersUsed => _expression.ParametersUsed;
         public FunctionCurveState CurveState => _curveState;
 
@@ -58,61 +67,177 @@ namespace Whiteboard.App
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
-            Rect bounds = new Rect(0, 0, ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height);
+            double w = ActualWidth > 0 ? ActualWidth : Width;
+            double h = ActualHeight > 0 ? ActualHeight : Height;
+            if (w <= 4 || h <= 4) return;
+
+            Rect bounds = new Rect(0, 0, w, h);
             dc.DrawRectangle(Brushes.White, new Pen(BorderBrushValue, 1), bounds);
-            double left = 44, top = 16, right = 14, bottom = 30;
-            var plot = new Rect(left, top, Math.Max(1, bounds.Width - left - right), Math.Max(1, bounds.Height - top - bottom));
+
+            double padLeft = ShowFormulaFooter ? 10 : 1;
+            double padTop = ShowFormulaFooter ? 10 : 1;
+            double padRight = ShowFormulaFooter ? 10 : 1;
+            double padBottom = ShowFormulaFooter ? 28 : 1;
+            var plot = new Rect(padLeft, padTop, Math.Max(1, w - padLeft - padRight), Math.Max(1, h - padTop - padBottom));
             dc.DrawRectangle(Brushes.White, null, plot);
+
             var clip = new RectangleGeometry(plot);
             dc.PushClip(clip);
 
             bool usePiTicks = _curveState != null && _curveState.Family == FunctionFamily.Trigonometric;
-            double xZero = MapX(0, plot), yZero = MapY(0, plot);
-            double xStart = Math.Ceiling(_graph.XMinimum / _graph.XTick - 1e-10) * _graph.XTick;
-            for (int index = 0; index <= 200; index++)
+            double xSpan = Math.Max(1e-6, _graph.XMaximum - _graph.XMinimum);
+            double ySpan = Math.Max(1e-6, _graph.YMaximum - _graph.YMinimum);
+            double xStep = usePiTicks ? ChoosePiStep(xSpan) : ChooseNiceStep(xSpan, 5);
+            double yStep = ChooseNiceStep(ySpan, 5);
+            int subDivs = usePiTicks ? 2 : 5;
+
+            double xZero = MapX(0, plot);
+            double yZero = MapY(0, plot);
+
+            // 1. Grid lines (crisp device-snapped 5 minor subdivisions per major grid line)
+            if (_graph.ShowGrid)
             {
-                double x = xStart + index * _graph.XTick;
-                if (x > _graph.XMaximum + _graph.XTick * 1e-8) break;
-                double px = MapX(x, plot);
-                dc.DrawLine(new Pen(GridBrush, 1), new Point(px, plot.Top), new Point(px, plot.Bottom));
-                double axisY = InRange(0, _graph.YMinimum, _graph.YMaximum) ? yZero : plot.Bottom;
-                dc.DrawLine(new Pen(AxisBrush, 1), new Point(px, axisY - 3), new Point(px, axisY + 3));
-                if (Math.Abs(x) > _graph.XTick * 1e-8)
+                var minorPen = new Pen(MinorGridBrush, 0.85);
+                var majorPen = new Pen(MajorGridBrush, 1.0);
+                minorPen.Freeze();
+                majorPen.Freeze();
+
+                double xStart = Math.Floor(_graph.XMinimum / xStep) * xStep;
+                for (int i = 0; i <= 120; i++)
                 {
-                    string lbl = usePiTicks ? FormatPiTick(x) : FormatTick(x);
-                    DrawLabel(dc, lbl, new Point(px, Math.Min(plot.Bottom - 13, axisY + 5)), 10, true);
+                    double x = xStart + i * xStep;
+                    if (x > _graph.XMaximum + xStep * 0.5) break;
+                    double px = Math.Floor(MapX(x, plot)) + 0.5;
+                    if (px >= plot.Left && px <= plot.Right)
+                        dc.DrawLine(majorPen, new Point(px, plot.Top), new Point(px, plot.Bottom));
+                    for (int s = 1; s < subDivs; s++)
+                    {
+                        double spx = Math.Floor(MapX(x + xStep * s / subDivs, plot)) + 0.5;
+                        if (spx >= plot.Left && spx <= plot.Right)
+                            dc.DrawLine(minorPen, new Point(spx, plot.Top), new Point(spx, plot.Bottom));
+                    }
+                }
+
+                double yStart = Math.Floor(_graph.YMinimum / yStep) * yStep;
+                for (int i = 0; i <= 120; i++)
+                {
+                    double y = yStart + i * yStep;
+                    if (y > _graph.YMaximum + yStep * 0.5) break;
+                    double py = Math.Floor(MapY(y, plot)) + 0.5;
+                    if (py >= plot.Top && py <= plot.Bottom)
+                        dc.DrawLine(majorPen, new Point(plot.Left, py), new Point(plot.Right, py));
+                    for (int s = 1; s < subDivs; s++)
+                    {
+                        double spy = Math.Floor(MapY(y + yStep * s / subDivs, plot)) + 0.5;
+                        if (spy >= plot.Top && spy <= plot.Bottom)
+                            dc.DrawLine(minorPen, new Point(plot.Left, spy), new Point(plot.Right, spy));
+                    }
                 }
             }
 
-            double yStart = Math.Ceiling(_graph.YMinimum / _graph.YTick - 1e-10) * _graph.YTick;
-            for (int index = 0; index <= 200; index++)
+            // 2. Axes with arrowheads and x / y labels (placed cleanly so y never overlaps top tick number)
+            var axisPen = new Pen(AxisBrush, 1.4);
+            axisPen.Freeze();
+            bool hasXAxis = InRange(0, _graph.YMinimum, _graph.YMaximum);
+            bool hasYAxis = InRange(0, _graph.XMinimum, _graph.XMaximum);
+            double xZeroSnapped = Math.Floor(xZero) + 0.5;
+            double yZeroSnapped = Math.Floor(yZero) + 0.5;
+
+            if (hasXAxis)
             {
-                double y = yStart + index * _graph.YTick;
-                if (y > _graph.YMaximum + _graph.YTick * 1e-8) break;
-                double py = MapY(y, plot);
-                dc.DrawLine(new Pen(GridBrush, 1), new Point(plot.Left, py), new Point(plot.Right, py));
-                double axisX = InRange(0, _graph.XMinimum, _graph.XMaximum) ? xZero : plot.Left;
-                dc.DrawLine(new Pen(AxisBrush, 1), new Point(axisX - 3, py), new Point(axisX + 3, py));
-                if (Math.Abs(y) > _graph.YTick * 1e-8)
-                    DrawLabel(dc, FormatTick(y), new Point(Math.Min(plot.Right - 28, axisX + 5), py - 7), 10, false);
+                dc.DrawLine(axisPen, new Point(plot.Left, yZeroSnapped), new Point(plot.Right - 4, yZeroSnapped));
+                DrawArrowHead(dc, AxisBrush, new Point(plot.Right - 3, yZeroSnapped), 1, 0);
+                DrawLabel(dc, "x", new Point(plot.Right - 14, Math.Max(plot.Top + 2, yZeroSnapped - 19)), 12.5, false, _mathTypeface, AxisBrush);
+            }
+            if (hasYAxis)
+            {
+                dc.DrawLine(axisPen, new Point(xZeroSnapped, plot.Bottom), new Point(xZeroSnapped, plot.Top + 4));
+                DrawArrowHead(dc, AxisBrush, new Point(xZeroSnapped, plot.Top + 3), 0, -1);
+                double yLabelX = xZeroSnapped + 7 <= plot.Right - 14 ? xZeroSnapped + 7 : xZeroSnapped - 16;
+                DrawLabel(dc, "y", new Point(yLabelX, plot.Top + 2), 12.5, false, _mathTypeface, AxisBrush);
             }
 
-            if (InRange(0, _graph.YMinimum, _graph.YMaximum))
-                dc.DrawLine(new Pen(AxisBrush, 1.6), new Point(plot.Left, yZero), new Point(plot.Right, yZero));
-            if (InRange(0, _graph.XMinimum, _graph.XMaximum))
-                dc.DrawLine(new Pen(AxisBrush, 1.6), new Point(xZero, plot.Top), new Point(xZero, plot.Bottom));
+            // 3. Coordinate tick marks and numeric labels (controlled by ShowAxisTicks)
+            if (_graph.ShowAxisTicks)
+            {
+                double clampedAxisY = Math.Max(plot.Top + 16, Math.Min(plot.Bottom - 20, yZeroSnapped));
+                double clampedAxisX = Math.Max(plot.Left + 30, Math.Min(plot.Right - 16, xZeroSnapped));
 
+                if (hasXAxis && hasYAxis)
+                    DrawLabel(dc, "0", new Point(xZeroSnapped - 11, yZeroSnapped + 3), 10.5, false, _typeface, TickTextBrush);
+
+                double xStart = Math.Floor(_graph.XMinimum / xStep) * xStep;
+                for (int i = 0; i <= 120; i++)
+                {
+                    double x = xStart + i * xStep;
+                    if (x > _graph.XMaximum + xStep * 0.5) break;
+
+                    if (hasXAxis)
+                    {
+                        for (int s = 1; s < subDivs; s++)
+                        {
+                            double spx = Math.Floor(MapX(x + xStep * s / subDivs, plot)) + 0.5;
+                            if (spx >= plot.Left + 4 && spx <= plot.Right - 14)
+                                dc.DrawLine(axisPen, new Point(spx, yZeroSnapped), new Point(spx, yZeroSnapped + 2.5));
+                        }
+                    }
+
+                    if (Math.Abs(x) < xStep * 0.15) continue;
+                    double px = Math.Floor(MapX(x, plot)) + 0.5;
+                    if (px < plot.Left + 16 || px > plot.Right - 24) continue;
+                    if (hasXAxis)
+                        dc.DrawLine(axisPen, new Point(px, yZeroSnapped), new Point(px, yZeroSnapped + 4.5));
+
+                    string lbl = usePiTicks ? FormatPiTick(x) : FormatTick(x);
+                    DrawLabel(dc, lbl, new Point(px, clampedAxisY + 5), 10.5, true, _typeface, TickTextBrush);
+                }
+
+                double yStart = Math.Floor(_graph.YMinimum / yStep) * yStep;
+                for (int i = 0; i <= 120; i++)
+                {
+                    double y = yStart + i * yStep;
+                    if (y > _graph.YMaximum + yStep * 0.5) break;
+
+                    if (hasYAxis)
+                    {
+                        for (int s = 1; s < subDivs; s++)
+                        {
+                            double spy = Math.Floor(MapY(y + yStep * s / subDivs, plot)) + 0.5;
+                            if (spy >= plot.Top + 14 && spy <= plot.Bottom - 4)
+                                dc.DrawLine(axisPen, new Point(xZeroSnapped, spy), new Point(xZeroSnapped + 2.5, spy));
+                        }
+                    }
+
+                    if (Math.Abs(y) < yStep * 0.15) continue;
+                    double py = Math.Floor(MapY(y, plot)) + 0.5;
+                    if (py < plot.Top + 20 || py > plot.Bottom - 16) continue;
+                    if (hasYAxis)
+                        dc.DrawLine(axisPen, new Point(xZeroSnapped, py), new Point(xZeroSnapped + 4.5, py));
+
+                    string lbl = FormatTick(y);
+                    double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                    var ft = new FormattedText(lbl, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                        _typeface, 10.5, TickTextBrush, dpi);
+                    double tx = Math.Max(plot.Left + 3, clampedAxisX - ft.Width - 6);
+                    dc.DrawText(ft, new Point(tx, py - ft.Height * 0.5));
+                }
+            }
+
+            // 4. Curve and key points
             DrawCurve(dc, plot);
-            if (_curveState != null)
+            if (_curveState != null && _curveState.ShowKeyPoints)
                 DrawKeyPoints(dc, plot);
 
             dc.Pop();
-            dc.DrawRectangle(null, new Pen(BorderBrushValue, 1), plot);
-            DrawLabel(dc, "x", new Point(plot.Right - 7, plot.Bottom + 7), 11, true);
-            string formulaLabel = _curveState != null
-                ? FunctionFamilyAnalyzer.FormatPrintedFormula(_curveState)
-                : "y = " + _graph.Expression;
-            DrawFormulaLabel(dc, formulaLabel, new Point(left, bounds.Bottom - 21), 12.5);
+
+            if (ShowFormulaFooter)
+            {
+                dc.DrawRectangle(null, new Pen(BorderBrushValue, 1), plot);
+                string formulaLabel = _curveState != null
+                    ? FunctionFamilyAnalyzer.FormatPrintedFormula(_curveState)
+                    : "y = " + _graph.Expression;
+                DrawFormulaLabel(dc, formulaLabel, new Point(padLeft, bounds.Bottom - 22), 12.5);
+            }
         }
 
         internal static void DrawGraph(DrawingContext context, BoardElement element, Rect bounds)
@@ -131,7 +256,7 @@ namespace Whiteboard.App
             bool hasPrevious = false;
             Point previous = new Point();
             Brush strokeBrush = _curveState != null ? TryParseBrush(_curveState.ColorHex, CurveBrush) : CurveBrush;
-            var pen = new Pen(strokeBrush, 2.4) { LineJoin = PenLineJoin.Round };
+            var pen = new Pen(strokeBrush, 2.6) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
             for (int index = 0; index <= count; index++)
             {
                 double x = _graph.XMinimum + xSpan * index / count;
@@ -173,15 +298,33 @@ namespace Whiteboard.App
                 if (!InRange(kp.X, _graph.XMinimum, _graph.XMaximum) || !InRange(kp.Y, _graph.YMinimum, _graph.YMaximum))
                     continue;
                 Point p = new Point(MapX(kp.X, plot), MapY(kp.Y, plot));
-                dc.DrawEllipse(dotBrush, ring, p, 4.0, 4.0);
+                dc.DrawEllipse(dotBrush, ring, p, 3.8, 3.8);
             }
         }
 
-        private void DrawLabel(DrawingContext dc, string value, Point point, double size, bool centered)
+        private static void DrawArrowHead(DrawingContext dc, Brush brush, Point tip, double dx, double dy)
+        {
+            double len = 7.5;
+            double halfW = 3.8;
+            Point back = new Point(tip.X - dx * len, tip.Y - dy * len);
+            Point left = new Point(back.X - dy * halfW, back.Y + dx * halfW);
+            Point right = new Point(back.X + dy * halfW, back.Y - dx * halfW);
+            var geo = new StreamGeometry();
+            using (StreamGeometryContext ctx = geo.Open())
+            {
+                ctx.BeginFigure(tip, true, true);
+                ctx.LineTo(left, true, false);
+                ctx.LineTo(right, true, false);
+            }
+            geo.Freeze();
+            dc.DrawGeometry(brush, null, geo);
+        }
+
+        private void DrawLabel(DrawingContext dc, string value, Point point, double size, bool centered, Typeface typeface, Brush brush)
         {
             double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var text = new FormattedText(value, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                _typeface, size, AxisBrush, dpi);
+                typeface, size, brush, dpi);
             dc.DrawText(text, new Point(centered ? point.X - text.Width / 2 : point.X, point.Y));
         }
 
@@ -202,6 +345,27 @@ namespace Whiteboard.App
 
         private static bool InRange(double value, double minimum, double maximum) => value >= minimum && value <= maximum;
         private static string FormatTick(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+        private static double ChooseNiceStep(double span, int targetCount)
+        {
+            double raw = Math.Max(1e-6, span) / Math.Max(2, targetCount);
+            double exp = Math.Pow(10, Math.Floor(Math.Log10(raw)));
+            double frac = raw / exp;
+            if (frac <= 1.5) return 1 * exp;
+            if (frac <= 3.5) return 2 * exp;
+            if (frac <= 7.5) return 5 * exp;
+            return 10 * exp;
+        }
+
+        private static double ChoosePiStep(double span)
+        {
+            double[] steps = { Math.PI / 4, Math.PI / 2, Math.PI, 2 * Math.PI, 4 * Math.PI };
+            foreach (double s in steps)
+            {
+                if (span / s <= 8) return s;
+            }
+            return 4 * Math.PI;
+        }
 
         private static string FormatPiTick(double x)
         {

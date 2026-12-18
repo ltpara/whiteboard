@@ -18,7 +18,10 @@ namespace FunctionGraph.Core.MathEngine
         TrigAmplitude,
         TrigFrequency,
         GeneralIntercept,
-        GeneralScale
+        GeneralScale,
+        CubicTranslate,
+        CubicQuadratic,
+        CubicLinear
     }
 
     public sealed class CurveDragHandle
@@ -161,30 +164,37 @@ namespace FunctionGraph.Core.MathEngine
             }
             else if (curve.Family == FunctionFamily.General)
             {
-                double y0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
-                if (!double.IsNaN(y0) && !double.IsInfinity(y0))
+                if (TryGetCubicCoefficients(curve, out double ca, out double cb, out double cc, out double cd))
                 {
-                    handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, y0, "常数项"));
+                    AddCubicControlHandles(handles, curve, viewport, spanX, spanY, ca, cb, cc, cd);
                 }
-
-                // Choose a visible x away from 0 to adjust the leading coefficient of x
-                double[] candidateXs = { 1.0, -1.0, 1.5, -1.5, 0.8, -0.8, 2.0, -2.0 };
-                double bestX = double.NaN, bestY = double.NaN;
-                foreach (double cx in candidateXs)
+                else
                 {
-                    if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
-                    double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
-                    if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
-                    if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
+                    double y0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
+                    if (!double.IsNaN(y0) && !double.IsInfinity(y0))
                     {
-                        bestX = cx;
-                        bestY = cy;
-                        break;
+                        handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, y0, "常数项"));
                     }
-                }
-                if (!double.IsNaN(bestX))
-                {
-                    handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, bestX, bestY, "首项系数"));
+
+                    // Choose a visible x away from 0 to adjust the leading coefficient of x
+                    double[] candidateXs = { 1.0, -1.0, 1.5, -1.5, 0.8, -0.8, 2.0, -2.0 };
+                    double bestX = double.NaN, bestY = double.NaN;
+                    foreach (double cx in candidateXs)
+                    {
+                        if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
+                        double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
+                        if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
+                        if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
+                        {
+                            bestX = cx;
+                            bestY = cy;
+                            break;
+                        }
+                    }
+                    if (!double.IsNaN(bestX))
+                    {
+                        handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, bestX, bestY, "首项系数"));
+                    }
                 }
             }
 
@@ -199,7 +209,8 @@ namespace FunctionGraph.Core.MathEngine
             FunctionViewportState viewport = null)
         {
             double spanX = viewport != null ? Math.Max(2.0, viewport.XMax - viewport.XMin) : 12.0;
-            CurveDragHandleKind resolvedKind = ResolveSmartBodyHandle(curve, handleKind, startWorldX, startWorldY, spanX);
+            double spanY = viewport != null ? Math.Max(2.0, viewport.YMax - viewport.YMin) : 10.0;
+            CurveDragHandleKind resolvedKind = ResolveSmartBodyHandle(curve, handleKind, startWorldX, startWorldY, spanX, spanY);
 
             var session = new CurveDragSession
             {
@@ -231,15 +242,7 @@ namespace FunctionGraph.Core.MathEngine
             }
             else if (curve.Family == FunctionFamily.General)
             {
-                if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
-                {
-                    session.GeneralIsCubic = true;
-                    session.CubicA = curve.GetParam("a", 1.0);
-                    session.CubicB = curve.GetParam("b", 0.0);
-                    session.CubicC = curve.GetParam("c", 0.0);
-                    session.CubicD = curve.GetParam("d", 0.0);
-                }
-                else if (TryExtractCubic(curve, out double a, out double b, out double c, out double d))
+                if (TryGetCubicCoefficients(curve, out double a, out double b, out double c, out double d))
                 {
                     session.GeneralIsCubic = true;
                     session.CubicA = a;
@@ -271,7 +274,8 @@ namespace FunctionGraph.Core.MathEngine
             CurveDragHandleKind requested,
             double startWorldX,
             double startWorldY,
-            double spanX)
+            double spanX,
+            double spanY)
         {
             if (requested != CurveDragHandleKind.CurveBody || curve == null)
                 return requested;
@@ -310,6 +314,45 @@ namespace FunctionGraph.Core.MathEngine
 
             if (curve.Family == FunctionFamily.General)
             {
+                if (TryGetCubicCoefficients(curve, out double ca, out double cb, out _, out _))
+                {
+                    bool hasB = HasCubicParam(curve, "b");
+                    bool hasC = HasCubicParam(curve, "c");
+                    bool hasD = HasCubicParam(curve, "d");
+
+                    double xInf = Math.Abs(ca) > 1e-5 ? -cb / (3.0 * ca) : 0.0;
+                    double charScale = Math.Pow(Math.Max(0.5, spanY * 0.35 / Math.Max(0.1, Math.Abs(ca))), 1.0 / 3.0);
+                    charScale = Math.Max(0.8, Math.Min(Math.Max(1.6, spanX * 0.35), charScale));
+                    double dist = Math.Abs(startWorldX - xInf);
+
+                    // Zone 1 (center near inflection / y-axis):
+                    // Full 4-term cubic -> 2D rigid translation; otherwise adjust only existing constant/lower term!
+                    if (dist <= charScale * 0.55)
+                    {
+                        if (hasB && hasC && hasD)
+                            return CurveDragHandleKind.CubicTranslate;
+                        if (hasD)
+                            return CurveDragHandleKind.GeneralIntercept;
+                        if (hasC)
+                            return CurveDragHandleKind.CubicLinear;
+                        if (hasB)
+                            return CurveDragHandleKind.CubicQuadratic;
+                        return CurveDragHandleKind.GeneralScale;
+                    }
+
+                    // Zone 2 (inner shoulder away from y-axis): adjust existing intermediate coefficient (b or c)
+                    if (dist <= charScale * 0.95 && Math.Abs(startWorldX) >= 0.45)
+                    {
+                        if (hasB)
+                            return CurveDragHandleKind.CubicQuadratic;
+                        if (hasC)
+                            return CurveDragHandleKind.CubicLinear;
+                    }
+
+                    // Zone 3 (outer wing): adjust leading x^3 coefficient a
+                    return CurveDragHandleKind.GeneralScale;
+                }
+
                 // Near y-axis -> shift constant term; on left/right wings -> adjust leading x coefficient!
                 double centerBand = Math.Max(0.55, Math.Min(1.1, spanX * 0.08));
                 return Math.Abs(startWorldX) > centerBand
@@ -348,13 +391,31 @@ namespace FunctionGraph.Core.MathEngine
                     return $"调节频率系数 ω = {FormatPlain(curve.GetParam("w", 1))}";
                 case CurveDragHandleKind.CurveBody when curve.Family == FunctionFamily.Trigonometric:
                     return $"平移波形 φ = {FormatPlain(curve.GetParam("p", 0))}, k = {FormatPlain(curve.GetParam("k", 0))}";
+                case CurveDragHandleKind.CubicTranslate:
+                {
+                    if (TryGetCubicCoefficients(curve, out _, out double cb, out double cc, out double cd))
+                        return $"平移三次曲线 · b={FormatPlain(cb)}, c={FormatPlain(cc)}, d={FormatPlain(cd)}";
+                    return "平移三次曲线";
+                }
+                case CurveDragHandleKind.CubicQuadratic:
+                {
+                    if (TryGetCubicCoefficients(curve, out _, out double cb, out _, out _))
+                        return $"调节二次项系数 b = {FormatPlain(cb)}";
+                    return "调节二次项系数 b";
+                }
+                case CurveDragHandleKind.CubicLinear:
+                {
+                    if (TryGetCubicCoefficients(curve, out _, out _, out double cc, out _))
+                        return $"调节一次项系数 c = {FormatPlain(cc)}";
+                    return "调节一次项系数 c";
+                }
                 case CurveDragHandleKind.GeneralScale:
-                    return FunctionFamilyAnalyzer.IsParameterizedCubic(curve)
-                        ? $"调节三次项系数 a = {FormatPlain(curve.GetParam("a", 1))}"
+                    return TryGetCubicCoefficients(curve, out double ca, out _, out _, out _)
+                        ? $"调节三次项系数 a = {FormatPlain(ca)}"
                         : "调节未知数首项系数";
                 case CurveDragHandleKind.GeneralIntercept:
-                    return FunctionFamilyAnalyzer.IsParameterizedCubic(curve)
-                        ? $"平移常数项 d = {FormatPlain(curve.GetParam("d", 0))}"
+                    return TryGetCubicCoefficients(curve, out _, out _, out _, out double cd2)
+                        ? $"平移常数项 d = {FormatPlain(cd2)}"
                         : "平移常数项";
                 default:
                     return string.Empty;
@@ -383,7 +444,7 @@ namespace FunctionGraph.Core.MathEngine
                 case FunctionFamily.Trigonometric:
                     return ApplyTrigDrag(curve, init, session, curWorldX, curWorldY, dx, dy);
                 default:
-                    return ApplyGeneralDrag(curve, session, curWorldX, curWorldY, dy);
+                    return ApplyGeneralDrag(curve, session, curWorldX, curWorldY, dx, dy);
             }
         }
 
@@ -525,6 +586,7 @@ namespace FunctionGraph.Core.MathEngine
             CurveDragSession session,
             double curX,
             double curY,
+            double dx,
             double dy)
         {
             if (session.GeneralIsCubic)
@@ -545,6 +607,39 @@ namespace FunctionGraph.Core.MathEngine
                     if (Math.Abs(a) < 0.1)
                         a = rawA >= 0 ? 0.1 : -0.1;
                 }
+                else if (session.HandleKind == CurveDragHandleKind.CubicQuadratic)
+                {
+                    double x = curX;
+                    if (Math.Abs(x) < 0.45)
+                        x = x >= 0 ? 0.45 : -0.45;
+                    double rest = a * x * x * x + c * x + d;
+                    double rawB = (curY - rest) / (x * x);
+                    b = ClampAndRound(rawB, -20.0, 20.0, 0.1);
+                }
+                else if (session.HandleKind == CurveDragHandleKind.CubicLinear)
+                {
+                    double x = curX;
+                    if (Math.Abs(x) < 0.45)
+                        x = x >= 0 ? 0.45 : -0.45;
+                    double rest = a * x * x * x + b * x * x + d;
+                    double rawC = (curY - rest) / x;
+                    c = ClampAndRound(rawC, -20.0, 20.0, 0.1);
+                }
+                else if (session.HandleKind == CurveDragHandleKind.CubicTranslate)
+                {
+                    // Exact 2D rigid translation g(x) = f(x - h) + vShift updates b (x^2), c (x), and d together!
+                    double h = ClampAndRound(dx, -15.0, 15.0, 0.05);
+                    if (Math.Abs(h) < 0.05) h = 0.0;
+                    double vShift = ClampAndRound(dy, -50.0, 50.0, 0.1);
+
+                    double bNew = RoundClean(b - 3.0 * a * h, 0.05);
+                    double cNew = RoundClean(c + 3.0 * a * h * h - 2.0 * b * h, 0.05);
+                    double dNew = RoundClean(d - a * h * h * h + b * h * h - c * h + vShift, 0.05);
+
+                    b = Math.Max(-50.0, Math.Min(50.0, bNew));
+                    c = Math.Max(-50.0, Math.Min(50.0, cNew));
+                    d = Math.Max(-80.0, Math.Min(80.0, dNew));
+                }
                 else
                 {
                     d = ClampAndRound(session.CubicD + dy, -50.0, 50.0, 0.1);
@@ -552,9 +647,21 @@ namespace FunctionGraph.Core.MathEngine
 
                 if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
                 {
-                    return session.HandleKind == CurveDragHandleKind.GeneralScale
-                        ? SetIfChanged(curve, "a", a)
-                        : SetIfChanged(curve, "d", d);
+                    if (session.HandleKind == CurveDragHandleKind.GeneralScale)
+                        return SetIfChanged(curve, "a", a);
+                    if (session.HandleKind == CurveDragHandleKind.CubicQuadratic)
+                        return SetIfChanged(curve, "b", b);
+                    if (session.HandleKind == CurveDragHandleKind.CubicLinear)
+                        return SetIfChanged(curve, "c", c);
+                    if (session.HandleKind == CurveDragHandleKind.CubicTranslate)
+                    {
+                        bool changed = SetIfChanged(curve, "a", a);
+                        changed |= SetIfChanged(curve, "b", b);
+                        changed |= SetIfChanged(curve, "c", c);
+                        changed |= SetIfChanged(curve, "d", d);
+                        return changed;
+                    }
+                    return SetIfChanged(curve, "d", d);
                 }
 
                 string cubicExpr = FormatCubicTemplate(a, b, c, d);
@@ -606,6 +713,140 @@ namespace FunctionGraph.Core.MathEngine
 
             curve.TemplateExpression = nextExpr;
             return true;
+        }
+
+        private static bool TryGetCubicCoefficients(
+            FunctionCurveState curve, out double a, out double b, out double c, out double d)
+        {
+            a = b = c = d = 0;
+            if (curve == null) return false;
+            if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
+            {
+                a = curve.GetParam("a", 1.0);
+                b = curve.GetParam("b", 0.0);
+                c = curve.GetParam("c", 0.0);
+                d = curve.GetParam("d", 0.0);
+                return Math.Abs(a) >= 1e-5;
+            }
+            return TryExtractCubic(curve, out a, out b, out c, out d);
+        }
+
+        private static bool HasCubicParam(FunctionCurveState curve, string name)
+        {
+            if (curve == null) return false;
+            if (!FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
+                return true;
+            if (curve.Parameters == null) return false;
+            foreach (FunctionParameterSpec p in curve.Parameters)
+            {
+                if (p != null && string.Equals(p.Name, name, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        private static void AddCubicControlHandles(
+            List<CurveDragHandle> handles,
+            FunctionCurveState curve,
+            FunctionViewportState viewport,
+            double spanX,
+            double spanY,
+            double a,
+            double b,
+            double c,
+            double d)
+        {
+            bool IsVisible(double x, double y, double padFrac = 0.08) =>
+                !double.IsNaN(y) && !double.IsInfinity(y) &&
+                x >= viewport.XMin + spanX * padFrac && x <= viewport.XMax - spanX * padFrac &&
+                y >= viewport.YMin + spanY * padFrac && y <= viewport.YMax - spanY * padFrac;
+
+            bool hasB = HasCubicParam(curve, "b");
+            bool hasC = HasCubicParam(curve, "c");
+            bool hasD = HasCubicParam(curve, "d");
+
+            double xInf = -b / (3.0 * a);
+            double yInf = ((a * xInf + b) * xInf + c) * xInf + d;
+            double transX = 0.0;
+
+            if (hasB && hasC && hasD)
+            {
+                transX = xInf;
+                if (IsVisible(xInf, yInf, 0.06))
+                {
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicTranslate, xInf, yInf, "平移曲线"));
+                }
+                else if (IsVisible(0.0, d, 0.06))
+                {
+                    transX = 0.0;
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicTranslate, 0.0, d, "平移曲线"));
+                }
+            }
+            else if (hasD && IsVisible(0.0, d, 0.06))
+            {
+                transX = 0.0;
+                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, d, "常数项 d"));
+            }
+
+            // Show intermediate x^2 (b) or x (c) handle ONLY when that term exists in the equation!
+            double midHandleX = double.NaN;
+            if (hasB)
+            {
+                double[] bCandidates = { 0.9, -0.9, 1.1, -1.1, 0.75, -0.75, 1.35, -1.35, 1.6, -1.6 };
+                foreach (double cx in bCandidates)
+                {
+                    if (Math.Abs(cx) < 0.6 || Math.Abs(cx - transX) < 0.55) continue;
+                    double cy = ((a * cx + b) * cx + c) * cx + d;
+                    if (IsVisible(cx, cy, 0.08))
+                    {
+                        midHandleX = cx;
+                        handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicQuadratic, cx, cy, "二次项 b"));
+                        break;
+                    }
+                }
+            }
+            else if (hasC)
+            {
+                double[] cCandidates = { 0.9, -0.9, 1.1, -1.1, 0.75, -0.75, 1.35, -1.35 };
+                foreach (double cx in cCandidates)
+                {
+                    if (Math.Abs(cx) < 0.6 || Math.Abs(cx - transX) < 0.55) continue;
+                    double cy = ((a * cx + b) * cx + c) * cx + d;
+                    if (IsVisible(cx, cy, 0.08))
+                    {
+                        midHandleX = cx;
+                        handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicLinear, cx, cy, "一次项 c"));
+                        break;
+                    }
+                }
+            }
+
+            // Pick a visible outer-wing point for leading x^3 coefficient a (prefer opposite side of midHandleX)
+            double aHandleX = double.NaN;
+            double aHandleY = double.NaN;
+            double preferredSign = double.IsNaN(midHandleX) ? 1.0 : (midHandleX >= 0 ? -1.0 : 1.0);
+            double[] aMagnitudes = { 1.4, 1.2, 1.6, 1.0, 1.9, 0.85 };
+            foreach (double mag in aMagnitudes)
+            {
+                foreach (double sgn in new[] { preferredSign, -preferredSign })
+                {
+                    double cx = mag * sgn;
+                    if (Math.Abs(cx - transX) < 0.6) continue;
+                    if (!double.IsNaN(midHandleX) && Math.Abs(cx - midHandleX) < 0.75) continue;
+                    double cy = ((a * cx + b) * cx + c) * cx + d;
+                    if (IsVisible(cx, cy, 0.08))
+                    {
+                        aHandleX = cx;
+                        aHandleY = cy;
+                        break;
+                    }
+                }
+                if (!double.IsNaN(aHandleX)) break;
+            }
+            if (!double.IsNaN(aHandleX))
+            {
+                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, aHandleX, aHandleY, "三次项 a"));
+            }
         }
 
         private static bool TryExtractCubic(FunctionCurveState curve, out double a, out double b, out double c, out double d)

@@ -819,26 +819,34 @@
                                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                                       HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                       SizeChanged="BoardViewport_SizeChanged" Background="Transparent">
-                            <Border x:Name="BoardPageFrame" Width="960" Height="540" Background="White"
-                                    BorderBrush="#D5DFEC" BorderThickness="1" CornerRadius="4" ClipToBounds="True"
-                                    Effect="{StaticResource PageShadow}"
-                                    PreviewMouseLeftButtonDown="PlaybackPointerDown" PreviewMouseLeftButtonUp="PlaybackPointerUp"
-                                    PreviewMouseMove="PlaybackPointerMove" LostMouseCapture="PlaybackCaptureLost">
-                                <Grid ClipToBounds="True">
-                                <Image x:Name="OutgoingPage" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
-                                <Canvas x:Name="BoardCanvas" Focusable="True" KeyboardNavigation.IsTabStop="False" Width="960" Height="540" Background="White"
-                                        ClipToBounds="True" PreviewMouseLeftButtonDown="BoardCanvas_PreviewMouseLeftButtonDown"
-                                        PreviewMouseMove="BoardCanvas_PreviewMouseMove"
-                                        PreviewMouseLeftButtonUp="BoardCanvas_PreviewMouseLeftButtonUp"
-                                        PreviewStylusDown="BoardCanvas_PreviewStylusDown"
-                                        PreviewStylusMove="BoardCanvas_PreviewStylusMove"
-                                        PreviewStylusUp="BoardCanvas_PreviewStylusUp"
-                                        LostMouseCapture="BoardCanvas_LostMouseCapture"
-                                        LostStylusCapture="BoardCanvas_LostStylusCapture"
-                                        MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown"
-                                        ContextMenuOpening="BoardCanvas_ContextMenuOpening" />
-                                </Grid>
-                            </Border>
+                            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Border x:Name="BoardPageShadowBackdrop"
+                                        Width="{Binding Width, ElementName=BoardPageFrame}"
+                                        Height="{Binding Height, ElementName=BoardPageFrame}"
+                                        LayoutTransform="{Binding LayoutTransform, ElementName=BoardPageFrame}"
+                                        Background="White" CornerRadius="4"
+                                        Effect="{StaticResource PageShadow}"
+                                        IsHitTestVisible="False" />
+                                <Border x:Name="BoardPageFrame" Width="960" Height="540" Background="White"
+                                        BorderBrush="#D5DFEC" BorderThickness="1" CornerRadius="4" ClipToBounds="True"
+                                        PreviewMouseLeftButtonDown="PlaybackPointerDown" PreviewMouseLeftButtonUp="PlaybackPointerUp"
+                                        PreviewMouseMove="PlaybackPointerMove" LostMouseCapture="PlaybackCaptureLost">
+                                    <Grid ClipToBounds="True">
+                                    <Image x:Name="OutgoingPage" Stretch="Fill" Visibility="Collapsed" IsHitTestVisible="False" />
+                                    <Canvas x:Name="BoardCanvas" Focusable="True" KeyboardNavigation.IsTabStop="False" Width="960" Height="540" Background="White"
+                                            ClipToBounds="True" PreviewMouseLeftButtonDown="BoardCanvas_PreviewMouseLeftButtonDown"
+                                            PreviewMouseMove="BoardCanvas_PreviewMouseMove"
+                                            PreviewMouseLeftButtonUp="BoardCanvas_PreviewMouseLeftButtonUp"
+                                            PreviewStylusDown="BoardCanvas_PreviewStylusDown"
+                                            PreviewStylusMove="BoardCanvas_PreviewStylusMove"
+                                            PreviewStylusUp="BoardCanvas_PreviewStylusUp"
+                                            LostMouseCapture="BoardCanvas_LostMouseCapture"
+                                            LostStylusCapture="BoardCanvas_LostStylusCapture"
+                                            MouseLeftButtonDown="BoardCanvas_MouseLeftButtonDown"
+                                            ContextMenuOpening="BoardCanvas_ContextMenuOpening" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
                         </ScrollViewer>
                     </Grid>
                 </Border>

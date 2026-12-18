@@ -395,7 +395,10 @@ namespace SolidGeometry.Wpf
 
             drawing.DrawEllipse(new SolidColorBrush(Color.FromRgb(217, 119, 6)), null,
                 new Point(bounds.Left + 14, bounds.Top + 14), 3.5, 3.5);
-            var title = CreateFormattedText($"取出截面 · {section.ShapeName} ({section.Local2DPolygon.Count}边形)",
+            string titleText = section.IsCurvedBoundary
+                ? $"取出截面 · {section.ShapeName}"
+                : $"取出截面 · {section.ShapeName} ({section.Local2DPolygon.Count}边形)";
+            var title = CreateFormattedText(titleText,
                 11.5, Color.FromRgb(120, 53, 15), true);
             drawing.DrawText(title, new Point(bounds.Left + 23, bounds.Top + 6));
 
@@ -436,6 +439,35 @@ namespace SolidGeometry.Wpf
             drawing.DrawGeometry(secBrush, glowPen, geo);
             DrawClippedSectionHatch(drawing, geo, pts);
             drawing.DrawGeometry(null, edgePen, geo);
+
+            // For curved cross-sections (e.g. Sphere circle / Cylinder ellipse), show a clean radius label
+            // instead of 48 tiny overlapping polygon edge badges.
+            if (section.IsCurvedBoundary)
+            {
+                if (section.CurvedRadius > 1e-3 && section.ReferenceRadius > 1e-3 &&
+                    (section.ShapeName == "圆形" || section.ShapeName == "大圆"))
+                {
+                    Point centerPt = new Point(ox, oy);
+                    Point edgePt = new Point(ox + section.CurvedRadius * scale, oy);
+                    var radPen = new Pen(new SolidColorBrush(Color.FromRgb(180, 83, 9)), 1.3)
+                    {
+                        DashStyle = DashStyles.Dash
+                    };
+                    drawing.DrawLine(radPen, centerPt, edgePt);
+                    drawing.DrawEllipse(new SolidColorBrush(Color.FromRgb(180, 83, 9)), null, centerPt, 2.8, 2.8);
+
+                    double ratio = section.CurvedRadius / section.ReferenceRadius;
+                    var rTxt = CreateFormattedText($"r = {ratio.ToString("0.00", CultureInfo.InvariantCulture)}R",
+                        9.5, Color.FromRgb(120, 53, 15), true);
+                    Point mid = new Point((centerPt.X + edgePt.X) * 0.5, centerPt.Y - 12);
+                    var pill = new Rect(mid.X - rTxt.Width * 0.5 - 4, mid.Y - rTxt.Height * 0.5 - 1.5,
+                        rTxt.Width + 8, rTxt.Height + 3);
+                    drawing.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
+                        new Pen(new SolidColorBrush(Color.FromArgb(140, 217, 119, 6)), 0.8), pill, 4, 4);
+                    drawing.DrawText(rTxt, new Point(pill.Left + 4, pill.Top + 1.5));
+                }
+                return;
+            }
 
             // Edge length badges (cube edge length = 1.0a)
             for (int i = 0; i < pts.Count; i++)

@@ -48,7 +48,7 @@ namespace Whiteboard.App
 
             toolWindow.InsertCurveRequested += curve =>
             {
-                InsertFunctionCurveToBoard(curve, editingElementId);
+                InsertFunctionCurveToBoard(curve, editingElementId, toolWindow.ToolWorkspace?.PlotCanvas?.Viewport);
             };
             toolWindow.SnapshotRequested += (pngBytes, title) =>
             {
@@ -58,10 +58,13 @@ namespace Whiteboard.App
             toolWindow.ShowDialog();
         }
 
-        internal BoardElement InsertFunctionCurveToBoard(FunctionCurveState curve, string editingElementId = null)
+        internal BoardElement InsertFunctionCurveToBoard(
+            FunctionCurveState curve,
+            string editingElementId = null,
+            FunctionViewportState viewportOverride = null)
         {
             if (curve == null || ActivePage == null) return null;
-            BoardFunctionGraph boardGraph = BuildBoardFunctionGraphFromCurve(curve);
+            BoardFunctionGraph boardGraph = BuildBoardFunctionGraphFromCurve(curve, viewportOverride);
 
             if (!string.IsNullOrWhiteSpace(editingElementId))
             {
@@ -78,8 +81,8 @@ namespace Whiteboard.App
                 }
             }
 
-            double width = 520;
-            double height = curve.Family == FunctionFamily.Trigonometric ? 420 : 390;
+            double width = 580;
+            double height = curve.Family == FunctionFamily.Trigonometric ? 390 : 370;
             double left = Math.Max(16, ((_document?.CanvasWidth ?? 960) - width) * 0.5);
             double top = Math.Max(16, ((_document?.CanvasHeight ?? 540) - height) * 0.5);
 
@@ -106,6 +109,8 @@ namespace Whiteboard.App
                 }
 
                 string cleanName = string.IsNullOrWhiteSpace(suggestedTitle) ? "函数图像" : suggestedTitle.Trim();
+                if (!cleanName.Contains("函数图像"))
+                    cleanName = "函数图像_" + cleanName;
                 BoardAsset asset = PngAsset(bitmap, cleanName + ".png");
 
                 double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
@@ -130,9 +135,13 @@ namespace Whiteboard.App
             }
         }
 
-        internal static BoardFunctionGraph BuildBoardFunctionGraphFromCurve(FunctionCurveState curve)
+        internal static BoardFunctionGraph BuildBoardFunctionGraphFromCurve(
+            FunctionCurveState curve,
+            FunctionViewportState viewportOverride = null)
         {
-            FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(curve);
+            FunctionViewportState vp = viewportOverride != null
+                ? viewportOverride.Clone()
+                : FunctionFamilyAnalyzer.BuildRecommendedViewport(curve);
             string safeExpr = BuildLegacySafeExpression(curve);
             double a = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("a", 1)) : 1;
             double b = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("b", 0)) : 0;
@@ -157,7 +166,9 @@ namespace Whiteboard.App
                 CoefficientA = a,
                 CoefficientB = b,
                 CoefficientC = c,
-                CurveStateJson = curve.ToJson()
+                CurveStateJson = curve.ToJson(),
+                ShowGrid = vp.ShowGrid,
+                ShowAxisTicks = vp.ShowAxisTicks
             };
             graph.Validate();
             return graph;
@@ -256,6 +267,14 @@ namespace Whiteboard.App
             destination.CoefficientB = source.CoefficientB;
             destination.CoefficientC = source.CoefficientC;
             destination.CurveStateJson = source.CurveStateJson;
+            destination.XMinimum = source.XMinimum;
+            destination.XMaximum = source.XMaximum;
+            destination.YMinimum = source.YMinimum;
+            destination.YMaximum = source.YMaximum;
+            destination.XTick = source.XTick;
+            destination.YTick = source.YTick;
+            destination.ShowGrid = source.ShowGrid;
+            destination.ShowAxisTicks = source.ShowAxisTicks;
         }
 
         private sealed class FunctionGraphEditState
@@ -274,6 +293,50 @@ namespace Whiteboard.App
             graph.FunctionGraph = state.Graph.Clone();
             graph.Width = state.Width;
             graph.Height = state.Height;
+        }
+
+        private void FunctionGraph_EditRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode) return;
+            string elementId = (sender as FunctionGraphControl)?.Tag as string;
+            BoardElement element = FindElement(elementId);
+            if (element != null)
+                EditFunctionGraph(element);
+        }
+
+        private void FunctionGraph_BringToFrontRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode) return;
+            string elementId = (sender as FunctionGraphControl)?.Tag as string;
+            BoardElement element = FindElement(elementId);
+            if (element == null) return;
+            SelectOnly(element.Id);
+            MoveLayerToFront_Click(this, new RoutedEventArgs());
+        }
+
+        private void FunctionGraph_CloneRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode || ActivePage == null) return;
+            string elementId = (sender as FunctionGraphControl)?.Tag as string;
+            BoardElement source = FindElement(elementId);
+            if (source == null) return;
+
+            BoardElement clone = CloneElement(source, Guid.NewGuid().ToString("N"));
+            double canvasW = _document?.CanvasWidth > 100 ? _document.CanvasWidth : 960;
+            double canvasH = _document?.CanvasHeight > 100 ? _document.CanvasHeight : 540;
+            clone.Left = Math.Max(0, Math.Min(canvasW - clone.Width, source.Left + 24));
+            clone.Top = Math.Max(0, Math.Min(canvasH - clone.Height, source.Top + 24));
+            AddElement(clone, "克隆函数图像");
+        }
+
+        private void FunctionGraph_DeleteRequested(object sender, EventArgs e)
+        {
+            if (_isPreviewMode) return;
+            string elementId = (sender as FunctionGraphControl)?.Tag as string;
+            BoardElement element = FindElement(elementId);
+            if (element == null) return;
+            SelectOnly(element.Id);
+            DeleteSelectedElement();
         }
     }
 }

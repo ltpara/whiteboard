@@ -332,6 +332,33 @@ namespace Whiteboard.App.Tests
             history.Undo();
             page.Strokes.Remove(switchCircle);
 
+            // Verify freshly inserted narrow SolidGeometry toolbar is NEVER layout-clipped and Delete button works end-to-end
+            int countBeforeDeleteTest = page.Elements.Count;
+            Call(main, "AddSolidGeometry_Click", null, new RoutedEventArgs());
+            BoardElement freshSolid = page.Elements.Last();
+            Assert(freshSolid.Type == BoardElementType.SolidGeometry && page.Elements.Count == countBeforeDeleteTest + 1,
+                "AddSolidGeometry_Click did not insert a new solid geometry element.");
+            SolidGeometryControl freshCtrl = FindSolidGeometryControl(main, freshSolid);
+            Assert(freshCtrl != null && freshCtrl.Workspace.ShowSelectionChrome,
+                "Freshly inserted solid geometry did not show its floating action toolbar.");
+            freshCtrl.Measure(new Size(freshSolid.Width, freshSolid.Height));
+            freshCtrl.Arrange(new Rect(0, 0, freshSolid.Width, freshSolid.Height));
+            freshCtrl.UpdateLayout();
+            Button solidDeleteBtn = freshCtrl.Workspace.Toolbar.DeleteButton;
+            Assert(solidDeleteBtn != null && solidDeleteBtn.Visibility == Visibility.Visible &&
+                freshCtrl.Workspace.Toolbar.ActualWidth >= 460 &&
+                solidDeleteBtn.ActualWidth >= 38,
+                $"SolidGeometry toolbar delete button was clipped or hidden on a {freshSolid.Width}px wide solid (toolbarW={freshCtrl.Workspace.Toolbar.ActualWidth:F1}, delBtnW={solidDeleteBtn?.ActualWidth:F1}).");
+            solidDeleteBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(page.Elements.Count == countBeforeDeleteTest && !page.Elements.Any(e => e.Id == freshSolid.Id),
+                "Clicking SolidGeometry toolbar Delete button did not remove the solid geometry element.");
+            history.Undo();
+            Assert(page.Elements.Count == countBeforeDeleteTest + 1 && page.Elements.Any(e => e.Id == freshSolid.Id),
+                "Undoing SolidGeometry toolbar Delete did not restore the solid geometry element.");
+            history.Redo();
+            Assert(page.Elements.Count == countBeforeDeleteTest,
+                "Redoing SolidGeometry toolbar Delete did not remove the element again.");
+
             // Teaching mode entry opens sketch & AI box-select overlays cleanly, switches active tool to Select upon recognition, and respects isolation
             Call(main, "StartTeaching_Click", null, new RoutedEventArgs());
             Get<Button>(main, "TeachingSolidGeometry").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -341,6 +368,16 @@ namespace Whiteboard.App.Tests
             Assert(overlay.Visibility == Visibility.Collapsed &&
                 Get<object>(main, "_activeTool").ToString() == "Select",
                 "Recognizing a solid in teaching mode did not switch active tool to Select for immediate touch interaction.");
+            // Also verify deleting a recognized solid via toolbar Delete button works in Teaching Mode
+            BoardPage teachingPage = Get<BoardDocument>(main, "_document").Pages[0];
+            BoardElement teachSolid = teachingPage.Elements.Last();
+            SolidGeometryControl teachCtrl = FindSolidGeometryControl(main, teachSolid);
+            Assert(teachCtrl != null && teachCtrl.Workspace.ShowSelectionChrome &&
+                teachCtrl.Workspace.Toolbar.DeleteButton.Visibility == Visibility.Visible,
+                "Solid recognized in teaching mode did not expose its Delete button.");
+            teachCtrl.Workspace.Toolbar.DeleteButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(!teachingPage.Elements.Any(e => e.Id == teachSolid.Id),
+                "Clicking Delete button on solid toolbar in teaching mode did not delete the solid.");
             teachAiRecBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert(boxOverlay.Visibility == Visibility.Visible,
                 "Teaching mode AI识别 button did not open the box-select recognition overlay.");

@@ -149,13 +149,29 @@ namespace ClassroomAi.Core.Feedback
             if (string.Equals(exactOriginal, suggestion, StringComparison.Ordinal))
                 return null;
 
-            // Filter excessive whole-sentence rewrites on longer inputs (plan 3.2(1): >70% of source length).
+            // If a small LLM returned the whole sentence when only 1-3 words actually changed
+            // (e.g. "Can you tell me what is happen with the weather." -> "...what is happening..."),
+            // trim identical leading/trailing words to recover the exact minimal diff instead of dropping it.
             string trimmedSource = source.Trim();
             if (trimmedSource.Length >= 25 &&
                 resolvedLength > trimmedSource.Length * 0.70 &&
                 CountWords(exactOriginal) >= 6)
             {
-                return null;
+                if (TryNarrowWholeSentenceCorrection(
+                    exactOriginal, suggestion,
+                    out int deltaStart, out string narrowedOriginal, out string narrowedSuggestion) &&
+                    CountWords(narrowedOriginal) <= 3 &&
+                    narrowedOriginal.Length <= trimmedSource.Length * 0.45)
+                {
+                    resolvedStart += deltaStart;
+                    resolvedLength = narrowedOriginal.Length;
+                    exactOriginal = narrowedOriginal;
+                    suggestion = narrowedSuggestion;
+                }
+                else
+                {
+                    return null;
+                }
             }
 
             // Preserve leading capitalization if the original fragment starts a sentence and model lowercased it.
@@ -282,6 +298,82 @@ namespace ClassroomAi.Core.Feedback
             bool rightOk = end == text.Length || !char.IsLetterOrDigit(text[end]);
             return leftOk && rightOk;
         }
+
+        private static bool TryNarrowWholeSentenceCorrection(
+            string original,
+            string suggestion,
+            out int deltaStart,
+            out string narrowedOriginal,
+            out string narrowedSuggestion)
+        {
+            deltaStart = 0;
+            narrowedOriginal = original;
+            narrowedSuggestion = suggestion;
+            if (string.IsNullOrEmpty(original) || string.IsNullOrEmpty(suggestion))
+                return false;
+
+            // Trim common word-aligned prefix
+            int origStart = 0;
+            int suggStart = 0;
+            int minLen = Math.Min(original.Length, suggestion.Length);
+            int lastSpaceBoundary = 0;
+            int idx = 0;
+            while (idx < minLen && original[idx] == suggestion[idx])
+            {
+                if (char.IsWhiteSpace(original[idx]))
+                    lastSpaceBoundary = idx + 1;
+                idx++;
+            }
+            origStart = lastSpaceBoundary;
+            suggStart = lastSpaceBoundary;
+
+            // Trim trailing sentence punctuation difference (e.g. '.' vs '?') so we can compare trailing words cleanly
+            int origEnd = original.Length;
+            int suggEnd = suggestion.Length;
+            if (origEnd > origStart && suggEnd > suggStart &&
+                IsSentenceEndPunct(original[origEnd - 1]) && IsSentenceEndPunct(suggestion[suggEnd - 1]))
+            {
+                origEnd--;
+                suggEnd--;
+            }
+
+            // Trim common word-aligned suffix
+            int origTail = origEnd;
+            int suggTail = suggEnd;
+            int bestOrigEnd = origEnd;
+            int bestSuggEnd = suggEnd;
+            while (origTail > origStart && suggTail > suggStart &&
+                   original[origTail - 1] == suggestion[suggTail - 1])
+            {
+                origTail--;
+                suggTail--;
+                if (char.IsWhiteSpace(original[origTail]))
+                {
+                    bestOrigEnd = origTail;
+                    bestSuggEnd = suggTail;
+                }
+            }
+
+            if (bestOrigEnd <= origStart || bestSuggEnd <= suggStart)
+                return false;
+
+            string candOrig = original.Substring(origStart, bestOrigEnd - origStart).Trim();
+            string candSugg = suggestion.Substring(suggStart, bestSuggEnd - suggStart).Trim();
+            if (candOrig.Length == 0 || candSugg.Length == 0 ||
+                string.Equals(candOrig, candSugg, StringComparison.Ordinal))
+                return false;
+
+            int leadingTrim = original.IndexOf(candOrig, origStart, StringComparison.Ordinal);
+            if (leadingTrim < 0) return false;
+
+            deltaStart = leadingTrim;
+            narrowedOriginal = candOrig;
+            narrowedSuggestion = candSugg;
+            return true;
+        }
+
+        private static bool IsSentenceEndPunct(char c) =>
+            c == '.' || c == '?' || c == '!' || c == '。' || c == '？' || c == '！';
 
         private static int CountWords(string text)
         {

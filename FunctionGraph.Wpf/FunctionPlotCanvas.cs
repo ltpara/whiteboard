@@ -25,6 +25,7 @@ namespace FunctionGraph.Wpf
         private string _activeCurveId;
         private bool _isDarkBoard;
         private bool _showKeyPoints = true;
+        private bool _showFormulaBadge = true;
         private bool _isPanning;
         private Point _panStartPoint;
         private double _panStartXMin, _panStartXMax, _panStartYMin, _panStartYMax;
@@ -45,6 +46,10 @@ namespace FunctionGraph.Wpf
         {
             ClipToBounds = true;
             Focusable = true;
+            SnapsToDevicePixels = true;
+            UseLayoutRounding = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             Cursor = Cursors.Hand;
             MouseLeftButtonDown += OnMouseLeftButtonDown;
             MouseMove += OnMouseMove;
@@ -81,6 +86,17 @@ namespace FunctionGraph.Wpf
             {
                 if (_showKeyPoints == value) return;
                 _showKeyPoints = value;
+                InvalidateVisual();
+            }
+        }
+
+        public bool ShowFormulaBadge
+        {
+            get => _showFormulaBadge;
+            set
+            {
+                if (_showFormulaBadge == value) return;
+                _showFormulaBadge = value;
                 InvalidateVisual();
             }
         }
@@ -177,10 +193,14 @@ namespace FunctionGraph.Wpf
 
         public void ResetViewportForActiveCurve()
         {
+            bool keepGrid = _viewport?.ShowGrid ?? true;
+            bool keepTicks = _viewport?.ShowAxisTicks ?? true;
             FunctionCurveState active = _curves.FirstOrDefault(c => c.Id == _activeCurveId) ?? _curves.LastOrDefault();
             _viewport = active != null
-                ? FunctionFamilyAnalyzer.BuildRecommendedViewport(active)
-                : new FunctionViewportState();
+                ? FunctionFamilyAnalyzer.BuildRecommendedViewport(active, _isDarkBoard)
+                : new FunctionViewportState { DarkBoardTheme = _isDarkBoard };
+            _viewport.ShowGrid = keepGrid;
+            _viewport.ShowAxisTicks = keepTicks;
             InvalidateVisual();
             ViewportChanged?.Invoke();
         }
@@ -227,10 +247,10 @@ namespace FunctionGraph.Wpf
         private void DrawPlot(DrawingContext dc, double width, double height)
         {
             Color bgColor = _isDarkBoard ? Color.FromRgb(14, 38, 30) : Color.FromRgb(255, 255, 255);
-            Color gridMinorColor = _isDarkBoard ? Color.FromArgb(30, 148, 210, 189) : Color.FromRgb(241, 245, 249);
-            Color gridMajorColor = _isDarkBoard ? Color.FromArgb(62, 167, 243, 208) : Color.FromRgb(226, 232, 240);
-            Color axisColor = _isDarkBoard ? Color.FromRgb(226, 245, 235) : Color.FromRgb(51, 65, 85);
-            Color tickTextColor = _isDarkBoard ? Color.FromRgb(186, 224, 208) : Color.FromRgb(100, 116, 139);
+            Color gridMinorColor = _isDarkBoard ? Color.FromArgb(26, 148, 210, 189) : Color.FromRgb(234, 238, 244);
+            Color gridMajorColor = _isDarkBoard ? Color.FromArgb(66, 167, 243, 208) : Color.FromRgb(196, 204, 216);
+            Color axisColor = _isDarkBoard ? Color.FromRgb(226, 245, 235) : Color.FromRgb(36, 44, 56);
+            Color tickTextColor = _isDarkBoard ? Color.FromRgb(186, 224, 208) : Color.FromRgb(55, 65, 81);
 
             dc.DrawRectangle(new SolidColorBrush(bgColor), null, new Rect(0, 0, width, height));
 
@@ -245,17 +265,18 @@ namespace FunctionGraph.Wpf
             double ToScreenY(double wy) => height - (wy - yMin) / spanY * height;
 
             double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            var uiTypeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
-            var mathTypeface = new Typeface(new FontFamily("Cambria Math, Georgia, Segoe UI"), FontStyles.Italic, FontWeights.SemiBold, FontStretches.Normal);
+            var uiTypeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+            var mathTypeface = new Typeface(new FontFamily("Cambria Math, Georgia, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-            // Grid lines
+            // Grid lines (Seewo-style 5 minor subdivisions per major grid interval)
             var minorPen = new Pen(new SolidColorBrush(gridMinorColor), 1.0);
             var majorPen = new Pen(new SolidColorBrush(gridMajorColor), 1.0);
             minorPen.Freeze();
             majorPen.Freeze();
 
-            double xStep = _viewport.UsePiTicks ? ChoosePiStep(spanX) : ChooseNiceStep(spanX, 10);
-            double yStep = ChooseNiceStep(spanY, 8);
+            double xStep = _viewport.UsePiTicks ? ChoosePiStep(spanX) : ChooseNiceStep(spanX, 6);
+            double yStep = ChooseNiceStep(spanY, 6);
+            int subDivs = _viewport.UsePiTicks ? 2 : 5;
 
             if (_viewport.ShowGrid)
             {
@@ -263,28 +284,34 @@ namespace FunctionGraph.Wpf
                 for (double x = startX; x <= xMax + xStep * 0.5; x += xStep)
                 {
                     double sx = ToScreenX(x);
-                    if (sx < 0 || sx > width) continue;
-                    dc.DrawLine(majorPen, new Point(sx, 0), new Point(sx, height));
-                    double halfX = ToScreenX(x + xStep * 0.5);
-                    if (halfX >= 0 && halfX <= width)
-                        dc.DrawLine(minorPen, new Point(halfX, 0), new Point(halfX, height));
+                    if (sx >= 0 && sx <= width)
+                        dc.DrawLine(majorPen, new Point(sx, 0), new Point(sx, height));
+                    for (int s = 1; s < subDivs; s++)
+                    {
+                        double subX = ToScreenX(x + xStep * s / subDivs);
+                        if (subX >= 0 && subX <= width)
+                            dc.DrawLine(minorPen, new Point(subX, 0), new Point(subX, height));
+                    }
                 }
 
                 double startY = Math.Floor(yMin / yStep) * yStep;
                 for (double y = startY; y <= yMax + yStep * 0.5; y += yStep)
                 {
                     double sy = ToScreenY(y);
-                    if (sy < 0 || sy > height) continue;
-                    dc.DrawLine(majorPen, new Point(0, sy), new Point(width, sy));
-                    double halfY = ToScreenY(y + yStep * 0.5);
-                    if (halfY >= 0 && halfY <= height)
-                        dc.DrawLine(minorPen, new Point(0, halfY), new Point(width, halfY));
+                    if (sy >= 0 && sy <= height)
+                        dc.DrawLine(majorPen, new Point(0, sy), new Point(width, sy));
+                    for (int s = 1; s < subDivs; s++)
+                    {
+                        double subY = ToScreenY(y + yStep * s / subDivs);
+                        if (subY >= 0 && subY <= height)
+                            dc.DrawLine(minorPen, new Point(0, subY), new Point(width, subY));
+                    }
                 }
             }
 
             // Axes
             var axisBrush = new SolidColorBrush(axisColor);
-            var axisPen = new Pen(axisBrush, 1.6);
+            var axisPen = new Pen(axisBrush, 1.5);
             axisPen.Freeze();
             var tickBrush = new SolidColorBrush(tickTextColor);
 
@@ -297,47 +324,71 @@ namespace FunctionGraph.Wpf
             {
                 dc.DrawLine(axisPen, new Point(0, originY), new Point(width - 4, originY));
                 DrawArrowHead(dc, axisBrush, new Point(width - 4, originY), 1, 0);
-                DrawLabel(dc, "x", mathTypeface, 14, axisBrush, new Point(width - 18, originY - 22), dpi);
+                DrawLabel(dc, "x", mathTypeface, 14, axisBrush, new Point(width - 16, originY - 22), dpi);
             }
             if (originX >= 0 && originX <= width)
             {
                 dc.DrawLine(axisPen, new Point(originX, height), new Point(originX, 4));
                 DrawArrowHead(dc, axisBrush, new Point(originX, 4), 0, -1);
-                DrawLabel(dc, "y", mathTypeface, 14, axisBrush, new Point(originX + 8, 6), dpi);
+                double yLblX = originX + 8 <= width - 16 ? originX + 8 : originX - 18;
+                DrawLabel(dc, "y", mathTypeface, 14, axisBrush, new Point(yLblX, 4), dpi);
             }
-            if (originX >= 0 && originX <= width && originY >= 0 && originY <= height)
+            if (_viewport.ShowAxisTicks && originX >= 0 && originX <= width && originY >= 0 && originY <= height)
             {
-                DrawLabel(dc, "O", mathTypeface, 12, tickBrush, new Point(originX - 15, originY + 4), dpi);
-            }
-
-            // Tick labels
-            double firstTickX = Math.Floor(xMin / xStep) * xStep;
-            for (double x = firstTickX; x <= xMax + xStep * 0.5; x += xStep)
-            {
-                if (Math.Abs(x) < xStep * 0.15) continue;
-                double sx = ToScreenX(x);
-                if (sx < 18 || sx > width - 26) continue;
-                if (originY >= 0 && originY <= height)
-                    dc.DrawLine(axisPen, new Point(sx, originY - 3.5), new Point(sx, originY + 3.5));
-
-                string txt = _viewport.UsePiTicks ? FormatPiTick(x) : FormatTick(x);
-                var ft = CreateFormattedText(txt, uiTypeface, 11, tickBrush, dpi);
-                dc.DrawText(ft, new Point(sx - ft.Width * 0.5, clampedAxisY + 6));
+                DrawLabel(dc, "0", uiTypeface, 12, tickBrush, new Point(originX - 12, originY + 4), dpi);
             }
 
-            double firstTickY = Math.Floor(yMin / yStep) * yStep;
-            for (double y = firstTickY; y <= yMax + yStep * 0.5; y += yStep)
+            // Tick marks and labels (controlled by ShowAxisTicks)
+            if (_viewport.ShowAxisTicks)
             {
-                if (Math.Abs(y) < yStep * 0.15) continue;
-                double sy = ToScreenY(y);
-                if (sy < 14 || sy > height - 18) continue;
-                if (originX >= 0 && originX <= width)
-                    dc.DrawLine(axisPen, new Point(originX - 3.5, sy), new Point(originX + 3.5, sy));
+                double firstTickX = Math.Floor(xMin / xStep) * xStep;
+                for (double x = firstTickX; x <= xMax + xStep * 0.5; x += xStep)
+                {
+                    if (originY >= 0 && originY <= height)
+                    {
+                        for (int s = 1; s < subDivs; s++)
+                        {
+                            double subSx = ToScreenX(x + xStep * s / subDivs);
+                            if (subSx >= 4 && subSx <= width - 14)
+                                dc.DrawLine(axisPen, new Point(subSx, originY), new Point(subSx, originY + 3.0));
+                        }
+                    }
 
-                string txt = FormatTick(y);
-                var ft = CreateFormattedText(txt, uiTypeface, 11, tickBrush, dpi);
-                double tx = Math.Max(4, clampedAxisX - ft.Width - 8);
-                dc.DrawText(ft, new Point(tx, sy - ft.Height * 0.5));
+                    if (Math.Abs(x) < xStep * 0.15) continue;
+                    double sx = ToScreenX(x);
+                    if (sx < 18 || sx > width - 26) continue;
+                    if (originY >= 0 && originY <= height)
+                        dc.DrawLine(axisPen, new Point(sx, originY), new Point(sx, originY + 5.0));
+
+                    string txt = _viewport.UsePiTicks ? FormatPiTick(x) : FormatTick(x);
+                    var ft = CreateFormattedText(txt, uiTypeface, 12, tickBrush, dpi);
+                    dc.DrawText(ft, new Point(sx - ft.Width * 0.5, clampedAxisY + 6));
+                }
+
+                double firstTickY = Math.Floor(yMin / yStep) * yStep;
+                for (double y = firstTickY; y <= yMax + yStep * 0.5; y += yStep)
+                {
+                    if (originX >= 0 && originX <= width)
+                    {
+                        for (int s = 1; s < subDivs; s++)
+                        {
+                            double subSy = ToScreenY(y + yStep * s / subDivs);
+                            if (subSy >= 14 && subSy <= height - 4)
+                                dc.DrawLine(axisPen, new Point(originX, subSy), new Point(originX + 3.0, subSy));
+                        }
+                    }
+
+                    if (Math.Abs(y) < yStep * 0.15) continue;
+                    double sy = ToScreenY(y);
+                    if (sy < 22 || sy > height - 18) continue;
+                    if (originX >= 0 && originX <= width)
+                        dc.DrawLine(axisPen, new Point(originX, sy), new Point(originX + 5.0, sy));
+
+                    string txt = FormatTick(y);
+                    var ft = CreateFormattedText(txt, uiTypeface, 12, tickBrush, dpi);
+                    double tx = Math.Max(4, clampedAxisX - ft.Width - 7);
+                    dc.DrawText(ft, new Point(tx, sy - ft.Height * 0.5));
+                }
             }
 
             // Empty canvas prompt
@@ -381,10 +432,11 @@ namespace FunctionGraph.Wpf
                 }
             }
 
-            // Top-left floating legend pill for active curve
+            // Top-left floating legend pill for active curve (optional when host renders its own bottom-left card)
             if (active != null)
             {
-                DrawActiveFormulaBadge(dc, active, ParseColor(active.ColorHex, _isDarkBoard), dpi);
+                if (_showFormulaBadge)
+                    DrawActiveFormulaBadge(dc, active, ParseColor(active.ColorHex, _isDarkBoard), dpi);
                 DrawInteractionHint(dc, width, height, ParseColor(active.ColorHex, _isDarkBoard), uiTypeface, dpi);
             }
         }
@@ -636,11 +688,11 @@ namespace FunctionGraph.Wpf
                 double pw = ft.Width + 20;
                 double ph = ft.Height + 10;
                 double x = Math.Max(10, (width - pw) * 0.5);
-                double y = Math.Max(10, height - ph - 10);
+                double y = 10;
                 dc.DrawRoundedRectangle(bg, border, new Rect(x, y, pw, ph), 12, 12);
                 dc.DrawText(ft, new Point(x + 10, y + 5));
             }
-            else
+            else if (_showFormulaBadge)
             {
                 string msg = "单击拖拽漫游 · 双击函数图进入拖线改参";
                 var fg = new SolidColorBrush(_isDarkBoard ? Color.FromArgb(185, 203, 235, 220) : Color.FromRgb(100, 116, 139));
@@ -648,7 +700,7 @@ namespace FunctionGraph.Wpf
                 var ft = CreateFormattedText(msg, uiTypeface, 11, fg, dpi);
                 double pw = ft.Width + 16;
                 double ph = ft.Height + 8;
-                double x = Math.Max(10, width - pw - 12);
+                double x = 12;
                 double y = Math.Max(10, height - ph - 10);
                 dc.DrawRoundedRectangle(bg, null, new Rect(x, y, pw, ph), 8, 8);
                 dc.DrawText(ft, new Point(x + 8, y + 4));

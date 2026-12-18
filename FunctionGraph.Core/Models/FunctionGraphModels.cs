@@ -183,6 +183,14 @@ namespace FunctionGraph.Core.Models
         [DataMember(Order = 6)] public bool UsePiTicks { get; set; }
         [DataMember(Order = 7)] public bool ShowGrid { get; set; } = true;
         [DataMember(Order = 8)] public bool DarkBoardTheme { get; set; }
+        [DataMember(Order = 9)] public bool ShowAxisTicks { get; set; } = true;
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ShowGrid = true;
+            ShowAxisTicks = true;
+        }
 
         public FunctionViewportState Clone() => new FunctionViewportState
         {
@@ -194,7 +202,8 @@ namespace FunctionGraph.Core.Models
             YTick = YTick,
             UsePiTicks = UsePiTicks,
             ShowGrid = ShowGrid,
-            DarkBoardTheme = DarkBoardTheme
+            DarkBoardTheme = DarkBoardTheme,
+            ShowAxisTicks = ShowAxisTicks
         };
     }
 

@@ -70,12 +70,16 @@ namespace SolidGeometry.Wpf
 
         private readonly Popup _sectionPopup;
         private readonly Button _pick3SectionBtn;
+        private readonly TextBlock _sectionPresetHeader;
+        private readonly UniformGrid _sectionPresetGrid;
         private readonly CheckBox _horizontalSectionToggle;
         private readonly Slider _horizontalSectionSlider;
         private readonly Slider _normalOffsetSlider;
         private readonly Slider _splitGapSlider;
         private readonly CheckBox _extractCardToggle;
         private readonly UniformGrid _tiltButtonsGrid;
+        private SolidGeometryKind? _populatedSectionPresetKind;
+        private Style _panelActionButtonStyle;
 
         private readonly List<Button> _panelActionButtons = new List<Button>();
         private readonly List<ComboBox> _styledCombos = new List<ComboBox>();
@@ -230,10 +234,10 @@ namespace SolidGeometry.Wpf
             (_unfoldPopup, _unfoldSlider, _netPatternSelector) = BuildUnfoldPopup(_unfoldBtn);
             (_fillPopup, _renderModeSelector, _opacitySlider, _hiddenEdgesCheck, _perspectiveCheck, _groundShadowCheck, _paintWholeRadio, _paintFaceRadio) = BuildFillPopup(_fillBtn);
             (_threeViewPopup, _threeViewsToggle) = BuildThreeViewPopup(_threeViewBtn);
-            (_sectionPopup, _pick3SectionBtn, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
+            (_sectionPopup, _pick3SectionBtn, _sectionPresetHeader, _sectionPresetGrid, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
 
-            Style panelBtnStyle = BuildPopupActionButtonStyle();
-            foreach (Button b in _panelActionButtons) b.Style = panelBtnStyle;
+            _panelActionButtonStyle = BuildPopupActionButtonStyle();
+            foreach (Button b in _panelActionButtons) b.Style = _panelActionButtonStyle;
             Style comboStyle = BuildLightComboBoxStyle();
             foreach (ComboBox cb in _styledCombos) cb.Style = comboStyle;
 
@@ -298,6 +302,7 @@ namespace SolidGeometry.Wpf
         // Public accessors preserved for thin host adapters and automated UI verification
         public ComboBox KindSelector => _kindSelector;
         public Button SnapshotButton => _snapshotBtn;
+        public Button DeleteButton => _deleteBtn;
         public ComboBox ColumnsSelector => _columnsSelector;
         public ComboBox RowsSelector => _rowsSelector;
         public ComboBox LayersSelector => _layersSelector;
@@ -728,7 +733,7 @@ namespace SolidGeometry.Wpf
             container.Children.Add(btn);
         }
 
-        private (Popup, Button, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
+        private (Popup, Button, TextBlock, UniformGrid, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
         {
             var panel = new StackPanel { Width = 314 };
             panel.Children.Add(CreateSectionHeader("任意切面绘制与调节"));
@@ -757,22 +762,9 @@ namespace SolidGeometry.Wpf
             drawRow.Children.Add(lineCutBtn);
             panel.Children.Add(drawRow);
 
-            panel.Children.Add(CreateFieldLabel("经典截面快捷预设"));
+            var presetHeader = CreateFieldLabel("经典截面快捷预设");
+            panel.Children.Add(presetHeader);
             var presetGrid = new UniformGrid { Columns = 3, Margin = new Thickness(0, 1, 0, 5) };
-            AddSectionPresetButton(presetGrid, "正三角形", "EquilateralTriangle");
-            AddSectionPresetButton(presetGrid, "对角矩形", "DiagonalRectangle");
-            AddSectionPresetButton(presetGrid, "等腰梯形", "Trapezoid");
-            AddSectionPresetButton(presetGrid, "五边形", "Pentagon");
-            AddSectionPresetButton(presetGrid, "正六边形", "RegularHexagon");
-            var clearSecBtn = CreatePanelActionButton("清除切面");
-            clearSecBtn.Height = 30;
-            clearSecBtn.Click += (s, e) =>
-            {
-                ApplyDiscreteEdit("清除切面", st => st.ClearSection());
-                ExtractSectionCardToggled?.Invoke(this, false);
-                _extractCardToggle.IsChecked = false;
-            };
-            presetGrid.Children.Add(clearSecBtn);
             panel.Children.Add(presetGrid);
 
             // Place Normal Translate & 3D Split sliders side-by-side to keep popup compact
@@ -782,7 +774,7 @@ namespace SolidGeometry.Wpf
             var normalSlider = new Slider { Minimum = -1.25, Maximum = 1.25, Value = 0, Height = 20 };
             HookSlider(normalSlider, "平移切面", val =>
             {
-                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
                 _state.SetSectionNormalOffset(SolidGeometryState.Clamp(val, minOff, maxOff));
             });
             normalCol.Children.Add(normalSlider);
@@ -834,7 +826,82 @@ namespace SolidGeometry.Wpf
             horizRow.Children.Add(horizSlider);
             panel.Children.Add(horizRow);
 
-            return (WrapPopup(target, panel), pick3Btn, horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
+            return (WrapPopup(target, panel), pick3Btn, presetHeader, presetGrid, horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
+        }
+
+        private void RebuildSectionPresetButtons(SolidGeometryKind kind)
+        {
+            if (_populatedSectionPresetKind == kind) return;
+            _populatedSectionPresetKind = kind;
+            foreach (UIElement existing in _sectionPresetGrid.Children)
+            {
+                if (existing is Button existingBtn) _panelActionButtons.Remove(existingBtn);
+            }
+            _sectionPresetGrid.Children.Clear();
+
+            (string Label, string Key)[] presets;
+            if (kind == SolidGeometryKind.Sphere)
+            {
+                _sectionPresetHeader.Text = "球体截面预设（任意平面截球均为圆形）";
+                presets = new[]
+                {
+                    ("水平大圆", "SphereHorizontalGreat"),
+                    ("竖直大圆", "SphereVerticalGreat"),
+                    ("斜切大圆", "SphereTiltedGreat"),
+                    ("偏心小圆", "SphereOffsetSmall"),
+                    ("高纬小圆", "SphereHighLatSmall")
+                };
+            }
+            else if (kind == SolidGeometryKind.Cylinder)
+            {
+                _sectionPresetHeader.Text = "圆柱经典截面预设";
+                presets = new[]
+                {
+                    ("水平圆形", "CylinderHorizontalCircle"),
+                    ("轴截面矩形", "CylinderAxialRect"),
+                    ("斜切椭圆", "CylinderTiltedEllipse"),
+                    ("竖直矩形", "CylinderVerticalRect"),
+                    ("斜切拱形", "CylinderArch")
+                };
+            }
+            else if (kind == SolidGeometryKind.Cone)
+            {
+                _sectionPresetHeader.Text = "圆锥经典截面预设";
+                presets = new[]
+                {
+                    ("轴截面△", "ConeAxialTriangle"),
+                    ("水平圆形", "ConeHorizontalCircle"),
+                    ("斜切椭圆", "ConeTiltedEllipse"),
+                    ("抛物线面", "ConeParabola"),
+                    ("双曲线面", "ConeHyperbola")
+                };
+            }
+            else
+            {
+                _sectionPresetHeader.Text = "经典截面快捷预设";
+                presets = new[]
+                {
+                    ("正三角形", "EquilateralTriangle"),
+                    ("对角矩形", "DiagonalRectangle"),
+                    ("等腰梯形", "Trapezoid"),
+                    ("五边形", "Pentagon"),
+                    ("正六边形", "RegularHexagon")
+                };
+            }
+
+            foreach (var preset in presets)
+                AddSectionPresetButton(_sectionPresetGrid, preset.Label, preset.Key);
+
+            var clearSecBtn = CreatePanelActionButton("清除切面");
+            clearSecBtn.Height = 30;
+            if (_panelActionButtonStyle != null) clearSecBtn.Style = _panelActionButtonStyle;
+            clearSecBtn.Click += (s, e) =>
+            {
+                ApplyDiscreteEdit("清除切面", st => st.ClearSection());
+                ExtractSectionCardToggled?.Invoke(this, false);
+                _extractCardToggle.IsChecked = false;
+            };
+            _sectionPresetGrid.Children.Add(clearSecBtn);
         }
 
         private void AddTiltButton(Panel container, string text, double deltaPitchDeg, double deltaYawDeg)
@@ -869,12 +936,13 @@ namespace SolidGeometry.Wpf
         {
             var btn = CreatePanelActionButton(text);
             btn.Height = 30;
+            if (_panelActionButtonStyle != null) btn.Style = _panelActionButtonStyle;
             btn.Click += (s, e) =>
             {
                 ApplyDiscreteEdit("应用" + text + "截面", st =>
                 {
                     if (st.Kind == SolidGeometryKind.Cube && st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
-                    st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(presetKey), 0.0);
+                    st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(presetKey, st.Kind), 0.0);
                     if (st.RenderMode == SolidRenderMode.Solid)
                         st.SetRenderMode(SolidRenderMode.Translucent);
                 });
@@ -958,10 +1026,11 @@ namespace SolidGeometry.Wpf
             _horizontalSectionSlider.IsEnabled = _interactive && _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Horizontal;
 
             _pick3SectionBtn.IsEnabled = _interactive && isCube;
+            RebuildSectionPresetButtons(_state.Kind);
             bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary;
             if (hasArbitrary && _state.SectionAnchors != null && _state.SectionAnchors.Count == 3)
             {
-                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
                 _normalOffsetSlider.Minimum = minOff;
                 _normalOffsetSlider.Maximum = Math.Max(minOff + 0.01, maxOff);
                 _normalOffsetSlider.Value = SolidGeometryState.Clamp(_state.SectionNormalOffset, minOff, maxOff);

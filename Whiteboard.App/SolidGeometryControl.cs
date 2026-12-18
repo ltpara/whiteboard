@@ -45,6 +45,7 @@ namespace Whiteboard.App
             Width = Math.Max(BoardSolidGeometry.MinimumWidth, width);
             Height = Math.Max(BoardSolidGeometry.MinimumHeight, height);
             Background = System.Windows.Media.Brushes.Transparent;
+            ClipToBounds = false;
 
             _workspace = new SolidGeometryWorkspace(_geometry.ToCoreState(), interactive)
             {
@@ -79,10 +80,11 @@ namespace Whiteboard.App
         public BoardSolidGeometry Geometry => _geometry.Clone();
         public SolidGeometryWorkspace Workspace => _workspace;
 
-        public void SetSelectionChrome(bool selected, bool placeToolbarBelowBox, double canvasScale = 1.0)
+        public void SetSelectionChrome(bool selected, bool placeToolbarBelowBox, double canvasScale = 1.0,
+            double elementLeft = double.NaN, double elementWidth = double.NaN, double canvasWidth = double.NaN)
         {
             _workspace.ShowSelectionChrome = selected;
-            _workspace.SetToolbarBelowBox(placeToolbarBelowBox, canvasScale);
+            _workspace.SetToolbarBelowBox(placeToolbarBelowBox, canvasScale, elementLeft, elementWidth, canvasWidth);
         }
 
         public void SetCanvasScale(double canvasScale)

@@ -16,6 +16,9 @@ namespace SolidGeometry.Core.Math3D
         public List<int> EdgeFaceIndices { get; } = new List<int>();
         public List<double> EdgeLengths { get; } = new List<double>();
         public string ShapeName { get; set; } = string.Empty;
+        public bool IsCurvedBoundary { get; set; }
+        public double CurvedRadius { get; set; }
+        public double ReferenceRadius { get; set; }
     }
 
     public sealed class SplitCubeResult
@@ -42,20 +45,31 @@ namespace SolidGeometry.Core.Math3D
                 Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[0].EdgeIndex, state.SectionAnchors[0].Parameter);
                 Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[1].EdgeIndex, state.SectionAnchors[1].Parameter);
                 Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[2].EdgeIndex, state.SectionAnchors[2].Parameter);
-                return ComputePlaneSection(mesh, p1, p2, p3, state.SectionNormalOffset, isCube: state.Kind == SolidGeometryKind.Cube);
+                return ComputePlaneSection(mesh, p1, p2, p3, state.SectionNormalOffset, state.Kind);
             }
 
             // Horizontal section (works for all solids)
+            if (state.Kind == SolidGeometryKind.Sphere)
+            {
+                const double sphereR = 1.15;
+                double zSphere = -sphereR + (2.0 * sphereR) * state.SectionPosition;
+                return ComputePlaneSectionByEquation(mesh, Vec3.UnitZ, zSphere, state.Kind);
+            }
+
             var allPoints = mesh.Faces.SelectMany(f => f.Vertices).ToList();
             if (allPoints.Count == 0) return empty;
             double minZ = allPoints.Min(p => p.Z);
             double maxZ = allPoints.Max(p => p.Z);
             double z = minZ + (maxZ - minZ) * state.SectionPosition;
-            return ComputePlaneSectionByEquation(mesh, Vec3.UnitZ, z, state.Kind == SolidGeometryKind.Cube);
+            return ComputePlaneSectionByEquation(mesh, Vec3.UnitZ, z, state.Kind);
         }
 
         public static CrossSectionResult ComputePlaneSection(SolidMesh mesh, Vec3 p1, Vec3 p2, Vec3 p3,
-            double normalOffset = 0.0, bool isCube = true)
+            double normalOffset = 0.0, bool isCube = true) =>
+            ComputePlaneSection(mesh, p1, p2, p3, normalOffset, isCube ? SolidGeometryKind.Cube : SolidGeometryKind.Cuboid);
+
+        public static CrossSectionResult ComputePlaneSection(SolidMesh mesh, Vec3 p1, Vec3 p2, Vec3 p3,
+            double normalOffset, SolidGeometryKind kind)
         {
             Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1);
             if (normal.Length < 1e-5)
@@ -68,10 +82,13 @@ namespace SolidGeometry.Core.Math3D
                 normal = -normal;
             }
             double d = Vec3.Dot(normal, p1) + normalOffset;
-            return ComputePlaneSectionByEquation(mesh, normal, d, isCube);
+            return ComputePlaneSectionByEquation(mesh, normal, d, kind);
         }
 
-        public static CrossSectionResult ComputePlaneSectionByEquation(SolidMesh mesh, Vec3 normal, double d, bool isCube)
+        public static CrossSectionResult ComputePlaneSectionByEquation(SolidMesh mesh, Vec3 normal, double d, bool isCube) =>
+            ComputePlaneSectionByEquation(mesh, normal, d, isCube ? SolidGeometryKind.Cube : SolidGeometryKind.Cuboid);
+
+        public static CrossSectionResult ComputePlaneSectionByEquation(SolidMesh mesh, Vec3 normal, double d, SolidGeometryKind kind)
         {
             var result = new CrossSectionResult
             {
@@ -79,6 +96,51 @@ namespace SolidGeometry.Core.Math3D
                 PlaneOffset = d
             };
             Vec3 n = result.PlaneNormal;
+
+            // Analytical exact circle cross-section for Sphere (R = 1.15, matching SolidMeshCatalog & Solid3DSceneBuilder):
+            // Any plane intersecting a sphere mathematically produces a perfect circle, never a jagged polygon.
+            if (kind == SolidGeometryKind.Sphere)
+            {
+                const double sphereRadius = 1.15;
+                if (Math.Abs(d) >= sphereRadius - 0.03)
+                    return result;
+
+                double circleRadius = Math.Sqrt(Math.Max(0.0, sphereRadius * sphereRadius - d * d));
+                if (circleRadius < 0.05)
+                    return result;
+
+                Vec3 center = n * d;
+                Vec3 refAxisS = Math.Abs(n.Z) < 0.9 ? Vec3.UnitZ : Vec3.UnitX;
+                Vec3 uS = Vec3.Cross(refAxisS, n).Normalized();
+                Vec3 vS = Vec3.Cross(n, uS).Normalized();
+
+                const int segments = 48;
+                result.Centroid = center;
+                for (int i = 0; i < segments; i++)
+                {
+                    double theta = Math.PI * 2.0 * i / segments;
+                    double lx = circleRadius * Math.Cos(theta);
+                    double ly = circleRadius * Math.Sin(theta);
+                    result.Local2DPolygon.Add(new Vec2(lx, ly));
+                    result.WorldPolygon.Add(center + uS * lx + vS * ly);
+                }
+                for (int i = 0; i < segments; i++)
+                {
+                    Vec3 a = result.WorldPolygon[i];
+                    Vec3 b = result.WorldPolygon[(i + 1) % segments];
+                    result.EdgeLengths.Add(Vec3.Distance(a, b));
+                    result.EdgeFaceIndices.Add(-1);
+                }
+
+                result.IsCurvedBoundary = true;
+                result.CurvedRadius = circleRadius;
+                result.ReferenceRadius = sphereRadius;
+                result.ShapeName = Math.Abs(d) < 0.06 ? "大圆" : "圆形";
+                result.IsValid = true;
+                return result;
+            }
+
+            bool isCube = kind == SolidGeometryKind.Cube;
             var intersections = new List<Vec3>();
 
             foreach (SolidMeshFace face in mesh.Faces)
@@ -153,14 +215,31 @@ namespace SolidGeometry.Core.Math3D
                 result.EdgeFaceIndices.Add(isCube ? FindCubeFaceContainingMidpoint((a + b) * 0.5) : -1);
             }
 
-            result.ShapeName = ClassifySectionPolygon(result.Local2DPolygon);
+            result.ShapeName = ClassifySectionPolygon(result.Local2DPolygon, kind, out bool isCurved);
+            result.IsCurvedBoundary = isCurved;
+            if (isCurved && result.Local2DPolygon.Count >= 3)
+            {
+                double minX = result.Local2DPolygon.Min(p => p.X), maxX = result.Local2DPolygon.Max(p => p.X);
+                double minY = result.Local2DPolygon.Min(p => p.Y), maxY = result.Local2DPolygon.Max(p => p.Y);
+                result.CurvedRadius = ((maxX - minX) + (maxY - minY)) * 0.25;
+                result.ReferenceRadius = kind == SolidGeometryKind.Cylinder ? 0.95 : (kind == SolidGeometryKind.Cone ? 1.05 : 1.0);
+            }
             result.IsValid = true;
             return result;
         }
 
-        public static string ClassifySectionPolygon(IList<Vec2> poly)
+        public static string ClassifySectionPolygon(IList<Vec2> poly) =>
+            ClassifySectionPolygon(poly, SolidGeometryKind.Cube, out _);
+
+        public static string ClassifySectionPolygon(IList<Vec2> poly, SolidGeometryKind kind, out bool isCurvedBoundary)
         {
+            isCurvedBoundary = false;
             if (poly == null || poly.Count < 3) return string.Empty;
+            if (kind == SolidGeometryKind.Sphere)
+            {
+                isCurvedBoundary = true;
+                return "圆形";
+            }
             int n = poly.Count;
             double[] lengths = new double[n];
             double[] angles = new double[n];
@@ -178,6 +257,7 @@ namespace SolidGeometry.Core.Math3D
 
             double minLen = lengths.Min();
             double maxLen = lengths.Max();
+            double avgLen = lengths.Average();
             bool allEqualSides = maxLen > 1e-6 && (maxLen - minLen) / maxLen < 0.035;
             bool allRightAngles = angles.All(a => Math.Abs(a - 90.0) < 2.5);
 
@@ -212,8 +292,15 @@ namespace SolidGeometry.Core.Math3D
 
             if (n == 5) return "五边形";
             if (n == 6) return allEqualSides ? "正六边形" : "六边形";
-            if (n >= 10)
+
+            bool curvedSolid = kind == SolidGeometryKind.Cylinder || kind == SolidGeometryKind.Cone;
+            if (n >= 10 || (curvedSolid && n >= 7))
             {
+                isCurvedBoundary = true;
+                bool hasFlatBaseChord = avgLen > 1e-6 && maxLen / avgLen >= 2.2;
+                if (hasFlatBaseChord)
+                    return kind == SolidGeometryKind.Cone ? "圆锥曲线截面" : "拱形截面";
+
                 double minX = poly.Min(p => p.X), maxX = poly.Max(p => p.X);
                 double minY = poly.Min(p => p.Y), maxY = poly.Max(p => p.Y);
                 double spanX = Math.Max(1e-5, maxX - minX);
@@ -225,14 +312,152 @@ namespace SolidGeometry.Core.Math3D
         }
 
         /// <summary>
-        /// Returns 3 canonical cube edge anchors for classic teaching section presets.
+        /// Returns 3 canonical cube edge anchors for classic teaching section presets,
+        /// adapted to the solid kind so every preset plane strictly intersects the solid.
         /// </summary>
-        public static List<SolidEdgeAnchor> CreatePresetAnchors(string presetName)
+        public static List<SolidEdgeAnchor> CreatePresetAnchors(string presetName, SolidGeometryKind kind = SolidGeometryKind.Cube)
         {
             switch (presetName)
             {
+                // === Sphere presets (every plane cutting a sphere produces a circle) ===
+                case "SphereHorizontalGreat":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.5),
+                        new SolidEdgeAnchor(9, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "SphereVerticalGreat":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(2, 0.5),
+                        new SolidEdgeAnchor(4, 0.5)
+                    };
+                case "SphereTiltedGreat":
+                    // Passes strictly through origin (0,0,0) with tilted normal (1,-1,1)/sqrt(3)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(1, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "SphereOffsetSmall":
+                    // Tilted off-center small circle (d ≈ 0.54, r ≈ 0.88R)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.78),
+                        new SolidEdgeAnchor(9, 0.58),
+                        new SolidEdgeAnchor(10, 0.78)
+                    };
+                case "SphereHighLatSmall":
+                    // Near-pole horizontal small circle (z = +0.78, r ≈ 0.73R)
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.89),
+                        new SolidEdgeAnchor(9, 0.89),
+                        new SolidEdgeAnchor(10, 0.89)
+                    };
+
+                // === Cylinder presets ===
+                case "CylinderHorizontalCircle":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.5),
+                        new SolidEdgeAnchor(9, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "CylinderAxialRect":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(2, 0.5),
+                        new SolidEdgeAnchor(4, 0.5)
+                    };
+                case "CylinderTiltedEllipse":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.35),
+                        new SolidEdgeAnchor(9, 0.65),
+                        new SolidEdgeAnchor(10, 0.55)
+                    };
+                case "CylinderVerticalRect":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.75),
+                        new SolidEdgeAnchor(2, 0.25),
+                        new SolidEdgeAnchor(4, 0.75)
+                    };
+                case "CylinderArch":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(1, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+
+                // === Cone presets ===
+                case "ConeAxialTriangle":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(2, 0.5),
+                        new SolidEdgeAnchor(4, 0.5)
+                    };
+                case "ConeHorizontalCircle":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.5),
+                        new SolidEdgeAnchor(9, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "ConeTiltedEllipse":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.42),
+                        new SolidEdgeAnchor(9, 0.58),
+                        new SolidEdgeAnchor(10, 0.50)
+                    };
+                case "ConeParabola":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.425),
+                        new SolidEdgeAnchor(2, 0.575),
+                        new SolidEdgeAnchor(4, 0.87)
+                    };
+                case "ConeHyperbola":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.725),
+                        new SolidEdgeAnchor(2, 0.275),
+                        new SolidEdgeAnchor(4, 0.725)
+                    };
+
+                // === Polyhedra presets ===
                 case "EquilateralTriangle":
-                    // Cut corner A1: midpoints of A1-B1 (4), D1-A1 (7), A-A1 (8)
+                    if (kind == SolidGeometryKind.Sphere)
+                        return CreatePresetAnchors("SphereTiltedGreat", kind);
+                    if (kind == SolidGeometryKind.TriangularPyramid || kind == SolidGeometryKind.SquarePyramid)
+                    {
+                        // Horizontal mid-cut on pyramids gives a clean triangle / square without missing the tapered apex
+                        return new List<SolidEdgeAnchor>
+                        {
+                            new SolidEdgeAnchor(8, 0.55),
+                            new SolidEdgeAnchor(9, 0.55),
+                            new SolidEdgeAnchor(10, 0.55)
+                        };
+                    }
+                    if (kind == SolidGeometryKind.TriangularPrism)
+                    {
+                        // Vertical Y=0 cut across triangular prism gives a clean triangle
+                        return new List<SolidEdgeAnchor>
+                        {
+                            new SolidEdgeAnchor(1, 0.5),
+                            new SolidEdgeAnchor(3, 0.5),
+                            new SolidEdgeAnchor(5, 0.5)
+                        };
+                    }
+                    // Cut corner A1 on cube/cuboid: midpoints of A1-B1 (4), D1-A1 (7), A-A1 (8)
                     return new List<SolidEdgeAnchor>
                     {
                         new SolidEdgeAnchor(4, 0.5),
@@ -264,6 +489,8 @@ namespace SolidGeometry.Core.Math3D
                         new SolidEdgeAnchor(11, 1.0)
                     };
                 case "Trapezoid":
+                    if (kind == SolidGeometryKind.Sphere)
+                        return CreatePresetAnchors("SphereOffsetSmall", kind);
                     // Isosceles trapezoid through A1-B1 midpoints and bottom diagonal
                     return new List<SolidEdgeAnchor>
                     {
@@ -283,10 +510,11 @@ namespace SolidGeometry.Core.Math3D
         }
 
         /// <summary>
-        /// Computes the valid normal-offset interval [MinOffset, MaxOffset] for the cube [-1,1]^3
-        /// so the plane always intersects the cube with a valid >=3-vertex polygon and never vanishes.
+        /// Computes the valid normal-offset interval [MinOffset, MaxOffset] for the given solid kind
+        /// so the plane always intersects the solid cleanly and never vanishes.
         /// </summary>
-        public static (double MinOffset, double MaxOffset) GetValidNormalOffsetRange(IList<SolidEdgeAnchor> anchors)
+        public static (double MinOffset, double MaxOffset) GetValidNormalOffsetRange(
+            IList<SolidEdgeAnchor> anchors, SolidGeometryKind kind = SolidGeometryKind.Cube)
         {
             if (anchors == null || anchors.Count != 3) return (-1.0, 1.0);
             Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
@@ -300,10 +528,33 @@ namespace SolidGeometry.Core.Math3D
                 normal = -normal;
 
             double baseD = Vec3.Dot(normal, p1);
-            double support = Math.Abs(normal.X) + Math.Abs(normal.Y) + Math.Abs(normal.Z);
-            double margin = Math.Min(0.12, support * 0.10);
-            double minD = -support + margin;
-            double maxD = support - margin;
+            double minD;
+            double maxD;
+            if (kind == SolidGeometryKind.Sphere)
+            {
+                const double sphereR = 1.15;
+                minD = -(sphereR - 0.10);
+                maxD = sphereR - 0.10;
+            }
+            else if (kind == SolidGeometryKind.Cube)
+            {
+                double support = Math.Abs(normal.X) + Math.Abs(normal.Y) + Math.Abs(normal.Z);
+                double margin = Math.Min(0.12, support * 0.10);
+                minD = -support + margin;
+                maxD = support - margin;
+            }
+            else
+            {
+                SolidMesh mesh = SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(kind));
+                var dots = mesh.Faces.SelectMany(f => f.Vertices).Select(v => Vec3.Dot(normal, v)).ToList();
+                if (dots.Count == 0) return (-0.8, 0.8);
+                double lo = dots.Min();
+                double hi = dots.Max();
+                double margin = Math.Min(0.12, (hi - lo) * 0.08);
+                minD = lo + margin;
+                maxD = hi - margin;
+            }
+
             double minOffset = SolidGeometryState.Clamp(minD - baseD, -1.45, 1.45);
             double maxOffset = SolidGeometryState.Clamp(maxD - baseD, -1.45, 1.45);
             if (minOffset > maxOffset)

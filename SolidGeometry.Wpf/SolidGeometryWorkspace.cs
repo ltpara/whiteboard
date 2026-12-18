@@ -17,11 +17,15 @@ namespace SolidGeometry.Wpf
     public sealed class SolidGeometryWorkspace : Grid
     {
         private readonly SolidGeometryToolbar _toolbar;
+        private readonly UnclippedToolbarHost _toolbarHost;
         private readonly ScaleTransform _toolbarScaleTransform = new ScaleTransform(1.0, 1.0);
         private readonly TranslateTransform _toolbarOffsetTransform = new TranslateTransform(0, 0);
         private readonly TransformGroup _toolbarTransformGroup = new TransformGroup();
         private double _canvasScale = 1.0;
         private bool _placeToolbarBelowBox = true;
+        private double _elementLeft = double.NaN;
+        private double _elementWidth = double.NaN;
+        private double _canvasWidth = double.NaN;
         private readonly Grid _bodyGrid;
         private readonly SolidGeometryViewport _viewport;
         private readonly SolidGeometryThreeViewsPanel _threeViewsPanel;
@@ -171,8 +175,14 @@ namespace SolidGeometry.Wpf
             _toolbar.BringToFrontRequested += (s, e) => BringToFrontRequested?.Invoke(this, EventArgs.Empty);
             _toolbar.CloneRequested += (s, e) => CloneRequested?.Invoke(this, EventArgs.Empty);
             _toolbar.DeleteRequested += (s, e) => DeleteRequested?.Invoke(this, EventArgs.Empty);
-            Panel.SetZIndex(_toolbar, 25);
-            Children.Add(_toolbar);
+            _toolbar.SizeChanged += (s, e) => UpdateToolbarTransform();
+
+            // Host the toolbar inside an unclipped overflow panel so WPF NEVER applies a LayoutClip
+            // to the right-side actions (克隆 / 删除) when the 3D box is narrower than the toolbar (~520px).
+            _toolbarHost = new UnclippedToolbarHost();
+            _toolbarHost.Children.Add(_toolbar);
+            Panel.SetZIndex(_toolbarHost, 25);
+            Children.Add(_toolbarHost);
 
             RefreshSidePanels();
         }
@@ -297,11 +307,18 @@ namespace SolidGeometry.Wpf
             }
         }
 
-        public void SetToolbarBelowBox(bool placeBelowBox, double canvasScale = 1.0)
+        public void SetToolbarBelowBox(bool placeBelowBox, double canvasScale = 1.0,
+            double elementLeft = double.NaN, double elementWidth = double.NaN, double canvasWidth = double.NaN)
         {
             _placeToolbarBelowBox = placeBelowBox;
             if (!double.IsNaN(canvasScale) && !double.IsInfinity(canvasScale) && canvasScale > 0.25 && canvasScale < 6.0)
                 _canvasScale = canvasScale;
+            if (!double.IsNaN(elementLeft) && !double.IsInfinity(elementLeft))
+                _elementLeft = elementLeft;
+            if (!double.IsNaN(elementWidth) && !double.IsInfinity(elementWidth) && elementWidth > 0)
+                _elementWidth = elementWidth;
+            if (!double.IsNaN(canvasWidth) && !double.IsInfinity(canvasWidth) && canvasWidth > 0)
+                _canvasWidth = canvasWidth;
             UpdateToolbarTransform();
         }
 
@@ -327,6 +344,25 @@ namespace SolidGeometry.Wpf
             _toolbarOffsetTransform.Y = _placeToolbarBelowBox
                 ? (nativeBarHeight + nativeGap) * inv
                 : -nativeGap * inv;
+
+            // Clamp horizontal offset so the toolbar stays completely inside BoardCanvas even near left/right edges
+            double shiftX = 0.0;
+            if (!double.IsNaN(_elementLeft) && !double.IsNaN(_elementWidth) && !double.IsNaN(_canvasWidth) && _canvasWidth > 80)
+            {
+                double barNativeW = _toolbar.ActualWidth > 10
+                    ? _toolbar.ActualWidth
+                    : (_toolbar.DesiredSize.Width > 10 ? _toolbar.DesiredSize.Width : 530.0);
+                double barCanvasW = barNativeW * inv;
+                double centerX = _elementLeft + _elementWidth * 0.5;
+                double leftEdge = centerX - barCanvasW * 0.5;
+                double rightEdge = centerX + barCanvasW * 0.5;
+                const double margin = 6.0;
+                if (rightEdge > _canvasWidth - margin)
+                    shiftX = (_canvasWidth - margin) - rightEdge;
+                if (leftEdge + shiftX < margin)
+                    shiftX = margin - leftEdge;
+            }
+            _toolbarOffsetTransform.X = shiftX;
         }
 
         public bool IsInteractive
@@ -419,6 +455,41 @@ namespace SolidGeometry.Wpf
             bool anySide = showThreeViews || showSectionCard;
             _sidePanel.Visibility = anySide ? Visibility.Visible : Visibility.Collapsed;
             _sideColumn.Width = anySide ? new GridLength(168) : new GridLength(0);
+        }
+
+        /// <summary>
+        /// Zero-footprint overflow host that lets the floating Seewo toolbar measure and arrange
+        /// at its full intrinsic width centered along the bottom edge without WPF LayoutClip.
+        /// </summary>
+        private sealed class UnclippedToolbarHost : Panel
+        {
+            public UnclippedToolbarHost()
+            {
+                ClipToBounds = false;
+                Background = null;
+            }
+
+            protected override Geometry GetLayoutClip(Size layoutSlotSize) => null;
+
+            protected override Size MeasureOverride(Size availableSize)
+            {
+                var infinite = new Size(double.PositiveInfinity, double.PositiveInfinity);
+                foreach (UIElement child in InternalChildren)
+                    child.Measure(infinite);
+                return new Size(0, 0);
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                foreach (UIElement child in InternalChildren)
+                {
+                    Size desired = child.DesiredSize;
+                    double x = (finalSize.Width - desired.Width) * 0.5;
+                    double y = finalSize.Height - desired.Height;
+                    child.Arrange(new Rect(x, y, desired.Width, desired.Height));
+                }
+                return finalSize;
+            }
         }
     }
 }

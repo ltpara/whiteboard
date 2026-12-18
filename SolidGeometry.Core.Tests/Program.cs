@@ -34,6 +34,8 @@ namespace SolidGeometry.Core.Tests
                 OfflineSketchRecognitionBenchmark();
                 Console.WriteLine("9. SectionOffsetBoundsPlaneTiltAndAiFusion...");
                 SectionOffsetBoundsPlaneTiltAndAiFusion();
+                Console.WriteLine("10. SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate...");
+                SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate();
 
                 Console.WriteLine("All SolidGeometry.Core standalone verification checks passed.");
                 return 0;
@@ -682,6 +684,80 @@ namespace SolidGeometry.Core.Tests
             var rng = new Random(seed);
             return src.Select(s => new SketchStroke2D(s.Points.Select(p =>
                 new Vec2(p.X + (rng.NextDouble() * 2 - 1) * amp, p.Y + (rng.NextDouble() * 2 - 1) * amp)))).ToList();
+        }
+
+        private static void SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate()
+        {
+            // 1. Sphere: every sphere preset and legacy cube preset fallback must yield an exact circle (never polygon / empty)
+            SolidMesh sphereMesh = SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(SolidGeometryKind.Sphere));
+            string[] spherePresets =
+            {
+                "SphereHorizontalGreat", "SphereVerticalGreat", "SphereTiltedGreat",
+                "SphereOffsetSmall", "SphereHighLatSmall", "EquilateralTriangle", "Trapezoid"
+            };
+            foreach (string preset in spherePresets)
+            {
+                var st = SolidGeometryState.CreateDefault(SolidGeometryKind.Sphere);
+                st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(preset, SolidGeometryKind.Sphere), 0.0);
+                CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, sphereMesh);
+                Assert(sec.IsValid && sec.IsCurvedBoundary && (sec.ShapeName == "大圆" || sec.ShapeName == "圆形"),
+                    $"Sphere preset '{preset}' expected 大圆/圆形 with curved boundary, got valid={sec.IsValid}, curved={sec.IsCurvedBoundary}, name='{sec.ShapeName}'.");
+                Assert(sec.WorldPolygon.Count >= 32,
+                    $"Sphere preset '{preset}' expected smooth circle >= 32 samples, got {sec.WorldPolygon.Count}.");
+
+                // Normal-offset range sweep on Sphere must never vanish
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(st.SectionAnchors, SolidGeometryKind.Sphere);
+                Assert(maxOff > minOff + 0.5, $"Sphere offset range too narrow for '{preset}': [{minOff:F2}, {maxOff:F2}].");
+                foreach (double t in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                {
+                    st.SetSectionNormalOffset(minOff + (maxOff - minOff) * t);
+                    CrossSectionResult swept = CrossSectionSolver.ComputeSection(st, sphereMesh);
+                    Assert(swept.IsValid && (swept.ShapeName == "大圆" || swept.ShapeName == "圆形"),
+                        $"Sphere normal sweep t={t:F2} for '{preset}' failed: valid={swept.IsValid}, name='{swept.ShapeName}'.");
+                }
+            }
+
+            // 2. Cylinder & Cone presets must all intersect validly and classify accurately
+            string[] cylPresets = { "CylinderHorizontalCircle", "CylinderAxialRect", "CylinderTiltedEllipse", "CylinderVerticalRect", "CylinderArch" };
+            SolidMesh cylMesh = SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(SolidGeometryKind.Cylinder));
+            foreach (string preset in cylPresets)
+            {
+                var st = SolidGeometryState.CreateDefault(SolidGeometryKind.Cylinder);
+                st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(preset, SolidGeometryKind.Cylinder), 0.0);
+                CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, cylMesh);
+                Assert(sec.IsValid && !sec.ShapeName.EndsWith("边形"),
+                    $"Cylinder preset '{preset}' failed or fell back to generic polygon: valid={sec.IsValid}, name='{sec.ShapeName}'.");
+            }
+
+            string[] conePresets = { "ConeAxialTriangle", "ConeHorizontalCircle", "ConeTiltedEllipse", "ConeParabola", "ConeHyperbola" };
+            SolidMesh coneMesh = SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(SolidGeometryKind.Cone));
+            foreach (string preset in conePresets)
+            {
+                var st = SolidGeometryState.CreateDefault(SolidGeometryKind.Cone);
+                st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(preset, SolidGeometryKind.Cone), 0.0);
+                CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, coneMesh);
+                Assert(sec.IsValid && !sec.ShapeName.EndsWith("边形"),
+                    $"Cone preset '{preset}' failed or fell back to generic polygon: valid={sec.IsValid}, name='{sec.ShapeName}'.");
+            }
+
+            // 3. Polyhedra presets must never produce empty sections on any polyhedron solid
+            SolidGeometryKind[] polyKinds =
+            {
+                SolidGeometryKind.Cube, SolidGeometryKind.Cuboid, SolidGeometryKind.StackedCubes,
+                SolidGeometryKind.TriangularPrism, SolidGeometryKind.TriangularPyramid, SolidGeometryKind.SquarePyramid
+            };
+            string[] polyPresets = { "EquilateralTriangle", "DiagonalRectangle", "Trapezoid", "Pentagon", "RegularHexagon" };
+            foreach (SolidGeometryKind kind in polyKinds)
+            {
+                SolidMesh mesh = SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(kind));
+                foreach (string preset in polyPresets)
+                {
+                    var st = SolidGeometryState.CreateDefault(kind);
+                    st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(preset, kind), 0.0);
+                    CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, mesh);
+                    Assert(sec.IsValid, $"Polyhedron {kind} preset '{preset}' produced an empty cross-section.");
+                }
+            }
         }
 
         private static void Assert(bool condition, string message)

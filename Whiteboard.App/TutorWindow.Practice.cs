@@ -345,6 +345,9 @@ namespace Whiteboard.App
                 parts.Add(card.GrammarStatusLabel);
             if (parts.Count > 0)
                 card.StatusText.Text = string.Join(" · ", parts);
+            card.StatusText.Foreground = (card.GrammarResult != null && card.GrammarResult.Corrections.Count > 0)
+                ? ErrorTitleBrush
+                : SecondaryTextBrush;
         }
 
         private async Task ScoreSpokenConversationCardAsync(MessageCard card, Guid sessionId, System.Threading.CancellationToken token)

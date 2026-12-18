@@ -121,7 +121,44 @@ namespace ClassroomAi.Core.Feedback
                 ["write"] = "writing", ["run"] = "running", ["swim"] = "swimming", ["study"] = "studying",
                 ["watch"] = "watching", ["listen"] = "listening", ["do"] = "doing", ["cook"] = "cooking",
                 ["walk"] = "walking", ["talk"] = "talking", ["sleep"] = "sleeping", ["sing"] = "singing",
-                ["draw"] = "drawing", ["dance"] = "dancing"
+                ["draw"] = "drawing", ["dance"] = "dancing",
+                ["happen"] = "happening", ["rain"] = "raining", ["snow"] = "snowing",
+                ["cry"] = "crying", ["laugh"] = "laughing", ["smile"] = "smiling",
+                ["sit"] = "sitting", ["stand"] = "standing", ["learn"] = "learning", ["teach"] = "teaching",
+                ["speak"] = "speaking", ["tell"] = "telling", ["say"] = "saying",
+                ["give"] = "giving", ["take"] = "taking", ["make"] = "making", ["get"] = "getting",
+                ["buy"] = "buying", ["sell"] = "selling", ["bring"] = "bringing", ["send"] = "sending",
+                ["leave"] = "leaving", ["begin"] = "beginning", ["grow"] = "growing",
+                ["wear"] = "wearing", ["carry"] = "carrying", ["arrive"] = "arriving",
+                ["wait"] = "waiting", ["try"] = "trying", ["come"] = "coming",
+                ["work"] = "working", ["live"] = "living", ["fly"] = "flying",
+                ["jump"] = "jumping", ["climb"] = "climbing", ["drive"] = "driving",
+                ["travel"] = "traveling", ["visit"] = "visiting", ["shine"] = "shining",
+                ["blow"] = "blowing", ["move"] = "moving"
+            };
+
+        // Subset of ProgressiveIngVerbs that can NEVER validly appear in base form directly after ANY "be" verb
+        // (excludes words that are also valid adjectives, passive past participles like "read/come/run", or standalone nouns like "work/play")
+        private static readonly HashSet<string> AnyBeUnambiguousBaseVerbs =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "happen", "go", "eat", "write", "swim", "study", "listen", "do", "cook",
+                "sing", "draw", "dance", "rain", "snow", "cry", "sit", "stand",
+                "learn", "teach", "speak", "tell", "say", "give", "take", "make", "get",
+                "buy", "sell", "bring", "send", "leave", "begin", "grow", "wear", "carry",
+                "arrive", "wait", "shine", "blow", "jump", "climb", "travel"
+            };
+
+        // Pure stative/action base verbs that cannot follow "be" (e.g. "I am agree" -> "I agree", "He is know" -> "He knows")
+        private static readonly Dictionary<string, string> BeStativeThirdPersonVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["agree"] = "agrees", ["disagree"] = "disagrees", ["know"] = "knows",
+                ["want"] = "wants", ["need"] = "needs", ["believe"] = "believes",
+                ["understand"] = "understands", ["belong"] = "belongs", ["remember"] = "remembers",
+                ["forget"] = "forgets", ["hope"] = "hopes", ["wish"] = "wishes",
+                ["prefer"] = "prefers", ["depend"] = "depends", ["exist"] = "exists",
+                ["contain"] = "contains", ["consist"] = "consists"
             };
 
         private static readonly Regex PluralQuantifierRegex = new Regex(
@@ -153,7 +190,11 @@ namespace ClassroomAi.Core.Feedback
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex BeBaseVerbRegex = new Regex(
-            @"\b(I\s+am|I'm|he\s+is|he's|she\s+is|she's|it\s+is|we\s+are|we're|you\s+are|you're|they\s+are|they're)\s+([a-zA-Z]+)\b",
+            @"\b(I\s+am|I'm|I\s+was|he\s+is|he's|he\s+was|she\s+is|she's|she\s+was|it\s+is|it's|it\s+was|we\s+are|we're|we\s+were|you\s+are|you're|you\s+were|they\s+are|they're|they\s+were|what\s+is|what's|what\s+was|who\s+is|who's|who\s+was)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex AnyBePureVerbRegex = new Regex(
+            @"\b(am|is|are|was|were)\s+([a-zA-Z]+)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex DayPrepositionRegex = new Regex(
@@ -527,6 +568,20 @@ namespace ClassroomAi.Core.Feedback
                 string nextWord = ReadNextWordInSameClause(text, match.Index + match.Length);
                 if (nextWord.Length > 0 && BeVerbNounFollowUps.Contains(nextWord))
                     continue;
+                if (BeStativeThirdPersonVerbs.TryGetValue(verb, out string thirdPersonForm))
+                {
+                    string subject = ExtractSubjectFromBePrefix(prefix, out bool isThirdSingular);
+                    string fixedVerb = isThirdSingular ? thirdPersonForm : verb.ToLowerInvariant();
+                    string suggestion = $"{subject} {fixedVerb}";
+                    corrections.Add(new GrammarCorrection(
+                        match.Index,
+                        match.Length,
+                        match.Value,
+                        suggestion,
+                        "动词用法",
+                        $"「{verb.ToLowerInvariant()}」是实义动词，不能和 be 动词连用，应去掉 be 动词直接说「{suggestion}」。"));
+                    continue;
+                }
                 if (ProgressiveIngVerbs.TryGetValue(verb, out string ingVerb))
                 {
                     corrections.Add(new GrammarCorrection(
@@ -535,8 +590,29 @@ namespace ClassroomAi.Core.Feedback
                         match.Value,
                         prefix + " " + ingVerb,
                         "时态",
-                        $"be 动词后表示正在进行的动作时，动词需用现在分词 {ingVerb}。"));
+                        $"be 动词后不能直接接动词原形「{verb.ToLowerInvariant()}」，表示正在进行应改为现在分词「{ingVerb}」。"));
                 }
+            }
+
+            // Catch "what is happen", "something is happen", "the weather is rain", "the boy is go", etc.
+            foreach (Match match in AnyBePureVerbRegex.Matches(text))
+            {
+                string beVerb = match.Groups[1].Value;
+                string verb = match.Groups[2].Value;
+                if (!AnyBeUnambiguousBaseVerbs.Contains(verb))
+                    continue;
+                if (!ProgressiveIngVerbs.TryGetValue(verb, out string ingVerb))
+                    continue;
+                string nextWord = ReadNextWordInSameClause(text, match.Index + match.Length);
+                if (nextWord.Length > 0 && BeVerbNounFollowUps.Contains(nextWord))
+                    continue;
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    beVerb + " " + ingVerb,
+                    "时态",
+                    $"be 动词「{beVerb.ToLowerInvariant()}」后不能接动词原形「{verb.ToLowerInvariant()}」，应改为进行时「{beVerb.ToLowerInvariant()} {ingVerb}」。"));
             }
 
             // Check subject-verb agreement & past tense per clause so a past marker in one
@@ -894,6 +970,17 @@ namespace ClassroomAi.Core.Feedback
             if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(suggestion)) return suggestion;
             if (!char.IsUpper(source[0])) return suggestion;
             return char.ToUpperInvariant(suggestion[0]) + suggestion.Substring(1);
+        }
+
+        private static string ExtractSubjectFromBePrefix(string prefix, out bool isThirdSingular)
+        {
+            string trimmed = (prefix ?? string.Empty).Trim();
+            int splitIdx = trimmed.IndexOfAny(new[] { ' ', '\t', '\'' });
+            string subject = splitIdx > 0 ? trimmed.Substring(0, splitIdx) : trimmed;
+            isThirdSingular = subject.Equals("he", StringComparison.OrdinalIgnoreCase) ||
+                              subject.Equals("she", StringComparison.OrdinalIgnoreCase) ||
+                              subject.Equals("it", StringComparison.OrdinalIgnoreCase);
+            return subject;
         }
 
         private static string PreserveCase(string originalWord, string replacementWord)

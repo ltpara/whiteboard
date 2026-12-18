@@ -5,10 +5,11 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Ink;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using FunctionGraph.Core.MathEngine;
 using FunctionGraph.Core.Models;
@@ -17,21 +18,23 @@ using FunctionGraph.Core.Recognition;
 namespace FunctionGraph.Wpf
 {
     /// <summary>
-    /// Portable, flagship K12 Function Tool workspace supporting:
-    /// 1) Offline handwriting input -> standard printed math formula conversion (linear, quadratic, trigonometric),
-    /// 2) 1-click printed formula -> dynamic coordinate graph plotting,
-    /// 3) Real-time touch-friendly parameter sliders (k,b / a,b,c / A,ω,φ,k) with live curve & key-point updates,
-    /// 4) Zero host coupling — emits events for inserting interactive curves or 2x PNG snapshots to any whiteboard.
+    /// Streamlined single-window Seewo-inspired K12 Function Tool ("fx 数学函数"):
+    /// - Upper row (~54% height): Left crisp coordinate plane (with recognized standard printed formula
+    ///   overlay at bottom-left, Ticks/Grid/Reset/Zoom pills at bottom-right, and double-click drag-to-edit)
+    ///   + Right 2-column horizontal quick-function gallery & History.
+    /// - Lower row (~46% height): Two spacious side-by-side cards:
+    ///   (1) Extra-wide handwriting canvas (auto-recognizes after 1.8s and immediately plots!),
+    ///   (2) Dynamic parameter sliders + single primary [插入] button.
     /// </summary>
     public sealed class FunctionToolWorkspace : UserControl
     {
         private static readonly string[] CurvePalette =
         {
+            "#EF4444", // Crisp Coral Red
             "#2563EB", // Sapphire Blue
-            "#EA580C", // Warm Amber-Orange
             "#059669", // Emerald Green
-            "#9333EA", // Royal Violet
-            "#DC2626"  // Crimson
+            "#EA580C", // Warm Amber-Orange
+            "#9333EA"  // Royal Violet
         };
 
         private static readonly FontFamily UiFont = new FontFamily("Microsoft YaHei UI, Segoe UI");
@@ -39,59 +42,75 @@ namespace FunctionGraph.Wpf
         private readonly WindowsInkMathRecognizer _recognizer = new WindowsInkMathRecognizer();
         private readonly DispatcherTimer _autoRecognizeTimer;
         private readonly List<FunctionCurveState> _curves = new List<FunctionCurveState>();
+        private readonly List<string> _formulaHistory = new List<string>();
+        private readonly List<(Button Tile, string Expr)> _galleryTiles = new List<(Button, string)>();
         private readonly Dictionary<string, Slider> _paramSliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
         private readonly Dictionary<string, TextBlock> _paramValueLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
 
         private InkCanvas _inkCanvas;
         private TextBlock _inkPlaceholderText;
         private TextBlock _recognitionStatusText;
-        private Button _printedFormulaCardButton;
+        private Button _printedFormulaOverlayButton;
         private MathPrintedFormulaView _printedFormulaView;
         private TextBlock _printedFamilyBadgeText;
         private Border _printedFamilyBadge;
+        private Ellipse _plotFormulaColorDot;
         private WrapPanel _candidateChipsPanel;
+        private DockPanel _manualEditRow;
         private TextBox _manualFormulaBox;
 
         private FunctionPlotCanvas _plotCanvas;
-        private WrapPanel _curveTabsPanel;
+        private Button _plotTicksButton;
+        private Button _plotGridButton;
+        private Path _plotTicksIcon;
+        private Path _plotGridIcon;
         private StackPanel _parameterRowsPanel;
-        private MathPrintedFormulaView _liveActiveFormulaView;
         private TextBlock _mathInsightText;
+        private Button _insertButton;
         private Button _themeToggleButton;
         private Button _piTickToggleButton;
         private Button _keyPointToggleButton;
         private Button _panModeSegmentButton;
         private Button _dragModeSegmentButton;
         private TextBlock _headerStatusText;
+        private Popup _historyPopup;
+        private StackPanel _historyListPanel;
 
         private FunctionRecognitionCandidate _currentCandidate;
         private FunctionCurveState _activeCurve;
+        private string _selectedGalleryExpr;
         private bool _suppressSliderEvents;
         private int _colorCursor;
         private CancellationTokenSource _recognizeCts;
 
         public event Action<FunctionCurveState> InsertCurveToBoardRequested;
         public event Action<byte[], string> SnapshotToBoardRequested;
+        public event Action CloseRequested;
+        public event Action TitleBarDragRequested;
 
         public FunctionToolWorkspace()
         {
             FontFamily = UiFont;
-            Background = new SolidColorBrush(Color.FromRgb(244, 247, 251));
-            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            Background = new SolidColorBrush(Color.FromRgb(245, 247, 251));
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
 
+            // Comfortable automatic recognition ~1.8s after user finishes writing, then immediately plots
             _autoRecognizeTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(1450)
+                Interval = TimeSpan.FromMilliseconds(1800)
             };
             _autoRecognizeTimer.Tick += OnAutoRecognizeTick;
             Unloaded += OnWorkspaceUnloaded;
 
             Content = BuildLayout();
 
-            // Pre-populate a clean ready-to-click printed formula & initial example so the workspace feels alive immediately
-            PresentCandidate(BuildCandidateFromExpression("y = x^2 - 2x - 3"), "可直接在上方手写函数，或点击下方印刷体立即绘图");
+            _selectedGalleryExpr = "y = x^2 - 2x - 3";
+            PresentCandidate(BuildCandidateFromExpression("y = x^2 - 2x - 3"), "写完停笔自动转写并直接绘图");
             ClickPrintedFormulaToPlot();
+            UpdateGallerySelectionVisuals();
         }
 
         public FunctionCurveState ActiveCurve => _activeCurve;
@@ -99,21 +118,15 @@ namespace FunctionGraph.Wpf
         public IReadOnlyList<FunctionCurveState> Curves => _curves;
         public FunctionRecognitionCandidate CurrentRecognizedCandidate => _currentCandidate;
 
-        /// <summary>
-        /// Loads an expression directly (e.g., from host whiteboard when editing an existing curve).
-        /// </summary>
         public void LoadFormula(string expression, bool autoPlot = true)
         {
             FunctionRecognitionCandidate candidate = BuildCandidateFromExpression(expression);
             if (candidate == null) return;
-            PresentCandidate(candidate, "已载入标准印刷体表达式，点击卡片可绘制/更新图像");
+            PresentCandidate(candidate, "已转写标准印刷体");
             if (autoPlot)
                 ClickPrintedFormulaToPlot();
         }
 
-        /// <summary>
-        /// Loads a pre-configured curve state directly into the plot and parameter studio.
-        /// </summary>
         public void LoadCurveState(FunctionCurveState curveState)
         {
             if (curveState == null) return;
@@ -122,22 +135,22 @@ namespace FunctionGraph.Wpf
             _curves.Add(clone);
             _activeCurve = clone;
             _plotCanvas.SetCurves(_curves, clone.Id);
-            _plotCanvas.Viewport = FunctionFamilyAnalyzer.BuildRecommendedViewport(clone);
+            FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(clone, _plotCanvas.IsDarkBoard);
+            vp.ShowGrid = _plotCanvas.Viewport?.ShowGrid ?? true;
+            vp.ShowAxisTicks = _plotCanvas.Viewport?.ShowAxisTicks ?? true;
+            _plotCanvas.Viewport = vp;
             PresentCandidate(new FunctionRecognitionCandidate(
                 clone.TemplateExpression,
                 clone.TemplateExpression,
                 FunctionFamilyAnalyzer.FormatPrintedFormula(clone),
                 clone.Family,
                 1.0,
-                clone.Clone()), "已载入白板函数，可直接拖动下方滑块动态调参");
-            RefreshCurveTabs();
+                clone.Clone()), "已载入白板函数，可拖动滑块或曲线实时调参");
+            RecordHistory(FunctionFamilyAnalyzer.FormatPrintedFormula(clone));
             RebuildParameterStudio();
+            SyncToggleButtons();
         }
 
-        /// <summary>
-        /// Feeds raw handwriting recognition hypotheses + optional stroke geometry through the normalizer,
-        /// updating the printed formula card and candidate chips (also ideal for deterministic tests).
-        /// </summary>
         public FunctionRecognitionResult RecognizeFromRawHypotheses(
             IEnumerable<string> rawHypotheses,
             IReadOnlyList<HandwritingStroke2D> strokes = null)
@@ -147,9 +160,6 @@ namespace FunctionGraph.Wpf
             return result;
         }
 
-        /// <summary>
-        /// Programmatic equivalent of clicking the printed formula card to plot the recognized function.
-        /// </summary>
         public FunctionCurveState ClickPrintedFormulaToPlot()
         {
             if (_currentCandidate?.CurveState == null) return null;
@@ -159,25 +169,27 @@ namespace FunctionGraph.Wpf
             next.ColorHex = CurvePalette[_colorCursor % CurvePalette.Length];
             _colorCursor++;
 
-            // Always replace any previous curve so generating a new function shows a clean single graph
             string targetPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(next);
             _curves.Clear();
             _curves.Add(next);
             _activeCurve = next;
 
+            bool keepGrid = _plotCanvas.Viewport?.ShowGrid ?? true;
+            bool keepTicks = _plotCanvas.Viewport?.ShowAxisTicks ?? true;
+            FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(_activeCurve, _plotCanvas.IsDarkBoard);
+            vp.ShowGrid = keepGrid;
+            vp.ShowAxisTicks = keepTicks;
+
             _plotCanvas.IsCurveEditMode = false;
             _plotCanvas.SetCurves(_curves, _activeCurve.Id);
-            _plotCanvas.Viewport = FunctionFamilyAnalyzer.BuildRecommendedViewport(_activeCurve);
+            _plotCanvas.Viewport = vp;
+            RecordHistory(targetPrinted);
             SyncToggleButtons();
-            RefreshCurveTabs();
             RebuildParameterStudio();
-            _headerStatusText.Text = "已生成函数图像：" + targetPrinted + " · 单击拖拽漫游，双击进入拖线改参";
+            _headerStatusText.Text = "已绘制 " + targetPrinted + " · 单击漫游，双击拖线改参";
             return _activeCurve;
         }
 
-        /// <summary>
-        /// Updates a parameter on the currently active curve and synchronizes sliders, plot, and printed formula.
-        /// </summary>
         public void SetActiveParameter(string parameterName, double value)
         {
             if (_activeCurve == null || string.IsNullOrWhiteSpace(parameterName)) return;
@@ -199,33 +211,32 @@ namespace FunctionGraph.Wpf
             return _plotCanvas.RenderSnapshot(dpiScale);
         }
 
+        public void RequestSnapshotToBoard(double dpiScale = 2.0)
+        {
+            byte[] png = _plotCanvas.RenderSnapshot(dpiScale);
+            string title = _activeCurve != null ? FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve) : "函数图像";
+            SnapshotToBoardRequested?.Invoke(png, title);
+        }
+
         private UIElement BuildLayout()
         {
-            var root = new Grid();
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(58) });
-            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var root = new Grid { Background = new SolidColorBrush(Color.FromRgb(245, 247, 251)) };
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) }); // Top Seewo header
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(54, GridUnitType.Star), MinHeight = 290 }); // Upper: Plot + Quick Gallery
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46, GridUnitType.Star), MinHeight = 260 }); // Lower: Huge Handwriting + Sliders
 
-            // Top bar
             UIElement header = BuildTopHeader();
             Grid.SetRow(header, 0);
             root.Children.Add(header);
 
-            // Body: Left Handwriting + Printed Formula Card | Right Dynamic Graph + Parameter Sliders
-            var body = new Grid { Margin = new Thickness(14, 12, 14, 14) };
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(410) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            UIElement upperSection = BuildUpperGraphAndGalleryRow();
+            Grid.SetRow(upperSection, 1);
+            root.Children.Add(upperSection);
 
-            UIElement leftPanel = BuildHandwritingStudio();
-            Grid.SetColumn(leftPanel, 0);
-            body.Children.Add(leftPanel);
+            UIElement lowerSection = BuildLowerWorkflowRow();
+            Grid.SetRow(lowerSection, 2);
+            root.Children.Add(lowerSection);
 
-            UIElement rightPanel = BuildGraphAndParameterStudio();
-            Grid.SetColumn(rightPanel, 2);
-            body.Children.Add(rightPanel);
-
-            Grid.SetRow(body, 1);
-            root.Children.Add(body);
             return root;
         }
 
@@ -233,10 +244,15 @@ namespace FunctionGraph.Wpf
         {
             var bar = new Border
             {
-                Background = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                Background = new SolidColorBrush(Color.FromRgb(236, 243, 251)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(219, 231, 245)),
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(18, 0, 18, 0)
+                Padding = new Thickness(16, 0, 10, 0)
+            };
+            bar.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.ButtonState == MouseButtonState.Pressed && e.ClickCount == 1)
+                    TitleBarDragRequested?.Invoke();
             };
 
             var grid = new Grid();
@@ -244,446 +260,84 @@ namespace FunctionGraph.Wpf
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Title + Engine readiness pill
             var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var iconBadge = new Border
+            titleStack.Children.Add(new TextBlock
             {
-                Width = 34,
-                Height = 34,
-                CornerRadius = new CornerRadius(10),
-                Margin = new Thickness(0, 0, 10, 0),
-                Background = new LinearGradientBrush(
-                    Color.FromRgb(37, 99, 235),
-                    Color.FromRgb(14, 165, 233),
-                    45)
-            };
-            iconBadge.Child = new TextBlock
-            {
-                Text = "f(x)",
-                Foreground = Brushes.White,
+                Text = "fx",
                 FontFamily = new FontFamily("Cambria Math, Georgia"),
                 FontStyle = FontStyles.Italic,
                 FontWeight = FontWeights.Bold,
-                FontSize = 14,
-                HorizontalAlignment = HorizontalAlignment.Center,
+                FontSize = 18,
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                Margin = new Thickness(0, 0, 7, 1),
                 VerticalAlignment = VerticalAlignment.Center
-            };
-            titleStack.Children.Add(iconBadge);
-
-            var titleTextStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            titleTextStack.Children.Add(new TextBlock
+            });
+            titleStack.Children.Add(new TextBlock
             {
-                Text = "函数工具 · 手写转写与动态参数实验室",
-                FontSize = 15,
-                FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42))
+                Text = "数学函数",
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                VerticalAlignment = VerticalAlignment.Center
             });
 
             bool inkOk = WindowsInkMathRecognizer.IsInkRecognizerAvailable(out _);
             _headerStatusText = new TextBlock
             {
-                Text = inkOk ? "离线手写识别就绪" : "公式识别与动态调参就绪（支持快捷公式与手动编辑）",
+                Text = inkOk ? "离线手写自动识别绘图就绪" : "公式识别与动态调参就绪",
                 FontSize = 11.5,
-                Foreground = new SolidColorBrush(inkOk ? Color.FromRgb(5, 150, 105) : Color.FromRgb(100, 116, 139))
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                Margin = new Thickness(14, 1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            titleTextStack.Children.Add(_headerStatusText);
-            titleStack.Children.Add(titleTextStack);
+            titleStack.Children.Add(_headerStatusText);
             Grid.SetColumn(titleStack, 0);
             grid.Children.Add(titleStack);
 
-            // Right host action buttons
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            _themeToggleButton = CreateSecondaryButton("黑板深色背景");
-            _themeToggleButton.Margin = new Thickness(0, 0, 8, 0);
-            _themeToggleButton.Click += (s, e) =>
+            var modeSegmentBorder = new Border
             {
-                _plotCanvas.IsDarkBoard = !_plotCanvas.IsDarkBoard;
-                SyncToggleButtons();
-            };
-            actions.Children.Add(_themeToggleButton);
-
-            Button snapshotBtn = CreateSecondaryButton("定格贴图到白板");
-            snapshotBtn.Margin = new Thickness(0, 0, 8, 0);
-            snapshotBtn.Click += (s, e) =>
-            {
-                byte[] png = _plotCanvas.RenderSnapshot(2.0);
-                string title = _activeCurve != null ? FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve) : "函数图像";
-                SnapshotToBoardRequested?.Invoke(png, title);
-                _headerStatusText.Text = "已将 2× 高清函数图像定格贴图到白板";
-            };
-            actions.Children.Add(snapshotBtn);
-
-            Button insertBtn = CreatePrimaryButton("插入到白板（可调参）");
-            insertBtn.Click += (s, e) =>
-            {
-                FunctionCurveState target = _activeCurve ?? ClickPrintedFormulaToPlot();
-                if (target != null)
-                {
-                    InsertCurveToBoardRequested?.Invoke(target.Clone());
-                    _headerStatusText.Text = "已将动态函数图像插入白板（选中即可继续调参）";
-                }
-            };
-            actions.Children.Add(insertBtn);
-
-            Grid.SetColumn(actions, 2);
-            grid.Children.Add(actions);
-
-            bar.Child = grid;
-            return bar;
-        }
-
-        private UIElement BuildHandwritingStudio()
-        {
-            var outer = new Border
-            {
-                Background = Brushes.White,
-                CornerRadius = new CornerRadius(14),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(14),
-                Effect = new DropShadowEffect
-                {
-                    Color = Color.FromRgb(15, 23, 42),
-                    BlurRadius = 18,
-                    ShadowDepth = 2,
-                    Opacity = 0.05
-                }
-            };
-
-            var stack = new Grid();
-            stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Step 1 header
-            stack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(195) }); // Ink pad
-            stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Quick presets
-            stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Step 2 printed formula card
-            stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Candidate chips
-            stack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Direct editor
-
-            // Row 0: Step 1 Header + Undo/Clear/Recognize
-            var step1Header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var step1Buttons = new StackPanel { Orientation = Orientation.Horizontal };
-            DockPanel.SetDock(step1Buttons, Dock.Right);
-
-            Button undoBtn = CreateTinyButton("撤销");
-            undoBtn.Margin = new Thickness(0, 0, 5, 0);
-            undoBtn.Click += (s, e) => UndoInkStroke();
-            step1Buttons.Children.Add(undoBtn);
-
-            Button clearBtn = CreateTinyButton("清空");
-            clearBtn.Margin = new Thickness(0, 0, 5, 0);
-            clearBtn.Click += (s, e) => ClearInkCanvas();
-            step1Buttons.Children.Add(clearBtn);
-
-            Button recognizeBtn = CreateAccentTinyButton("识别转写");
-            recognizeBtn.Click += (s, e) => TriggerHandwritingRecognitionAsync();
-            step1Buttons.Children.Add(recognizeBtn);
-
-            step1Header.Children.Add(step1Buttons);
-            step1Header.Children.Add(new TextBlock
-            {
-                Text = "① 手写函数公式",
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            Grid.SetRow(step1Header, 0);
-            stack.Children.Add(step1Header);
-
-            // Row 1: Tactile Ink Pad
-            var inkFrame = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(191, 219, 254)),
-                BorderThickness = new Thickness(1.5),
-                Background = new SolidColorBrush(Color.FromRgb(248, 251, 255)),
-                ClipToBounds = true
-            };
-            var inkOverlayGrid = new Grid();
-
-            // Subtle baseline guide inside handwriting pad
-            var guideLine = new Border
-            {
-                Height = 1,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(16, 26, 16, 0),
-                Background = new SolidColorBrush(Color.FromArgb(70, 59, 130, 246)),
-                IsHitTestVisible = false
-            };
-            inkOverlayGrid.Children.Add(guideLine);
-
-            _inkPlaceholderText = new TextBlock
-            {
-                Text = "在此用笔 / 鼠标书写函数\n支持：一次函数  y = 2x + 1\n         二次函数  y = x² − 2x − 3\n         三角函数  y = 2sin(x) + 1",
-                FontSize = 12.5,
-                LineHeight = 20,
-                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextAlignment = TextAlignment.Left,
-                IsHitTestVisible = false
-            };
-            inkOverlayGrid.Children.Add(_inkPlaceholderText);
-
-            _inkCanvas = new InkCanvas
-            {
-                Background = Brushes.Transparent,
-                DefaultDrawingAttributes = new DrawingAttributes
-                {
-                    Color = Color.FromRgb(15, 23, 42),
-                    Width = 3.2,
-                    Height = 3.2,
-                    FitToCurve = true,
-                    IgnorePressure = false
-                }
-            };
-            _inkCanvas.StrokeCollected += (s, e) =>
-            {
-                _inkPlaceholderText.Visibility = Visibility.Collapsed;
-                _recognitionStatusText.Text = "正在识别手写笔迹…";
-                _autoRecognizeTimer.Stop();
-                _autoRecognizeTimer.Start();
-            };
-            inkOverlayGrid.Children.Add(_inkCanvas);
-
-            inkFrame.Child = inkOverlayGrid;
-            Grid.SetRow(inkFrame, 1);
-            stack.Children.Add(inkFrame);
-
-            // Row 2: Quick K12 Example Chips (3 required families clearly grouped)
-            var presetsPanel = new StackPanel { Margin = new Thickness(0, 10, 0, 10) };
-            presetsPanel.Children.Add(new TextBlock
-            {
-                Text = "K12 经典函数快捷手写/转写示例（点选即转印刷体）",
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                Margin = new Thickness(0, 0, 0, 6)
-            });
-
-            var presetWrap = new WrapPanel();
-            (string Label, string Expr, Color Tint)[] presets =
-            {
-                ("一次: y = 2x + 1", "y = 2x + 1", Color.FromRgb(37, 99, 235)),
-                ("一次: y = −x + 3", "y = -x + 3", Color.FromRgb(37, 99, 235)),
-                ("二次: y = x² − 2x − 3", "y = x^2 - 2x - 3", Color.FromRgb(234, 88, 12)),
-                ("二次: y = −0.5x² + 2x + 1", "y = -0.5x^2 + 2x + 1", Color.FromRgb(234, 88, 12)),
-                ("三角: y = 2sin(x) + 1", "y = 2sin(x) + 1", Color.FromRgb(5, 150, 105)),
-                ("三角: y = cos(2x)", "y = cos(2x)", Color.FromRgb(5, 150, 105)),
-                ("三角: y = tan(x)", "y = tan(x)", Color.FromRgb(5, 150, 105))
-            };
-            foreach (var preset in presets)
-            {
-                Button chip = CreatePresetChip(preset.Label, preset.Tint);
-                string expr = preset.Expr;
-                chip.Click += (s, e) =>
-                {
-                    FunctionRecognitionCandidate cand = BuildCandidateFromExpression(expr);
-                    PresentCandidate(cand, "已转写为标准印刷体，点击下方蓝色卡片生成函数图像 →");
-                };
-                presetWrap.Children.Add(chip);
-            }
-            presetsPanel.Children.Add(presetWrap);
-            Grid.SetRow(presetsPanel, 2);
-            stack.Children.Add(presetsPanel);
-
-            // Row 3: Step 2 Clickable Printed Formula Card
-            var step2Stack = new StackPanel { Margin = new Thickness(0, 2, 0, 8) };
-            var step2TitleDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            _printedFamilyBadge = new Border
-            {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8, 2, 8, 2),
-                Background = new SolidColorBrush(Color.FromRgb(239, 246, 255))
-            };
-            _printedFamilyBadgeText = new TextBlock
-            {
-                Text = "二次函数",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(37, 99, 235))
-            };
-            _printedFamilyBadge.Child = _printedFamilyBadgeText;
-            DockPanel.SetDock(_printedFamilyBadge, Dock.Right);
-            step2TitleDock.Children.Add(_printedFamilyBadge);
-
-            step2TitleDock.Children.Add(new TextBlock
-            {
-                Text = "② 标准印刷体转写（点击直接生成图像）",
-                FontSize = 13.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            step2Stack.Children.Add(step2TitleDock);
-
-            _printedFormulaView = new MathPrintedFormulaView
-            {
-                FormulaFontSize = 27,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(4, 2, 4, 4)
-            };
-
-            var cardContent = new StackPanel();
-            cardContent.Children.Add(_printedFormulaView);
-
-            var ctaPill = new Border
-            {
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(12, 4, 12, 4),
-                Margin = new Thickness(0, 6, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromRgb(37, 99, 235))
-            };
-            ctaPill.Child = new TextBlock
-            {
-                Text = "点击此处立即生成函数图像  →",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White
-            };
-            cardContent.Children.Add(ctaPill);
-
-            _printedFormulaCardButton = new Button
-            {
-                Content = cardContent,
-                Cursor = Cursors.Hand,
-                Padding = new Thickness(14, 14, 14, 12),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = new LinearGradientBrush(
-                    Color.FromRgb(248, 250, 255),
-                    Color.FromRgb(239, 246, 255),
-                    90),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(96, 165, 250)),
-                BorderThickness = new Thickness(1.6)
-            };
-            _printedFormulaCardButton.Template = BuildRoundedButtonTemplate(12);
-            _printedFormulaCardButton.Click += (s, e) => ClickPrintedFormulaToPlot();
-            step2Stack.Children.Add(_printedFormulaCardButton);
-
-            _recognitionStatusText = new TextBlock
-            {
-                Text = "提示：手写停笔后将自动转写为标准印刷体",
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                Margin = new Thickness(2, 6, 2, 0),
-                TextWrapping = TextWrapping.Wrap
-            };
-            step2Stack.Children.Add(_recognitionStatusText);
-
-            Grid.SetRow(step2Stack, 3);
-            stack.Children.Add(step2Stack);
-
-            // Row 4: Top-N Candidate Chips
-            _candidateChipsPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            Grid.SetRow(_candidateChipsPanel, 4);
-            stack.Children.Add(_candidateChipsPanel);
-
-            // Row 5: Direct Manual Edit Fallback Box
-            var editDock = new DockPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 4, 0, 0) };
-            Button applyManualBtn = CreateAccentTinyButton("转写");
-            applyManualBtn.Padding = new Thickness(12, 6, 12, 6);
-            applyManualBtn.Margin = new Thickness(6, 0, 0, 0);
-            applyManualBtn.Click += (s, e) => ApplyManualFormulaInput();
-            DockPanel.SetDock(applyManualBtn, Dock.Right);
-            editDock.Children.Add(applyManualBtn);
-
-            _manualFormulaBox = new TextBox
-            {
-                Height = 32,
-                Padding = new Thickness(8, 5, 8, 5),
-                FontSize = 13,
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                CornerRadius = new CornerRadius(6),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                 BorderThickness = new Thickness(1),
-                VerticalContentAlignment = VerticalAlignment.Center
-            };
-            _manualFormulaBox.KeyDown += (s, e) =>
-            {
-                if (e.Key == Key.Enter)
-                {
-                    ApplyManualFormulaInput();
-                    e.Handled = true;
-                }
-            };
-            editDock.Children.Add(_manualFormulaBox);
-
-            var manualWrapper = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-            manualWrapper.Children.Add(new TextBlock
-            {
-                Text = "表达式微调（支持 2x+1、x^2-2x-3、2sin(3x)+1 等）",
-                FontSize = 11,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                Margin = new Thickness(0, 0, 0, 4)
-            });
-            manualWrapper.Children.Add(editDock);
-
-            Grid.SetRow(manualWrapper, 5);
-            stack.Children.Add(manualWrapper);
-
-            outer.Child = new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = stack
-            };
-            return outer;
-        }
-
-        private UIElement BuildGraphAndParameterStudio()
-        {
-            var grid = new Grid();
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 290 });
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            // Top card: Interactive Coordinate Plane + Floating Tools + Curve Tabs
-            var plotCard = new Border
-            {
                 Background = Brushes.White,
-                CornerRadius = new CornerRadius(14),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                BorderThickness = new Thickness(1),
-                ClipToBounds = true,
-                Effect = new DropShadowEffect
-                {
-                    Color = Color.FromRgb(15, 23, 42),
-                    BlurRadius = 18,
-                    ShadowDepth = 2,
-                    Opacity = 0.05
-                }
+                Padding = new Thickness(2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
             };
-
-            var plotLayout = new Grid();
-            plotLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            plotLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            // Plot toolbar bar
-            var toolbarBorder = new Border
+            var modeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal };
+            _panModeSegmentButton = new Button
             {
-                Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(10, 7, 10, 7)
+                Content = "漫游",
+                Padding = new Thickness(9, 2, 9, 2),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
             };
-            var toolbarDock = new DockPanel();
+            _panModeSegmentButton.Template = BuildRoundedButtonTemplate(4);
+            _panModeSegmentButton.Click += (s, e) => _plotCanvas.IsCurveEditMode = false;
 
-            var plotButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            DockPanel.SetDock(plotButtons, Dock.Right);
-
-            Button zoomInBtn = CreateTinyButton("放大 +");
-            zoomInBtn.Margin = new Thickness(0, 0, 5, 0);
-            zoomInBtn.Click += (s, e) => _plotCanvas.ZoomBy(0.8);
-            plotButtons.Children.Add(zoomInBtn);
-
-            Button zoomOutBtn = CreateTinyButton("缩小 −");
-            zoomOutBtn.Margin = new Thickness(0, 0, 5, 0);
-            zoomOutBtn.Click += (s, e) => _plotCanvas.ZoomBy(1.25);
-            plotButtons.Children.Add(zoomOutBtn);
-
-            Button resetViewBtn = CreateTinyButton("重置视野");
-            resetViewBtn.Margin = new Thickness(0, 0, 5, 0);
-            resetViewBtn.Click += (s, e) => _plotCanvas.ResetViewportForActiveCurve();
-            plotButtons.Children.Add(resetViewBtn);
+            _dragModeSegmentButton = new Button
+            {
+                Content = "拖线改参",
+                Padding = new Thickness(9, 2, 9, 2),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            _dragModeSegmentButton.Template = BuildRoundedButtonTemplate(4);
+            _dragModeSegmentButton.Click += (s, e) =>
+            {
+                if (_activeCurve != null) _plotCanvas.IsCurveEditMode = true;
+            };
+            modeSegmentStack.Children.Add(_panModeSegmentButton);
+            modeSegmentStack.Children.Add(_dragModeSegmentButton);
+            modeSegmentBorder.Child = modeSegmentStack;
+            actions.Children.Add(modeSegmentBorder);
 
             _piTickToggleButton = CreateTinyButton("π 刻度");
             _piTickToggleButton.Margin = new Thickness(0, 0, 5, 0);
@@ -693,90 +347,172 @@ namespace FunctionGraph.Wpf
                 _plotCanvas.RefreshPlot();
                 SyncToggleButtons();
             };
-            plotButtons.Children.Add(_piTickToggleButton);
+            actions.Children.Add(_piTickToggleButton);
 
-            _keyPointToggleButton = CreateTinyButton("关键点: 开");
+            _keyPointToggleButton = CreateTinyButton("关键点");
             _keyPointToggleButton.Margin = new Thickness(0, 0, 5, 0);
             _keyPointToggleButton.Click += (s, e) =>
             {
                 _plotCanvas.ShowKeyPoints = !_plotCanvas.ShowKeyPoints;
                 SyncToggleButtons();
             };
-            plotButtons.Children.Add(_keyPointToggleButton);
+            actions.Children.Add(_keyPointToggleButton);
 
-            var modeSegmentBorder = new Border
+            _themeToggleButton = CreateTinyButton("深色黑板");
+            _themeToggleButton.Margin = new Thickness(0, 0, 8, 0);
+            _themeToggleButton.Click += (s, e) =>
             {
-                CornerRadius = new CornerRadius(7),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                BorderThickness = new Thickness(1),
-                Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                Padding = new Thickness(2),
-                Margin = new Thickness(0, 0, 5, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var modeSegmentStack = new StackPanel { Orientation = Orientation.Horizontal };
-            _panModeSegmentButton = new Button
-            {
-                Content = "漫游",
-                Padding = new Thickness(9, 3, 9, 3),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            _panModeSegmentButton.Click += (s, e) =>
-            {
-                _plotCanvas.IsCurveEditMode = false;
-            };
-            _dragModeSegmentButton = new Button
-            {
-                Content = "拖线改参",
-                Padding = new Thickness(9, 3, 9, 3),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            _dragModeSegmentButton.Click += (s, e) =>
-            {
-                if (_activeCurve == null) return;
-                _plotCanvas.IsCurveEditMode = true;
-            };
-            modeSegmentStack.Children.Add(_panModeSegmentButton);
-            modeSegmentStack.Children.Add(_dragModeSegmentButton);
-            modeSegmentBorder.Child = modeSegmentStack;
-            plotButtons.Children.Add(modeSegmentBorder);
-
-            Button clearCurvesBtn = CreateTinyButton("清空图像");
-            clearCurvesBtn.Click += (s, e) =>
-            {
-                _curves.Clear();
-                _activeCurve = null;
-                _plotCanvas.IsCurveEditMode = false;
-                _plotCanvas.SetCurves(_curves, null);
-                RefreshCurveTabs();
-                RebuildParameterStudio();
+                _plotCanvas.IsDarkBoard = !_plotCanvas.IsDarkBoard;
                 SyncToggleButtons();
             };
-            plotButtons.Children.Add(clearCurvesBtn);
+            actions.Children.Add(_themeToggleButton);
 
-            toolbarDock.Children.Add(plotButtons);
+            var closeBtn = new Button
+            {
+                Content = "✕",
+                Width = 30,
+                Height = 30,
+                FontSize = 14,
+                Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = "关闭"
+            };
+            closeBtn.Template = BuildRoundedButtonTemplate(6);
+            closeBtn.Click += (s, e) => CloseRequested?.Invoke();
+            actions.Children.Add(closeBtn);
 
-            _curveTabsPanel = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            toolbarDock.Children.Add(_curveTabsPanel);
+            Grid.SetColumn(actions, 2);
+            grid.Children.Add(actions);
 
-            toolbarBorder.Child = toolbarDock;
-            Grid.SetRow(toolbarBorder, 0);
-            plotLayout.Children.Add(toolbarBorder);
+            bar.Child = grid;
+            return bar;
+        }
 
-            _plotCanvas = new FunctionPlotCanvas();
+        private UIElement BuildUpperGraphAndGalleryRow()
+        {
+            var outer = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                BorderThickness = new Thickness(0, 0, 0, 1)
+            };
+
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Single-row icon-only quick function strip
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Full-width coordinate plane
+
+            // Top compact icon-only function strip (no Chinese text labels; tooltips on hover)
+            var stripBorder = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(250, 251, 253)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(12, 5, 12, 5)
+            };
+            var stripDock = new DockPanel();
+
+            var historyBtn = new Button
+            {
+                Content = CreateVectorIcon("M8,3.2 A4.8,4.8 0 1,1 3.2,8 A4.8,4.8 0 0,1 8,3.2 M8,5.2 L8,8.2 L10.2,9.5"),
+                Width = 34,
+                Height = 32,
+                Padding = new Thickness(0),
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                ToolTip = "历史记录"
+            };
+            historyBtn.Template = BuildRoundedButtonTemplate(6);
+
+            _historyListPanel = new StackPanel { MinWidth = 220 };
+            var historyPopupCard = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8),
+                Child = _historyListPanel
+            };
+            _historyPopup = new Popup
+            {
+                PlacementTarget = historyBtn,
+                Placement = PlacementMode.Bottom,
+                StaysOpen = false,
+                AllowsTransparency = true,
+                Child = historyPopupCard
+            };
+            historyBtn.Click += (s, e) =>
+            {
+                RebuildHistoryPopup();
+                _historyPopup.IsOpen = !_historyPopup.IsOpen;
+            };
+            DockPanel.SetDock(historyBtn, Dock.Right);
+            stripDock.Children.Add(historyBtn);
+
+            var iconRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            (string TooltipTitle, string Expr, string IconCurvePath)[] galleryItems =
+            {
+                ("一次函数  y = x", "y = x", "M4,24 L26,4"),
+                ("二次函数  y = x² − 2x − 3", "y = x^2 - 2x - 3", "M4,5 Q15,31 26,5"),
+                ("三次函数  y = x³ + x² + 1", "y = x^3 + x^2 + 1", "M4,25 C10,9 20,21 26,4"),
+                ("幂函数  y = √x", "y = x^0.5", "M15,15 Q18,8 27,6"),
+                ("对数函数  y = ln(x)", "y = ln(x)", "M17,26 Q18,12 27,8"),
+                ("指数函数  y = 2ˣ", "y = 2^x", "M3,14 Q17,14 23,4"),
+                ("对勾函数  y = x + 1/x", "y = x + 1/x", "M3,25 Q10,18 12,26 M17,3 Q19,12 27,4"),
+                ("正弦函数  y = sin(x)", "y = sin(x)", "M2,15 C6,5 11,5 15,15 C19,25 24,25 28,15"),
+                ("余弦函数  y = cos(x)", "y = cos(x)", "M2,8 C7,8 11,22 15,22 C19,22 23,8 28,8"),
+                ("正切函数  y = tan(x)", "y = tan(x)", "M8,26 C13,18 17,12 22,3")
+            };
+
+            _galleryTiles.Clear();
+            foreach (var item in galleryItems)
+            {
+                string expr = item.Expr;
+                Button tile = BuildIconOnlyGalleryTile(item.TooltipTitle, item.IconCurvePath);
+                tile.Click += (s, e) =>
+                {
+                    _selectedGalleryExpr = expr;
+                    UpdateGallerySelectionVisuals();
+                    FunctionRecognitionCandidate cand = BuildCandidateFromExpression(expr);
+                    if (cand != null)
+                    {
+                        PresentCandidate(cand, "已选中模板函数并自动绘图");
+                        ClickPrintedFormulaToPlot();
+                    }
+                };
+                _galleryTiles.Add((tile, expr));
+                iconRow.Children.Add(tile);
+            }
+
+            var stripScroller = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = iconRow
+            };
+            stripDock.Children.Add(stripScroller);
+            stripBorder.Child = stripDock;
+            Grid.SetRow(stripBorder, 0);
+            grid.Children.Add(stripBorder);
+
+            // Full-width Crisp Coordinate Plane + Bottom-Left Printed Formula + Bottom-Right Seewo Pills
+            var plotHost = new Grid { ClipToBounds = true, Background = Brushes.White };
+            _plotCanvas = new FunctionPlotCanvas { ShowFormulaBadge = false };
             _plotCanvas.ActiveCurveSelected += curveId =>
             {
                 FunctionCurveState found = _curves.FirstOrDefault(c => c.Id == curveId);
                 if (found != null)
                 {
                     _activeCurve = found;
-                    RefreshCurveTabs();
                     RebuildParameterStudio();
                 }
             };
@@ -787,90 +523,545 @@ namespace FunctionGraph.Wpf
                 {
                     string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve);
                     _headerStatusText.Text = editMode
-                        ? "拖线改参模式：" + printed + " · 直接拖动函数线条或控制点，右侧参数与左侧公式实时反推联动"
-                        : "漫游模式：" + printed + " · 单击拖拽漫游坐标系，双击可切回拖线改参";
+                        ? "拖线改参模式：" + printed + " · 拖动线条或控制点实时反推系数"
+                        : "漫游模式：" + printed + " · 单击拖拽漫游，双击进入拖线改参";
                 }
             };
             _plotCanvas.CurveDragged += OnPlotCurveDragged;
-            Grid.SetRow(_plotCanvas, 1);
-            plotLayout.Children.Add(_plotCanvas);
+            plotHost.Children.Add(_plotCanvas);
 
-            plotCard.Child = plotLayout;
-            Grid.SetRow(plotCard, 0);
-            grid.Children.Add(plotCard);
-
-            // Bottom card: ③ Dynamic Parameter Studio
-            var paramCard = new Border
+            // Bottom-Left of Coordinate Plane: Recognized Standard Printed Formula Pill (clickable)
+            var formulaOverlayRow = new StackPanel
             {
-                Background = Brushes.White,
-                CornerRadius = new CornerRadius(14),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(16, 12, 16, 12),
-                Effect = new DropShadowEffect
-                {
-                    Color = Color.FromRgb(15, 23, 42),
-                    BlurRadius = 18,
-                    ShadowDepth = 2,
-                    Opacity = 0.05
-                }
-            };
-
-            var paramLayout = new StackPanel();
-            var paramHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-
-            Button resetParamsBtn = CreateTinyButton("复位参数");
-            resetParamsBtn.Click += (s, e) => ResetActiveParameters();
-            DockPanel.SetDock(resetParamsBtn, Dock.Right);
-            paramHeaderDock.Children.Add(resetParamsBtn);
-
-            var paramTitleGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            paramTitleGroup.Children.Add(new TextBlock
-            {
-                Text = "③ 手动调节函数参数（图像实时同步）",
-                FontSize = 14,
-                FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 14, 0)
-            });
-
-            _liveActiveFormulaView = new MathPrintedFormulaView
-            {
-                FormulaFontSize = 19,
+                Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            paramTitleGroup.Children.Add(_liveActiveFormulaView);
-            paramHeaderDock.Children.Add(paramTitleGroup);
-            paramLayout.Children.Add(paramHeaderDock);
-
-            _parameterRowsPanel = new StackPanel();
-            paramLayout.Children.Add(_parameterRowsPanel);
-
-            // Mathematical insights bar
-            var insightBorder = new Border
+            _plotFormulaColorDot = new Ellipse
             {
-                Margin = new Thickness(0, 8, 0, 0),
-                Padding = new Thickness(10, 6, 10, 6),
-                CornerRadius = new CornerRadius(8),
-                Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                BorderThickness = new Thickness(1)
+                Width = 9,
+                Height = 9,
+                Fill = new SolidColorBrush(Color.FromRgb(239, 68, 68)),
+                Margin = new Thickness(0, 0, 7, 0),
+                VerticalAlignment = VerticalAlignment.Center
             };
-            _mathInsightText = new TextBlock
-            {
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
-                TextWrapping = TextWrapping.Wrap
-            };
-            insightBorder.Child = _mathInsightText;
-            paramLayout.Children.Add(insightBorder);
+            formulaOverlayRow.Children.Add(_plotFormulaColorDot);
 
-            paramCard.Child = paramLayout;
-            Grid.SetRow(paramCard, 2);
-            grid.Children.Add(paramCard);
+            _printedFamilyBadge = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromRgb(255, 247, 237))
+            };
+            _printedFamilyBadgeText = new TextBlock
+            {
+                Text = "二次函数",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(194, 65, 12))
+            };
+            _printedFamilyBadge.Child = _printedFamilyBadgeText;
+            formulaOverlayRow.Children.Add(_printedFamilyBadge);
+
+            _printedFormulaView = new MathPrintedFormulaView
+            {
+                FormulaFontSize = 20,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            formulaOverlayRow.Children.Add(_printedFormulaView);
+
+            _printedFormulaOverlayButton = new Button
+            {
+                Content = formulaOverlayRow,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(12, 0, 0, 10),
+                Padding = new Thickness(12, 6, 14, 6),
+                Background = new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                ToolTip = "当前识别的标准印刷体（点击可重新绘图）"
+            };
+            _printedFormulaOverlayButton.Template = BuildRoundedButtonTemplate(8);
+            _printedFormulaOverlayButton.Click += (s, e) => ClickPrintedFormulaToPlot();
+            plotHost.Children.Add(_printedFormulaOverlayButton);
+
+            // Bottom-Right of Coordinate Plane: Seewo Ticks/Grid + Reset/Zoom pills
+            var floatingControls = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 12, 10)
+            };
+
+            var togglePill = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(186, 206, 232)),
+                BorderThickness = new Thickness(1),
+                Background = Brushes.White,
+                Margin = new Thickness(0, 0, 8, 0),
+                SnapsToDevicePixels = true
+            };
+            var toggleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            _plotTicksIcon = CreateVectorIcon("M3,3 L13,3 L13,7 L8,7 L8,13 L3,13 Z M5,5 L5,6.5 M7.5,5 L7.5,6.5 M10,5 L10,6.5 M5,9 L6.5,9 M5,11 L6.5,11");
+            _plotTicksButton = CreatePlotOverlayButton(_plotTicksIcon, "显示/隐藏坐标刻度", () =>
+            {
+                _plotCanvas.Viewport.ShowAxisTicks = !_plotCanvas.Viewport.ShowAxisTicks;
+                _plotCanvas.RefreshPlot();
+                SyncToggleButtons();
+            });
+            _plotGridIcon = CreateVectorIcon("M5,2.5 L5,13.5 M11,2.5 L11,13.5 M2.5,5 L13.5,5 M2.5,11 L13.5,11");
+            _plotGridButton = CreatePlotOverlayButton(_plotGridIcon, "显示/隐藏网格线", () =>
+            {
+                _plotCanvas.Viewport.ShowGrid = !_plotCanvas.Viewport.ShowGrid;
+                _plotCanvas.RefreshPlot();
+                SyncToggleButtons();
+            });
+            toggleRow.Children.Add(_plotTicksButton);
+            toggleRow.Children.Add(CreatePillDivider());
+            toggleRow.Children.Add(_plotGridButton);
+            togglePill.Child = toggleRow;
+            floatingControls.Children.Add(togglePill);
+
+            var zoomPill = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                Background = Brushes.White,
+                SnapsToDevicePixels = true
+            };
+            var zoomRow = new StackPanel { Orientation = Orientation.Horizontal };
+            zoomRow.Children.Add(CreatePlotOverlayButton(
+                CreateVectorIcon("M12.5,8 A4.5,4.5 0 1,1 11.2,4.8 M11.5,2.5 L11.5,5.3 L8.7,5.3"),
+                "复位坐标系", () => _plotCanvas.ResetViewportForActiveCurve()));
+            zoomRow.Children.Add(CreatePillDivider());
+            zoomRow.Children.Add(CreatePlotOverlayButton(
+                CreateVectorIcon("M3.5,8 L12.5,8"),
+                "缩小图像", () => _plotCanvas.ZoomBy(1.25)));
+            zoomRow.Children.Add(CreatePillDivider());
+            zoomRow.Children.Add(CreatePlotOverlayButton(
+                CreateVectorIcon("M3.5,8 L12.5,8 M8,3.5 L8,12.5"),
+                "放大图像", () => _plotCanvas.ZoomBy(0.8)));
+            zoomPill.Child = zoomRow;
+            floatingControls.Children.Add(zoomPill);
+
+            plotHost.Children.Add(floatingControls);
+            Grid.SetRow(plotHost, 1);
+            grid.Children.Add(plotHost);
+
+            outer.Child = grid;
+            return outer;
+        }
+
+        /// <summary>
+        /// Lower full-width 2-card layout:
+        /// (1) EXTRA-WIDE auto-recognizing & auto-plotting handwriting board (~68% width),
+        /// (2) Compact dynamic parameter sliders + single royal-blue [插入] CTA (~32% width).
+        /// </summary>
+        private UIElement BuildLowerWorkflowRow()
+        {
+            var grid = new Grid { Margin = new Thickness(12, 10, 12, 12) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68, GridUnitType.Star), MinWidth = 540 });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32, GridUnitType.Star), MinWidth = 285 });
+
+            UIElement card1 = BuildHandwritingCard();
+            Grid.SetColumn(card1, 0);
+            grid.Children.Add(card1);
+
+            UIElement card2 = BuildParameterControlCard();
+            Grid.SetColumn(card2, 2);
+            grid.Children.Add(card2);
 
             return grid;
+        }
+
+        private UIElement BuildHandwritingCard()
+        {
+            var card = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(219, 227, 238)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 9, 12, 10)
+            };
+
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            // Header: ① 手写函数公式 (auto-recognize & plot) + ✎ 键入 / 撤销 / 清空
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(btns, Dock.Right);
+
+            Button keyboardToggleBtn = CreateTinyButton("✎ 键入");
+            keyboardToggleBtn.Margin = new Thickness(0, 0, 5, 0);
+            keyboardToggleBtn.ToolTip = "键盘输入或微调公式";
+            keyboardToggleBtn.Click += (s, e) =>
+            {
+                if (_manualEditRow == null) return;
+                bool show = _manualEditRow.Visibility != Visibility.Visible;
+                _manualEditRow.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (show)
+                {
+                    _manualFormulaBox.Focus();
+                    _manualFormulaBox.SelectAll();
+                }
+            };
+            btns.Children.Add(keyboardToggleBtn);
+
+            Button undoBtn = CreateTinyButton("撤销");
+            undoBtn.Margin = new Thickness(0, 0, 5, 0);
+            undoBtn.Click += (s, e) => UndoInkStroke();
+            btns.Children.Add(undoBtn);
+
+            Button clearBtn = CreateTinyButton("清空");
+            clearBtn.Click += (s, e) => ClearInkCanvas();
+            btns.Children.Add(clearBtn);
+
+            header.Children.Add(btns);
+
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "① 手写函数公式",
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "（停笔自动识别并直接绘图）",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
+                Margin = new Thickness(5, 1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            header.Children.Add(titleRow);
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            // Extra-wide spacious ruled handwriting canvas
+            var inkBorder = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(186, 214, 247)),
+                BorderThickness = new Thickness(1.3),
+                Background = new SolidColorBrush(Color.FromRgb(252, 253, 255)),
+                ClipToBounds = true
+            };
+            var inkOverlay = new Grid();
+
+            var guideGrid = new Grid { IsHitTestVisible = false, Margin = new Thickness(20, 0, 20, 0) };
+            guideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            guideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            guideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var line1 = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(45, 148, 163, 184)) };
+            Grid.SetRow(line1, 0);
+            guideGrid.Children.Add(line1);
+            var line2 = new Border { Height = 1.2, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(Color.FromArgb(80, 96, 165, 250)) };
+            Grid.SetRow(line2, 1);
+            guideGrid.Children.Add(line2);
+            inkOverlay.Children.Add(guideGrid);
+
+            _inkPlaceholderText = new TextBlock
+            {
+                Text = "在此宽大区域舒适手写公式，写完停笔后自动转写并直接绘图\n支持：一次 y = 2x + 1 · 二次 y = x² − 2x − 3 · 三角 y = 2sin(x) + 1",
+                FontSize = 13.5,
+                LineHeight = 22,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                IsHitTestVisible = false
+            };
+            inkOverlay.Children.Add(_inkPlaceholderText);
+
+            _inkCanvas = new InkCanvas
+            {
+                Background = Brushes.Transparent,
+                DefaultDrawingAttributes = new DrawingAttributes
+                {
+                    Color = Color.FromRgb(15, 23, 42),
+                    Width = 3.6,
+                    Height = 3.6,
+                    FitToCurve = true,
+                    IgnorePressure = false
+                }
+            };
+            _inkCanvas.StrokeCollected += (s, e) =>
+            {
+                _inkPlaceholderText.Visibility = Visibility.Collapsed;
+                _recognitionStatusText.Text = "正在等待书写完成并自动识别…";
+                _autoRecognizeTimer.Stop();
+                _autoRecognizeTimer.Start();
+            };
+            inkOverlay.Children.Add(_inkCanvas);
+            inkBorder.Child = inkOverlay;
+            Grid.SetRow(inkBorder, 1);
+            grid.Children.Add(inkBorder);
+
+            // Bottom strip inside handwriting card: status + candidate chips + collapsed-by-default keyboard input
+            var footerStack = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var statusDock = new DockPanel();
+            _candidateChipsPanel = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            DockPanel.SetDock(_candidateChipsPanel, Dock.Right);
+            statusDock.Children.Add(_candidateChipsPanel);
+
+            _recognitionStatusText = new TextBlock
+            {
+                Text = "写完停笔自动转写并直接绘图",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            statusDock.Children.Add(_recognitionStatusText);
+            footerStack.Children.Add(statusDock);
+
+            _manualEditRow = new DockPanel
+            {
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            Button applyManualBtn = CreatePrimaryButton("绘制");
+            applyManualBtn.Padding = new Thickness(12, 3, 12, 3);
+            applyManualBtn.Margin = new Thickness(6, 0, 0, 0);
+            applyManualBtn.Click += (s, e) =>
+            {
+                ApplyManualFormulaInput();
+                ClickPrintedFormulaToPlot();
+                _manualEditRow.Visibility = Visibility.Collapsed;
+            };
+            DockPanel.SetDock(applyManualBtn, Dock.Right);
+            _manualEditRow.Children.Add(applyManualBtn);
+
+            _manualFormulaBox = new TextBox
+            {
+                Height = 28,
+                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 12.5,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _manualFormulaBox.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    ApplyManualFormulaInput();
+                    ClickPrintedFormulaToPlot();
+                    _manualEditRow.Visibility = Visibility.Collapsed;
+                    e.Handled = true;
+                }
+            };
+            _manualEditRow.Children.Add(_manualFormulaBox);
+            footerStack.Children.Add(_manualEditRow);
+
+            Grid.SetRow(footerStack, 2);
+            grid.Children.Add(footerStack);
+
+            card.Child = grid;
+            return card;
+        }
+
+        private UIElement BuildParameterControlCard()
+        {
+            var card = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(219, 227, 238)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 9, 14, 10)
+            };
+
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title + Reset
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Parameter sliders
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Insight + Single Insert CTA
+
+            // Row 0: ② 动态参数调节 + 复位
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            Button resetParamsBtn = CreateTinyButton("复位");
+            resetParamsBtn.Click += (s, e) => ResetActiveParameters();
+            DockPanel.SetDock(resetParamsBtn, Dock.Right);
+            header.Children.Add(resetParamsBtn);
+
+            header.Children.Add(new TextBlock
+            {
+                Text = "② 动态参数调节",
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            // Row 1: Scrollable spacious parameter sliders
+            _parameterRowsPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var paramScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Content = _parameterRowsPanel
+            };
+            Grid.SetRow(paramScroll, 1);
+            grid.Children.Add(paramScroll);
+
+            // Row 2: Insight summary + single primary royal-blue "插入" CTA
+            var footer = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+
+            _insertButton = CreatePrimaryButton("插入");
+            _insertButton.MinWidth = 92;
+            _insertButton.Height = 36;
+            _insertButton.FontSize = 13.5;
+            _insertButton.Margin = new Thickness(10, 0, 0, 0);
+            _insertButton.Click += (s, e) =>
+            {
+                FunctionCurveState target = _activeCurve ?? ClickPrintedFormulaToPlot();
+                if (target != null)
+                {
+                    InsertCurveToBoardRequested?.Invoke(target.Clone());
+                    _headerStatusText.Text = "已插入可交互函数图像到白板";
+                }
+            };
+            DockPanel.SetDock(_insertButton, Dock.Right);
+            footer.Children.Add(_insertButton);
+
+            _mathInsightText = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            footer.Children.Add(_mathInsightText);
+
+            Grid.SetRow(footer, 2);
+            grid.Children.Add(footer);
+
+            card.Child = grid;
+            return card;
+        }
+
+        private static Button BuildIconOnlyGalleryTile(string tooltipTitle, string curvePathData)
+        {
+            var iconCanvas = new Canvas
+            {
+                Width = 30,
+                Height = 28,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Brush axisBrush = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            iconCanvas.Children.Add(new Line { X1 = 1, Y1 = 15, X2 = 29, Y2 = 15, Stroke = axisBrush, StrokeThickness = 1.0 });
+            iconCanvas.Children.Add(new Line { X1 = 15, Y1 = 2, X2 = 15, Y2 = 27, Stroke = axisBrush, StrokeThickness = 1.0 });
+            iconCanvas.Children.Add(new Path
+            {
+                Data = Geometry.Parse(curvePathData),
+                Stroke = new SolidColorBrush(Color.FromRgb(59, 130, 246)),
+                StrokeThickness = 1.75,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round
+            });
+
+            var btn = new Button
+            {
+                Content = iconCanvas,
+                ToolTip = tooltipTitle,
+                Width = 42,
+                Height = 34,
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(0),
+                Margin = new Thickness(0, 0, 6, 0),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand
+            };
+            btn.Template = BuildRoundedButtonTemplate(7);
+            return btn;
+        }
+
+        private void UpdateGallerySelectionVisuals()
+        {
+            Brush selectedBg = new SolidColorBrush(Color.FromRgb(235, 244, 255));
+            Brush selectedBorder = new SolidColorBrush(Color.FromRgb(96, 165, 250));
+            Brush normalBg = Brushes.White;
+            Brush normalBorder = new SolidColorBrush(Color.FromRgb(226, 232, 240));
+
+            foreach (var entry in _galleryTiles)
+            {
+                bool isSel = string.Equals(entry.Expr, _selectedGalleryExpr, StringComparison.Ordinal);
+                entry.Tile.Background = isSel ? selectedBg : normalBg;
+                entry.Tile.BorderBrush = isSel ? selectedBorder : normalBorder;
+                entry.Tile.BorderThickness = new Thickness(isSel ? 1.4 : 1.0);
+            }
+        }
+
+        private void RecordHistory(string printedFormula)
+        {
+            if (string.IsNullOrWhiteSpace(printedFormula)) return;
+            _formulaHistory.RemoveAll(f => string.Equals(f, printedFormula, StringComparison.Ordinal));
+            _formulaHistory.Insert(0, printedFormula);
+            if (_formulaHistory.Count > 10)
+                _formulaHistory.RemoveAt(_formulaHistory.Count - 1);
+        }
+
+        private void RebuildHistoryPopup()
+        {
+            _historyListPanel.Children.Clear();
+            _historyListPanel.Children.Add(new TextBlock
+            {
+                Text = "最近使用函数",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                Margin = new Thickness(4, 0, 4, 6)
+            });
+
+            if (_formulaHistory.Count == 0)
+            {
+                _historyListPanel.Children.Add(new TextBlock
+                {
+                    Text = "暂无历史记录",
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    Margin = new Thickness(4, 2, 4, 2)
+                });
+                return;
+            }
+
+            foreach (string item in _formulaHistory)
+            {
+                string captured = item;
+                Button rowBtn = CreateTinyButton(captured);
+                rowBtn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                rowBtn.FontFamily = new FontFamily("Cambria Math, Georgia, Microsoft YaHei UI");
+                rowBtn.FontSize = 13;
+                rowBtn.Margin = new Thickness(0, 0, 0, 4);
+                rowBtn.Click += (s, e) =>
+                {
+                    _historyPopup.IsOpen = false;
+                    LoadFormula(captured, autoPlot: true);
+                };
+                _historyListPanel.Children.Add(rowBtn);
+            }
         }
 
         private void OnWorkspaceUnloaded(object sender, RoutedEventArgs e)
@@ -906,11 +1097,11 @@ namespace FunctionGraph.Wpf
             List<HandwritingStroke2D> strokes = ExtractHandwritingStrokes();
             if (strokes.Count == 0)
             {
-                _recognitionStatusText.Text = "手写区为空，请先写下函数公式或点选快捷示例。";
+                _recognitionStatusText.Text = "写完停笔自动转写并直接绘图";
                 return;
             }
 
-            _recognitionStatusText.Text = "正在进行本地离线手写识别与公式规整…";
+            _recognitionStatusText.Text = "正在离线识别并绘制图像…";
             try
             {
                 FunctionRecognitionResult result = await _recognizer.RecognizeStrokesAsync(strokes, token);
@@ -947,27 +1138,36 @@ namespace FunctionGraph.Wpf
             _candidateChipsPanel.Children.Clear();
             if (result == null || !result.Success || result.Best == null)
             {
-                _recognitionStatusText.Text = result?.ErrorMessage ?? "未能识别有效函数，请重写或使用下方输入框微调。";
+                _recognitionStatusText.Text = result?.ErrorMessage ?? "未能识别有效函数，请继续书写或点击「✎ 键入」。";
                 return;
             }
 
-            PresentCandidate(result.Best, "识别完成！点击上方标准印刷体卡片即可生成函数图像 →");
+            _selectedGalleryExpr = null;
+            UpdateGallerySelectionVisuals();
+            PresentCandidate(result.Best, "已自动识别并绘制：" + result.Best.PrintedFormula);
+
+            // Auto-plot immediately without waiting for an extra user click!
+            ClickPrintedFormulaToPlot();
 
             if (result.Candidates.Count > 1)
             {
                 _candidateChipsPanel.Children.Add(new TextBlock
                 {
-                    Text = "候选：",
-                    FontSize = 11.5,
+                    Text = "其他候选：",
+                    FontSize = 11,
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 4, 4)
+                    Margin = new Thickness(0, 0, 4, 0)
                 });
-                foreach (FunctionRecognitionCandidate cand in result.Candidates.Take(4))
+                foreach (FunctionRecognitionCandidate cand in result.Candidates.Skip(1).Take(3))
                 {
                     Button chip = CreatePresetChip(cand.PrintedFormula, Color.FromRgb(71, 85, 105));
                     FunctionRecognitionCandidate captured = cand;
-                    chip.Click += (s, e) => PresentCandidate(captured, "已切换候选印刷体，点击卡片生成图像 →");
+                    chip.Click += (s, e) =>
+                    {
+                        PresentCandidate(captured, "已切换候选并绘制：" + captured.PrintedFormula);
+                        ClickPrintedFormulaToPlot();
+                    };
                     _candidateChipsPanel.Children.Add(chip);
                 }
             }
@@ -979,7 +1179,8 @@ namespace FunctionGraph.Wpf
             if (candidate == null) return;
 
             _printedFormulaView.Formula = candidate.PrintedFormula;
-            _manualFormulaBox.Text = candidate.PrintedFormula;
+            if (_manualFormulaBox != null)
+                _manualFormulaBox.Text = candidate.PrintedFormula;
             _recognitionStatusText.Text = statusMessage;
 
             (string BadgeLabel, Color Bg, Color Fg) style = GetFamilyStyle(candidate.Family);
@@ -995,11 +1196,13 @@ namespace FunctionGraph.Wpf
             FunctionRecognitionResult res = MathHandwritingNormalizer.BuildCandidates(new[] { raw });
             if (res.Success && res.Best != null)
             {
-                PresentCandidate(res.Best, "已转换为标准印刷体，点击上方卡片即可生成函数图像 →");
+                _selectedGalleryExpr = null;
+                UpdateGallerySelectionVisuals();
+                PresentCandidate(res.Best, "已应用表达式并绘图");
             }
             else
             {
-                _recognitionStatusText.Text = "无法解析表达式，请检查括号与变量（示例：y = 2x + 1、y = x^2 - 2x、y = 2sin(x)）。";
+                _recognitionStatusText.Text = "无法解析表达式，请检查括号与变量。";
             }
         }
 
@@ -1009,9 +1212,16 @@ namespace FunctionGraph.Wpf
             {
                 _inkCanvas.Strokes.RemoveAt(_inkCanvas.Strokes.Count - 1);
                 if (_inkCanvas.Strokes.Count == 0)
+                {
+                    _autoRecognizeTimer.Stop();
                     _inkPlaceholderText.Visibility = Visibility.Visible;
+                    _recognitionStatusText.Text = "写完停笔自动转写并直接绘图";
+                }
                 else
-                    TriggerHandwritingRecognitionAsync();
+                {
+                    _autoRecognizeTimer.Stop();
+                    _autoRecognizeTimer.Start();
+                }
             }
         }
 
@@ -1021,99 +1231,7 @@ namespace FunctionGraph.Wpf
             _inkCanvas.Strokes.Clear();
             _inkPlaceholderText.Visibility = Visibility.Visible;
             _candidateChipsPanel.Children.Clear();
-            _recognitionStatusText.Text = "已清空手写板，可重新书写一次、二次或三角函数。";
-        }
-
-        private void RefreshCurveTabs()
-        {
-            _curveTabsPanel.Children.Clear();
-            if (_curves.Count == 0)
-            {
-                _curveTabsPanel.Children.Add(new TextBlock
-                {
-                    Text = "当前尚未绘制曲线",
-                    FontSize = 12,
-                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                return;
-            }
-
-            foreach (FunctionCurveState curve in _curves)
-            {
-                bool active = curve.Id == _activeCurve?.Id;
-                Color c = ParseColor(curve.ColorHex);
-
-                var pill = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Margin = new Thickness(0, 0, 6, 0),
-                    Padding = new Thickness(8, 3, 6, 3),
-                    Background = new SolidColorBrush(active
-                        ? Color.FromArgb(26, c.R, c.G, c.B)
-                        : Colors.White),
-                    BorderBrush = new SolidColorBrush(active ? c : Color.FromRgb(203, 213, 225)),
-                    BorderThickness = new Thickness(active ? 1.5 : 1),
-                    Cursor = Cursors.Hand
-                };
-
-                var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                row.Children.Add(new Border
-                {
-                    Width = 8,
-                    Height = 8,
-                    CornerRadius = new CornerRadius(4),
-                    Background = new SolidColorBrush(c),
-                    Margin = new Thickness(0, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                row.Children.Add(new TextBlock
-                {
-                    Text = FunctionFamilyAnalyzer.FormatPrintedFormula(curve),
-                    FontFamily = new FontFamily("Cambria Math, Georgia, Microsoft YaHei UI"),
-                    FontSize = 12.5,
-                    FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
-                    Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-
-                var closeBtn = new Button
-                {
-                    Content = "×",
-                    FontSize = 12,
-                    Width = 18,
-                    Height = 18,
-                    Margin = new Thickness(5, 0, 0, 0),
-                    Padding = new Thickness(0),
-                    Background = Brushes.Transparent,
-                    BorderThickness = new Thickness(0),
-                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                    Cursor = Cursors.Hand
-                };
-                string idToRemove = curve.Id;
-                closeBtn.Click += (s, e) =>
-                {
-                    e.Handled = true;
-                    _curves.RemoveAll(item => item.Id == idToRemove);
-                    if (_activeCurve?.Id == idToRemove)
-                        _activeCurve = _curves.LastOrDefault();
-                    _plotCanvas.SetCurves(_curves, _activeCurve?.Id);
-                    RefreshCurveTabs();
-                    RebuildParameterStudio();
-                };
-                row.Children.Add(closeBtn);
-
-                pill.Child = row;
-                FunctionCurveState targetCurve = curve;
-                pill.MouseLeftButtonUp += (s, e) =>
-                {
-                    _activeCurve = targetCurve;
-                    _plotCanvas.ActiveCurveId = targetCurve.Id;
-                    RefreshCurveTabs();
-                    RebuildParameterStudio();
-                };
-                _curveTabsPanel.Children.Add(pill);
-            }
+            _recognitionStatusText.Text = "已清空手写区，书写完成后自动识别并绘图";
         }
 
         private void RebuildParameterStudio()
@@ -1124,23 +1242,27 @@ namespace FunctionGraph.Wpf
 
             if (_activeCurve == null)
             {
-                _liveActiveFormulaView.Formula = string.Empty;
-                _mathInsightText.Text = "点击左侧标准印刷体卡片生成函数图像后，此处将显示对应的动态参数滑块。";
+                _mathInsightText.Text = "手写函数或选择右侧模板后，将自动绘图并在此调参。";
+                if (_insertButton != null) _insertButton.IsEnabled = false;
                 return;
             }
 
+            if (_insertButton != null) _insertButton.IsEnabled = true;
+
             List<FunctionParameterSpec> specs = _activeCurve.Parameters ?? new List<FunctionParameterSpec>();
             Color curveColor = ParseColor(_activeCurve.ColorHex);
-            _liveActiveFormulaView.AccentBrush = new SolidColorBrush(curveColor);
+            if (_plotFormulaColorDot != null)
+                _plotFormulaColorDot.Fill = new SolidColorBrush(curveColor);
 
             if (specs.Count == 0)
             {
                 _parameterRowsPanel.Children.Add(new TextBlock
                 {
-                    Text = "当前表达式为一般函数形式，可直接缩放、平移坐标系观察图像特征。",
-                    FontSize = 12.5,
+                    Text = "当前为一般函数，支持坐标系缩放漫游与双击拖线改参。",
+                    FontSize = 12,
                     Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
-                    Margin = new Thickness(0, 6, 0, 4)
+                    Margin = new Thickness(0, 4, 0, 4),
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             else
@@ -1160,14 +1282,13 @@ namespace FunctionGraph.Wpf
             double minVal = Math.Min(spec.Minimum, currentVal - spec.Step * 4);
             double maxVal = Math.Max(spec.Maximum, currentVal + spec.Step * 4);
 
-            var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(146) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+            var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
 
-            // Symbol + Chinese label
             var labelStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             labelStack.Children.Add(new TextBlock
             {
@@ -1175,27 +1296,27 @@ namespace FunctionGraph.Wpf
                 FontFamily = new FontFamily("Cambria Math, Georgia"),
                 FontStyle = FontStyles.Italic,
                 FontWeight = FontWeights.Bold,
-                FontSize = 16,
+                FontSize = 15,
                 Foreground = new SolidColorBrush(accentColor),
-                Width = 22,
+                Width = 18,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            string shortDesc = ShortenDescription(spec.Description);
             labelStack.Children.Add(new TextBlock
             {
-                Text = spec.Description,
-                FontSize = 12,
+                Text = string.IsNullOrEmpty(shortDesc) ? string.Empty : "(" + shortDesc + ")",
+                FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
             });
             Grid.SetColumn(labelStack, 0);
             row.Children.Add(labelStack);
 
-            // Minus button
             Button minusBtn = CreateStepButton("−");
             Grid.SetColumn(minusBtn, 1);
             row.Children.Add(minusBtn);
 
-            // Slider
             var slider = new Slider
             {
                 Minimum = minVal,
@@ -1206,38 +1327,29 @@ namespace FunctionGraph.Wpf
                 TickFrequency = spec.Step,
                 IsSnapToTickEnabled = true,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 8, 0),
+                Margin = new Thickness(5, 0, 5, 0),
                 Height = 26
             };
             Grid.SetColumn(slider, 2);
             row.Children.Add(slider);
 
-            // Plus button
             Button plusBtn = CreateStepButton("+");
             Grid.SetColumn(plusBtn, 3);
             row.Children.Add(plusBtn);
 
-            // Numeric readout pill
-            var valueBadge = new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                Padding = new Thickness(6, 3, 6, 3),
-                Margin = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
             var valueText = new TextBlock
             {
                 Text = FormatParamValue(spec.Name, currentVal),
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
-                FontSize = 12.5,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
-                HorizontalAlignment = HorizontalAlignment.Center
+                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 2, 0)
             };
-            valueBadge.Child = valueText;
-            Grid.SetColumn(valueBadge, 4);
-            row.Children.Add(valueBadge);
+            Grid.SetColumn(valueText, 4);
+            row.Children.Add(valueText);
 
             _paramSliders[spec.Name] = slider;
             _paramValueLabels[spec.Name] = valueText;
@@ -1257,13 +1369,12 @@ namespace FunctionGraph.Wpf
             minusBtn.Click += (s, e) => slider.Value = Math.Max(slider.Minimum, Math.Round((slider.Value - step) / step) * step);
             plusBtn.Click += (s, e) => slider.Value = Math.Min(slider.Maximum, Math.Round((slider.Value + step) / step) * step);
 
-            // For trigonometric phase φ ("p"), attach 1-tap classroom phase preset pills (−π, −π/2, −π/4, 0, π/4, π/2, π)
             if (string.Equals(spec.Name, "p", StringComparison.Ordinal) && _activeCurve?.Family == FunctionFamily.Trigonometric)
             {
                 var container = new StackPanel();
                 container.Children.Add(row);
 
-                var phaseBar = new WrapPanel { Margin = new Thickness(146, 2, 0, 2) };
+                var phaseBar = new WrapPanel { Margin = new Thickness(18, 2, 0, 3) };
                 (string Label, double Val)[] phasePresets =
                 {
                     ("−π", -Math.PI),
@@ -1277,9 +1388,9 @@ namespace FunctionGraph.Wpf
                 foreach (var preset in phasePresets)
                 {
                     Button pill = CreateTinyButton(preset.Label);
-                    pill.Padding = new Thickness(7, 2, 7, 2);
+                    pill.Padding = new Thickness(6, 1, 6, 1);
                     pill.Margin = new Thickness(0, 0, 4, 2);
-                    pill.FontSize = 11;
+                    pill.FontSize = 10.5;
                     double targetVal = preset.Val;
                     pill.Click += (s, e) => SetActiveParameter("p", targetVal);
                     phaseBar.Children.Add(pill);
@@ -1289,6 +1400,21 @@ namespace FunctionGraph.Wpf
             }
 
             return row;
+        }
+
+        private static string ShortenDescription(string desc)
+        {
+            if (string.IsNullOrWhiteSpace(desc)) return string.Empty;
+            int idx = desc.IndexOf('（');
+            string core = idx > 0 ? desc.Substring(0, idx) : desc;
+            if (core.Contains("开口")) return "开口";
+            if (core.Contains("对称轴")) return "对称轴";
+            if (core.Contains("截距")) return "截距";
+            if (core.Contains("三次项")) return "三次项";
+            if (core.Contains("二次项")) return "二次项";
+            if (core.Contains("一次项")) return "一次项";
+            if (core.Contains("常数项")) return "常数项";
+            return core.Length > 3 ? core.Substring(0, 3) : core;
         }
 
         private void ResetActiveParameters()
@@ -1310,7 +1436,6 @@ namespace FunctionGraph.Wpf
             if (curve == null || _activeCurve == null || curve.Id != _activeCurve.Id)
                 return;
 
-            // 1. Reverse-sync parameter sliders and numeric badges (expanding bounds seamlessly if dragged far)
             if (curve.Parameters != null)
             {
                 _suppressSliderEvents = true;
@@ -1339,11 +1464,10 @@ namespace FunctionGraph.Wpf
                 }
             }
 
-            // 2. Reverse-sync printed formulas across plot chip, parameter header, left printed card, and formula box
             string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
-            _liveActiveFormulaView.Formula = printed;
             _printedFormulaView.Formula = printed;
-            _manualFormulaBox.Text = printed;
+            if (_manualFormulaBox != null)
+                _manualFormulaBox.Text = printed;
             _currentCandidate = new FunctionRecognitionCandidate(
                 printed,
                 curve.TemplateExpression,
@@ -1352,18 +1476,17 @@ namespace FunctionGraph.Wpf
                 1.0,
                 curve.Clone());
 
-            RefreshCurveTabs();
             _mathInsightText.Text = BuildMathInsightSummary(curve);
-            _headerStatusText.Text = "拖线联动中：" + printed + " · 拖动线条实时反推函数表达式与参数";
+            _headerStatusText.Text = "拖线联动中：" + printed;
         }
 
         private void UpdateLiveCurveVisuals()
         {
             if (_activeCurve == null) return;
             string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(_activeCurve);
-            _liveActiveFormulaView.Formula = printed;
             _printedFormulaView.Formula = printed;
-            _manualFormulaBox.Text = printed;
+            if (_manualFormulaBox != null)
+                _manualFormulaBox.Text = printed;
             if (_currentCandidate != null)
             {
                 _currentCandidate = new FunctionRecognitionCandidate(
@@ -1375,7 +1498,6 @@ namespace FunctionGraph.Wpf
                     _activeCurve.Clone());
             }
             _plotCanvas.RefreshPlot();
-            RefreshCurveTabs();
             _mathInsightText.Text = BuildMathInsightSummary(_activeCurve);
         }
 
@@ -1387,11 +1509,8 @@ namespace FunctionGraph.Wpf
                 {
                     double k = curve.GetParam("k", 1);
                     double b = curve.GetParam("b", 0);
-                    string mono = Math.Abs(k) < 1e-6 ? "常函数（平行于 x 轴）" : (k > 0 ? "单调递增" : "单调递减");
-                    string root = Math.Abs(k) > 1e-6
-                        ? $"x 轴交点 ({(-b / k).ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−")}, 0)"
-                        : "无 x 轴交点";
-                    return $"一次函数特征：斜率 k = {FormatParamValue("k", k)}（{mono}） · y 轴截距 (0, {FormatParamValue("b", b)}) · {root}";
+                    string mono = Math.Abs(k) < 1e-6 ? "常函数" : (k > 0 ? "递增" : "递减");
+                    return $"斜率 k={FormatParamValue("k", k)}（{mono}） · 截距 (0, {FormatParamValue("b", b)})";
                 }
                 case FunctionFamily.Quadratic:
                 {
@@ -1399,46 +1518,62 @@ namespace FunctionGraph.Wpf
                     double b = curve.GetParam("b", 0);
                     double c = curve.GetParam("c", 0);
                     if (Math.Abs(a) < 1e-6)
-                        return "当前 a = 0，图像已退化为直线 y = bx + c。";
+                        return "a = 0，已退化为直线";
                     double vx = -b / (2 * a);
                     double vy = a * vx * vx + b * vx + c;
-                    double delta = b * b - 4 * a * c;
-                    string opening = a > 0 ? "开口向上（有最小值）" : "开口向下（有最大值）";
-                    string rootsInfo = delta > 1e-6 ? "与 x 轴有 2 个交点" : (Math.Abs(delta) <= 1e-6 ? "与 x 轴相切（1 个交点）" : "与 x 轴无实交点");
-                    return $"二次函数特征：{opening} · 顶点 ({FormatNumber(vx)}, {FormatNumber(vy)}) · 对称轴 x = {FormatNumber(vx)} · 判别式 Δ = {FormatNumber(delta)}（{rootsInfo}）";
+                    return $"顶点 ({FormatNumber(vx)}, {FormatNumber(vy)}) · 对称轴 x={FormatNumber(vx)}";
                 }
                 case FunctionFamily.Trigonometric:
                 {
                     double amp = curve.GetParam("A", 1);
                     double w = curve.GetParam("w", 1);
                     double p = curve.GetParam("p", 0);
-                    double k = curve.GetParam("k", 0);
                     string period = Math.Abs(w) > 1e-6
                         ? (curve.TrigKind == "tan" ? $"π/{FormatNumber(Math.Abs(w))}" : $"2π/{FormatNumber(Math.Abs(w))}")
                         : "∞";
                     if (Math.Abs(Math.Abs(w) - 1.0) < 1e-6)
                         period = curve.TrigKind == "tan" ? "π" : "2π";
-                    string range = curve.TrigKind == "tan"
-                        ? "值域 R（含垂直渐近线）"
-                        : $"值域 [{FormatNumber(k - Math.Abs(amp))}, {FormatNumber(k + Math.Abs(amp))}]";
-                    return $"三角函数特征：振幅 |A| = {FormatNumber(Math.Abs(amp))} · 最小正周期 T = {period} · 初相 φ = {FormatParamValue("p", p)} · {range}";
+                    return $"|A|={FormatNumber(Math.Abs(amp))} · T={period} · 初相 φ = {FormatParamValue("p", p)}";
                 }
                 default:
                     if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
                     {
                         double a = curve.GetParam("a", 1);
-                        double d = curve.GetParam("d", 0);
-                        return $"三次函数特征：三次项系数 a = {FormatNumber(a)} · y 轴截距 (0, {FormatNumber(d)}) · 可拖滑块或曲线两侧直接调节系数与常数";
+                        double b = curve.GetParam("b", 0);
+                        string activeNames = string.Join("/", (curve.Parameters ?? new List<FunctionParameterSpec>()).Select(p => p.DisplaySymbol));
+                        string infText = Math.Abs(a) > 1e-5
+                            ? $"拐点 ({FormatNumber(-b / (3 * a))}, {FormatNumber(FunctionFamilyAnalyzer.EvaluateCurve(curve, -b / (3 * a)))})"
+                            : "三次函数";
+                        return $"{infText} · 双击拖线联动 {activeNames}";
                     }
-                    return "已绘制函数图像，单击拖拽可漫游坐标系，双击或点击「拖线改参」可拖动曲线实时反推公式。";
+                    return "单击漫游，双击拖线改参";
             }
         }
 
         private void SyncToggleButtons()
         {
-            _themeToggleButton.Content = _plotCanvas.IsDarkBoard ? "浅色白板背景" : "黑板深色背景";
-            _piTickToggleButton.Content = _plotCanvas.Viewport.UsePiTicks ? "π 刻度: 开" : "π 刻度: 关";
-            _keyPointToggleButton.Content = _plotCanvas.ShowKeyPoints ? "关键点: 开" : "关键点: 关";
+            _themeToggleButton.Content = _plotCanvas.IsDarkBoard ? "浅色白板" : "深色黑板";
+            _piTickToggleButton.Content = _plotCanvas.Viewport.UsePiTicks ? "π 刻度:开" : "π 刻度";
+            _keyPointToggleButton.Content = _plotCanvas.ShowKeyPoints ? "关键点:开" : "关键点";
+
+            Brush activeBg = new SolidColorBrush(Color.FromRgb(230, 242, 255));
+            Brush activeStroke = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+            Brush inactiveBg = Brushes.White;
+            Brush inactiveStroke = new SolidColorBrush(Color.FromRgb(100, 116, 139));
+
+            if (_plotTicksButton != null && _plotTicksIcon != null)
+            {
+                bool on = _plotCanvas.Viewport.ShowAxisTicks;
+                _plotTicksButton.Background = on ? activeBg : inactiveBg;
+                _plotTicksIcon.Stroke = on ? activeStroke : inactiveStroke;
+            }
+            if (_plotGridButton != null && _plotGridIcon != null)
+            {
+                bool on = _plotCanvas.Viewport.ShowGrid;
+                _plotGridButton.Background = on ? activeBg : inactiveBg;
+                _plotGridIcon.Stroke = on ? activeStroke : inactiveStroke;
+            }
+
             if (_panModeSegmentButton != null && _dragModeSegmentButton != null)
             {
                 bool edit = _plotCanvas.IsCurveEditMode;
@@ -1447,6 +1582,53 @@ namespace FunctionGraph.Wpf
                 _dragModeSegmentButton.Background = new SolidColorBrush(edit ? Color.FromRgb(37, 99, 235) : Colors.Transparent);
                 _dragModeSegmentButton.Foreground = new SolidColorBrush(edit ? Colors.White : Color.FromRgb(71, 85, 105));
             }
+        }
+
+        private static Path CreateVectorIcon(string pathData)
+        {
+            return new Path
+            {
+                Data = Geometry.Parse(pathData),
+                Stroke = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+                StrokeThickness = 1.5,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 15,
+                Height = 15,
+                Stretch = Stretch.Uniform
+            };
+        }
+
+        private static Button CreatePlotOverlayButton(UIElement icon, string tooltip, Action onClick)
+        {
+            var btn = new Button
+            {
+                Content = icon,
+                ToolTip = tooltip,
+                Width = 30,
+                Height = 28,
+                Padding = new Thickness(0),
+                Background = Brushes.White,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            btn.Click += (s, e) =>
+            {
+                e.Handled = true;
+                onClick();
+            };
+            return btn;
+        }
+
+        private static Border CreatePillDivider()
+        {
+            return new Border
+            {
+                Width = 1,
+                Background = new SolidColorBrush(Color.FromRgb(219, 227, 238)),
+                Margin = new Thickness(0, 5, 0, 5)
+            };
         }
 
         private static FunctionRecognitionCandidate BuildCandidateFromExpression(string expr)
@@ -1515,7 +1697,7 @@ namespace FunctionGraph.Wpf
             var btn = new Button
             {
                 Content = text,
-                Padding = new Thickness(14, 7, 14, 7),
+                Padding = new Thickness(14, 6, 14, 6),
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
@@ -1523,25 +1705,7 @@ namespace FunctionGraph.Wpf
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand
             };
-            btn.Template = BuildRoundedButtonTemplate(9);
-            return btn;
-        }
-
-        private static Button CreateSecondaryButton(string text)
-        {
-            var btn = new Button
-            {
-                Content = text,
-                Padding = new Thickness(12, 7, 12, 7),
-                FontSize = 12.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-                Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                BorderThickness = new Thickness(1),
-                Cursor = Cursors.Hand
-            };
-            btn.Template = BuildRoundedButtonTemplate(9);
+            btn.Template = BuildRoundedButtonTemplate(6);
             return btn;
         }
 
@@ -1550,7 +1714,7 @@ namespace FunctionGraph.Wpf
             var btn = new Button
             {
                 Content = text,
-                Padding = new Thickness(9, 4, 9, 4),
+                Padding = new Thickness(8, 3, 8, 3),
                 FontSize = 11.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
                 Background = Brushes.White,
@@ -1558,24 +1722,7 @@ namespace FunctionGraph.Wpf
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            btn.Template = BuildRoundedButtonTemplate(7);
-            return btn;
-        }
-
-        private static Button CreateAccentTinyButton(string text)
-        {
-            var btn = new Button
-            {
-                Content = text,
-                Padding = new Thickness(10, 4, 10, 4),
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            btn.Template = BuildRoundedButtonTemplate(7);
+            btn.Template = BuildRoundedButtonTemplate(5);
             return btn;
         }
 
@@ -1584,17 +1731,17 @@ namespace FunctionGraph.Wpf
             var btn = new Button
             {
                 Content = text,
-                Width = 28,
-                Height = 26,
-                FontSize = 14,
+                Width = 24,
+                Height = 24,
+                FontSize = 13,
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
                 Background = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            btn.Template = BuildRoundedButtonTemplate(7);
+            btn.Template = BuildRoundedButtonTemplate(4);
             return btn;
         }
 
@@ -1603,16 +1750,16 @@ namespace FunctionGraph.Wpf
             var btn = new Button
             {
                 Content = label,
-                Margin = new Thickness(0, 0, 5, 5),
-                Padding = new Thickness(8, 4, 8, 4),
-                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 4, 0),
+                Padding = new Thickness(7, 2, 7, 2),
+                FontSize = 11,
                 Foreground = new SolidColorBrush(tint),
                 Background = new SolidColorBrush(Color.FromArgb(18, tint.R, tint.G, tint.B)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(72, tint.R, tint.G, tint.B)),
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand
             };
-            btn.Template = BuildRoundedButtonTemplate(12);
+            btn.Template = BuildRoundedButtonTemplate(10);
             return btn;
         }
 
@@ -1638,9 +1785,13 @@ namespace FunctionGraph.Wpf
             hoverTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88, "BtnBorder"));
             template.Triggers.Add(hoverTrigger);
 
-            var pressTrigger = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+            var pressTrigger = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
             pressTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.74, "BtnBorder"));
             template.Triggers.Add(pressTrigger);
+
+            var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "BtnBorder"));
+            template.Triggers.Add(disabledTrigger);
 
             return template;
         }

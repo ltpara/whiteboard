@@ -147,10 +147,14 @@ namespace Whiteboard.App.Tests
             var toolWindow = new FunctionToolWindow();
             FunctionGraph.Wpf.FunctionToolWorkspace ws = toolWindow.ToolWorkspace;
 
-            // ②-A Linear function: noisy handwriting -> printed formula -> click to plot -> adjust k, b
+            // ②-A Linear function: noisy handwriting -> auto-recognized printed formula AND immediately auto-plotted!
             var linRes = ws.RecognizeFromRawHypotheses(new[] { "y 二 2× 十 1" });
             Assert(linRes.Success && ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x + 1",
                 "Linear handwriting normalization failed.");
+            Assert(ws.ActiveCurve != null &&
+                   ws.ActiveCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear &&
+                   ws.PlotCanvas.Curves.Count == 1,
+                "Handwriting recognition did not immediately auto-plot Linear curve.");
             var linCurve = ws.ClickPrintedFormulaToPlot();
             Assert(linCurve != null && linCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear,
                 "Clicking printed linear formula did not plot a Linear curve.");
@@ -234,27 +238,81 @@ namespace Whiteboard.App.Tests
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = x² − 2x + 3",
                 "Quadratic arm CurveBody drag did not change x^2 coefficient a: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
-            // Direct curve-dragging reverse-sync test on Cubic/General:
-            // (1) Cubic gets 4 interactive parameters (a, b, c, d);
-            // (2) near x=0 shifts constant d; (3) on wing (x=1) scales leading x^3 coefficient a; (4) Reset restores original!
+            // Direct curve-dragging & term-matching parameter tests on Cubic polynomials:
+            // (1) 2-term cubic y = x^3 + 1 must expose ONLY 2 parameters (a, d) and ONLY 2 handles (d, a)!
+            ws.LoadFormula("y = x^3 + 1", autoPlot: true);
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.IsParameterizedCubic(ws.ActiveCurve) &&
+                   ws.ActiveCurve.Parameters.Count == 2 &&
+                   ws.ActiveCurve.Parameters.Select(p => p.Name).SequenceEqual(new[] { "a", "d" }),
+                "2-term cubic y = x^3 + 1 should expose ONLY 2 parameters (a, d), got: " +
+                string.Join(",", ws.ActiveCurve.Parameters.Select(p => p.Name)));
+            var twoTermHandles = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(ws.ActiveCurve, ws.PlotCanvas.Viewport);
+            Assert(twoTermHandles.Count == 2 &&
+                   twoTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.GeneralIntercept) &&
+                   twoTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.GeneralScale),
+                "2-term cubic y = x^3 + 1 should expose only d and a handles.");
+
+            // (2) 3-term cubic y = x^3 + x^2 + 1 exposes ONLY 3 parameters (a, b, d) and 3 handles (d, b, a):
             ws.LoadFormula("y = x^3 + x^2 + 1", autoPlot: true);
             Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.IsParameterizedCubic(ws.ActiveCurve) &&
-                   ws.ActiveCurve.Parameters.Count == 4,
-                "Cubic polynomial y = x^3 + x^2 + 1 did not expose 4 interactive parameters (a, b, c, d).");
+                   ws.ActiveCurve.Parameters.Count == 3 &&
+                   ws.ActiveCurve.Parameters.Select(p => p.Name).SequenceEqual(new[] { "a", "b", "d" }),
+                "3-term cubic y = x^3 + x^2 + 1 should expose ONLY 3 parameters (a, b, d), got: " +
+                string.Join(",", ws.ActiveCurve.Parameters.Select(p => p.Name)));
+            var cubicHandles = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(ws.ActiveCurve, ws.PlotCanvas.Viewport);
+            Assert(cubicHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.GeneralIntercept) &&
+                   cubicHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.CubicQuadratic) &&
+                   cubicHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.GeneralScale),
+                "3-term cubic curve did not expose d, quadratic-b, and cubic-a control handles.");
+
             ws.PlotCanvas.IsCurveEditMode = true;
+            // Center vertical drag -> d = 2.5
             Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 0, 2.5),
-                "Cubic/General curve center drag did not update constant.");
+                "Cubic center vertical drag did not update constant d.");
             Assert(Math.Abs(ws.ActiveCurve.GetParam("d") - 2.5) < 1e-6 &&
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + x² + 2.5",
-                "Cubic/General curve center drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
-            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 1.0, 4.5, 1.0, 6.0),
-                "Cubic/General curve wing drag did not update leading x^3 coefficient.");
-            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 2.5) < 1e-6 &&
-                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2.5x³ + x² + 2.5",
-                "Cubic/General curve wing drag did not change x^3 coefficient: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+                "Cubic center vertical drag did not reverse-sync formula: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+
+            // Inner shoulder drag at x=0.8 -> directly updates x^2 coefficient b!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0.8, 3.652, 0.8, 4.932),
+                "Cubic shoulder drag did not update x^2 coefficient b.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("b") - 3.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ + 3x² + 2.5",
+                "Cubic shoulder drag did not change x^2 coefficient b: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+
+            // Explicit CubicQuadratic handle drag at x=1.0 -> b = 1.0
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CubicQuadratic, 1.0, 6.5, 1.0, 4.5),
+                "CubicQuadratic handle drag did not update b.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("b") - 1.0) < 1e-6,
+                "CubicQuadratic handle drag did not set b=1: got " + ws.ActiveCurve.GetParam("b"));
+
+            // Outer wing drag at x=-2.0 -> directly updates x^3 coefficient a!
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, -2.0, -1.5, -2.0, -9.5),
+                "Cubic outer wing drag did not update leading x^3 coefficient a.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 2.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = 2x³ + x² + 2.5",
+                "Cubic outer wing drag did not change x^3 coefficient a: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+
             ws.ActiveCurve.ResetParameters();
             Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve) == "y = x³ + x² + 1",
-                "Resetting cubic parameters did not restore original formula.");
+                "Resetting 3-term cubic parameters did not restore original formula.");
+
+            // (3) 4-term cubic y = x^3 + x^2 + x + 1 exposes 4 parameters (a, b, c, d) and supports 2D rigid translation updating b, c, d together!
+            ws.LoadFormula("y = x^3 + x^2 + x + 1", autoPlot: true);
+            Assert(ws.ActiveCurve.Parameters.Count == 4, "4-term cubic should expose all 4 parameters (a, b, c, d).");
+            ws.PlotCanvas.IsCurveEditMode = true;
+            // Shift right dx=+1.0, up dy=+1.0: f(x-1)+1 = (x-1)^3 + (x-1)^2 + (x-1) + 2 = x^3 - 2x^2 + 2x + 1
+            Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 1.0, 2.0),
+                "4-term cubic 2D translation did not update curve.");
+            Assert(Math.Abs(ws.ActiveCurve.GetParam("a") - 1.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("b") + 2.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("c") - 2.0) < 1e-6 &&
+                   Math.Abs(ws.ActiveCurve.GetParam("d") - 1.0) < 1e-6 &&
+                   ws.CurrentRecognizedCandidate.PrintedFormula == "y = x³ − 2x² + 2x + 1",
+                "4-term cubic 2D translation did not reverse-sync b, c, d: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            ws.ActiveCurve.ResetParameters();
+            Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve) == "y = x³ + x² + x + 1",
+                "Resetting 4-term cubic parameters did not restore original formula.");
 
             // Non-cubic general function (y = x^4 + 1) drag + reset restores InitialTemplateExpression
             ws.LoadFormula("y = x^4 + 1", autoPlot: true);
@@ -324,10 +382,12 @@ namespace Whiteboard.App.Tests
                 "Rounded π/4 (0.79) should still format as π/4.");
             ws.SetActiveParameter("p", Math.PI / 2.0);
 
-            // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders + Undo/Redo + .wboard persistence
+            // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders, zoom, grid/ticks toggles + Undo/Redo + .wboard persistence
             BoardElement inserted = main.InsertFunctionCurveToBoard(ws.ActiveCurve.Clone());
             Assert(inserted != null && !string.IsNullOrWhiteSpace(inserted.FunctionGraph.CurveStateJson),
                 "Inserting FunctionCurveState to whiteboard did not persist CurveStateJson.");
+            Assert(inserted.FunctionGraph.ShowGrid && inserted.FunctionGraph.ShowAxisTicks,
+                "Newly inserted BoardFunctionGraph should default to ShowGrid=true and ShowAxisTicks=true.");
 
             FrameworkElement visual = Get<Canvas>(main, "BoardCanvas").Children.OfType<FrameworkElement>()
                 .Single(item => item.Tag as string == inserted.Id);
@@ -348,6 +408,59 @@ namespace Whiteboard.App.Tests
             Assert(redoneState != null && Math.Abs(redoneState.GetParam("A") - 4.0) < 1e-6,
                 "Redo did not re-apply CurveStateJson amplitude.");
 
+            // On-canvas zoom in/out/reset and Grid / AxisTicks toggles + Undo/Redo
+            double initialSpanX = inserted.FunctionGraph.XMaximum - inserted.FunctionGraph.XMinimum;
+            graphControl.ZoomBy(0.8);
+            double zoomedInSpanX = inserted.FunctionGraph.XMaximum - inserted.FunctionGraph.XMinimum;
+            Assert(zoomedInSpanX < initialSpanX * 0.9,
+                "On-canvas ZoomBy(0.8) did not zoom in coordinate span.");
+            graphControl.ZoomBy(1.5);
+            double zoomedOutSpanX = inserted.FunctionGraph.XMaximum - inserted.FunctionGraph.XMinimum;
+            Assert(zoomedOutSpanX > zoomedInSpanX * 1.2,
+                "On-canvas ZoomBy(1.5) did not zoom out coordinate span.");
+            graphControl.ToggleGrid();
+            Assert(!inserted.FunctionGraph.ShowGrid, "On-canvas ToggleGrid did not turn off grid.");
+            graphControl.ToggleAxisTicks();
+            Assert(!inserted.FunctionGraph.ShowAxisTicks, "On-canvas ToggleAxisTicks did not turn off axis ticks.");
+            history.Undo();
+            Assert(inserted.FunctionGraph.ShowAxisTicks, "Undo did not restore ShowAxisTicks.");
+            history.Redo();
+            Assert(!inserted.FunctionGraph.ShowAxisTicks, "Redo did not re-apply ShowAxisTicks.");
+
+            // Re-fetch live visual after Undo/Redo RenderAll and test selected-only bottom Seewo toolbar (编辑 / 置顶 / 克隆 / 删除)
+            visual = Get<Canvas>(main, "BoardCanvas").Children.OfType<FrameworkElement>()
+                .Single(item => item.Tag as string == inserted.Id);
+            graphControl = (FunctionGraphControl)((Border)visual).Child;
+            Assert(graphControl.IsActionToolbarVisible,
+                "Selected FunctionGraphControl should show its bottom action toolbar.");
+            Call(main, "SelectOnly", (object)null);
+            Call(main, "UpdateElementSelectionVisuals");
+            Assert(!graphControl.IsActionToolbarVisible,
+                "Unselected FunctionGraphControl must hide its bottom action toolbar.");
+            Call(main, "SelectOnly", inserted.Id);
+            Call(main, "UpdateElementSelectionVisuals");
+            Assert(graphControl.IsActionToolbarVisible,
+                "Re-selected FunctionGraphControl must show its bottom action toolbar.");
+
+            var cloneBtn = LogicalDescendants(graphControl).OfType<Button>().Single(b => (b.Tag as string) == "ActionClone");
+            cloneBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(page.Elements.Count(el => el.Type == BoardElementType.FunctionGraph) == 2,
+                "Clicking FunctionGraph toolbar Clone button did not duplicate the function graph.");
+            BoardElement clonedGraph = page.Elements.Last(el => el.Type == BoardElementType.FunctionGraph);
+            FrameworkElement clonedVisual = Get<Canvas>(main, "BoardCanvas").Children.OfType<FrameworkElement>()
+                .Single(item => item.Tag as string == clonedGraph.Id);
+            var clonedControl = (FunctionGraphControl)((Border)clonedVisual).Child;
+            var deleteBtn = LogicalDescendants(clonedControl).OfType<Button>().Single(b => (b.Tag as string) == "ActionDelete");
+            deleteBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(page.Elements.Count(el => el.Type == BoardElementType.FunctionGraph) == 1,
+                "Clicking FunctionGraph toolbar Delete button did not delete the function graph.");
+            history.Undo();
+            Assert(page.Elements.Count(el => el.Type == BoardElementType.FunctionGraph) == 2,
+                "Undo did not restore deleted FunctionGraph.");
+            history.Redo();
+            Assert(page.Elements.Count(el => el.Type == BoardElementType.FunctionGraph) == 1,
+                "Redo did not re-delete FunctionGraph.");
+
             // ④ Snapshot PNG export + board insertion + undo
             byte[] png = ws.RenderPlotSnapshotPng(2.0);
             Assert(png != null && png.Length > 1024, "Function plot 2x PNG snapshot was empty.");
@@ -358,7 +471,7 @@ namespace Whiteboard.App.Tests
             Assert(!page.Elements.Any(el => el.Id == snapElem.Id),
                 "Undo did not remove inserted function snapshot.");
 
-            // ⑤ .wboard save & reopen preserves CurveStateJson
+            // ⑤ .wboard save & reopen preserves CurveStateJson, ShowGrid, ShowAxisTicks, and zoomed bounds
             string filePath = Path.Combine(_directory, "function-tool-e2e.wboard");
             new BoardDocumentStore().Save(filePath, document);
             using (BoardDocument reopened = new BoardDocumentStore().Open(filePath))
@@ -368,6 +481,10 @@ namespace Whiteboard.App.Tests
                 Assert(loadedCurve != null && loadedCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Trigonometric &&
                        Math.Abs(loadedCurve.GetParam("A") - 4.0) < 1e-6,
                     "CurveStateJson did not survive .wboard save/reopen.");
+                Assert(!loaded.FunctionGraph.ShowGrid && !loaded.FunctionGraph.ShowAxisTicks,
+                    "ShowGrid / ShowAxisTicks toggles did not survive .wboard save/reopen.");
+                Assert(Math.Abs((loaded.FunctionGraph.XMaximum - loaded.FunctionGraph.XMinimum) - zoomedOutSpanX) < 1e-3,
+                    "Zoomed coordinate viewport did not survive .wboard save/reopen.");
             }
 
             // ⑥ Large-coefficient quadratic (vy = -400) must build a valid BoardFunctionGraph without Validate() throwing

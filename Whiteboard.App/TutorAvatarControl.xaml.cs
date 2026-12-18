@@ -35,9 +35,9 @@ namespace Whiteboard.App
         private static readonly Brush CelebratingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(52, 251, 191, 36)));
         private static readonly Brush CelebratingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(251, 191, 36)));
 
-        private static readonly Brush EncouragingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(249, 115, 22)));
-        private static readonly Brush EncouragingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(40, 251, 146, 60)));
-        private static readonly Brush EncouragingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(253, 186, 116)));
+        private static readonly Brush EncouragingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
+        private static readonly Brush EncouragingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(44, 239, 68, 68)));
+        private static readonly Brush EncouragingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
 
         private readonly DispatcherTimer _ambientTimer;
         private TutorAvatarState _state;
@@ -155,7 +155,7 @@ namespace Whiteboard.App
                     break;
 
                 case TutorAvatarState.Encouraging:
-                    StateText.Text = "很棒！试试更地道说法";
+                    StateText.Text = "发现语法错误 · 请看红框纠正";
                     StatusDot.Fill = EncouragingDotBrush;
                     OuterPulseRing.Fill = EncouragingRingBrush;
                     InnerPulseRing.Fill = EncouragingRingBrush;

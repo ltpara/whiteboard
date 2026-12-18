@@ -387,7 +387,7 @@ namespace ClassroomAi.Llm
                     "你是专业的 K12 英语语法老师，重点检查中小学生英文句子里的常见语法错误，尤其是【单复数】、【时态】、【介词】、【主谓一致】、【冠词】。只返回严格 JSON：{\"corrections\":[{\"original\":\"原句错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"单复数|时态|介词|主谓一致|冠词\",\"explanation\":\"25字以内简短简体中文解释\"}]}。要求：original 必须逐字取自原句；尽量局部精准纠错，不要改写整句；如果没有明显语法错误则返回 {\"corrections\":[]}；禁止点评发音。");
                 string prompt = "Context: " + conversationContext + "\nOriginal sentence: " + source +
                     "\nReturn JSON only. Example:\n" +
-                    "{\"corrections\":[{\"original\":\"three book\",\"suggestion\":\"three books\",\"category\":\"单复数\",\"explanation\":\"数字 three 后面的可数名词 book 需用复数 books。\"},{\"original\":\"go\",\"suggestion\":\"went\",\"category\":\"时态\",\"explanation\":\"yesterday 表示过去时间，动词 go 需用过去式 went。\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"explanation\":\"表示擅长某事固定搭配为 good at。\"}]}";
+                    "{\"corrections\":[{\"original\":\"three book\",\"suggestion\":\"three books\",\"category\":\"单复数\",\"explanation\":\"数字 three 后面的可数名词 book 需用复数 books。\"},{\"original\":\"what is happen\",\"suggestion\":\"what is happening\",\"category\":\"时态\",\"explanation\":\"be 动词 is 后不能接动词原形 happen，应改为进行时 happening。\"},{\"original\":\"go\",\"suggestion\":\"went\",\"category\":\"时态\",\"explanation\":\"yesterday 表示过去时间，动词 go 需用过去式 went。\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"explanation\":\"表示擅长某事固定搭配为 good at。\"}]}";
                 var session = new ChatSession(new InteractiveExecutor(context), history);
                 session.HistoryTransform = new PromptTemplateTransformer(_model);
                 using (var sampler = CreateSampler(temperature: 0.1f))

@@ -18,10 +18,25 @@ namespace Whiteboard.App
             Workspace.InsertCurveToBoardRequested += curve =>
             {
                 InsertCurveRequested?.Invoke(curve);
+                if (IsVisible)
+                {
+                    try { Close(); }
+                    catch { }
+                }
             };
             Workspace.SnapshotToBoardRequested += (png, title) =>
             {
                 SnapshotRequested?.Invoke(png, title);
+            };
+            Workspace.CloseRequested += () =>
+            {
+                try { Close(); }
+                catch { }
+            };
+            Workspace.TitleBarDragRequested += () =>
+            {
+                try { DragMove(); }
+                catch { }
             };
 
             if (initialCurve != null)

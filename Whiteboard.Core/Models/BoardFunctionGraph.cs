@@ -20,6 +20,15 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 8)] public double CoefficientB { get; set; }
         [DataMember(Order = 9)] public double CoefficientC { get; set; }
         [DataMember(Order = 10, EmitDefaultValue = false)] public string CurveStateJson { get; set; }
+        [DataMember(Order = 11)] public bool ShowGrid { get; set; } = true;
+        [DataMember(Order = 12)] public bool ShowAxisTicks { get; set; } = true;
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ShowGrid = true;
+            ShowAxisTicks = true;
+        }
 
         public void Validate()
         {
@@ -48,7 +57,9 @@ namespace Whiteboard.Core.Models
             CoefficientA = CoefficientA,
             CoefficientB = CoefficientB,
             CoefficientC = CoefficientC,
-            CurveStateJson = CurveStateJson
+            CurveStateJson = CurveStateJson,
+            ShowGrid = ShowGrid,
+            ShowAxisTicks = ShowAxisTicks
         };
 
         private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

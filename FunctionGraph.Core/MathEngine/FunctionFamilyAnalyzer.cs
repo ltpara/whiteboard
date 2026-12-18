@@ -122,11 +122,24 @@ namespace FunctionGraph.Core.MathEngine
 
         public static bool IsParameterizedCubic(FunctionCurveState curve)
         {
-            return curve != null &&
-                   curve.Family == FunctionFamily.General &&
-                   string.Equals(curve.TemplateExpression, "a*x^3+b*x^2+c*x+d", StringComparison.Ordinal) &&
-                   curve.Parameters != null &&
-                   curve.Parameters.Count == 4;
+            if (curve == null ||
+                curve.Family != FunctionFamily.General ||
+                curve.Parameters == null ||
+                curve.Parameters.Count == 0 ||
+                string.IsNullOrWhiteSpace(curve.TemplateExpression))
+            {
+                return false;
+            }
+
+            if (!curve.TemplateExpression.StartsWith("a*x^3", StringComparison.Ordinal))
+                return false;
+
+            foreach (FunctionParameterSpec p in curve.Parameters)
+            {
+                if (p == null || (p.Name != "a" && p.Name != "b" && p.Name != "c" && p.Name != "d"))
+                    return false;
+            }
+            return true;
         }
 
         public static FunctionCurveState BuildCubicCurve(double a, double b, double c, double d, string colorHex = "#FF2563EB")
@@ -135,23 +148,43 @@ namespace FunctionGraph.Core.MathEngine
             double rb = RoundParam(b);
             double rc = RoundParam(c);
             double rd = RoundParam(d);
+
+            var parameters = new List<FunctionParameterSpec>();
+            var exprTerms = new List<string>();
+
             double aBound = Math.Max(5, Math.Ceiling(Math.Abs(ra) + 2));
-            double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
-            double cBound = Math.Max(6, Math.Ceiling(Math.Abs(rc) + 2));
-            double dBound = Math.Max(6, Math.Ceiling(Math.Abs(rd) + 2));
+            parameters.Add(new FunctionParameterSpec { Name = "a", DisplaySymbol = "a", Description = "三次项系数", Value = ra, DefaultValue = ra, Minimum = -aBound, Maximum = aBound, Step = 0.1 });
+            exprTerms.Add("a*x^3");
+
+            if (Math.Abs(rb) > 1e-6)
+            {
+                double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
+                parameters.Add(new FunctionParameterSpec { Name = "b", DisplaySymbol = "b", Description = "二次项系数", Value = rb, DefaultValue = rb, Minimum = -bBound, Maximum = bBound, Step = 0.1 });
+                exprTerms.Add("b*x^2");
+            }
+
+            if (Math.Abs(rc) > 1e-6)
+            {
+                double cBound = Math.Max(6, Math.Ceiling(Math.Abs(rc) + 2));
+                parameters.Add(new FunctionParameterSpec { Name = "c", DisplaySymbol = "c", Description = "一次项系数", Value = rc, DefaultValue = rc, Minimum = -cBound, Maximum = cBound, Step = 0.1 });
+                exprTerms.Add("c*x");
+            }
+
+            if (Math.Abs(rd) > 1e-6)
+            {
+                double dBound = Math.Max(6, Math.Ceiling(Math.Abs(rd) + 2));
+                parameters.Add(new FunctionParameterSpec { Name = "d", DisplaySymbol = "d", Description = "常数项（上下平移）", Value = rd, DefaultValue = rd, Minimum = -dBound, Maximum = dBound, Step = 0.1 });
+                exprTerms.Add("d");
+            }
+
+            string template = string.Join("+", exprTerms);
             return new FunctionCurveState
             {
                 Family = FunctionFamily.General,
-                TemplateExpression = "a*x^3+b*x^2+c*x+d",
-                InitialTemplateExpression = "a*x^3+b*x^2+c*x+d",
+                TemplateExpression = template,
+                InitialTemplateExpression = template,
                 ColorHex = colorHex,
-                Parameters = new List<FunctionParameterSpec>
-                {
-                    new FunctionParameterSpec { Name = "a", DisplaySymbol = "a", Description = "三次项系数", Value = ra, DefaultValue = ra, Minimum = -aBound, Maximum = aBound, Step = 0.1 },
-                    new FunctionParameterSpec { Name = "b", DisplaySymbol = "b", Description = "二次项系数", Value = rb, DefaultValue = rb, Minimum = -bBound, Maximum = bBound, Step = 0.1 },
-                    new FunctionParameterSpec { Name = "c", DisplaySymbol = "c", Description = "一次项系数", Value = rc, DefaultValue = rc, Minimum = -cBound, Maximum = cBound, Step = 0.1 },
-                    new FunctionParameterSpec { Name = "d", DisplaySymbol = "d", Description = "常数项（上下平移）", Value = rd, DefaultValue = rd, Minimum = -dBound, Maximum = dBound, Step = 0.1 }
-                }
+                Parameters = parameters
             };
         }
 

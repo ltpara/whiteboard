@@ -342,6 +342,35 @@ namespace Whiteboard.App.Tests
                 fromDocx.Turns[1].PronunciationWords[0].Phonemes[0].Phoneme == "θ",
                 "Lossless .docx re-import did not preserve full word/phoneme transcript metadata.");
 
+            // Offline be + stative verb rule catches "I am agree with you." / "He is agree with me." directly
+            var ruleGrammar = new ClassroomAi.Core.Feedback.RuleBasedGrammarFeedbackService();
+            var agreeRes = ruleGrammar.ReviewAsync(new ClassroomAi.Core.Feedback.GrammarFeedbackRequest("I am agree with you.", ""), CancellationToken.None).GetAwaiter().GetResult();
+            Assert(agreeRes.Corrections.Count == 1 && agreeRes.CorrectedText == "I agree with you." &&
+                agreeRes.Corrections[0].OriginalFragment == "I am agree" && agreeRes.Corrections[0].SuggestedFragment == "I agree",
+                $"RuleBasedGrammarFeedbackService did not catch 'I am agree with you.': corrected='{agreeRes.CorrectedText}'.");
+            var heAgreeRes = ruleGrammar.ReviewAsync(new ClassroomAi.Core.Feedback.GrammarFeedbackRequest("He is agree with me.", ""), CancellationToken.None).GetAwaiter().GetResult();
+            Assert(heAgreeRes.Corrections.Count == 1 && heAgreeRes.CorrectedText == "He agrees with me.",
+                $"RuleBasedGrammarFeedbackService did not catch 'He is agree with me.': corrected='{heAgreeRes.CorrectedText}'.");
+
+            // Embedded clause "what is happen" and general "be + pure base verb" must be caught with zero false positives on valid sentences
+            var happenRes = ruleGrammar.ReviewAsync(new ClassroomAi.Core.Feedback.GrammarFeedbackRequest("Can you tell me what is happen with the weather.", ""), CancellationToken.None).GetAwaiter().GetResult();
+            Assert(happenRes.Corrections.Count == 1 && happenRes.CorrectedText == "Can you tell me what is happening with the weather.",
+                $"RuleBasedGrammarFeedbackService did not catch 'what is happen': corrected='{happenRes.CorrectedText}'.");
+            foreach (string validSentence in new[] { "The door is open.", "The book is read by students.", "This is work." })
+            {
+                var okRes = ruleGrammar.ReviewAsync(new ClassroomAi.Core.Feedback.GrammarFeedbackRequest(validSentence, ""), CancellationToken.None).GetAwaiter().GetResult();
+                Assert(okRes.Corrections.Count == 0,
+                    $"RuleBasedGrammarFeedbackService falsely flagged valid sentence '{validSentence}' -> '{okRes.CorrectedText}'.");
+            }
+
+            // Whole-sentence LLM wrap with a 1-word fix must narrow cleanly to the exact word instead of being dropped
+            string weatherSrc = "Can you tell me what is happen with the weather.";
+            var narrowed = ClassroomAi.Core.Feedback.GrammarCorrectionValidator.LocateAndNormalize(
+                weatherSrc, 0, weatherSrc.Length, weatherSrc,
+                "Can you tell me what is happening with the weather?", "时态", "be动词后应用现在分词happening");
+            Assert(narrowed != null && narrowed.OriginalFragment == "happen" && narrowed.SuggestedFragment == "happening",
+                $"LocateAndNormalize failed to narrow whole-sentence 1-word fix: {narrowed?.OriginalFragment} -> {narrowed?.SuggestedFragment}.");
+
             // Multi-student analytics leaderboard + printable K12 review worksheet (.docx)
             var leaderboard = fromDocx.BuildStudentLeaderboard();
             Assert(leaderboard.Count == 2 && leaderboard[0].StudentName == "李小红" && leaderboard[1].StudentName == "王小明",
