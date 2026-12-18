@@ -85,6 +85,25 @@ internal static class Program
         // 4. Missing directory returns null cleanly
         True(LocalHunyuanTranslationService.FindModelFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))) == null,
             "FindModelFile should return null for nonexistent directory.");
+
+        // 5. Idempotent DisposeAsync + ObjectDisposedException guard after disposal
+        string tempDir = Path.Combine(Path.GetTempPath(), "hymt-dispose-" + Guid.NewGuid().ToString("N"));
+        using (var svc = new LocalHunyuanTranslationService(tempDir))
+        {
+            svc.DisposeAsync().GetAwaiter().GetResult();
+            svc.DisposeAsync().GetAwaiter().GetResult();
+            bool threwDisposed = false;
+            try
+            {
+                svc.TranslateAsync(new TranslationRequest("Hello world", TranslationDirection.EnglishToChinese), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (ObjectDisposedException)
+            {
+                threwDisposed = true;
+            }
+            True(threwDisposed, "LocalHunyuanTranslationService should throw ObjectDisposedException after DisposeAsync.");
+        }
     }
 
     private static async Task RunAudioQualityTests()

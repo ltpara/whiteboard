@@ -838,9 +838,11 @@ namespace FunctionGraph.Wpf
             applyManualBtn.Margin = new Thickness(6, 0, 0, 0);
             applyManualBtn.Click += (s, e) =>
             {
-                ApplyManualFormulaInput();
-                ClickPrintedFormulaToPlot();
-                _manualEditRow.Visibility = Visibility.Collapsed;
+                if (ApplyManualFormulaInput())
+                {
+                    ClickPrintedFormulaToPlot();
+                    _manualEditRow.Visibility = Visibility.Collapsed;
+                }
             };
             DockPanel.SetDock(applyManualBtn, Dock.Right);
             _manualEditRow.Children.Add(applyManualBtn);
@@ -859,9 +861,11 @@ namespace FunctionGraph.Wpf
             {
                 if (e.Key == Key.Enter)
                 {
-                    ApplyManualFormulaInput();
-                    ClickPrintedFormulaToPlot();
-                    _manualEditRow.Visibility = Visibility.Collapsed;
+                    if (ApplyManualFormulaInput())
+                    {
+                        ClickPrintedFormulaToPlot();
+                        _manualEditRow.Visibility = Visibility.Collapsed;
+                    }
                     e.Handled = true;
                 }
             };
@@ -1189,20 +1193,22 @@ namespace FunctionGraph.Wpf
             _printedFamilyBadgeText.Foreground = new SolidColorBrush(style.Fg);
         }
 
-        private void ApplyManualFormulaInput()
+        private bool ApplyManualFormulaInput()
         {
             string raw = _manualFormulaBox.Text;
-            if (string.IsNullOrWhiteSpace(raw)) return;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
             FunctionRecognitionResult res = MathHandwritingNormalizer.BuildCandidates(new[] { raw });
             if (res.Success && res.Best != null)
             {
                 _selectedGalleryExpr = null;
                 UpdateGallerySelectionVisuals();
                 PresentCandidate(res.Best, "已应用表达式并绘图");
+                return true;
             }
             else
             {
                 _recognitionStatusText.Text = "无法解析表达式，请检查括号与变量。";
+                return false;
             }
         }
 

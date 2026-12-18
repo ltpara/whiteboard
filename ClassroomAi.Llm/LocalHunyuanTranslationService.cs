@@ -67,10 +67,12 @@ namespace ClassroomAi.Llm
         private readonly string _modelDirectory;
         private readonly int _threads;
         private readonly uint _contextSize;
-        private readonly object _gate = new object();
+        private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
+        private readonly object _disposeLock = new object();
         private LLamaWeights _model;
         private ModelParams _modelParameters;
-        private bool _disposed;
+        private Task _disposeTask;
+        private int _disposeRequested;
 
         public LocalHunyuanTranslationService(string modelDirectory, int numberOfThreads = 6, uint contextSize = 4096)
         {
@@ -129,13 +131,16 @@ namespace ClassroomAi.Llm
             if (string.IsNullOrWhiteSpace(normalizedSource))
                 throw new TranslationIncompleteException("The translation request text is empty.");
 
+            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                string translated = await Task.Run(
-                    () => TranslateParagraphsAsync(normalizedSource, direction, cancellationToken),
-                    cancellationToken).ConfigureAwait(false);
+                ThrowIfDisposed();
+                cancellationToken.ThrowIfCancellationRequested();
 
-                string cleaned = CleanHunyuanOutput(normalizedSource, translated, direction);
+                string cleaned = await Task.Run(
+                    () => TranslateParagraphsAsync(normalizedSource, direction, cancellationToken),
+                    CancellationToken.None).ConfigureAwait(false);
+
                 if (string.IsNullOrWhiteSpace(cleaned))
                     throw new TranslationEngineException("The local HY-MT translation model returned an empty result.");
 
@@ -162,6 +167,10 @@ namespace ClassroomAi.Llm
             {
                 throw new TranslationEngineException("Local HY-MT translation failed: " + ex.Message, ex);
             }
+            finally
+            {
+                _workQueue.Release();
+            }
         }
 
         private async Task<string> TranslateParagraphsAsync(
@@ -172,7 +181,10 @@ namespace ClassroomAi.Llm
             EnsureModelLoaded();
             List<string> chunks = SplitIntoChunks(source, maxCharsPerChunk: 240);
             if (chunks.Count == 1)
-                return await GenerateChunkAsync(chunks[0], direction, cancellationToken).ConfigureAwait(false);
+            {
+                string single = await GenerateChunkAsync(chunks[0], direction, cancellationToken).ConfigureAwait(false);
+                return CleanHunyuanOutput(chunks[0], single, direction);
+            }
 
             var sb = new StringBuilder();
             for (int i = 0; i < chunks.Count; i++)
@@ -364,44 +376,55 @@ namespace ClassroomAi.Llm
         private void EnsureModelLoaded()
         {
             if (_model != null) return;
-            lock (_gate)
-            {
-                if (_model != null) return;
-                ThrowIfDisposed();
-                string modelPath = FindModelFile(_modelDirectory);
-                if (string.IsNullOrWhiteSpace(modelPath))
-                    throw new TranslationResourceException("未找到本地 HY-MT1.5 翻译模型文件：" + _modelDirectory);
+            ThrowIfDisposed();
+            string modelPath = FindModelFile(_modelDirectory);
+            if (string.IsNullOrWhiteSpace(modelPath))
+                throw new TranslationResourceException("未找到本地 HY-MT1.5 翻译模型文件：" + _modelDirectory);
 
-                _modelParameters = new ModelParams(modelPath)
-                {
-                    ContextSize = _contextSize,
-                    GpuLayerCount = 0,
-                    Threads = _threads
-                };
-                _model = LLamaWeights.LoadFromFile(_modelParameters);
-            }
+            _modelParameters = new ModelParams(modelPath)
+            {
+                ContextSize = _contextSize,
+                GpuLayerCount = 0,
+                Threads = _threads
+            };
+            _model = LLamaWeights.LoadFromFile(_modelParameters);
         }
 
         private void ThrowIfDisposed()
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(LocalHunyuanTranslationService));
+            if (Volatile.Read(ref _disposeRequested) != 0)
+                throw new ObjectDisposedException(nameof(LocalHunyuanTranslationService));
         }
 
         public void Dispose()
         {
-            lock (_gate)
-            {
-                if (_disposed) return;
-                _disposed = true;
-                _model?.Dispose();
-                _model = null;
-            }
+            DisposeAsync().GetAwaiter().GetResult();
         }
 
         public Task DisposeAsync()
         {
-            Dispose();
-            return Task.CompletedTask;
+            Interlocked.Exchange(ref _disposeRequested, 1);
+            lock (_disposeLock)
+            {
+                if (_disposeTask == null)
+                    _disposeTask = DisposeCoreAsync();
+                return _disposeTask;
+            }
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            await _workQueue.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                _model?.Dispose();
+                _model = null;
+                _modelParameters = null;
+            }
+            finally
+            {
+                _workQueue.Release();
+            }
         }
     }
 }

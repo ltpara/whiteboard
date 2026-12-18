@@ -68,6 +68,16 @@ namespace Whiteboard.App
 
         public bool IsModelAvailable => !string.IsNullOrWhiteSpace(_modelPath) && File.Exists(_modelPath);
 
+        public void WarmUpInBackground()
+        {
+            if (_disposed || _loadAttempted || !IsModelAvailable) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { EnsureSession(); }
+                catch { }
+            });
+        }
+
         public static bool TryBuildCandidateFromKey(string key, double confidence, out UnifiedSketchCandidate candidate)
         {
             candidate = null;

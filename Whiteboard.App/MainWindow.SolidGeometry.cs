@@ -61,6 +61,7 @@ namespace Whiteboard.App
         internal void OpenSolidBoxRecognizeMode()
         {
             if (_isPreviewMode || ActivePage == null) return;
+            GetOnnxSketchClassifier().WarmUpInBackground();
             FinishCanvasInteraction();
             CloseSolidGeometrySketchMode();
             SelectOnly(null);
@@ -141,7 +142,7 @@ namespace Whiteboard.App
 
             SolidBoxRecognizeOverlay.SetBusy(true, $"正在识别框选的 {matchedStrokes.Count} 条笔迹...");
 
-            // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, zero text-LLM hallucination!)
+            // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, pre-warmed in background when opening box mode)
             OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
             UnifiedSketchRecognitionResult unified = classifier.Classify(sketchStrokes);
             await Task.CompletedTask;

@@ -21,6 +21,13 @@ namespace Whiteboard.App.Controls
         private const double ThumbWidth = 42;
         private const double ThumbHeight = 38;
         private const double ClearThreshold = 0.82;
+        private static readonly Brush PromptBlueBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+
+        private static Brush FreezeBrush(SolidColorBrush brush)
+        {
+            brush.Freeze();
+            return brush;
+        }
 
         private readonly Grid _trackGrid;
         private readonly Border _fillBar;
@@ -83,7 +90,7 @@ namespace Whiteboard.App.Controls
                 Text = "滑动清屏",
                 FontSize = 15,
                 FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromRgb(59, 130, 246)),
+                Foreground = PromptBlueBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(24, 0, 0, 0),
@@ -227,7 +234,7 @@ namespace Whiteboard.App.Controls
             else
             {
                 _promptText.Text = "滑动清屏";
-                _promptText.Foreground = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+                _promptText.Foreground = PromptBlueBrush;
                 _promptText.Margin = new Thickness(24, 0, 0, 0);
             }
         }
@@ -238,7 +245,7 @@ namespace Whiteboard.App.Controls
             _currentOffset = 0;
             _fillBar.Width = 0;
             _promptText.Text = "滑动清屏";
-            _promptText.Foreground = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+            _promptText.Foreground = PromptBlueBrush;
             _promptText.Margin = new Thickness(24, 0, 0, 0);
 
             var anim = new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(160))
