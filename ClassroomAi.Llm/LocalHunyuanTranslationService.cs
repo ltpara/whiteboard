@@ -74,13 +74,42 @@ namespace ClassroomAi.Llm
         private Task _disposeTask;
         private int _disposeRequested;
 
-        public LocalHunyuanTranslationService(string modelDirectory, int numberOfThreads = 6, uint contextSize = 4096)
+        public LocalHunyuanTranslationService(string modelDirectory, int numberOfThreads = 6, uint contextSize = 1024)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("Translator model directory is required.", nameof(modelDirectory));
             _modelDirectory = Path.GetFullPath(modelDirectory);
             _threads = Math.Max(1, Math.Min(16, numberOfThreads));
-            _contextSize = Math.Max(1024u, Math.Min(8192u, contextSize));
+            _contextSize = Math.Max(512u, Math.Min(4096u, contextSize));
+        }
+
+        /// <summary>
+        /// Pre-loads HY-MT1.5 GGUF weights asynchronously on a background thread so the very first
+        /// classroom translation skips the 2-4s cold disk load.
+        /// </summary>
+        public void WarmUpInBackground()
+        {
+            if (Volatile.Read(ref _disposeRequested) != 0 || _model != null)
+                return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _workQueue.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (Volatile.Read(ref _disposeRequested) == 0)
+                            EnsureModelLoaded();
+                    }
+                    finally
+                    {
+                        _workQueue.Release();
+                    }
+                }
+                catch
+                {
+                }
+            });
         }
 
         public static string FindModelFile(string directory)
@@ -212,7 +241,7 @@ namespace ClassroomAi.Llm
             string promptBody = BuildHunyuanPrompt(chunk, direction);
             string formattedPrompt = "<｜hy_begin▁of▁sentence｜><｜hy_User｜>" + promptBody + "<｜hy_Assistant｜>";
 
-            int maxTokens = Math.Min(1024, Math.Max(96, chunk.Length * 4 + 48));
+            int maxTokens = Math.Min(640, Math.Max(96, chunk.Length * 3 + 48));
             var executor = new StatelessExecutor(_model, _modelParameters);
             using (var sampler = CreateSampler(temperature: 0.2f, topK: 20, topP: 0.6f, repeatPenalty: 1.05f))
             {
@@ -385,7 +414,8 @@ namespace ClassroomAi.Llm
             {
                 ContextSize = _contextSize,
                 GpuLayerCount = 0,
-                Threads = _threads
+                Threads = _threads,
+                BatchThreads = _threads
             };
             _model = LLamaWeights.LoadFromFile(_modelParameters);
         }

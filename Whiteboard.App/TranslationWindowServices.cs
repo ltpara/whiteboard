@@ -16,6 +16,7 @@ namespace Whiteboard.App
 
         public ITranslationService Translation { get; }
         public ITranslationService PreviewTranslation { get; }
+        public bool EnableLivePreviewTranslation { get; }
         public ISpeechRecognitionService SpeechRecognition { get; }
         public ILocalSpeechSynthesisService SpeechSynthesis { get; }
         public IAudioPlaybackService AudioPlayback { get; }
@@ -53,10 +54,12 @@ namespace Whiteboard.App
             Action<string> sendToTutorPractice = null,
             Action onMinimizedToOrb = null,
             Action<WordFlashcardData> insertWordFlashcard = null,
-            Func<bool, Window, bool> setOnlineMode = null)
+            Func<bool, Window, bool> setOnlineMode = null,
+            bool enableLivePreviewTranslation = true)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             PreviewTranslation = previewTranslation ?? translation;
+            EnableLivePreviewTranslation = enableLivePreviewTranslation;
             SpeechRecognition = speechRecognition;
             SpeechSynthesis = speechSynthesis;
             AudioPlayback = audioPlayback;

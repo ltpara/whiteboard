@@ -90,7 +90,11 @@ namespace Whiteboard.App
             var audioPlayback = new WindowsAudioPlaybackService();
 
             ITranslationService primaryTranslation = GetTranslationService();
-            ITranslationService previewTranslation = _marianPreviewService ?? primaryTranslation;
+            bool useLiveMarianPreview = !HasDedicatedLocalTranslator() && !IsOnlineTranslationEnabled() &&
+                HasMarianTranslationModels(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation"));
+            ITranslationService previewTranslation = useLiveMarianPreview
+                ? (_marianPreviewService ?? primaryTranslation)
+                : null;
 
             return new TranslationWindowServices(
                 translation: primaryTranslation,
@@ -113,7 +117,36 @@ namespace Whiteboard.App
                 sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
                 insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
-                setOnlineMode: SetOnlineModeEnabled);
+                setOnlineMode: SetOnlineModeEnabled,
+                enableLivePreviewTranslation: useLiveMarianPreview);
+        }
+
+        private bool HasDedicatedLocalTranslator()
+        {
+            string translatorDir = Path.Combine(GetClassroomAiModelRoot(), "Translator");
+            if (!Directory.Exists(translatorDir)) return false;
+            try
+            {
+                return Directory.GetFiles(translatorDir, "*.gguf")
+                    .Any(p => new FileInfo(p).Length > 100L * 1024L * 1024L);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool HasMarianTranslationModels(string directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return false;
+            try
+            {
+                return Directory.GetFiles(directory, "*.onnx", SearchOption.AllDirectories).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool HasVoskModelAt(string directory)
@@ -721,7 +754,7 @@ namespace Whiteboard.App
                     new TranslationProviderStage(
                         "离线 Marian",
                         marianService,
-                        isEnabled: () => true,
+                        isEnabled: () => HasMarianTranslationModels(translationModelDirectory),
                         owned: true)
                 },
                 phraseCatalogProvider: () => phraseCatalog,

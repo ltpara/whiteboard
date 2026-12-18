@@ -212,6 +212,10 @@ namespace Whiteboard.App
             string tutorDir = Path.Combine(modelRoot, "Tutor");
             bool hasQwen = File.Exists(Path.Combine(tutorDir, "manifest.json")) &&
                            File.Exists(Path.Combine(tutorDir, "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
+            string translatorDir = Path.Combine(modelRoot, "Translator");
+            bool hasHunyuan = Directory.Exists(translatorDir) &&
+                              Directory.GetFiles(translatorDir, "*.gguf")
+                                  .Any(p => new FileInfo(p).Length > 100L * 1024L * 1024L);
             string marianDir = Path.Combine(appBaseDirectory, "Models", "Translation");
             bool hasMarian = Directory.Exists(marianDir) &&
                              Directory.GetFiles(marianDir, "*.onnx", SearchOption.AllDirectories).Length > 0;
@@ -236,13 +240,14 @@ namespace Whiteboard.App
                 }
             }
 
-            if ((hasOnline && onlineReachable) || hasQwen)
+            if ((hasOnline && onlineReachable) || hasQwen || hasHunyuan)
             {
                 var parts = new List<string>();
                 if (hasOnline) parts.Add(onlineStatus);
-                if (hasQwen) parts.Add("本地 Qwen2.5-1.5B 就绪");
-                if (hasMarian) parts.Add("离线 Marian 翻译就绪");
-                PreflightSeverity sev = (hasOnline && !onlineReachable && !hasQwen)
+                if (hasHunyuan) parts.Add("本地 HY-MT1.5 专用翻译就绪");
+                if (hasQwen) parts.Add("本地 Qwen2.5-1.5B 外教就绪");
+                if (hasMarian && !hasHunyuan) parts.Add("离线 Marian 翻译就绪");
+                PreflightSeverity sev = (hasOnline && !onlineReachable && !hasQwen && !hasHunyuan)
                     ? PreflightSeverity.Degraded
                     : PreflightSeverity.Ready;
                 return new PreflightCheckItem("外教对话与中英翻译引擎", sev, string.Join(" · ", parts));

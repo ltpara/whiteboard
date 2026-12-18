@@ -2074,8 +2074,23 @@ namespace Whiteboard.App
                         var sentenceBuffer = new SpeechSentenceSplitter.IncrementalSentenceBuffer();
                         bool streamedAnySentence = false;
                         int postTasksTriggered = 0;
+                        int tutorTranslationStarted = 0;
                         bool replyFinished = false;
                         bool synthesisFinished = false;
+                        void TryStartTutorTranslationNow()
+                        {
+                            if (!replyFinished || token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
+                            if (Interlocked.Exchange(ref tutorTranslationStarted, 1) != 0) return;
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                if (ShowTranslationsCheckBox.IsChecked == true)
+                                {
+                                    tutorCard.TranslationExpanded = true;
+                                    StartOperation(() => TranslateCardSafelyAsync(tutorCard, sessionId, _sessionCancellation.Token, SpeechLanguage.English));
+                                }
+                            }));
+                        }
                         void TryStartPostReplyBackgroundTasks()
                         {
                             if (!replyFinished || !synthesisFinished || token.IsCancellationRequested) return;
@@ -2083,11 +2098,10 @@ namespace Whiteboard.App
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
                                 if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                TryStartTutorTranslationNow();
                                 TryStartGrammarReviewNow();
                                 if (ShowTranslationsCheckBox.IsChecked == true)
                                 {
-                                    tutorCard.TranslationExpanded = true;
-                                    StartOperation(() => TranslateCardSafelyAsync(tutorCard, sessionId, _sessionCancellation.Token, SpeechLanguage.English));
                                     card.TranslationExpanded = true;
                                     StartOperation(() => TranslateCardSafelyAsync(card, sessionId, _sessionCancellation.Token, language));
                                 }
@@ -2184,8 +2198,10 @@ namespace Whiteboard.App
 
                                 replyFinished = true;
                                 speechStream.CompleteInput();
-                                // Local mode priority: kick off LLM grammar review immediately once the tutor reply
-                                // releases the local worker queue, ahead of translations/hints and without waiting for TTS.
+                                // Prioritize tutor subtitle translation IMMEDIATELY once reply text is ready (without waiting
+                                // for TTS synthesis or sitting behind slow LLM grammar review — instant rule grammar already ran at t=0!),
+                                // so Chinese subtitles appear WHILE the tutor is still reading aloud instead of after audio ends.
+                                TryStartTutorTranslationNow();
                                 TryStartGrammarReviewNow();
                                 UpdateStageSubtitle($"🤖 {_activeTutorName}", reply.Text, string.Empty);
                                 TryStartPostReplyBackgroundTasks();

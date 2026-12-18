@@ -195,6 +195,15 @@ namespace Whiteboard.App
                 InputText.CaretIndex = InputText.Text.Length;
                 _suppressTextChanged = false;
 
+                // Plan A: When high-accuracy HY-MT1.5 or online API handles final translation, skip
+                // low-quality intermediate Marian previews during live dictation to prevent translation flicker.
+                if (!_services.EnableLivePreviewTranslation || _services.PreviewTranslation == null)
+                {
+                    TranslationStatusText.Text = "正在听写，松手后自动高精度翻译…";
+                    UpdateActionButtonsState();
+                    return;
+                }
+
                 // Latest-Wins live preview translation using fast low-latency preview provider (offline Marian)
                 _voicePreviewCts?.Cancel();
                 _voicePreviewCts?.Dispose();

@@ -179,6 +179,42 @@ namespace Whiteboard.App.Tests
             {
                 transWindow.Close();
             }
+
+            // 6. Plan A (high-accuracy single-shot mode): live dictation populates InputText without calling preview translator,
+            // then stopping voice triggers primaryTranslator directly without low-quality preview flicker.
+            var planAPrimary = new StubPhase3TranslationService("本地 HY-MT");
+            var planAPreview = new StubPhase3TranslationService("离线 Marian 预览");
+            var planAServices = new TranslationWindowServices(
+                translation: planAPrimary,
+                previewTranslation: planAPreview,
+                speechRecognition: new StubPhase3SpeechRecognitionService("请翻到第十二页"),
+                speechSynthesis: fakeTts,
+                audioPlayback: fakePlayback,
+                createAudioCapture: _ => new StubPhase3AudioCaptureService(),
+                resolveCaptureDeviceNumber: () => 0,
+                hasSpeechRecognitionModel: true,
+                hasSpeechSynthesis: true,
+                ownsVoiceServices: false,
+                enableLivePreviewTranslation: false);
+            var planAWindow = new TranslationWindow(planAServices);
+            planAWindow.Show();
+            planAWindow.Hide();
+            try
+            {
+                Assert(planAWindow.StartVoiceTranslation(), "Plan A voice translation failed to start.");
+                planAWindow.RunVoiceSnapshotPreviewAsync().GetAwaiter().GetResult();
+                Assert(planAWindow.InputText.Text == "请翻到第十二页",
+                    "Plan A voice dictation did not populate live source transcript.");
+                Assert(planAPreview.CallCount == 0 && planAPrimary.CallCount == 0,
+                    "Plan A should skip intermediate low-quality preview translation while recording.");
+                planAWindow.StopVoiceTranslationAsync().GetAwaiter().GetResult();
+                Assert(planAPrimary.CallCount == 1 && planAWindow.TranslationText.Text == "Please turn to page twelve.",
+                    "Plan A stopping voice did not run high-accuracy primary translation.");
+            }
+            finally
+            {
+                planAWindow.Close();
+            }
         }
 
         private static void SelectedCanvasTextOneClickTranslationAndAppendUndo()

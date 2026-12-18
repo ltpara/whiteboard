@@ -24,6 +24,7 @@ internal sealed class TutorHost : IProgress<string>
         using var dedicatedTranslator = LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
             ? new LocalHunyuanTranslationService(translatorDir)
             : null;
+        dedicatedTranslator?.WarmUpInBackground();
         var progress = new TutorHost();
         string line;
         while ((line = Console.ReadLine()) != null)
