@@ -33,6 +33,8 @@ namespace Whiteboard.App
         public Action OpenTutorWindow { get; }
         public Action<string> SendToTutorPractice { get; }
         public Action OnMinimizedToOrb { get; }
+        public Func<Action<Guid, long, bool>, IDisposable> SubscribeTranslationQueueState { get; }
+        public Func<bool> IsTutorReplyActive { get; }
 
         public TranslationWindowServices(
             ITranslationService translation,
@@ -55,10 +57,12 @@ namespace Whiteboard.App
             Action onMinimizedToOrb = null,
             Action<WordFlashcardData> insertWordFlashcard = null,
             Func<bool, Window, bool> setOnlineMode = null,
-            bool enableLivePreviewTranslation = true)
+            bool enableLivePreviewTranslation = true,
+            Func<Action<Guid, long, bool>, IDisposable> subscribeTranslationQueueState = null,
+            Func<bool> isTutorReplyActive = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
-            PreviewTranslation = previewTranslation ?? translation;
+            PreviewTranslation = enableLivePreviewTranslation ? (previewTranslation ?? translation) : previewTranslation;
             EnableLivePreviewTranslation = enableLivePreviewTranslation;
             SpeechRecognition = speechRecognition;
             SpeechSynthesis = speechSynthesis;
@@ -76,6 +80,8 @@ namespace Whiteboard.App
             OpenTutorWindow = openTutorWindow;
             SendToTutorPractice = sendToTutorPractice;
             OnMinimizedToOrb = onMinimizedToOrb;
+            SubscribeTranslationQueueState = subscribeTranslationQueueState;
+            IsTutorReplyActive = isTutorReplyActive;
             _ownsVoiceServices = ownsVoiceServices;
             _ownsPlayback = ownsPlayback;
         }

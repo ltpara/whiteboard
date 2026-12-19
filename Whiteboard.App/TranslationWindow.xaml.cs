@@ -41,6 +41,7 @@ namespace Whiteboard.App
         private string _suggestedCorrectedSource;
         private static readonly RuleBasedGrammarFeedbackService SourceGrammarChecker = new RuleBasedGrammarFeedbackService();
         private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
+        private IDisposable _translationQueueSubscription;
 
         internal sealed class TranslationHistoryItem
         {
@@ -101,6 +102,7 @@ namespace Whiteboard.App
             _debounceTimer.Tick += DebounceTimer_Tick;
 
             InitializeVoiceFeatures();
+            _translationQueueSubscription = _services.SubscribeTranslationQueueState?.Invoke(OnTranslationQueueStateChanged);
 
             TextCompositionManager.AddPreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.AddPreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);
@@ -117,11 +119,35 @@ namespace Whiteboard.App
         {
             _debounceTimer.Interval = GetDebounceInterval();
             string rawDesc = _describeBackend != null ? _describeBackend() : string.Empty;
-            string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(rawDesc);
-            bool isOnline = !string.IsNullOrEmpty(onlineTag) || (_isOnlineEnabled != null && _isOnlineEnabled());
-            EngineSubtitleText.Text = isOnline ? "online" : string.Empty;
-            EngineSubtitleText.Visibility = isOnline ? Visibility.Visible : Visibility.Collapsed;
+            bool isOnline = !string.IsNullOrEmpty(TutorK12Helpers.FormatOnlineEngineTag(rawDesc)) ||
+                            (_isOnlineEnabled != null && _isOnlineEnabled());
+            string engineTag = TutorK12Helpers.FormatEngineDisplayTag(rawDesc);
+            if (string.IsNullOrEmpty(engineTag) && isOnline) engineTag = "online";
+            EngineSubtitleText.Text = engineTag;
+            EngineSubtitleText.Visibility = string.IsNullOrEmpty(engineTag) ? Visibility.Collapsed : Visibility.Visible;
             SyncOnlineModeSwitch(isOnline);
+        }
+
+        private void OnTranslationQueueStateChanged(Guid sessionId, long revision, bool queued)
+        {
+            if (_closing || sessionId != _sessionId) return;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnTranslationQueueStateChanged(sessionId, revision, queued)));
+                return;
+            }
+            if (_closing || sessionId != _sessionId || revision != _revision || _activeCancellation == null) return;
+            if (queued)
+            {
+                bool tutorReplying = _services.IsTutorReplyActive?.Invoke() == true;
+                TranslationStatusText.Text = tutorReplying
+                    ? "外教正在回复中，翻译已排队，回复结束后自动出结果…"
+                    : "翻译排队中，稍后自动出结果…";
+            }
+            else
+            {
+                TranslationStatusText.Text = "正在生成译文…";
+            }
         }
 
         private void SyncOnlineModeSwitch(bool isOnline)
@@ -161,7 +187,7 @@ namespace Whiteboard.App
         {
             return _isOnlineEnabled != null && _isOnlineEnabled()
                 ? TimeSpan.FromMilliseconds(850)
-                : TimeSpan.FromMilliseconds(400);
+                : TimeSpan.FromMilliseconds(700);
         }
 
         private void TranslationWindow_Loaded(object sender, RoutedEventArgs e)
@@ -474,8 +500,8 @@ namespace Whiteboard.App
                             break;
                         default:
                             StatusText.Text = "翻译完成";
-                            string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
-                            string providerPart = string.IsNullOrEmpty(onlineTag) ? string.Empty : onlineTag + " · ";
+                            string engineTag = TutorK12Helpers.FormatEngineDisplayTag(result.ProviderName);
+                            string providerPart = string.IsNullOrEmpty(engineTag) ? string.Empty : engineTag + " · ";
                             TranslationStatusText.Text = $"{dirPrefix}{providerPart}{result.Elapsed.TotalMilliseconds:F0} ms";
                             break;
                     }
@@ -557,7 +583,8 @@ namespace Whiteboard.App
                 _activeDictionaryWord = exact.Word;
                 _activeDictionaryEntry = exact;
                 DictWordText.Text = exact.Word;
-                DictPhoneticText.Text = string.IsNullOrWhiteSpace(exact.Phonetic) ? string.Empty : $"/{exact.Phonetic.Trim('/')}/";
+                string exactIpa = EnglishDictionaryStore.NormalizePhoneticToIpa(exact.Phonetic);
+                DictPhoneticText.Text = string.IsNullOrWhiteSpace(exactIpa) ? string.Empty : $"/{exactIpa}/";
                 DictTranslationText.Text = exact.Translation ?? string.Empty;
                 DictDefinitionText.Text = string.IsNullOrWhiteSpace(exact.Definition) ? string.Empty : exact.Definition;
                 DictDefinitionText.Visibility = string.IsNullOrWhiteSpace(exact.Definition) ? Visibility.Collapsed : Visibility.Visible;
@@ -667,7 +694,7 @@ namespace Whiteboard.App
             var data = new WordFlashcardData
             {
                 Word = _activeDictionaryEntry.Word,
-                Phonetic = _activeDictionaryEntry.Phonetic,
+                Phonetic = EnglishDictionaryStore.NormalizePhoneticToIpa(_activeDictionaryEntry.Phonetic),
                 Translation = _activeDictionaryEntry.Translation,
                 Definition = _activeDictionaryEntry.Definition,
                 ShowingBack = false
@@ -931,6 +958,9 @@ namespace Whiteboard.App
             _debounceTimer.Stop();
             _debounceTimer.Tick -= DebounceTimer_Tick;
             InvalidateCurrentTranslation();
+            IDisposable queueSubscription = _translationQueueSubscription;
+            _translationQueueSubscription = null;
+            try { queueSubscription?.Dispose(); } catch { }
             DisposeVoiceFeatures();
             TextCompositionManager.RemovePreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.RemovePreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);

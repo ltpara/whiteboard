@@ -62,11 +62,13 @@ namespace Whiteboard.App
         private void UpdatePronunciationReadinessDisplay()
         {
             if (DrawerPronunciationBackendText == null) return;
-            string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(GetPronunciationBackendDescription());
-            bool isOnline = !string.IsNullOrEmpty(onlineTag);
-            DrawerPronunciationBackendText.Text = isOnline ? "online" : string.Empty;
+            string backendDescription = GetPronunciationBackendDescription();
+            bool isOnline = !string.IsNullOrEmpty(TutorK12Helpers.FormatOnlineEngineTag(backendDescription));
+            string displayTag = TutorK12Helpers.FormatEngineDisplayTag(backendDescription);
+            DrawerPronunciationBackendText.Text = displayTag;
             if (DrawerPronunciationBackendBanner != null)
-                DrawerPronunciationBackendBanner.Visibility = isOnline ? Visibility.Visible : Visibility.Collapsed;
+                DrawerPronunciationBackendBanner.Visibility = string.IsNullOrEmpty(displayTag)
+                    ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void SavePronunciationSettingsButton_Click(object sender, RoutedEventArgs e)
@@ -149,7 +151,7 @@ namespace Whiteboard.App
                 card.PracticeReferenceText = referenceText;
                 card.RecordedPracticeAudio = audio;
                 TrimOldPracticeAudioClips();
-                bool passed = summary.OverallScore >= 75.0;
+                bool passed = summary.IsPassing;
                 int stars = summary.RewardStars;
 
                 card.StatusText.Text = passed
@@ -157,9 +159,13 @@ namespace Whiteboard.App
                     : $"🎯 发音 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F0} · 完整 {summary.CompletenessScore:F0} · 流利 {summary.FluencyScore:F0}）";
 
                 RenderPronunciationPracticeTiles(summary);
-                PracticeMatchSummaryText.Text = passed
-                    ? $"🎉 {summary.GradeTitle}！总分 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F1} / 完整 {summary.CompletenessScore:F1} / 流利 {summary.FluencyScore:F1}，+{stars}⭐）"
-                    : $"· 总分 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F1} / 完整 {summary.CompletenessScore:F1} / 流利 {summary.FluencyScore:F1}，点红/黄词听慢速示范）";
+                PracticeMatchSummaryText.Text = passed && summary.WeakOrOmittedWordCount == 0
+                    ? $"✓ {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F1} / 完整 {summary.CompletenessScore:F1} / 流利 {summary.FluencyScore:F1}，+{stars}⭐）"
+                    : (passed
+                        ? $"✓ {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（{summary.WeakOrOmittedWordCount} 个词需继续打磨，点击词块听慢速示范重读，+{stars}⭐）"
+                        : (summary.WeakOrOmittedWordCount > 0
+                            ? $"⚠️ {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（{summary.WeakOrOmittedWordCount} 个词未达标，请点击红/黄词听慢速示范并重读）"
+                            : $"· {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F1} / 完整 {summary.CompletenessScore:F1} / 流利 {summary.FluencyScore:F1}，点击词块听示范重读）"));
 
                 Border scoreCard = BuildPronunciationScoreCard(summary, referenceText, audio, isFreeSpeaking: false);
                 if (card.PronunciationPanel != null)
@@ -174,25 +180,32 @@ namespace Whiteboard.App
                 string spkLabel = string.IsNullOrWhiteSpace(card.StudentName) ? "👤 学生" : $"👤 {card.StudentName}";
                 UpdateStageSubtitle(spkLabel, referenceText, $"总分 {summary.OverallScore:F0} 分（{summary.GradeTitle}）", summary.OverallScore);
 
-                if (summary.OverallScore >= 90.0)
+                if (passed && summary.OverallScore >= 90.0)
                 {
-                    TutorAvatar.TriggerCelebration(2400);
-                    AwardEnergyStars(stars, $"🌟 {summary.GradeTitle}！总分 {summary.OverallScore:F0} 分，奖励 +{stars} 颗能量星！");
+                    TutorAvatar.TriggerCelebration(2200);
+                    AwardEnergyStars(stars, $"🌟 {summary.GradeTitle} · 总分 {summary.OverallScore:F0} 分，全词达标，奖励 +{stars} 颗能量星。");
                 }
-                else if (summary.OverallScore >= 75.0)
+                else if (passed)
                 {
-                    TutorAvatar.TriggerCelebration(2000);
-                    AwardEnergyStars(stars, $"👍 {summary.GradeTitle}！总分 {summary.OverallScore:F0} 分，奖励 +{stars} 颗能量星！");
+                    TutorAvatar.TriggerCelebration(1800);
+                    AwardEnergyStars(stars, summary.WeakOrOmittedWordCount > 0
+                        ? $"✓ {summary.GradeTitle} · 总分 {summary.OverallScore:F0} 分，{summary.WeakOrOmittedWordCount} 个词待打磨，奖励 +{stars} 颗能量星。"
+                        : $"✓ {summary.GradeTitle} · 总分 {summary.OverallScore:F0} 分，全词达标，奖励 +{stars} 颗能量星。");
                 }
-                else if (summary.OverallScore >= 60.0)
+                else if (summary.WeakOrOmittedWordCount > 0)
                 {
                     TutorAvatar.SetState(TutorAvatarState.Encouraging);
-                    AwardEnergyStars(stars, $"💪 {summary.GradeTitle}（{summary.OverallScore:F0} 分，+{stars} 能量星）！点击红/黄色词听慢速示范再试一次吧！");
+                    SessionStatusText.Text = $"⚠️ {summary.GradeTitle}（总分 {summary.OverallScore:F0} 分）：有 {summary.WeakOrOmittedWordCount} 个词未达标（<60分/漏读），请点红词听慢速示范重读。";
+                }
+                else if (summary.CompletenessScore < 100.0)
+                {
+                    TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                    SessionStatusText.Text = $"🔁 完整度 {summary.CompletenessScore:F1}%（总分 {summary.OverallScore:F0} 分），请完整朗读目标句后重试。";
                 }
                 else
                 {
                     TutorAvatar.SetState(TutorAvatarState.Encouraging);
-                    SessionStatusText.Text = $"🔁 这次得了 {summary.OverallScore:F0} 分，点红/黄色单词听慢速示范，再练一遍一定更棒！";
+                    SessionStatusText.Text = $"🔁 {summary.GradeTitle}（总分 {summary.OverallScore:F0} 分，未达到 75 分及格线），请点击词块听慢速示范重读。";
                 }
 
                 bool keepOpenForPk = RecordPkAttempt(card.StudentName, summary);
@@ -232,10 +245,10 @@ namespace Whiteboard.App
 
             // Case 3: Graceful fallback when pronunciation scorer model is not installed
             RenderPracticeWordTiles(matchResult.Words);
-            bool fallbackPassed = matchResult.TotalCount > 0 && matchResult.MatchRatio >= 0.80;
+            bool fallbackPassed = matchResult.TotalCount > 0 && matchResult.MatchRatio >= 0.85;
             PracticeMatchSummaryText.Text = fallbackPassed
-                ? $"🎉 识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（+2 能量星）"
-                : $"· 识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（点击黄色词可听发音再试）";
+                ? $"✓ 识别对照匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词（+1 能量星，未启用声学打分）"
+                : $"· 识别对照未达标：{matchResult.MatchedCount}/{matchResult.TotalCount} 词（点击黄色词听示范重读）";
 
             card.StatusText.Text = fallbackPassed
                 ? $"🎯 跟读通关 {matchResult.MatchedCount}/{matchResult.TotalCount} ✓"
@@ -283,13 +296,13 @@ namespace Whiteboard.App
 
             if (fallbackPassed)
             {
-                TutorAvatar.TriggerCelebration(2200);
-                AwardEnergyStars(2, "🎉 跟读小挑战成功！奖励 +2 颗能量星！");
+                TutorAvatar.TriggerCelebration(1800);
+                AwardEnergyStars(1, $"✓ 跟读识别对照达标（{matchResult.MatchedCount}/{matchResult.TotalCount} 词），奖励 +1 颗能量星。");
             }
             else
             {
                 TutorAvatar.SetState(TutorAvatarState.Encouraging);
-                SessionStatusText.Text = "很接近啦！点击顶部黄色词块听发音，再试一次吧！";
+                SessionStatusText.Text = $"未达标（匹配 {matchResult.MatchedCount}/{matchResult.TotalCount} 词），请点击顶部黄色词块听示范后重读。";
             }
 
             if (quality.Status == AudioQualityStatus.Usable && _services.ForcedAlignment != null)
@@ -430,13 +443,18 @@ namespace Whiteboard.App
 
         private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText, AudioClip studentAudio = null, bool isFreeSpeaking = false)
         {
-            Brush cardBg = summary.OverallScore >= 85.0
+            bool hasWeakWords = summary.WeakOrOmittedWordCount > 0;
+            bool severeWeak = summary.OverallScore < 60.0 ||
+                              (summary.Words.Count > 0 && summary.WeakOrOmittedWordCount * 2 >= summary.Words.Count);
+            Brush cardBg = (!hasWeakWords && summary.OverallScore >= 85.0)
                 ? SuccessBgBrush
-                : (summary.OverallScore >= 60.0 ? GrammarCardBg : ScoreRedBgBrush);
-            Brush cardBorder = summary.OverallScore >= 85.0
+                : (severeWeak ? ScoreRedBgBrush : GrammarCardBg);
+            Brush cardBorder = (!hasWeakWords && summary.OverallScore >= 85.0)
                 ? SuccessBorderBrush
-                : (summary.OverallScore >= 60.0 ? GrammarCardBorder : ScoreRedBorderBrush);
-            Brush badgeFill = GetScoreAccentBrush(summary.OverallScore);
+                : (severeWeak ? ScoreRedBorderBrush : GrammarCardBorder);
+            Brush badgeFill = (!hasWeakWords && summary.OverallScore >= 85.0)
+                ? ScoreGreenFillBrush
+                : (severeWeak ? ScoreRedFillBrush : ScoreAmberFillBrush);
 
             var root = new Border
             {
@@ -494,9 +512,9 @@ namespace Whiteboard.App
             var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var badgesRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
 
-            string gradeIcon = summary.OverallScore >= 90 ? "🌟 "
-                : (summary.OverallScore >= 75 ? "👍 "
-                : (summary.OverallScore >= 60 ? "💪 " : "🔁 "));
+            string gradeIcon = !hasWeakWords && summary.OverallScore >= 90 ? "🌟 "
+                : (summary.IsPassing ? "✓ "
+                : (severeWeak ? "✗ " : "⚠️ "));
             badgesRow.Children.Add(new Border
             {
                 Background = cardBg,
@@ -534,7 +552,7 @@ namespace Whiteboard.App
                 });
             }
 
-            string engineTag = TutorK12Helpers.FormatOnlineEngineTag(summary.EngineName);
+            string engineTag = TutorK12Helpers.FormatEngineDisplayTag(summary.EngineName);
             if (!string.IsNullOrWhiteSpace(engineTag))
             {
                 badgesRow.Children.Add(new Border
@@ -565,6 +583,18 @@ namespace Whiteboard.App
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 2)
             });
+            if (hasWeakWords)
+            {
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = $"⚠️ {summary.WeakOrOmittedWordCount}/{summary.Words.Count} 个词未达标（<60分或漏读），请点下方红色词块纠正",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ScoreRedTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 2)
+                });
+            }
             titleStack.Children.Add(new TextBlock
             {
                 Text = (isFreeSpeaking ? "🎤 评测原句：" : "🎯 目标句：") + referenceText,
@@ -911,7 +941,7 @@ namespace Whiteboard.App
                     .FirstOrDefault();
                 string detail = lowestGood != null ? BuildWordArticulationTip(lowestGood).Replace("💡 ", string.Empty) : string.Empty;
                 return string.IsNullOrEmpty(detail)
-                    ? $"💡 全部 {summary.Words.Count} 个单词均表现优秀（均分 {summary.AccuracyScore:F1} 分）！点击任意词块可查看音素分并听慢速示范。"
+                    ? $"💡 全部 {summary.Words.Count} 个单词均达标（均分 {summary.AccuracyScore:F1} 分）。点击任意词块可查看音素分并听慢速示范。"
                     : $"💡 全部 {summary.Words.Count} 词发音清晰（均分 {summary.AccuracyScore:F1} 分）｜{detail}";
             }
 

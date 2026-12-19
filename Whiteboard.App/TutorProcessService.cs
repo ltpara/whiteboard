@@ -2,6 +2,7 @@ using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Translation;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -11,9 +12,130 @@ using System.Threading.Tasks;
 
 namespace Whiteboard.App
 {
+    internal enum TutorWorkPriority
+    {
+        Background = 0,
+        Normal = 1,
+        Interactive = 2
+    }
+
+    /// <summary>
+    /// Priority-aware async mutual exclusion lock so interactive user requests (tutor replies,
+    /// interactive translations) always jump ahead of queued background tasks (grammar review,
+    /// reply hints, warmup) while keeping FIFO order within the same priority level.
+    /// </summary>
+    internal sealed class PriorityAsyncLock
+    {
+        private sealed class Waiter
+        {
+            public int Priority { get; }
+            public TaskCompletionSource<bool> Tcs { get; }
+            public CancellationTokenRegistration Registration { get; set; }
+
+            public Waiter(int priority)
+            {
+                Priority = priority;
+                Tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        private readonly object _gate = new object();
+        private readonly List<Waiter> _waiters = new List<Waiter>();
+        private bool _held;
+
+        public bool IsHeld
+        {
+            get { lock (_gate) return _held; }
+        }
+
+        public bool TryEnterImmediate()
+        {
+            lock (_gate)
+            {
+                if (_held) return false;
+                _held = true;
+                return true;
+            }
+        }
+
+        public Task EnterAsync(int priority, CancellationToken token)
+        {
+            if (token.IsCancellationRequested)
+                return Task.FromCanceled(token);
+
+            Waiter waiter;
+            lock (_gate)
+            {
+                if (!_held)
+                {
+                    _held = true;
+                    return Task.CompletedTask;
+                }
+
+                waiter = new Waiter(priority);
+                // Insert after existing waiters of >= priority (strict priority order, FIFO within equal priority).
+                int insertIndex = _waiters.Count;
+                for (int i = 0; i < _waiters.Count; i++)
+                {
+                    if (_waiters[i].Priority < priority)
+                    {
+                        insertIndex = i;
+                        break;
+                    }
+                }
+                _waiters.Insert(insertIndex, waiter);
+            }
+
+            if (token.CanBeCanceled)
+            {
+                waiter.Registration = token.Register(() =>
+                {
+                    bool removed;
+                    lock (_gate)
+                        removed = _waiters.Remove(waiter);
+                    if (removed)
+                        waiter.Tcs.TrySetCanceled(token);
+                });
+            }
+
+            return waiter.Tcs.Task;
+        }
+
+        public void Release()
+        {
+            Waiter next = null;
+            lock (_gate)
+            {
+                if (!_held) return;
+                while (_waiters.Count > 0)
+                {
+                    Waiter candidate = _waiters[0];
+                    _waiters.RemoveAt(0);
+                    if (!candidate.Tcs.Task.IsCompleted)
+                    {
+                        next = candidate;
+                        break;
+                    }
+                }
+                if (next == null)
+                    _held = false;
+            }
+
+            if (next != null)
+            {
+                next.Registration.Dispose();
+                if (!next.Tcs.TrySetResult(true))
+                {
+                    // Raced with cancellation right after dequeue: pass the permit on to the next waiter.
+                    Release();
+                }
+            }
+        }
+    }
+
     // LLamaSharp's native bindings require the modern .NET runtime. Keep two lightweight
-    // dedicated channels (Qwen tutor worker + HY-MT1.5 translator worker) so subtitle
-    // translation never contends with tutor dialogue, grammar review, or reply hints.
+    // dedicated channels (Gemma tutor worker + optional HY-MT1.5 translator worker), with priority
+    // scheduling, graceful cancellation without killing the shared Gemma process, and idle RAM reclamation.
     internal sealed class TutorProcessService : ILocalConversationService, IGrammarFeedbackService, ITranslationService, IReplyHintService
     {
         private readonly string _modelDirectory;
@@ -21,14 +143,34 @@ namespace Whiteboard.App
         private readonly WorkerChannel _tutorChannel;
         private readonly WorkerChannel _translatorChannel;
         private readonly RuleBasedGrammarFeedbackService _fallback = new RuleBasedGrammarFeedbackService();
+        private readonly object _translationQueueGate = new object();
+        private Action<Guid, long, bool> _translationQueueListeners;
         private volatile bool _disposed;
 
-        public TutorProcessService(string modelDirectory, Func<bool> isDedicatedTranslatorEnabled = null)
+        public static readonly TimeSpan DefaultIdleTimeoutWhenWindowsClosed = TimeSpan.FromMinutes(2);
+        public static readonly TimeSpan DefaultIdleTimeoutWhenWindowOpen = TimeSpan.FromMinutes(15);
+
+        public TutorProcessService(
+            string modelDirectory,
+            Func<bool> isDedicatedTranslatorEnabled = null,
+            Func<bool> hasActiveUiConsumer = null)
         {
             _modelDirectory = modelDirectory;
             _isDedicatedTranslatorEnabled = isDedicatedTranslatorEnabled;
-            _tutorChannel = new WorkerChannel(() => "--tutor \"" + _modelDirectory + "\" --no-translator", "本地外教进程");
-            _translatorChannel = new WorkerChannel(() => "--translator \"" + GetTranslatorDirectory() + "\"", "本地翻译进程");
+            _tutorChannel = new WorkerChannel(
+                () => "--tutor \"" + _modelDirectory + "\" --no-translator",
+                "本地外教进程",
+                cancelKillTimeoutMs: 30000,
+                hasActiveUiConsumer: hasActiveUiConsumer,
+                idleTimeoutClosed: DefaultIdleTimeoutWhenWindowsClosed,
+                idleTimeoutOpen: DefaultIdleTimeoutWhenWindowOpen);
+            _translatorChannel = new WorkerChannel(
+                () => "--translator \"" + GetTranslatorDirectory() + "\"",
+                "本地翻译进程",
+                cancelKillTimeoutMs: 12000,
+                hasActiveUiConsumer: hasActiveUiConsumer,
+                idleTimeoutClosed: DefaultIdleTimeoutWhenWindowsClosed,
+                idleTimeoutOpen: DefaultIdleTimeoutWhenWindowOpen);
         }
 
         private string GetTranslatorDirectory()
@@ -122,6 +264,118 @@ namespace Whiteboard.App
             return _translatorChannel.CloseWorkerAsync();
         }
 
+        public Task ReleaseTutorWorkerAsync()
+        {
+            return _tutorChannel.CloseWorkerAsync();
+        }
+
+        /// <summary>
+        /// Immediately closes any currently idle local worker process(es) without interrupting
+        /// an in-flight request (e.g. when the user switches to Online API mode).
+        /// </summary>
+        public Task ReleaseIdleWorkersAsync()
+        {
+            return Task.WhenAll(
+                _tutorChannel.CloseWorkerIfIdleImmediateAsync(),
+                _translatorChannel.CloseWorkerIfIdleImmediateAsync());
+        }
+
+        /// <summary>
+        /// Re-evaluates idle auto-reclaim timers whenever TutorWindow / TranslationWindow opens or closes,
+        /// so the ~3.1 GB Gemma worker is automatically released after all windows close and stay idle.
+        /// </summary>
+        public void NotifyUiConsumersChanged()
+        {
+            if (_disposed) return;
+            _tutorChannel.ScheduleIdleCheck(() => _disposed);
+            _translatorChannel.ScheduleIdleCheck(() => _disposed);
+        }
+
+        public bool IsTutorWorkerRunning => _tutorChannel.IsWorkerRunning;
+
+        /// <summary>True while a request (tutor reply, translation, grammar review...) holds the shared Gemma worker.</summary>
+        public bool IsTutorWorkerBusy => _tutorChannel.IsBusy;
+
+        /// <summary>Short display name of the local tutor model actually installed (e.g. 本地 Gemma4).</summary>
+        public string TutorModelDisplayName
+        {
+            get
+            {
+                string file = FindTutorModelFile(_modelDirectory);
+                if (string.IsNullOrWhiteSpace(file)) return "本地大模型";
+                string lower = Path.GetFileName(file).ToLowerInvariant();
+                if (lower.Contains("gemma-4") || lower.Contains("gemma4")) return "本地 Gemma4";
+                if (lower.Contains("gemma")) return "本地 Gemma";
+                if (lower.Contains("qwen3.5") || lower.Contains("qwen35")) return "本地 Qwen3.5";
+                if (lower.Contains("qwen3")) return "本地 Qwen3";
+                if (lower.Contains("qwen")) return "本地 Qwen";
+                return "本地大模型";
+            }
+        }
+
+        /// <summary>
+        /// Subscribes to "translation request had to wait behind another task on the shared worker"
+        /// notifications scoped by (SessionId, Revision) so the originating translation window updates
+        /// immediately upon dequeue without cross-window interference or late status overwrites.
+        /// </summary>
+        public IDisposable SubscribeTranslationQueueState(Action<Guid, long, bool> listener)
+        {
+            if (listener == null) return null;
+            lock (_translationQueueGate) _translationQueueListeners += listener;
+            return new TranslationQueueSubscription(this, listener);
+        }
+
+        private void RemoveTranslationQueueListener(Action<Guid, long, bool> listener)
+        {
+            lock (_translationQueueGate) _translationQueueListeners -= listener;
+        }
+
+        private void NotifyTranslationQueueState(Guid sessionId, long revision, bool queued)
+        {
+            Action<Guid, long, bool> listeners;
+            lock (_translationQueueGate) listeners = _translationQueueListeners;
+            if (listeners == null) return;
+            foreach (Delegate handler in listeners.GetInvocationList())
+            {
+                try { ((Action<Guid, long, bool>)handler)(sessionId, revision, queued); }
+                catch { }
+            }
+        }
+
+        private sealed class TranslationQueueSubscription : IDisposable
+        {
+            private TutorProcessService _owner;
+            private readonly Action<Guid, long, bool> _listener;
+
+            public TranslationQueueSubscription(TutorProcessService owner, Action<Guid, long, bool> listener)
+            {
+                _owner = owner;
+                _listener = listener;
+            }
+
+            public void Dispose()
+            {
+                TutorProcessService owner = Interlocked.Exchange(ref _owner, null);
+                owner?.RemoveTranslationQueueListener(_listener);
+            }
+        }
+
+        /// <summary>
+        /// Starts the local tutor worker process on a background thread so Gemma-4 weights and its
+        /// reusable 8K conversation context pre-load while the user opens the tutor window.
+        /// </summary>
+        public void WarmUpTutorInBackground()
+        {
+            if (_disposed || !IsModelAvailable) return;
+            _tutorChannel.StartWorkerInBackground(() => _disposed);
+        }
+
+        public async Task WarmUpTutorAsync(CancellationToken token)
+        {
+            if (_disposed || !IsModelAvailable) return;
+            await ExchangeTutorAsync(new { WarmUp = true }, null, token, TutorWorkPriority.Normal).ConfigureAwait(false);
+        }
+
         public async Task<(string Kind, double Confidence)> ClassifySolidSketchAsync(
             string featurePrompt, CancellationToken token)
         {
@@ -131,7 +385,8 @@ namespace Whiteboard.App
             JsonElement response = await ExchangeTutorAsync(
                 new { ClassifySolidSketchPrompt = featurePrompt },
                 null,
-                token).ConfigureAwait(false);
+                token,
+                TutorWorkPriority.Interactive).ConfigureAwait(false);
             string kind = response.TryGetProperty("Kind", out JsonElement k) ? (k.GetString() ?? string.Empty) : string.Empty;
             double confidence = response.TryGetProperty("Confidence", out JsonElement c) && c.ValueKind == JsonValueKind.Number
                 ? c.GetDouble()
@@ -147,11 +402,18 @@ namespace Whiteboard.App
 
             var clock = Stopwatch.StartNew();
             WorkerChannel channel = ShouldUseDedicatedTranslator ? _translatorChannel : _tutorChannel;
+            bool queued = channel.IsBusy;
+            if (queued) NotifyTranslationQueueState(request.SessionId, request.Revision, true);
+            Action onDequeued = queued
+                ? (Action)(() => NotifyTranslationQueueState(request.SessionId, request.Revision, false))
+                : null;
             JsonElement response = await ExchangeOnChannelAsync(
                 channel,
                 new { TranslateText = request.Text, Direction = (int)request.Direction },
                 null,
-                token).ConfigureAwait(false);
+                token,
+                TutorWorkPriority.Interactive,
+                onDequeued).ConfigureAwait(false);
             string translated = response.GetProperty("TranslatedText").GetString();
             TranslationDirection direction = (TranslationDirection)response.GetProperty("Direction").GetInt32();
             TranslationStatus status = (TranslationStatus)response.GetProperty("Status").GetInt32();
@@ -178,7 +440,8 @@ namespace Whiteboard.App
                     request.History
                 },
                 null,
-                token).ConfigureAwait(false);
+                token,
+                TutorWorkPriority.Background).ConfigureAwait(false);
             string[] hints = response.TryGetProperty("Hints", out JsonElement hintsProp)
                 ? hintsProp.Deserialize<string[]>()
                 : null;
@@ -188,19 +451,22 @@ namespace Whiteboard.App
         public async Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> progress, CancellationToken token)
         {
             var clock = Stopwatch.StartNew();
-            JsonElement response = await ExchangeTutorAsync(request, progress, token).ConfigureAwait(false);
+            JsonElement response = await ExchangeTutorAsync(request, progress, token, TutorWorkPriority.Interactive).ConfigureAwait(false);
             return new TutorReply(request, response.GetProperty("Text").GetString(), clock.Elapsed);
         }
 
         public async Task<GrammarFeedbackResult> ReviewAsync(GrammarFeedbackRequest request, CancellationToken token)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
+            if (string.IsNullOrWhiteSpace(request.OriginalText) ||
+                GrammarCorrectionValidator.IsStandardSpokenFormula(request.OriginalText))
+                return new GrammarFeedbackResult(request, Array.Empty<GrammarCorrection>(), request.OriginalText, TimeSpan.Zero);
             if (!IsModelAvailable)
                 return await _fallback.ReviewAsync(request, token).ConfigureAwait(false);
             var clock = Stopwatch.StartNew();
             try
             {
-                JsonElement response = await ExchangeTutorAsync(request, null, token).ConfigureAwait(false);
+                JsonElement response = await ExchangeTutorAsync(request, null, token, TutorWorkPriority.Normal).ConfigureAwait(false);
                 var corrections = response.GetProperty("Corrections").Deserialize<GrammarCorrection[]>();
                 return new GrammarFeedbackResult(request, corrections,
                     GrammarCorrectionValidator.Apply(request.OriginalText, corrections), clock.Elapsed);
@@ -216,14 +482,16 @@ namespace Whiteboard.App
             }
         }
 
-        private Task<JsonElement> ExchangeTutorAsync(object request, IProgress<string> progress, CancellationToken token) =>
-            ExchangeOnChannelAsync(_tutorChannel, request, progress, token);
+        private Task<JsonElement> ExchangeTutorAsync(
+            object request, IProgress<string> progress, CancellationToken token, TutorWorkPriority priority) =>
+            ExchangeOnChannelAsync(_tutorChannel, request, progress, token, priority);
 
         private Task<JsonElement> ExchangeOnChannelAsync(
-            WorkerChannel channel, object request, IProgress<string> progress, CancellationToken token)
+            WorkerChannel channel, object request, IProgress<string> progress, CancellationToken token,
+            TutorWorkPriority priority, Action onDequeued = null)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(TutorProcessService));
-            return channel.ExchangeAsync(request, progress, token, () => _disposed);
+            return channel.ExchangeAsync(request, progress, token, priority, () => _disposed, onDequeued);
         }
 
         public void Dispose() => _ = DisposeAsync();
@@ -240,47 +508,247 @@ namespace Whiteboard.App
         {
             private readonly Func<string> _argumentsFactory;
             private readonly string _workerLabel;
-            private readonly SemaphoreSlim _queue = new SemaphoreSlim(1, 1);
+            private readonly int _cancelKillTimeoutMs;
+            private readonly Func<bool> _hasActiveUiConsumer;
+            private readonly TimeSpan _idleTimeoutClosed;
+            private readonly TimeSpan _idleTimeoutOpen;
+            private readonly PriorityAsyncLock _queue = new PriorityAsyncLock();
+            private readonly object _stateLock = new object();
             private Process _worker;
+            private CancellationTokenSource _activeBackgroundCts;
+            private Timer _idleTimer;
+            private DateTime _lastActivityUtc = DateTime.UtcNow;
 
-            public WorkerChannel(Func<string> argumentsFactory, string workerLabel)
+            public WorkerChannel(
+                Func<string> argumentsFactory,
+                string workerLabel,
+                int cancelKillTimeoutMs,
+                Func<bool> hasActiveUiConsumer,
+                TimeSpan idleTimeoutClosed,
+                TimeSpan idleTimeoutOpen)
             {
                 _argumentsFactory = argumentsFactory;
                 _workerLabel = workerLabel;
+                _cancelKillTimeoutMs = cancelKillTimeoutMs;
+                _hasActiveUiConsumer = hasActiveUiConsumer;
+                _idleTimeoutClosed = idleTimeoutClosed;
+                _idleTimeoutOpen = idleTimeoutOpen;
+            }
+
+            public bool IsWorkerRunning
+            {
+                get
+                {
+                    Process existing = _worker;
+                    try { return existing != null && !existing.HasExited; }
+                    catch { return false; }
+                }
+            }
+
+            public bool IsBusy => _queue.IsHeld;
+
+            public void StartWorkerInBackground(Func<bool> isParentDisposed)
+            {
+                if (isParentDisposed() || IsWorkerRunning) return;
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _queue.EnterAsync((int)TutorWorkPriority.Background, CancellationToken.None).ConfigureAwait(false);
+                        try
+                        {
+                            if (!isParentDisposed())
+                            {
+                                EnsureWorkerStarted();
+                                TouchActivity(isParentDisposed);
+                            }
+                        }
+                        finally
+                        {
+                            _queue.Release();
+                        }
+                    }
+                    catch
+                    {
+                    }
+                });
+            }
+
+            public void ScheduleIdleCheck(Func<bool> isParentDisposed)
+            {
+                lock (_stateLock)
+                {
+                    _idleTimer?.Dispose();
+                    _idleTimer = null;
+                    if (isParentDisposed() || !IsWorkerRunning)
+                        return;
+
+                    bool hasUi = false;
+                    try { hasUi = _hasActiveUiConsumer != null && _hasActiveUiConsumer(); }
+                    catch { hasUi = false; }
+
+                    TimeSpan targetIdle = hasUi ? _idleTimeoutOpen : _idleTimeoutClosed;
+                    if (targetIdle <= TimeSpan.Zero)
+                        return;
+
+                    TimeSpan elapsed = DateTime.UtcNow - _lastActivityUtc;
+                    TimeSpan remaining = targetIdle - elapsed;
+                    if (remaining < TimeSpan.FromMilliseconds(250))
+                        remaining = TimeSpan.FromMilliseconds(250);
+
+                    _idleTimer = new Timer(_ => _ = TryReclaimIdleWorkerAsync(isParentDisposed),
+                        null, remaining, Timeout.InfiniteTimeSpan);
+                }
+            }
+
+            private void TouchActivity(Func<bool> isParentDisposed)
+            {
+                lock (_stateLock)
+                    _lastActivityUtc = DateTime.UtcNow;
+                ScheduleIdleCheck(isParentDisposed);
+            }
+
+            private void CancelIdleTimer()
+            {
+                lock (_stateLock)
+                {
+                    _idleTimer?.Dispose();
+                    _idleTimer = null;
+                }
+            }
+
+            private async Task TryReclaimIdleWorkerAsync(Func<bool> isParentDisposed)
+            {
+                if (isParentDisposed() || !IsWorkerRunning)
+                    return;
+
+                bool hasUi = false;
+                try { hasUi = _hasActiveUiConsumer != null && _hasActiveUiConsumer(); }
+                catch { hasUi = false; }
+
+                TimeSpan requiredIdle = hasUi ? _idleTimeoutOpen : _idleTimeoutClosed;
+                DateTime lastUtc;
+                lock (_stateLock) lastUtc = _lastActivityUtc;
+                if (DateTime.UtcNow - lastUtc < requiredIdle - TimeSpan.FromMilliseconds(200))
+                {
+                    ScheduleIdleCheck(isParentDisposed);
+                    return;
+                }
+
+                // Only reclaim when completely idle so an active user turn is never interrupted.
+                if (!_queue.TryEnterImmediate())
+                    return;
+                try
+                {
+                    lock (_stateLock) lastUtc = _lastActivityUtc;
+                    if (DateTime.UtcNow - lastUtc >= requiredIdle - TimeSpan.FromMilliseconds(200))
+                    {
+                        CancelIdleTimer();
+                        await Task.Run(CloseWorker).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        ScheduleIdleCheck(isParentDisposed);
+                    }
+                }
+                finally
+                {
+                    _queue.Release();
+                }
+            }
+
+            public async Task CloseWorkerIfIdleImmediateAsync()
+            {
+                if (!IsWorkerRunning) return;
+                if (!_queue.TryEnterImmediate()) return;
+                try
+                {
+                    CancelIdleTimer();
+                    await Task.Run(CloseWorker).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _queue.Release();
+                }
+            }
+
+            private void EnsureWorkerStarted()
+            {
+                if (_worker != null && !_worker.HasExited) return;
+                _worker?.Dispose();
+                string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TutorHost");
+                _worker = Process.Start(new ProcessStartInfo
+                {
+                    FileName = Path.Combine(directory, "ClassroomAi.ConsoleHost.exe"),
+                    Arguments = _argumentsFactory(),
+                    WorkingDirectory = directory,
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                });
+                _worker.BeginErrorReadLine();
             }
 
             public async Task<JsonElement> ExchangeAsync(
-                object request, IProgress<string> progress, CancellationToken token, Func<bool> isParentDisposed)
+                object request,
+                IProgress<string> progress,
+                CancellationToken token,
+                TutorWorkPriority priority,
+                Func<bool> isParentDisposed,
+                Action onDequeued = null)
             {
-                await _queue.WaitAsync(token).ConfigureAwait(false);
+                // If an interactive request (reply or translation) arrives while a disposable background
+                // task (e.g. ReplyHints) is running, gracefully cancel the background task so it yields
+                // the shared Gemma worker within ~100–300 ms without ever killing the process.
+                if (priority == TutorWorkPriority.Interactive)
+                {
+                    CancellationTokenSource bgCts;
+                    lock (_stateLock) bgCts = _activeBackgroundCts;
+                    try { bgCts?.Cancel(); }
+                    catch (ObjectDisposedException) { }
+                }
+
+                await _queue.EnterAsync((int)priority, token).ConfigureAwait(false);
+                CancellationTokenSource linkedBgCts = null;
                 try
                 {
                     if (isParentDisposed()) throw new ObjectDisposedException(nameof(TutorProcessService));
-                    return await Task.Run(() => Exchange(request, progress, token), token).ConfigureAwait(false);
+                    try { onDequeued?.Invoke(); } catch { }
+                    CancelIdleTimer();
+
+                    CancellationToken effectiveToken = token;
+                    if (priority == TutorWorkPriority.Background)
+                    {
+                        linkedBgCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        lock (_stateLock) _activeBackgroundCts = linkedBgCts;
+                        effectiveToken = linkedBgCts.Token;
+                    }
+
+                    return await Task.Run(() => Exchange(request, progress, effectiveToken), effectiveToken).ConfigureAwait(false);
                 }
-                finally { _queue.Release(); }
+                finally
+                {
+                    if (linkedBgCts != null)
+                    {
+                        lock (_stateLock)
+                        {
+                            if (ReferenceEquals(_activeBackgroundCts, linkedBgCts))
+                                _activeBackgroundCts = null;
+                        }
+                        linkedBgCts.Dispose();
+                    }
+                    TouchActivity(isParentDisposed);
+                    _queue.Release();
+                }
             }
 
             private JsonElement Exchange(object request, IProgress<string> progress, CancellationToken token)
             {
-                if (_worker == null || _worker.HasExited)
-                {
-                    _worker?.Dispose();
-                    string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TutorHost");
-                    _worker = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = Path.Combine(directory, "ClassroomAi.ConsoleHost.exe"),
-                        Arguments = _argumentsFactory(),
-                        WorkingDirectory = directory,
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardInput = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    });
-                    _worker.BeginErrorReadLine();
-                }
+                EnsureWorkerStarted();
                 Process worker = _worker;
                 int exchangeCompleted = 0;
                 Timer cancelKillTimer = null;
@@ -304,7 +772,7 @@ namespace Whiteboard.App
                                 {
                                     if (Volatile.Read(ref exchangeCompleted) == 0)
                                         ForceKillWorker(worker);
-                                }, null, 3500, Timeout.Infinite);
+                                }, null, _cancelKillTimeoutMs, Timeout.Infinite);
                             }
                             catch { }
                         }
@@ -321,6 +789,9 @@ namespace Whiteboard.App
                                 continue;
                             }
                             Acknowledge("done");
+                            if (message.TryGetProperty("Canceled", out var canceledProp) &&
+                                canceledProp.ValueKind == JsonValueKind.True)
+                                throw new OperationCanceledException(token);
                             token.ThrowIfCancellationRequested();
                             if (message.TryGetProperty("Error", out var error))
                                 throw new InvalidOperationException(error.GetString());
@@ -332,7 +803,9 @@ namespace Whiteboard.App
                 }
                 catch (OperationCanceledException)
                 {
-                    if (worker.HasExited) CloseWorker();
+                    bool exited = false;
+                    try { exited = worker.HasExited; } catch { exited = true; }
+                    if (exited) CloseWorker();
                     throw;
                 }
                 catch
@@ -389,7 +862,8 @@ namespace Whiteboard.App
 
             public async Task CloseWorkerAsync()
             {
-                await _queue.WaitAsync().ConfigureAwait(false);
+                CancelIdleTimer();
+                await _queue.EnterAsync((int)TutorWorkPriority.Interactive, CancellationToken.None).ConfigureAwait(false);
                 try { await Task.Run(CloseWorker).ConfigureAwait(false); }
                 finally { _queue.Release(); }
             }

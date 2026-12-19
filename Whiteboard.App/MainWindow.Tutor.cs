@@ -65,6 +65,7 @@ namespace Whiteboard.App
                     if (ReferenceEquals(_tutorWindow, window))
                         _tutorWindow = null;
                     RefreshAiCompanionOrbState();
+                    _sharedLocalTutor?.NotifyUiConsumersChanged();
                 };
                 if (dockRight)
                     window.SetDockMode(CompanionDockMode.DockedRight);
@@ -124,7 +125,9 @@ namespace Whiteboard.App
                 Path.Combine(aiClassroomDir, "pronunciation-api.json"));
             var azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
             var localPronunciation = new LocalAcousticPronunciationService(
-                new LocalPronunciationOptions(pronunciationDir, ttsEnDir));
+                new LocalPronunciationOptions(pronunciationDir, ttsEnDir),
+                fallbackIpaLookup: EnglishDictionaryStore.TryGetNormalizedIpa,
+                preferBritishProvider: () => KokoroEnglishPhonemizer.IsBritishSpeaker(voiceSettings.Load().SpeakerId));
             IPronunciationAssessmentService pronunciationAssessment = new FallbackPronunciationAssessmentService(
                 azurePronunciation,
                 localPronunciation,
@@ -134,7 +137,10 @@ namespace Whiteboard.App
             Func<string> describePronunciationBackend = () =>
             {
                 AzurePronunciationOptions azure = pronunciationSettings.Load();
-                return azure != null && azure.IsConfigured ? "online" : string.Empty;
+                if (azure != null && azure.IsConfigured) return "online";
+                return LocalPronunciationOptions.IsModelAvailable(pronunciationDir)
+                    ? "本地声学评测 (Wav2Vec2-GOP)"
+                    : string.Empty;
             };
 
             var profiles = new FileAudioQualityProfileStore(profilePath);
@@ -172,7 +178,8 @@ namespace Whiteboard.App
                 insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
                 setOnlineMode: SetOnlineModeEnabled,
                 getCoursewareContext: BuildLiveCoursewareContextForTutor,
-                getCoursewareStatus: GetLiveCoursewareStatusForTutor);
+                getCoursewareStatus: GetLiveCoursewareStatusForTutor,
+                warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground());
         }
 
         private CoursewareContextResult BuildLiveCoursewareContextForTutor(string studentQuery, bool isOnlineModel)
@@ -404,7 +411,8 @@ namespace Whiteboard.App
         {
             hasNeuralSpeechModel = false;
             hasDedicatedChineseSpeechModel = false;
-            var systemSpeech = new SystemSpeechSynthesisService();
+            var systemSpeech = new SystemSpeechSynthesisService(
+                new SystemSpeechSynthesisOptions(speedProvider: () => voiceSettings.GetEffectiveSpeed()));
             try
             {
                 hasEnglishSpeechVoice = systemSpeech.GetAvailableEnglishVoices().Count > 0;
@@ -498,8 +506,7 @@ namespace Whiteboard.App
         {
             TutorWindow window = _tutorWindow;
             _tutorWindow = null;
-            if (window != null && window.IsVisible)
-                window.Close();
+            window?.Close();
         }
     }
 }

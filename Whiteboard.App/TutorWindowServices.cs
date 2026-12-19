@@ -45,6 +45,7 @@ namespace Whiteboard.App
         public Action<System.Windows.Window> OpenClassroomPreflight { get; }
         public Func<string, bool, CoursewareContextResult> GetCoursewareContext { get; }
         public Func<(int ActivePageNumber, int PageCount, string Title)> GetCoursewareStatus { get; }
+        public Action WarmUpLocalTutor { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -72,7 +73,8 @@ namespace Whiteboard.App
             Action<WordFlashcardData> insertWordFlashcard = null,
             Func<bool, System.Windows.Window, bool> setOnlineMode = null,
             Func<string, bool, CoursewareContextResult> getCoursewareContext = null,
-            Func<(int ActivePageNumber, int PageCount, string Title)> getCoursewareStatus = null)
+            Func<(int ActivePageNumber, int PageCount, string Title)> getCoursewareStatus = null,
+            Action warmUpLocalTutor = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -106,6 +108,7 @@ namespace Whiteboard.App
             OpenClassroomPreflight = openClassroomPreflight;
             GetCoursewareContext = getCoursewareContext;
             GetCoursewareStatus = getCoursewareStatus;
+            WarmUpLocalTutor = warmUpLocalTutor;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);

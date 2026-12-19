@@ -40,29 +40,54 @@ namespace ClassroomAi.Windows
             WaveOutEvent output;
             Task<Exception> stopped;
 
-            lock (_gate)
+            // If Stop() was just called on a previous clip, wait briefly for NAudio's asynchronous
+            // PlaybackStopped callback to finish CleanupPlayback() instead of throwing a race error.
+            while (true)
             {
-                ThrowIfDisposed();
-                if (_output != null) throw new InvalidOperationException("Audio playback is already active.");
+                Task<Exception> pendingStop = null;
+                lock (_gate)
+                {
+                    ThrowIfDisposed();
+                    if (_output == null)
+                    {
+                        _sourceStream = new MemoryStream(clip.CopyWaveData(), writable: false);
+                        _reader = new WaveFileReader(_sourceStream);
+                        _output = new WaveOutEvent();
+                        _playbackStopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        _output.PlaybackStopped += Output_PlaybackStopped;
+                        try
+                        {
+                            _output.Init(_reader);
+                        }
+                        catch
+                        {
+                            CleanupPlayback(_output, null);
+                            throw;
+                        }
+                        _started = false;
+                        _stopRequested = false;
+                        output = _output;
+                        stopped = _playbackStopped.Task;
+                        break;
+                    }
 
-                _sourceStream = new MemoryStream(clip.CopyWaveData(), writable: false);
-                _reader = new WaveFileReader(_sourceStream);
-                _output = new WaveOutEvent();
-                _playbackStopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _output.PlaybackStopped += Output_PlaybackStopped;
-                try
-                {
-                    _output.Init(_reader);
+                    if (!_stopRequested || _playbackStopped == null)
+                        throw new InvalidOperationException("Audio playback is already active.");
+
+                    pendingStop = _playbackStopped.Task;
                 }
-                catch
+
+                using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    CleanupPlayback(_output, null);
-                    throw;
+                    Task finished = await Task.WhenAny(pendingStop, Task.Delay(1500, delayCts.Token)).ConfigureAwait(false);
+                    delayCts.Cancel();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (finished != pendingStop)
+                    {
+                        // Defensive fallback if the audio driver never raised PlaybackStopped.
+                        CleanupPlayback(null, null);
+                    }
                 }
-                _started = false;
-                _stopRequested = false;
-                output = _output;
-                stopped = _playbackStopped.Task;
             }
 
             using (cancellationToken.Register(() => Stop()))

@@ -21,11 +21,15 @@ namespace ClassroomAi.Sherpa
     {
         private static readonly Regex ControlTagPattern = new Regex(@"<\|([^|]+)\|>", RegexOptions.Compiled);
 
+        // Keep only one recognizer session alive: each OfflineRecognizer holds a full ~229 MB model
+        // copy, and the default shared process budget prioritizes keeping the LLM worker resident.
+        // Repeated requests in the same language still reuse the warm recognizer without reload.
+        private const int MaxCachedRecognizers = 1;
         private readonly SenseVoiceSpeechRecognitionOptions _options;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
         private readonly object _disposeLock = new object();
-        private OfflineRecognizer _recognizer;
-        private string _loadedLanguage;
+        private readonly Dictionary<string, OfflineRecognizer> _recognizers = new Dictionary<string, OfflineRecognizer>(StringComparer.Ordinal);
+        private readonly List<string> _recognizerLru = new List<string>();
         private Task _disposeTask;
         private int _disposeRequested;
 
@@ -130,8 +134,12 @@ namespace ClassroomAi.Sherpa
 
         private OfflineRecognizer GetOrCreateRecognizer(string language)
         {
-            if (_recognizer != null && string.Equals(_loadedLanguage, language, StringComparison.Ordinal))
-                return _recognizer;
+            if (_recognizers.TryGetValue(language, out OfflineRecognizer existing))
+            {
+                _recognizerLru.Remove(language);
+                _recognizerLru.Add(language);
+                return existing;
+            }
 
             ModelFileManifestValidator.ValidateDirectory(_options.ModelDirectory);
             string modelPath = SenseVoiceSpeechRecognitionOptions.ResolveModelFile(_options.ModelDirectory);
@@ -154,10 +162,19 @@ namespace ClassroomAi.Sherpa
             config.DecodingMethod = "greedy_search";
 
             OfflineRecognizer created = new OfflineRecognizer(config);
-            _recognizer?.Dispose();
-            _recognizer = created;
-            _loadedLanguage = language;
-            return _recognizer;
+            if (_recognizerLru.Count >= MaxCachedRecognizers)
+            {
+                string evictLang = _recognizerLru[0];
+                _recognizerLru.RemoveAt(0);
+                if (_recognizers.TryGetValue(evictLang, out OfflineRecognizer evicted))
+                {
+                    _recognizers.Remove(evictLang);
+                    try { evicted.Dispose(); } catch { }
+                }
+            }
+            _recognizers[language] = created;
+            _recognizerLru.Add(language);
+            return created;
         }
 
         private static string MapLanguage(SpeechLanguage language)
@@ -224,9 +241,12 @@ namespace ClassroomAi.Sherpa
             await _workQueue.WaitAsync().ConfigureAwait(false);
             try
             {
-                _recognizer?.Dispose();
-                _recognizer = null;
-                _loadedLanguage = null;
+                foreach (OfflineRecognizer recognizer in _recognizers.Values)
+                {
+                    try { recognizer.Dispose(); } catch { }
+                }
+                _recognizers.Clear();
+                _recognizerLru.Clear();
             }
             finally
             {

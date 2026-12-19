@@ -42,6 +42,11 @@ namespace Whiteboard.App.Tests
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try
             {
+                if (args.Contains("--ai-only"))
+                {
+                    RunAiEnglishVerificationSuite();
+                    return 0;
+                }
                 if (args.Contains("--exercises-only"))
                 {
                     ClassroomExerciseEditorAndWindows();
@@ -154,6 +159,9 @@ namespace Whiteboard.App.Tests
                 }
                 if (args.Contains("--translation-only"))
                 {
+                    AiEnglishRegressionChecks();
+                    AiEnglishCoverageChecks();
+                    PronunciationSettingsStoreEncryptsAndRoundTrips();
                     TranslationToolIsNonModalAndTeachingScoped();
                     TranslationWindowVoiceSwapAndInsertWorkTogether();
                     SelectedCanvasTextOneClickTranslationAndAppendUndo();
@@ -220,6 +228,8 @@ namespace Whiteboard.App.Tests
                 PartialEraseKeepsBothSides();
                 FocusToolsRespectPageLayout();
                 TranslationToolIsNonModalAndTeachingScoped();
+                AiEnglishRegressionChecks();
+                AiEnglishCoverageChecks();
                 TranslationWindowVoiceSwapAndInsertWorkTogether();
                 SelectedCanvasTextOneClickTranslationAndAppendUndo();
                 TutorTranscriptDocxTxtJsonRoundTripAndLessonImport();

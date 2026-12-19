@@ -38,6 +38,45 @@ namespace Whiteboard.App
 
         public static int EntryCount => Entries.Value.Count;
 
+        /// <summary>
+        /// Normalizes legacy dictionary phonetic strings (which contain Cyrillic U+04D9 / U+0454,
+        /// Greek epsilon, ASCII apostrophe/colon/comma stress marks, and legacy diphthong glyphs)
+        /// into clean standard Unicode IPA suitable for UI display and G2P conversion.
+        /// </summary>
+        public static string NormalizePhoneticToIpa(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string s = raw.Trim().Trim('/', '[', ']');
+            if (s.Length == 0) return string.Empty;
+
+            s = s
+                .Replace('\u04D9', 'ə') // Cyrillic small schwa -> IPA schwa
+                .Replace('\u0454', 'ɛ') // Cyrillic Ukrainian ie -> IPA open-mid front unrounded
+                .Replace('\u03B5', 'ɛ') // Greek epsilon -> IPA ɛ
+                .Replace('\u02CA', 'ˈ') // Modifier acute -> IPA primary stress
+                .Replace('\'', 'ˈ')     // ASCII apostrophe -> IPA primary stress
+                .Replace(',', 'ˌ')      // ASCII comma -> IPA secondary stress
+                .Replace(':', 'ː')      // ASCII colon -> IPA triangular colon
+                .Replace('（', '(')
+                .Replace('）', ')')
+                .Replace('g', 'ɡ')
+                .Replace("əu", "əʊ")
+                .Replace("ei", "eɪ")
+                .Replace("ai", "aɪ")
+                .Replace("au", "aʊ")
+                .Replace("ɔi", "ɔɪ")
+                .Replace("ɒː", "ɔː");
+            return s.Trim();
+        }
+
+        public static string TryGetNormalizedIpa(string word)
+        {
+            if (string.IsNullOrWhiteSpace(word)) return null;
+            if (ByWord.Value.TryGetValue(word.Trim(), out EnglishDictionaryEntry entry))
+                return entry.Phonetic;
+            return null;
+        }
+
         public static void AppendOfflineSpellingCorrections(
             string text,
             List<GrammarCorrection> corrections,
@@ -62,7 +101,20 @@ namespace Whiteboard.App
                 if (overlapsExisting) continue;
 
                 string token = text.Substring(start, len);
+                if (InformalExamSlangFixes.TryGetValue(token, out string formalSlang))
+                {
+                    string casedFormal = char.IsUpper(token[0])
+                        ? char.ToUpperInvariant(formalSlang[0]) + formalSlang.Substring(1)
+                        : formalSlang;
+                    corrections.Add(new GrammarCorrection(
+                        start, len, token, casedFormal,
+                        "规范表达", $"「{token}」为非正式口语缩略，中高考与规范英语应使用「{formalSlang}」。"));
+                    found++;
+                    continue;
+                }
                 string suggestion = SuggestClosestSpelling(token);
+                if (string.IsNullOrEmpty(suggestion) && IsAtSentenceStart(text, start))
+                    suggestion = SuggestHighConfidenceSentenceStartSpelling(token);
                 if (!string.IsNullOrEmpty(suggestion) && !string.Equals(suggestion, token, StringComparison.OrdinalIgnoreCase))
                 {
                     corrections.Add(new GrammarCorrection(
@@ -73,6 +125,156 @@ namespace Whiteboard.App
             }
         }
 
+        private static readonly Dictionary<string, string> InformalExamSlangFixes =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["gonna"] = "going to",
+                ["wanna"] = "want to",
+                ["gotta"] = "have got to",
+                ["kinda"] = "kind of",
+                ["sorta"] = "sort of",
+                ["dunno"] = "don't know"
+            };
+
+        private static bool IsAtSentenceStart(string text, int index)
+        {
+            int cursor = index - 1;
+            while (cursor >= 0 && char.IsWhiteSpace(text[cursor])) cursor--;
+            if (cursor < 0) return true;
+            char ch = text[cursor];
+            return ch == '.' || ch == '!' || ch == '?' || ch == '。' || ch == '！' || ch == '？';
+        }
+
+        private static readonly HashSet<string> KnownSpokenAndBritishVariants =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                // Complete closed set of standard English irregular verb forms (past & past participle)
+                // because EnglishDictionarySources.zip stores base lemmas only.
+                "was", "were", "been", "being", "went", "gone", "came", "done", "does", "doing", "had", "has", "having",
+                "said", "says", "made", "making", "took", "taken", "taking", "gave", "given", "giving", "got", "gotten", "getting",
+                "saw", "seen", "knew", "known", "thought", "told", "found", "became", "become", "left", "felt", "brought",
+                "began", "begun", "kept", "held", "wrote", "written", "writing", "stood", "heard", "meant", "met",
+                "ran", "running", "paid", "sat", "sitting", "spoke", "spoken", "laid", "lain", "lying", "led", "grew", "grown",
+                "lost", "fell", "fallen", "sent", "built", "understood", "drew", "drawn", "broke", "broken", "spent", "cutting",
+                "rose", "risen", "drove", "driven", "driving", "bought", "wore", "worn", "chose", "chosen", "ate", "eaten",
+                "drank", "drunk", "drunken", "sang", "sung", "swam", "swum", "swimming", "flew", "flown", "threw", "thrown",
+                "blew", "blown", "taught", "caught", "fought", "slept", "swept", "wept", "crept", "forgot", "forgotten",
+                "forgave", "forgiven", "hid", "hidden", "hiding", "bit", "bitten", "shook", "shaken", "stole", "stolen",
+                "woke", "woken", "froze", "frozen", "rode", "ridden", "riding", "rang", "rung", "sank", "sunk", "sunken",
+                "shrank", "shrunk", "shrunken", "sold", "shone", "shot", "shut", "hung", "dug", "stuck", "struck", "swung",
+                "won", "winning", "fed", "fled", "bled", "bred", "dealt", "lent", "bent", "lit", "slid", "split", "spread",
+                "beaten", "bound", "bore", "born", "borne", "clung", "flung", "forbade", "forbidden", "knelt", "leapt",
+                "mistook", "mistaken", "overcame", "overcome", "proven", "sought", "sewn", "sown", "sawn", "mown", "strewn",
+                "shod", "slain", "slung", "smelt", "sped", "spelt", "spilt", "spun", "spat", "spoilt", "sprang", "sprung",
+                "stung", "stank", "stunk", "strode", "striven", "swore", "sworn", "tore", "torn", "trod", "trodden",
+                "underwent", "undergone", "wove", "woven", "withdrew", "withdrawn", "wrung", "shown", "awoke", "awoken",
+                "arose", "arisen", "rebuilt", "rewrote", "rewritten", "overslept", "outgrew", "outgrown", "upheld",
+                "withstood", "misunderstood", "undid", "undone", "retold", "repaid", "resold", "outdid", "outdone",
+                "overheard", "overtook", "overtaken", "overthrew", "overthrown", "undertook", "undertaken", "wrought",
+                "learnt", "burnt", "dreamt", "dwelt",
+                // Closed irregular plurals, comparatives/superlatives, reflexives, and function words
+                "children", "people", "women", "teeth", "feet", "mice", "geese", "oxen", "dice",
+                "better", "best", "worse", "worst", "less", "least", "more", "most",
+                "farther", "farthest", "further", "furthest", "elder", "eldest", "cannot",
+                "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
+                // Common British classroom vocabulary
+                "maths", "mum", "grey", "programme", "programmes", "pyjamas", "tyre", "tyres",
+                "cheque", "cheques", "aeroplane", "aeroplanes", "aluminium", "plough", "skeptical", "sceptical",
+                // Standard everyday words missing from the base-lemma lexicon (no informal exam-penalized slang like wanna/gonna)
+                "yeah", "okay",
+                "hotpot", "selfie", "selfies", "emoji", "emojis", "vlog", "vlogs", "podcast", "podcasts",
+                "wifi", "apps", "smoothie", "smoothies"
+            };
+
+        private static bool MatchesBritishVariantInDictionary(string lower, Dictionary<string, EnglishDictionaryEntry> dict)
+        {
+            if (lower.Length < 4) return false;
+            // -re / -res -> -er / -ers (theatre, centre, metre, litre, fibre)
+            if (lower.EndsWith("re") && dict.ContainsKey(lower.Substring(0, lower.Length - 2) + "er"))
+                return true;
+            if (lower.EndsWith("res") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "ers"))
+                return true;
+            // -our* -> -or* (colour, favourite, neighbour, behaviour, honoured, humour)
+            int ourIdx = lower.IndexOf("our", StringComparison.Ordinal);
+            if (ourIdx >= 1)
+            {
+                string us = lower.Substring(0, ourIdx) + "or" + lower.Substring(ourIdx + 3);
+                if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                    return true;
+            }
+            // -ise* -> -ize* (organise, realised, apologising, organisation)
+            foreach (var pair in new[]
+            {
+                ("isation", "ization"), ("isations", "izations"),
+                ("ising", "izing"), ("ised", "ized"), ("ises", "izes"), ("ise", "ize")
+            })
+            {
+                if (lower.EndsWith(pair.Item1) && lower.Length > pair.Item1.Length + 2)
+                {
+                    string us = lower.Substring(0, lower.Length - pair.Item1.Length) + pair.Item2;
+                    if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                        return true;
+                }
+            }
+            // Doubled British -ll- before vowel suffix (travelling, cancelled, labelled, modelling)
+            foreach (string suf in new[] { "lled", "lling", "ller", "llers" })
+            {
+                if (lower.EndsWith(suf) && lower.Length > suf.Length + 2)
+                {
+                    string us = lower.Substring(0, lower.Length - suf.Length) + suf.Substring(1);
+                    if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                        return true;
+                }
+            }
+            // -ogue / -ogues -> -og / -ogs (dialogue, catalogue, prologue)
+            if (lower.EndsWith("ogue") && lower.Length > 5 && dict.ContainsKey(lower.Substring(0, lower.Length - 2)))
+                return true;
+            if (lower.EndsWith("ogues") && lower.Length > 6 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "s"))
+                return true;
+            // -ence / -ences -> -ense / -enses (defence, offence, licence, pretence)
+            if (lower.EndsWith("ence") && lower.Length > 5 && dict.ContainsKey(lower.Substring(0, lower.Length - 4) + "ense"))
+                return true;
+            if (lower.EndsWith("ences") && lower.Length > 6 && dict.ContainsKey(lower.Substring(0, lower.Length - 5) + "enses"))
+                return true;
+            return false;
+        }
+
+        private static bool IsDirectInflectionInDict(string lower, Dictionary<string, EnglishDictionaryEntry> dict)
+        {
+            if (dict.ContainsKey(lower)) return true;
+            if (lower.EndsWith("s") && lower.Length > 3 && dict.ContainsKey(lower.Substring(0, lower.Length - 1))) return true;
+            if (lower.EndsWith("ed") && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 2);
+                if (dict.ContainsKey(stem) || dict.ContainsKey(stem + "e")) return true;
+            }
+            if (lower.EndsWith("ing") && lower.Length > 5)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(stem) || dict.ContainsKey(stem + "e")) return true;
+            }
+            return false;
+        }
+
+        public static string SuggestHighConfidenceSentenceStartSpelling(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token) || token.Length < 6 || token.Length > 20)
+                return null;
+            if (token[0] < 'A' || token[0] > 'Z') return null;
+            for (int i = 1; i < token.Length; i++)
+            {
+                if (token[i] < 'a' || token[i] > 'z') return null;
+            }
+            string lower = token.ToLowerInvariant();
+            if (IsKnownWordOrInflection(lower)) return null;
+
+            // Only accept high-plausibility typos (doubled-letter omission/duplication or adjacent transposition, rank <= 2)
+            // so sentence-initial proper nouns like "Chengdu" or "Xiaoming" are never misflagged.
+            var (bestWord, bestRank) = FindClosestDictionaryWord(lower, maxDistance: 1, minCandidateLength: 5);
+            if (bestWord == null || bestRank > 2) return null;
+            return char.ToUpperInvariant(bestWord[0]) + bestWord.Substring(1);
+        }
+
         public static bool IsKnownWordOrInflection(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return true;
@@ -80,7 +282,9 @@ namespace Whiteboard.App
             if (dict.ContainsKey(word)) return true;
 
             string lower = word.ToLowerInvariant();
-            if (dict.ContainsKey(lower)) return true;
+            if (dict.ContainsKey(lower) || KnownSpokenAndBritishVariants.Contains(lower) ||
+                MatchesBritishVariantInDictionary(lower, dict))
+                return true;
 
             // Strip common contractions / possessives
             int apos = lower.IndexOf('\'');
@@ -98,7 +302,13 @@ namespace Whiteboard.App
 
             if (lower.Length < 4) return false;
 
-            // Plurals / 3rd-person singular: -s, -es, -ies -> -y
+            // Plurals / 3rd-person singular: -ves -> -f/-fe, -ies -> -y, -es, -s
+            if (lower.EndsWith("ves") && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(stem + "f") || dict.ContainsKey(stem + "fe"))
+                    return true;
+            }
             if (lower.EndsWith("ies") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "y"))
                 return true;
             if (lower.EndsWith("es") && lower.Length > 3 && dict.ContainsKey(lower.Substring(0, lower.Length - 2)))
@@ -221,6 +431,8 @@ namespace Whiteboard.App
             {
                 string candidate = entries[i].Word;
                 if (string.IsNullOrEmpty(candidate) || candidate.Length < minCandidateLength) continue;
+                // Never suggest capitalized proper nouns (e.g. "Anna", "London") as spelling fixes for lowercase words.
+                if (char.IsUpper(candidate[0])) continue;
                 int lenDiff = candidate.Length - target.Length;
                 if (lenDiff < -maxDistance || lenDiff > maxDistance) continue;
 
@@ -402,6 +614,8 @@ namespace Whiteboard.App
                             entry == null || string.IsNullOrWhiteSpace(entry.Word) ||
                             string.IsNullOrWhiteSpace(entry.Phonetic) || string.IsNullOrWhiteSpace(entry.Translation)))
                             throw new SerializationException("英语离线词典数据不完整。");
+                        for (int i = 0; i < entries.Count; i++)
+                            entries[i].Phonetic = NormalizePhoneticToIpa(entries[i].Phonetic);
                         return entries;
                     }
                 }

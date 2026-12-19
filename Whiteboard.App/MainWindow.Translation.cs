@@ -74,6 +74,7 @@ namespace Whiteboard.App
                 if (ReferenceEquals(_translationWindow, window))
                     _translationWindow = null;
                 RefreshAiCompanionOrbState();
+                _sharedLocalTutor?.NotifyUiConsumersChanged();
             };
             if (dockRight)
                 window.SetDockMode(CompanionDockMode.DockedRight);
@@ -90,10 +91,10 @@ namespace Whiteboard.App
             var audioPlayback = new WindowsAudioPlaybackService();
 
             ITranslationService primaryTranslation = GetTranslationService();
-            bool useLiveMarianPreview = !HasDedicatedLocalTranslator() && !IsOnlineTranslationEnabled() &&
+            bool useLiveMarianPreview = _marianPreviewService != null &&
                 HasMarianTranslationModels(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation"));
             ITranslationService previewTranslation = useLiveMarianPreview
-                ? (_marianPreviewService ?? primaryTranslation)
+                ? _marianPreviewService
                 : null;
 
             return new TranslationWindowServices(
@@ -118,22 +119,9 @@ namespace Whiteboard.App
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
                 insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
                 setOnlineMode: SetOnlineModeEnabled,
-                enableLivePreviewTranslation: useLiveMarianPreview);
-        }
-
-        private bool HasDedicatedLocalTranslator()
-        {
-            string translatorDir = Path.Combine(GetClassroomAiModelRoot(), "Translator");
-            if (!Directory.Exists(translatorDir)) return false;
-            try
-            {
-                return Directory.GetFiles(translatorDir, "*.gguf")
-                    .Any(p => new FileInfo(p).Length > 100L * 1024L * 1024L);
-            }
-            catch
-            {
-                return false;
-            }
+                enableLivePreviewTranslation: useLiveMarianPreview,
+                subscribeTranslationQueueState: handler => GetSharedTutorService().SubscribeTranslationQueueState(handler),
+                isTutorReplyActive: () => _tutorWindow?.IsTutorReplyInProgress == true);
         }
 
         private static bool HasMarianTranslationModels(string directory)
@@ -409,12 +397,12 @@ namespace Whiteboard.App
                     ? "中 → 英"
                     : (result.Direction == TranslationDirection.EnglishToChinese ? "英 → 中" : "自动识别");
 
-                string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
+                string engineTag = TutorK12Helpers.FormatEngineDisplayTag(result.ProviderName);
                 QuickTranslateStatusText.Text = result.Status == TranslationStatus.DirectionRequired
                     ? "请先打开完整翻译窗口手动选择方向"
-                    : (string.IsNullOrEmpty(onlineTag)
+                    : (string.IsNullOrEmpty(engineTag)
                         ? $"{result.Elapsed.TotalMilliseconds:F0} ms"
-                        : $"{onlineTag} · {result.Elapsed.TotalMilliseconds:F0} ms");
+                        : $"{engineTag} · {result.Elapsed.TotalMilliseconds:F0} ms");
 
                 bool hasOutput = !string.IsNullOrWhiteSpace(_quickTranslatedText) &&
                                  result.Status != TranslationStatus.DirectionRequired;
@@ -670,7 +658,8 @@ namespace Whiteboard.App
             TranslationApiSettingsStore apiStore = GetTranslationApiSettingsStore();
             _sharedLocalTutor = new TutorProcessService(
                 tutorDirectory,
-                isDedicatedTranslatorEnabled: () => apiStore.UseDedicatedHunyuanTranslator);
+                isDedicatedTranslatorEnabled: () => apiStore.UseDedicatedHunyuanTranslator,
+                hasActiveUiConsumer: () => _tutorWindow != null || _translationWindow != null);
             return _sharedLocalTutor;
         }
 
@@ -683,7 +672,12 @@ namespace Whiteboard.App
         private string DescribeTranslationBackend()
         {
             OpenAiCompatibleTranslationOptions apiOptions = GetTranslationApiSettingsStore().Load();
-            return apiOptions != null && apiOptions.IsConfigured ? "online" : string.Empty;
+            if (apiOptions != null && apiOptions.IsConfigured) return "online";
+            TutorProcessService tutorService = GetSharedTutorService();
+            if (tutorService.IsTranslationAvailable)
+                return tutorService.ShouldUseDedicatedTranslator ? "本地 HY-MT" : tutorService.TutorModelDisplayName;
+            string translationDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation");
+            return HasMarianTranslationModels(translationDir) ? "离线 Marian" : string.Empty;
         }
 
         private bool SetOnlineModeEnabled(bool enableOnline, Window owner)
@@ -709,6 +703,9 @@ namespace Whiteboard.App
                 current?.Timeout ?? TimeSpan.FromSeconds(15));
             store.Save(updated);
 
+            if (updated.IsConfigured && _sharedLocalTutor != null)
+                _ = ReleaseIdleLocalWorkersAsync(_sharedLocalTutor);
+
             _translationWindow?.RefreshBackendStatus();
             _tutorWindow?.RefreshTranslationBackendStatus();
             return updated.IsConfigured;
@@ -727,11 +724,25 @@ namespace Whiteboard.App
             };
             if (dialog.ShowDialog() == true)
             {
-                if (!store.UseDedicatedHunyuanTranslator && tutorService.IsModelAvailable)
+                if (IsOnlineTranslationEnabled())
+                    _ = ReleaseIdleLocalWorkersAsync(tutorService);
+                else if (!store.UseDedicatedHunyuanTranslator && tutorService.IsModelAvailable)
                     _ = ReleaseUnusedHunyuanWorkerAsync(tutorService);
 
                 _translationWindow?.RefreshBackendStatus();
                 _tutorWindow?.RefreshTranslationBackendStatus();
+            }
+        }
+
+        private static async Task ReleaseIdleLocalWorkersAsync(TutorProcessService tutorService)
+        {
+            try
+            {
+                await tutorService.ReleaseIdleWorkersAsync();
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to release idle local LLM worker processes after switching to online mode.", exception);
             }
         }
 
@@ -809,8 +820,7 @@ namespace Whiteboard.App
 
             TranslationWindow window = _translationWindow;
             _translationWindow = null;
-            if (window != null && window.IsVisible)
-                window.Close();
+            window?.Close();
 
             _marianPreviewService = null;
             ITranslationService service = _translationService;

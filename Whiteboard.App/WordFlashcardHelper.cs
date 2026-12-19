@@ -180,8 +180,8 @@ namespace Whiteboard.App
 
         private static string FormatPhonetic(string phonetic)
         {
-            string trimmed = (phonetic ?? string.Empty).Trim().Trim('/', '[', ']');
-            return string.IsNullOrEmpty(trimmed) ? string.Empty : $"/{trimmed}/";
+            string normalized = EnglishDictionaryStore.NormalizePhoneticToIpa(phonetic);
+            return string.IsNullOrEmpty(normalized) ? string.Empty : $"/{normalized}/";
         }
 
         private static BoardRichText BuildFrontRichText(string word, string ipa)

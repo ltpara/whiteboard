@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -76,6 +77,20 @@ namespace ClassroomAi.Core.Feedback
 
     public static class GrammarCorrectionValidator
     {
+        public static bool IsErrorSeverity(string severity)
+        {
+            return string.Equals(severity?.Trim(), "error", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsNonErrorSeverity(string severity)
+        {
+            if (string.IsNullOrWhiteSpace(severity)) return false;
+            string s = severity.Trim().ToLowerInvariant();
+            return s == "style" || s == "polish" || s == "optional" || s == "suggestion" ||
+                   s == "minor" || s == "preference" || s == "spoken" || s == "ok" ||
+                   s.Contains("风格") || s.Contains("润色") || s.Contains("建议") || s.Contains("可选");
+        }
+
         public static string NormalizeCategory(string category)
         {
             if (string.IsNullOrWhiteSpace(category)) return "语法";
@@ -402,6 +417,26 @@ namespace ClassroomAi.Core.Feedback
             string exactOriginal,
             string suggestion)
         {
+            // Grammar feedback must retain the learner's polarity and quantities.
+            if (RuleBasedGrammarFeedbackService.IsProtectedModelCorrection(source, resolvedStart, exactOriginal.Length, suggestion))
+                return true;
+            // Compare within the affected clause so correcting a double negative
+            // can retain the clause's remaining negation.
+            int clauseStart = resolvedStart;
+            while (clauseStart > 0 && ".!?;,\r\n".IndexOf(source[clauseStart - 1]) < 0) clauseStart--;
+            int clauseEnd = resolvedStart + exactOriginal.Length;
+            while (clauseEnd < source.Length && ".!?;,\r\n".IndexOf(source[clauseEnd]) < 0) clauseEnd++;
+            string clause = source.Substring(clauseStart, clauseEnd - clauseStart);
+            string changedClause = clause.Remove(resolvedStart - clauseStart, exactOriginal.Length)
+                .Insert(resolvedStart - clauseStart, suggestion);
+            if (NegationRegex.IsMatch(clause) != NegationRegex.IsMatch(changedClause)) return true;
+            MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
+            MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
+            if (originalQuantities.Count != suggestedQuantities.Count) return true;
+            for (int index = 0; index < originalQuantities.Count; index++)
+                if (!originalQuantities[index].Value.Equals(suggestedQuantities[index].Value, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
             // 1. Reject invalid "Because ..., so ..." -> "Because ..., therefore ..." substitution
             if (exactOriginal.Equals("so", StringComparison.OrdinalIgnoreCase) &&
                 suggestion.Equals("therefore", StringComparison.OrdinalIgnoreCase) &&
@@ -459,6 +494,248 @@ namespace ClassroomAi.Core.Feedback
                             if (sameSubject) return true;
                         }
                     }
+                }
+            }
+
+            // 3. Reject pedantic expansion of universally standard spoken elliptical greetings
+            // (e.g. "Hello, nice to meet you." -> "it is nice to meet you",
+            // "Glad to meet you." -> "I am glad to meet you").
+            if (IsPedanticSpokenEllipsisExpansion(source, resolvedStart, exactOriginal, suggestion))
+                return true;
+
+            return false;
+        }
+
+        private static readonly Regex NegationRegex = new Regex(
+            @"\b(?:not|no|never|neither|nothing|nobody|nowhere|without|cannot|dunno|dont|doesnt|didnt|cant|wont|isnt|arent|wasnt|werent|hasnt|havent|hadnt|shouldnt|wouldnt|couldnt|mustnt|aint)\b|\b[a-z]+n['’]t\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex QuantityRegex = new Regex(
+            @"\b(?:\d+(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly string[] EllipticalCopulaPrefixes =
+        {
+            "it is ", "it's ", "it was ",
+            "that is ", "that's ", "that was ",
+            "i am ", "i'm "
+        };
+
+        private static readonly string[] EllipticalSubjectPrefixes =
+        {
+            "it ", "that "
+        };
+
+        private static readonly string[] EllipticalFeelingAdjectives =
+        {
+            "nice", "good", "great", "glad", "happy", "lovely",
+            "wonderful", "pleased", "delighted", "sorry", "excited"
+        };
+
+        private static readonly string[] EllipticalFeelingFollowers =
+        {
+            "to", "meeting", "seeing", "talking", "hearing", "about"
+        };
+
+        private static readonly string[] EllipticalImpersonalVerbs =
+        {
+            "sounds", "looks", "seems", "feels"
+        };
+
+        private static readonly string[] EllipticalStandaloneExpressions =
+        {
+            "no problem", "no worries", "my pleasure", "same to you",
+            "long time no see", "not bad", "pretty good", "very good",
+            "all good", "fair enough", "sure thing", "of course",
+            "not at all", "never mind", "sounds good", "sounds great",
+            "sounds fun", "sounds cool", "sounds nice", "sounds interesting",
+            "sounds amazing", "sounds awesome", "makes sense", "got it",
+            "good idea", "great idea", "nice try", "good job", "well done"
+        };
+
+        private static bool IsPedanticSpokenEllipsisExpansion(
+            string source,
+            int resolvedStart,
+            string exactOriginal,
+            string suggestion)
+        {
+            string normOrig = TrimTrailingPunct(exactOriginal).Trim();
+            string normSugg = TrimTrailingPunct(suggestion).Trim();
+            if (normOrig.Length == 0 || normSugg.Length <= normOrig.Length)
+                return false;
+
+            string clauseFromStart = resolvedStart >= 0 && resolvedStart < source.Length
+                ? ExtractClausePrefix(source, resolvedStart)
+                : normOrig;
+
+            foreach (string prefix in EllipticalCopulaPrefixes)
+            {
+                if (normSugg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string remainder = normSugg.Substring(prefix.Length).TrimStart();
+                    if (string.Equals(remainder, normOrig, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (MatchesEllipticalFeelingClause(normOrig) ||
+                            MatchesEllipticalFeelingClause(clauseFromStart) ||
+                            MatchesEllipticalStandalone(normOrig) ||
+                            MatchesEllipticalStandalone(clauseFromStart))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            foreach (string prefix in EllipticalSubjectPrefixes)
+            {
+                if (normSugg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    string remainder = normSugg.Substring(prefix.Length).TrimStart();
+                    if (string.Equals(remainder, normOrig, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (MatchesEllipticalImpersonalClause(normOrig) ||
+                            MatchesEllipticalImpersonalClause(clauseFromStart))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static bool MatchesEllipticalFeelingClause(string phrase)
+        {
+            string[] words = SplitNormalizedWords(phrase);
+            if (words.Length < 2) return false;
+            int idx = 0;
+            if (words[0] == "so" || words[0] == "very" || words[0] == "really" || words[0] == "always")
+            {
+                idx = 1;
+                if (words.Length < 3) return false;
+            }
+            return Array.IndexOf(EllipticalFeelingAdjectives, words[idx]) >= 0 &&
+                   Array.IndexOf(EllipticalFeelingFollowers, words[idx + 1]) >= 0;
+        }
+
+        private static bool MatchesEllipticalImpersonalClause(string phrase)
+        {
+            string[] words = SplitNormalizedWords(phrase);
+            if (words.Length < 2) return false;
+            if (Array.IndexOf(EllipticalImpersonalVerbs, words[0]) >= 0)
+                return true;
+            return words[0] == "makes" && words[1] == "sense";
+        }
+
+        private static bool MatchesEllipticalStandalone(string phrase)
+        {
+            string normalized = string.Join(" ", SplitNormalizedWords(phrase));
+            if (normalized.Length == 0) return false;
+            foreach (string expr in EllipticalStandaloneExpressions)
+            {
+                if (normalized.Equals(expr, StringComparison.Ordinal) ||
+                    normalized.StartsWith(expr + " ", StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string ExtractClausePrefix(string source, int start)
+        {
+            int end = start;
+            while (end < source.Length)
+            {
+                char ch = source[end];
+                if (ch == '.' || ch == '!' || ch == '?' || ch == '\n' || ch == '\r' || ch == ';')
+                    break;
+                end++;
+            }
+            return source.Substring(start, end - start).Trim();
+        }
+
+        private static string TrimTrailingPunct(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            int end = text.Length;
+            while (end > 0 && (IsSentenceEndPunct(text[end - 1]) || text[end - 1] == ',' || text[end - 1] == ';' || char.IsWhiteSpace(text[end - 1])))
+                end--;
+            return text.Substring(0, end);
+        }
+
+        private static string[] SplitNormalizedWords(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+            var words = new List<string>();
+            int start = -1;
+            for (int i = 0; i <= text.Length; i++)
+            {
+                bool isWordChar = i < text.Length && (char.IsLetter(text[i]) || text[i] == '\'');
+                if (isWordChar)
+                {
+                    if (start < 0) start = i;
+                }
+                else if (start >= 0)
+                {
+                    words.Add(text.Substring(start, i - start).ToLowerInvariant());
+                    start = -1;
+                }
+            }
+            return words.ToArray();
+        }
+
+        private static readonly HashSet<string> StandardSpokenFormulaSet = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "hello", "hi", "good morning", "good afternoon", "good evening", "good night",
+            "goodbye", "good bye", "bye", "see you", "see you soon", "see you later", "see you tomorrow",
+            "nice to meet you", "nice to meet you too", "it is nice to meet you", "it's nice to meet you",
+            "pleased to meet you", "glad to meet you", "good to see you", "good to see you again",
+            "how are you", "how are you today", "how do you do",
+            "i'm fine", "i am fine", "i'm fine thank you", "i am fine thank you",
+            "thank you", "thank you very much", "thank you so much", "thanks",
+            "you're welcome", "you are welcome",
+            "excuse me", "pardon me", "i'm sorry", "i am sorry", "sorry",
+            "yes", "no", "ok", "okay", "yes please", "no thank you"
+        };
+
+        private static readonly string[] LeadingGreetingPrefixes =
+        {
+            "hello ", "hi ", "good morning ", "good afternoon ", "good evening "
+        };
+
+        /// <summary>
+        /// Returns true ONLY when <paramref name="text"/> is an exact, error-free standard spoken
+        /// greeting or polite conversational formula (e.g., "Hello, nice to meet you.").
+        /// Used to prevent pedantic LLM false positives and avoid unnecessary grammar-check latency.
+        /// Any spelling mistake or ungrammatical variant returns false and undergoes full review.
+        /// </summary>
+        public static bool IsStandardSpokenFormula(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string trimmed = text.Trim();
+            if (trimmed.Length > 80) return false;
+            // Reject if digits or unexpected non-English letters appear so mixed/unusual inputs are still reviewed.
+            foreach (char ch in trimmed)
+            {
+                if (char.IsDigit(ch)) return false;
+                if (ch > 127 && ch != '’' && ch != '‘' && ch != '，' && ch != '。' && ch != '！' && ch != '？')
+                    return false;
+            }
+
+            string normalized = string.Join(" ", SplitNormalizedWords(trimmed.Replace('’', '\'')));
+            if (normalized.Length == 0) return false;
+            if (StandardSpokenFormulaSet.Contains(normalized))
+                return true;
+
+            // Allow a standard greeting followed by another standard formula (e.g. "Hello, nice to meet you."
+            // or "Good morning, how are you today?").
+            foreach (string greeting in LeadingGreetingPrefixes)
+            {
+                if (normalized.StartsWith(greeting, StringComparison.Ordinal))
+                {
+                    string rest = normalized.Substring(greeting.Length);
+                    if (StandardSpokenFormulaSet.Contains(rest))
+                        return true;
                 }
             }
 

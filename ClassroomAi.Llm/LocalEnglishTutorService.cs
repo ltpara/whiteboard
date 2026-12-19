@@ -25,16 +25,22 @@ namespace ClassroomAi.Llm
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private readonly object _disposeLock = new object();
-        private readonly RuleBasedGrammarFeedbackService _fallbackGrammar = new RuleBasedGrammarFeedbackService();
+        private readonly RuleBasedGrammarFeedbackService _fallbackGrammar = new RuleBasedGrammarFeedbackService(GrammarRuleMode.Full);
+        private readonly RuleBasedGrammarFeedbackService _strictRuleGrammar = new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
         private LLamaWeights _model;
         private ModelParams _modelParameters;
         private LLamaContext _conversationContext;
         private readonly List<int> _cachedConversationTokens = new List<int>();
+        private LLamaContext _grammarJudgeContext;
+        private readonly List<int> _cachedGrammarJudgeTokens = new List<int>();
+        private int[] _judgeOkTokenIds;
+        private int[] _judgeErrorTokenIds;
         private string _loadedModelFileName;
         private bool _isQwen3Model;
         private Task _disposeTask;
         private int _disposeRequested;
 
+        public const double DefaultGrammarErrorProbabilityThreshold = 0.50;
         private const string LegacyDefaultModelFile = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
 
         public static string FindModelFile(string directory)
@@ -276,6 +282,57 @@ namespace ClassroomAi.Llm
             _options = options ?? throw new ArgumentNullException(nameof(options));
         }
 
+        /// <summary>
+        /// Pre-loads the local tutor GGUF weights and initializes the reusable conversation KV context
+        /// on a background thread so the first classroom turn skips the cold disk load.
+        /// </summary>
+        public void WarmUpInBackground()
+        {
+            if (Volatile.Read(ref _disposeRequested) != 0 || (_model != null && _conversationContext != null))
+                return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await WarmUpAsync(_disposeCts.Token).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            });
+        }
+
+        public async Task WarmUpAsync(CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref _disposeRequested) != 0)
+                throw new ObjectDisposedException(nameof(LocalEnglishTutorService));
+            if (_model != null && _conversationContext != null)
+                return;
+
+            using (var linkedCts = LinkWithDispose(cancellationToken))
+            {
+                await WaitWorkQueueAsync(linkedCts.Token, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    ThrowIfDisposing();
+                    linkedCts.Token.ThrowIfCancellationRequested();
+                    await Task.Run(() =>
+                    {
+                        EnsureModelLoaded();
+                        EnsureConversationContext();
+                    }, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(LocalEnglishTutorService));
+                }
+                finally
+                {
+                    _workQueue.Release();
+                }
+            }
+        }
+
         public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken)
         {
             return ReplyAsync(request, null, cancellationToken);
@@ -440,7 +497,7 @@ namespace ClassroomAi.Llm
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             string source = request.OriginalText ?? string.Empty;
-            if (source.Length == 0)
+            if (source.Length == 0 || GrammarCorrectionValidator.IsStandardSpokenFormula(source))
                 return new GrammarFeedbackResult(request, Array.Empty<GrammarCorrection>(), request.OriginalText, TimeSpan.Zero);
             if (source.Length > _options.MaximumMessageCharacters)
                 return await _fallbackGrammar.ReviewAsync(request, cancellationToken).ConfigureAwait(false);
@@ -454,13 +511,31 @@ namespace ClassroomAi.Llm
                     ThrowIfDisposing();
                     linkedCts.Token.ThrowIfCancellationRequested();
                     var stopwatch = Stopwatch.StartNew();
-                    IReadOnlyList<GrammarCorrection> corrections;
+                    GrammarFeedbackResult strictRules = await _strictRuleGrammar.ReviewAsync(request, linkedCts.Token)
+                        .ConfigureAwait(false);
+                    string boundedContext = LimitText(request.ConversationContext);
+                    IReadOnlyList<GrammarCorrection> corrections = Array.Empty<GrammarCorrection>();
+                    bool llmFailed = false;
                     try
                     {
-                        string response = await Task.Run(() => GenerateGrammarJsonAsync(source,
-                            LimitText(request.ConversationContext), linkedCts.Token), CancellationToken.None)
-                            .ConfigureAwait(false);
-                        corrections = ParseGrammarCorrections(source, response);
+                        // Stage 1: Single-token logit confidence gate (zero extra model weight, KV-prefix cached).
+                        // Only run full JSON extraction when the model is confident the utterance has a real spoken error,
+                        // or when a zero-ambiguity hard K12 rule already fired (to catch any additional mistakes in the same turn).
+                        bool shouldExtractJson = strictRules.Corrections.Count > 0;
+                        if (!shouldExtractJson)
+                        {
+                            var probe = await Task.Run(() => EvaluateSpokenGrammarErrorProbabilityCoreAsync(
+                                source, boundedContext, linkedCts.Token), CancellationToken.None).ConfigureAwait(false);
+                            shouldExtractJson = probe.ErrorProbability >= DefaultGrammarErrorProbabilityThreshold;
+                        }
+
+                        if (shouldExtractJson)
+                        {
+                            string response = await Task.Run(() => GenerateGrammarJsonAsync(source,
+                                boundedContext, linkedCts.Token), CancellationToken.None)
+                                .ConfigureAwait(false);
+                            corrections = ParseGrammarCorrections(source, response);
+                        }
                     }
                     catch (ObjectDisposedException)
                     {
@@ -476,14 +551,16 @@ namespace ClassroomAi.Llm
                     }
                     catch
                     {
+                        llmFailed = true;
                         corrections = Array.Empty<GrammarCorrection>();
                     }
 
-                    GrammarFeedbackResult fallback = await _fallbackGrammar.ReviewAsync(request, linkedCts.Token)
-                        .ConfigureAwait(false);
-                    // Deterministic K12 rules take precedence over small-model guesses on overlapping spans
-                    // so verified pedagogical explanations are never overwritten by 1.5B hallucinations.
-                    corrections = GrammarCorrectionValidator.Merge(source, fallback.Corrections, corrections);
+                    // Merge only strictly unambiguous hard K12 rules when the LLM succeeded, so context-heuristic
+                    // regexes never override Gemma-4 on valid English; use the full rule set only if the LLM failed.
+                    IReadOnlyList<GrammarCorrection> ruleCorrections = llmFailed
+                        ? (await _fallbackGrammar.ReviewAsync(request, linkedCts.Token).ConfigureAwait(false)).Corrections
+                        : strictRules.Corrections;
+                    corrections = GrammarCorrectionValidator.Merge(source, ruleCorrections, corrections);
                     string correctedText = GrammarCorrectionValidator.Apply(source, corrections);
                     stopwatch.Stop();
                     return new GrammarFeedbackResult(request, corrections, correctedText, stopwatch.Elapsed);
@@ -491,6 +568,32 @@ namespace ClassroomAi.Llm
                 catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
                 {
                     throw new ObjectDisposedException(nameof(LocalEnglishTutorService));
+                }
+                finally
+                {
+                    _workQueue.Release();
+                }
+            }
+        }
+
+        public async Task<(double ErrorProbability, string TopToken, double ElapsedMs)> ProbeSpokenGrammarLogitAsync(
+            string source, string conversationContext, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(source)) return (0.0, "OK", 0.0);
+            ThrowIfDisposing();
+            using (var linkedCts = LinkWithDispose(cancellationToken))
+            {
+                await WaitWorkQueueAsync(linkedCts.Token, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    ThrowIfDisposing();
+                    linkedCts.Token.ThrowIfCancellationRequested();
+                    var sw = Stopwatch.StartNew();
+                    var res = await Task.Run(() => EvaluateSpokenGrammarErrorProbabilityCoreAsync(
+                        source, LimitText(conversationContext), linkedCts.Token), CancellationToken.None)
+                        .ConfigureAwait(false);
+                    sw.Stop();
+                    return (res.ErrorProbability, res.TopToken, sw.Elapsed.TotalMilliseconds);
                 }
                 finally
                 {
@@ -633,6 +736,290 @@ namespace ClassroomAi.Llm
             }
         }
 
+        private LLamaContext EnsureGrammarJudgeContext()
+        {
+            if (_grammarJudgeContext == null)
+            {
+                _grammarJudgeContext = _model.CreateContext(CreateTaskContextParams(1024u));
+                _cachedGrammarJudgeTokens.Clear();
+                ResolveJudgeVerdictTokenIds(_grammarJudgeContext);
+            }
+            return _grammarJudgeContext;
+        }
+
+        private void ResetGrammarJudgeContext()
+        {
+            _cachedGrammarJudgeTokens.Clear();
+            _judgeOkTokenIds = null;
+            _judgeErrorTokenIds = null;
+            if (_grammarJudgeContext != null)
+            {
+                try { _grammarJudgeContext.Dispose(); }
+                catch { }
+                _grammarJudgeContext = null;
+            }
+        }
+
+        private void ResolveJudgeVerdictTokenIds(LLamaContext context)
+        {
+            var okIds = new HashSet<int>();
+            var errIds = new HashSet<int>();
+            foreach (string v in new[] { "OK", " OK", "Ok", " Ok", "ok", " ok" })
+            {
+                LLamaToken[] toks = context.Tokenize(v, addBos: false, special: false);
+                if (toks != null && toks.Length == 1)
+                    okIds.Add((int)toks[0]);
+            }
+            foreach (string v in new[] { "ERROR", " ERROR", "Error", " Error", "error", " error" })
+            {
+                LLamaToken[] toks = context.Tokenize(v, addBos: false, special: false);
+                if (toks != null && toks.Length == 1)
+                    errIds.Add((int)toks[0]);
+            }
+            // Ensure disjoint sets
+            foreach (int id in new List<int>(okIds))
+            {
+                if (errIds.Contains(id))
+                {
+                    okIds.Remove(id);
+                    errIds.Remove(id);
+                }
+            }
+            _judgeOkTokenIds = new List<int>(okIds).ToArray();
+            _judgeErrorTokenIds = new List<int>(errIds).ToArray();
+        }
+
+        /// <summary>
+        /// Numerically stable full-vocabulary softmax probability mass assigned to positive verdict tokens.
+        /// Returns 1.0 (fail-open to Stage 2) if token sets are empty or out of bounds.
+        /// </summary>
+        public static double ComputeBinarySoftmaxProbability(
+            IReadOnlyList<float> logits,
+            IReadOnlyList<int> positiveTokenIds,
+            IReadOnlyList<int> negativeTokenIds)
+        {
+            if (logits == null || logits.Count == 0 ||
+                positiveTokenIds == null || positiveTokenIds.Count == 0 ||
+                negativeTokenIds == null || negativeTokenIds.Count == 0)
+            {
+                return 1.0;
+            }
+
+            double maxLogit = double.NegativeInfinity;
+            bool hasPos = false;
+            bool hasNeg = false;
+            for (int i = 0; i < logits.Count; i++)
+            {
+                if (logits[i] > maxLogit) maxLogit = logits[i];
+            }
+            for (int i = 0; i < positiveTokenIds.Count; i++)
+            {
+                int id = positiveTokenIds[i];
+                if (id >= 0 && id < logits.Count)
+                {
+                    hasPos = true;
+                }
+            }
+            for (int i = 0; i < negativeTokenIds.Count; i++)
+            {
+                int id = negativeTokenIds[i];
+                if (id >= 0 && id < logits.Count)
+                {
+                    hasNeg = true;
+                }
+            }
+            if (!hasPos || !hasNeg || double.IsNegativeInfinity(maxLogit))
+                return 1.0;
+
+            double sumPos = 0.0;
+            for (int i = 0; i < positiveTokenIds.Count; i++)
+            {
+                int id = positiveTokenIds[i];
+                if (id >= 0 && id < logits.Count)
+                    sumPos += Math.Exp(logits[id] - maxLogit);
+            }
+            double denominator = 0.0;
+            for (int i = 0; i < logits.Count; i++)
+            {
+                denominator += Math.Exp(logits[i] - maxLogit);
+            }
+            return denominator > 0.0 ? sumPos / denominator : 1.0;
+        }
+
+        private static double ComputeBinarySoftmaxProbabilitySpan(
+            ReadOnlySpan<float> logits,
+            int[] positiveTokenIds,
+            int[] negativeTokenIds,
+            out int argmaxTokenId)
+        {
+            argmaxTokenId = -1;
+            if (logits.Length == 0 ||
+                positiveTokenIds == null || positiveTokenIds.Length == 0 ||
+                negativeTokenIds == null || negativeTokenIds.Length == 0)
+            {
+                return 1.0;
+            }
+
+            float globalMax = float.NegativeInfinity;
+            for (int i = 0; i < logits.Length; i++)
+            {
+                if (logits[i] > globalMax)
+                {
+                    globalMax = logits[i];
+                    argmaxTokenId = i;
+                }
+            }
+
+            bool hasPos = false;
+            bool hasNeg = false;
+            for (int i = 0; i < positiveTokenIds.Length; i++)
+            {
+                int id = positiveTokenIds[i];
+                if (id >= 0 && id < logits.Length)
+                    hasPos = true;
+            }
+            for (int i = 0; i < negativeTokenIds.Length; i++)
+            {
+                int id = negativeTokenIds[i];
+                if (id >= 0 && id < logits.Length)
+                    hasNeg = true;
+            }
+            if (!hasPos || !hasNeg || float.IsNegativeInfinity(globalMax))
+                return 1.0;
+
+            double shift = globalMax;
+            double sumPos = 0.0;
+            for (int i = 0; i < positiveTokenIds.Length; i++)
+            {
+                int id = positiveTokenIds[i];
+                if (id >= 0 && id < logits.Length)
+                    sumPos += Math.Exp(logits[id] - shift);
+            }
+            double denominator = 0.0;
+            for (int i = 0; i < logits.Length; i++)
+            {
+                denominator += Math.Exp(logits[i] - shift);
+            }
+            return denominator > 0.0 ? sumPos / denominator : 1.0;
+        }
+
+        private async Task<(double ErrorProbability, string TopToken)> EvaluateSpokenGrammarErrorProbabilityCoreAsync(
+            string source, string conversationContext, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureModelLoaded();
+            LLamaContext context = EnsureGrammarJudgeContext();
+            if (_judgeOkTokenIds == null || _judgeOkTokenIds.Length == 0 ||
+                _judgeErrorTokenIds == null || _judgeErrorTokenIds.Length == 0)
+            {
+                // Fail-open to Stage 2 if tokenizer cannot map verdict tokens cleanly.
+                return (1.0, string.Empty);
+            }
+
+            try
+            {
+                var history = new ChatHistory();
+                history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
+                    "You are an exam-aligned K12 (Primary, Middle, and High School / Zhongkao & Gaokao) English grammar and usage judge. " +
+                    "Determine whether the student's sentence contains ANY real English grammar, spelling, collocation, or exam-standard error: " +
+                    "wrong verb tense (including missing present/past perfect with 'since'/'by the time'), subject-verb disagreement ('One of my friends are...', 'The number of... are'), " +
+                    "wrong singular/plural or article before uncountable noun ('a great progress'), wrong preposition, missing required auxiliary/be/to, " +
+                    "wrong relative pronoun/adverb ('My sister, that...', 'the school which I studied'), wrong non-finite verb ('Seeing from...', 'used to get', 'spend...to do', 'look forward to hear'), " +
+                    "wrong subjunctive mood ('If I am..., I would...', 'suggest that he goes'), missing inversion ('Never I have...', 'Not only she...'), " +
+                    "wrong cleft sentence ('It was in ... where'), Chinglish phrasing ('There have', 'open the light', 'I very like', 'I am agree', 'Although..., but...'), " +
+                    "or informal non-exam slang contractions ('wanna', 'gonna', 'gotta', 'kinda', 'sorta', 'dunno'). " +
+                    "Standard error-free English across all K12 levels (including greetings like 'Nice to meet you', contractions like 'don't', " +
+                    "valid subjunctive 'If I were you', valid inversion 'Never have I seen...', valid participle clauses 'Seen from the hill...', " +
+                    "and possessive gerunds 'My speaking English helps her learn', 'I appreciate his speaking English') is OK. " +
+                    "Be truthful and accurate — do not overlook real K12 exam errors. " +
+                    "Output ONLY one word: OK or ERROR."));
+
+                string boundedContext = LimitText(conversationContext, 220);
+                string boundedSource = LimitText(source, 360);
+                string userMsg = string.IsNullOrWhiteSpace(boundedContext)
+                    ? "Student utterance: " + boundedSource + "\nVerdict (OK or ERROR):"
+                    : "Conversation context: " + boundedContext + "\nStudent utterance: " + boundedSource + "\nVerdict (OK or ERROR):";
+                history.AddMessage(AuthorRole.User, userMsg);
+
+                IHistoryTransform transform = CreateHistoryTransform();
+                string fullPrompt = transform.HistoryToText(history);
+                LLamaToken[] promptTokens = context.Tokenize(fullPrompt, addBos: true, special: true);
+                if (promptTokens == null || promptTokens.Length == 0 || promptTokens.Length >= (int)context.ContextSize - 4)
+                    return (1.0, string.Empty);
+
+                var incomingIds = new int[promptTokens.Length];
+                for (int i = 0; i < promptTokens.Length; i++)
+                    incomingIds[i] = (int)promptTokens[i];
+
+                int reusablePrefix = ComputeReusablePrefixLength(_cachedGrammarJudgeTokens, incomingIds);
+                if (reusablePrefix == 0)
+                {
+                    if (_cachedGrammarJudgeTokens.Count > 0)
+                    {
+                        context.NativeHandle.MemoryClear(false);
+                        _cachedGrammarJudgeTokens.Clear();
+                    }
+                }
+                else if (reusablePrefix < _cachedGrammarJudgeTokens.Count)
+                {
+                    context.NativeHandle.MemorySequenceRemove(LLamaSeqId.Zero, reusablePrefix, -1);
+                    int maxPos = (int)context.NativeHandle.MemorySequenceMaxPosition(LLamaSeqId.Zero);
+                    if (maxPos != reusablePrefix - 1)
+                    {
+                        context.NativeHandle.MemoryClear(false);
+                        _cachedGrammarJudgeTokens.Clear();
+                        reusablePrefix = 0;
+                    }
+                    else
+                    {
+                        _cachedGrammarJudgeTokens.RemoveRange(reusablePrefix, _cachedGrammarJudgeTokens.Count - reusablePrefix);
+                    }
+                }
+
+                int batchSize = Math.Min(64, Math.Max(1, (int)context.BatchSize));
+                var batch = new LLamaBatch();
+                int lastLogitIndex = 0;
+                for (int offset = reusablePrefix; offset < promptTokens.Length; offset += batchSize)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    batch.Clear();
+                    int count = Math.Min(batchSize, promptTokens.Length - offset);
+                    for (int i = 0; i < count; i++)
+                    {
+                        int pos = offset + i;
+                        bool needLogits = pos == promptTokens.Length - 1;
+                        int idx = batch.Add(promptTokens[pos], pos, LLamaSeqId.Zero, needLogits);
+                        if (needLogits) lastLogitIndex = idx;
+                    }
+                    DecodeResult prefillResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                    if (prefillResult != DecodeResult.Ok)
+                        throw new InvalidOperationException($"Grammar judge prefill failed ({prefillResult}).");
+                    for (int i = 0; i < count; i++)
+                        _cachedGrammarJudgeTokens.Add(incomingIds[offset + i]);
+                }
+
+                ReadOnlySpan<float> logits = context.NativeHandle.GetLogitsIth(lastLogitIndex);
+                double pError = ComputeBinarySoftmaxProbabilitySpan(logits, _judgeErrorTokenIds, _judgeOkTokenIds, out int topId);
+                string topToken = string.Empty;
+                if (topId >= 0)
+                {
+                    try
+                    {
+                        var dec = new StreamingTokenDecoder(context);
+                        dec.Add((LLamaToken)topId);
+                        topToken = (dec.Read() ?? string.Empty).Trim();
+                    }
+                    catch { }
+                }
+                return (pError, topToken);
+            }
+            catch
+            {
+                ResetGrammarJudgeContext();
+                throw;
+            }
+        }
+
         public static int ComputeReusablePrefixLength(IReadOnlyList<int> cachedTokens, IReadOnlyList<int> incomingTokens)
         {
             if (cachedTokens == null || incomingTokens == null || cachedTokens.Count == 0 || incomingTokens.Count <= 1)
@@ -741,7 +1128,7 @@ namespace ClassroomAi.Llm
                 if (promptTokens == null || promptTokens.Length == 0)
                     throw new InvalidOperationException("Failed to tokenize tutor prompt.");
 
-                using (var sampler = CreateSampler(temperature: 0.45f, repeatPenalty: 1.12f))
+                using (var sampler = CreateSampler(temperature: 0.32f, repeatPenalty: 1.12f))
                 {
                     string rawAnswer = await GenerateWithPrefixCacheAsync(
                         context, promptTokens, effectiveMaxTokens, sampler, partialText, cancellationToken)
@@ -796,7 +1183,7 @@ namespace ClassroomAi.Llm
                 }
             }
 
-            int batchSize = Math.Max(1, (int)context.BatchSize);
+            int batchSize = Math.Min(128, Math.Max(1, (int)context.BatchSize));
             var batch = new LLamaBatch();
             int lastLogitIndex = 0;
 
@@ -910,6 +1297,109 @@ namespace ClassroomAi.Llm
             return result;
         }
 
+        /// <summary>
+        /// Runs a stateless one-shot generation using small 64-token cancellable prefill chunks and
+        /// per-token cancellation checks so cancelling a translation/grammar/hint request exits
+        /// cleanly within ~100–300 ms without ever forcing the host to kill the shared Gemma worker.
+        /// </summary>
+        private async Task<string> GenerateOneShotCancellableAsync(
+            LLamaContext context,
+            ChatHistory history,
+            int maxTokens,
+            ISamplingPipeline sampler,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IHistoryTransform transform = CreateHistoryTransform();
+            string fullPrompt = transform.HistoryToText(history);
+            LLamaToken[] promptTokens = context.Tokenize(fullPrompt, addBos: true, special: true);
+            if (promptTokens == null || promptTokens.Length == 0)
+                throw new InvalidOperationException("Failed to tokenize local task prompt.");
+
+            int contextLimit = (int)context.ContextSize;
+            int promptLen = Math.Min(promptTokens.Length, Math.Max(1, contextLimit - 4));
+            int chunkSize = Math.Min(64, Math.Max(1, (int)context.BatchSize));
+            var batch = new LLamaBatch();
+            int lastLogitIndex = 0;
+
+            for (int offset = 0; offset < promptLen; offset += chunkSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                batch.Clear();
+                int count = Math.Min(chunkSize, promptLen - offset);
+                for (int i = 0; i < count; i++)
+                {
+                    int pos = offset + i;
+                    bool needLogits = pos == promptLen - 1;
+                    int idx = batch.Add(promptTokens[pos], pos, LLamaSeqId.Zero, needLogits);
+                    if (needLogits) lastLogitIndex = idx;
+                }
+
+                DecodeResult prefillResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                if (prefillResult != DecodeResult.Ok)
+                    throw new InvalidOperationException($"The local task prefill failed ({prefillResult}).");
+            }
+
+            sampler.Reset();
+            int repeatStart = Math.Max(0, promptLen - 64);
+            for (int i = repeatStart; i < promptLen; i++)
+                sampler.Accept(promptTokens[i]);
+
+            var decoder = new StreamingTokenDecoder(context);
+            var filter = new ThinkBlockStreamFilter();
+            var output = new System.Text.StringBuilder();
+            int cursor = promptLen;
+
+            for (int step = 0; step < maxTokens; step++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                LLamaToken next = sampler.Sample(context.NativeHandle, lastLogitIndex);
+                sampler.Accept(next);
+
+                if (next.IsEndOfGeneration(_model.Vocab))
+                    break;
+
+                decoder.Add(next);
+                string piece = decoder.Read();
+                if (!string.IsNullOrEmpty(piece))
+                {
+                    string visible = filter.Push(piece);
+                    if (!string.IsNullOrEmpty(visible))
+                        output.Append(visible);
+                    if (filter.IsStopped)
+                        break;
+                }
+
+                if (step + 1 >= maxTokens || cursor >= contextLimit)
+                    break;
+
+                batch.Clear();
+                lastLogitIndex = batch.Add(next, cursor, LLamaSeqId.Zero, true);
+                DecodeResult stepResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                if (stepResult != DecodeResult.Ok)
+                    throw new InvalidOperationException($"The local task token decode failed ({stepResult}).");
+                cursor++;
+            }
+
+            string remainingDecoded = decoder.Read();
+            if (!string.IsNullOrEmpty(remainingDecoded) && !filter.IsStopped)
+            {
+                string vis = filter.Push(remainingDecoded);
+                if (!string.IsNullOrEmpty(vis))
+                    output.Append(vis);
+            }
+
+            string tail = filter.Flush();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!string.IsNullOrEmpty(tail))
+                output.Append(tail);
+
+            string result = StripThinkBlocks(output.ToString());
+            if (result.Length == 0)
+                throw new InvalidOperationException("The local tutor model returned an empty response.");
+            return result;
+        }
+
         private async Task<string> GenerateSolidSketchJsonAsync(string featurePrompt, CancellationToken cancellationToken)
         {
             EnsureModelLoaded();
@@ -925,16 +1415,11 @@ namespace ClassroomAi.Llm
                     "Cube vs Cuboid requires 3D depth edges (near 1.0 aspect -> Cube; elongated -> Cuboid). " +
                     "Cylinder has top/bottom ellipses/arcs + 2 vertical sides. Cone has top V apex + curved bottom. Sphere has outer circle + inner equator arc/ellipse. " +
                     "Output ONLY strict JSON: {\"kind\":\"Circle\",\"confidence\":0.90}"));
+                history.AddMessage(AuthorRole.User, featurePrompt);
 
-                var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = CreateHistoryTransform();
                 using (var sampler = CreateSampler(temperature: 0.05f, repeatPenalty: 1.05f))
                 {
-                    var inference = CreateInferenceParameters(64, sampler);
-                    var output = new System.Text.StringBuilder();
-                    IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, featurePrompt), inference, cancellationToken);
-                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                    return await GenerateOneShotCancellableAsync(context, history, 64, sampler, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -1004,16 +1489,11 @@ namespace ClassroomAi.Llm
                     prompt.AppendLine("Student previously said: " + LimitText(request.LastStudentText, 300));
                 prompt.AppendLine("Tutor just asked: " + LimitText(tutorReply, 300));
                 prompt.Append("Write 3 different first-person student ANSWERS (not questions) in JSON:");
+                history.AddMessage(AuthorRole.User, prompt.ToString());
 
-                var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = CreateHistoryTransform();
                 using (var sampler = CreateSampler(temperature: 0.5f, repeatPenalty: 1.1f))
                 {
-                    var inference = CreateInferenceParameters(160, sampler);
-                    var output = new System.Text.StringBuilder();
-                    IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, prompt.ToString()), inference, cancellationToken);
-                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                    return await GenerateOneShotCancellableAsync(context, history, 160, sampler, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -1027,21 +1507,16 @@ namespace ClassroomAi.Llm
             {
                 var history = new ChatHistory();
                 history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
-                    "你是严谨的 K12 英语语法老师。请检查英文句子中真实的拼写、时态、介词、主谓一致、单复数、冠词、语序错误。只返回严格 JSON：{\"corrections\":[{\"original\":\"原句错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"拼写|时态|介词|主谓一致|单复数|冠词|语序|语法\",\"explanation\":\"25字以内准确简体中文解释\"}]}。要求：1) original 必须逐字取自原句，尽量只圈出出错的 1-3 个词；2) 如果原句语法正确（含正确的宾语从句如 where the library is），必须返回 {\"corrections\":[]}；3) 严禁胡编与修改无关的语法解释。"));
+                    "你是严谨、实事求是的 K12 英语考试标准语法老师。请逐项检查英文句子中的真实拼写、时态、介词、主谓一致、单复数、冠词、固定搭配、中式英语及非规范缩略（如 wanna/gonna/gotta/kinda/sorta/dunno）错误。只返回严格 JSON：{\"corrections\":[{\"original\":\"原句错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"拼写|时态|介词|主谓一致|单复数|冠词|搭配|规范表达|语序|语法\",\"severity\":\"error|style\",\"explanation\":\"25字以内准确简体中文解释\"}]}。要求：1) original 必须逐字取自原句，尽量只圈出出错的 1-3 个词；2) 凡考试会扣分的语法、搭配、中式英语、非规范缩略错误必须全部标 \"error\"，绝不放水；只有完全正确句子的纯同义润色才标 \"style\"；3) 仅当原句在标准英语中完全无误时才返回 {\"corrections\":[]}；4) 严禁胡编与修改无关的语法解释。保留原句的否定含义和数量。结合上下文判断动名词，My speaking English helps her learn 和 I appreciate his speaking English 都是正确结构。"));
                 string boundedContext = LimitText(conversationContext, 280);
                 string boundedSource = LimitText(source, 400);
                 string prompt = "Context: " + boundedContext + "\nOriginal sentence: " + boundedSource +
                     "\nReturn JSON only. Example:\n" +
-                    "{\"corrections\":[{\"original\":\"three book\",\"suggestion\":\"three books\",\"category\":\"单复数\",\"explanation\":\"数字 three 后面的可数名词 book 需用复数 books。\"},{\"original\":\"what is happen\",\"suggestion\":\"what is happening\",\"category\":\"时态\",\"explanation\":\"be 动词 is 后不能接动词原形 happen，应改为进行时 happening。\"},{\"original\":\"go\",\"suggestion\":\"went\",\"category\":\"时态\",\"explanation\":\"yesterday 表示过去时间，动词 go 需用过去式 went。\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"explanation\":\"表示擅长某事固定搭配为 good at。\"}]}";
-                var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = CreateHistoryTransform();
-                using (var sampler = CreateSampler(temperature: 0.1f))
+                    "{\"corrections\":[{\"original\":\"three book\",\"suggestion\":\"three books\",\"category\":\"单复数\",\"severity\":\"error\",\"explanation\":\"数字 three 后面的可数名词 book 需用复数 books。\"},{\"original\":\"what is happen\",\"suggestion\":\"what is happening\",\"category\":\"时态\",\"severity\":\"error\",\"explanation\":\"be 动词 is 后不能接动词原形 happen，应改为进行时 happening。\"},{\"original\":\"go\",\"suggestion\":\"went\",\"category\":\"时态\",\"severity\":\"error\",\"explanation\":\"yesterday 表示过去时间，动词 go 需用过去式 went。\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"severity\":\"error\",\"explanation\":\"表示擅长某事固定搭配为 good at。\"}]}";
+                history.AddMessage(AuthorRole.User, prompt);
+                using (var sampler = CreateSampler(temperature: 0.0f))
                 {
-                    var inference = CreateInferenceParameters(384, sampler);
-                    var output = new System.Text.StringBuilder();
-                    IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, prompt), inference, cancellationToken);
-                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                    return await GenerateOneShotCancellableAsync(context, history, 384, sampler, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -1062,19 +1537,14 @@ namespace ClassroomAi.Llm
                 if (!string.IsNullOrEmpty(glossaryBlock))
                     systemPrompt += "\nReference terminology:\n" + glossaryBlock;
                 history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(systemPrompt));
-                var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = CreateHistoryTransform();
                 int maxTokens = Math.Min(768, Math.Max(96, source.Length * 4));
+                string userPrompt = direction == TranslationDirection.EnglishToChinese
+                    ? "请完整翻译下面全部内容为纯文本简体中文（保留换行，不要使用 $ 或 LaTeX，不要漏译）：\n" + source
+                    : "Translate all of the following text completely into plain English (preserve line breaks, no LaTeX or $ symbols):\n" + source;
+                history.AddMessage(AuthorRole.User, userPrompt);
                 using (var sampler = CreateSampler(temperature: 0.1f, repeatPenalty: 1.08f))
                 {
-                    var inference = CreateInferenceParameters(maxTokens, sampler);
-                    var output = new System.Text.StringBuilder();
-                    string userPrompt = direction == TranslationDirection.EnglishToChinese
-                        ? "请完整翻译下面全部内容为纯文本简体中文（保留换行，不要使用 $ 或 LaTeX，不要漏译）：\n" + source
-                        : "Translate all of the following text completely into plain English (preserve line breaks, no LaTeX or $ symbols):\n" + source;
-                    IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, userPrompt), inference, cancellationToken);
-                    return await CollectGenerationAsync(generation, output, null, cancellationToken)
+                    return await GenerateOneShotCancellableAsync(context, history, maxTokens, sampler, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -1506,6 +1976,9 @@ namespace ClassroomAi.Llm
                     if (!TryGetString(item, "original", out string original) ||
                         !TryGetString(item, "suggestion", out string suggestion))
                         continue;
+                    if (TryGetString(item, "severity", out string severity) &&
+                        GrammarCorrectionValidator.IsNonErrorSeverity(severity))
+                        continue;
 
                     int startIndex = TryGetInt(item, "startIndex", out int parsedStart) ? parsedStart : -1;
                     int length = TryGetInt(item, "length", out int parsedLength) ? parsedLength : original.Length;
@@ -1732,6 +2205,7 @@ namespace ClassroomAi.Llm
             try
             {
                 ResetConversationContext();
+                ResetGrammarJudgeContext();
                 _model?.Dispose();
                 _model = null;
                 _modelParameters = null;

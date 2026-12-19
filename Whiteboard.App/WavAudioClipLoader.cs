@@ -34,6 +34,9 @@ namespace Whiteboard.App
             if (waveData[0] != 'R' || waveData[1] != 'I' || waveData[2] != 'F' || waveData[3] != 'F' ||
                 waveData[8] != 'W' || waveData[9] != 'A' || waveData[10] != 'V' || waveData[11] != 'E')
                 throw new InvalidDataException("仅支持标准 RIFF/WAVE (.wav) 格式音频。");
+            long riffEnd = 8L + BitConverter.ToUInt32(waveData, 4);
+            if (riffEnd < 12 || riffEnd > waveData.Length)
+                throw new InvalidDataException("WAV RIFF 长度无效或文件不完整。");
 
             int sampleRate = 0;
             int channels = 0;
@@ -42,8 +45,10 @@ namespace Whiteboard.App
             int dataBytes = 0;
 
             int offset = 12;
-            while (offset + 8 <= waveData.Length)
+            while (offset < riffEnd)
             {
+                if (offset + 8L > riffEnd)
+                    throw new InvalidDataException("WAV 数据块头不完整。");
                 bool isFmt = waveData[offset] == 'f' && waveData[offset + 1] == 'm' &&
                              waveData[offset + 2] == 't' && waveData[offset + 3] == ' ';
                 bool isData = waveData[offset] == 'd' && waveData[offset + 1] == 'a' &&
@@ -51,9 +56,14 @@ namespace Whiteboard.App
                 int chunkSize = waveData[offset + 4] | (waveData[offset + 5] << 8) |
                                 (waveData[offset + 6] << 16) | (waveData[offset + 7] << 24);
                 int chunkStart = offset + 8;
+                long nextOffset = chunkStart + (long)chunkSize + (chunkSize & 1);
+                if (chunkSize < 0 || nextOffset > riffEnd)
+                    throw new InvalidDataException("WAV 数据块长度无效或音频数据不完整。");
 
-                if (isFmt && chunkStart + 16 <= waveData.Length)
+                if (isFmt)
                 {
+                    if (chunkSize < 16)
+                        throw new InvalidDataException("WAV 格式数据块过短。");
                     audioFormat = waveData[chunkStart] | (waveData[chunkStart + 1] << 8);
                     channels = waveData[chunkStart + 2] | (waveData[chunkStart + 3] << 8);
                     sampleRate = waveData[chunkStart + 4] | (waveData[chunkStart + 5] << 8) |
@@ -62,14 +72,10 @@ namespace Whiteboard.App
                 }
                 else if (isData)
                 {
-                    int remaining = waveData.Length - chunkStart;
-                    dataBytes = chunkSize > 0 ? Math.Min(chunkSize, remaining) : remaining;
-                    break;
+                    if (dataBytes == 0) dataBytes = chunkSize;
                 }
 
-                if (chunkSize < 0 || chunkStart + (long)chunkSize > waveData.Length)
-                    break;
-                offset = chunkStart + chunkSize + (chunkSize & 1);
+                offset = (int)nextOffset;
             }
 
             if (audioFormat != 1)
@@ -77,7 +83,7 @@ namespace Whiteboard.App
             if (sampleRate <= 0 || channels <= 0 || bitsPerSample <= 0 || bitsPerSample % 8 != 0 || dataBytes <= 0)
                 throw new InvalidDataException("WAV 音频参数无效或不包含音频数据。");
 
-            int bytesPerSecond = sampleRate * channels * (bitsPerSample / 8);
+            long bytesPerSecond = (long)sampleRate * channels * (bitsPerSample / 8);
             TimeSpan duration = bytesPerSecond > 0
                 ? TimeSpan.FromSeconds((double)dataBytes / bytesPerSecond)
                 : TimeSpan.Zero;

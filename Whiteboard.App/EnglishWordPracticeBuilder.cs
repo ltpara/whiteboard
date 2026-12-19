@@ -38,7 +38,8 @@ namespace Whiteboard.App
                     topMargin + row * (cardHeight + rowGap));
                 card.Width = cardWidth;
                 card.Height = cardHeight;
-                card.Content = word.Word + "\n/" + word.Phonetic + "/\n" + Shorten(word.Translation, 72);
+                string ipa = EnglishDictionaryStore.NormalizePhoneticToIpa(word.Phonetic);
+                card.Content = word.Word + "\n/" + ipa + "/\n" + Shorten(word.Translation, 72);
                 card.FontFamily = "Arial";
                 card.TextColor = "#FF26364B";
                 card.FillColor = "#FFF2F6FB";
@@ -46,20 +47,20 @@ namespace Whiteboard.App
                 card.GroupId = groupId;
                 double scale = Math.Min(cardWidth / 200, cardHeight / PreferredCardHeight);
                 card.FontSize = Math.Max(6, 18 * scale);
-                card.RichText = CreateCardRichText(word, Shorten(word.Translation, 72), scale);
+                card.RichText = CreateCardRichText(word, ipa, Shorten(word.Translation, 72), scale);
                 elements.Add(card);
             }
             return elements;
         }
 
-        private static BoardRichText CreateCardRichText(BoardEnglishWord word, string translation, double scale)
+        private static BoardRichText CreateCardRichText(BoardEnglishWord word, string ipa, string translation, double scale)
         {
             return new BoardRichText
             {
                 Paragraphs = new List<BoardTextParagraph>
                 {
                     Paragraph(word.Word, Math.Max(8, 20 * scale), "#FF243750", true),
-                    Paragraph("/" + word.Phonetic + "/", Math.Max(7, 13 * scale), "#FF69798B", false),
+                    Paragraph("/" + ipa + "/", Math.Max(7, 13 * scale), "#FF69798B", false),
                     Paragraph(translation, Math.Max(7, 14 * scale), "#FF46576B", false)
                 }
             };

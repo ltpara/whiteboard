@@ -337,8 +337,8 @@ namespace Whiteboard.App
         }
 
         /// <summary>
-        /// Sanitizes engine/provider labels for end-user UI: hides all local model names and
-        /// returns only "online" when an active online service produced the result.
+        /// Returns "online" only when an active cloud service produced the result; used by the
+        /// online/offline mode switches and readiness checks.
         /// </summary>
         public static string FormatOnlineEngineTag(string rawProviderOrEngine)
         {
@@ -351,6 +351,32 @@ namespace Whiteboard.App
             {
                 return "online";
             }
+            return string.Empty;
+        }
+
+        /// <summary>
+        /// Formats any provider/engine label for end-user UI. Online services still collapse to
+        /// "online"; local engines get a short explicit tag so users can tell whether a result came
+        /// from Gemma / HY-MT / Marian / the offline acoustic scorer.
+        /// </summary>
+        public static string FormatEngineDisplayTag(string rawProviderOrEngine)
+        {
+            string onlineTag = FormatOnlineEngineTag(rawProviderOrEngine);
+            if (!string.IsNullOrEmpty(onlineTag)) return onlineTag;
+            if (string.IsNullOrWhiteSpace(rawProviderOrEngine)) return string.Empty;
+            string text = rawProviderOrEngine.Trim();
+            if (text.Contains("已回退")) return string.Empty;
+            if (text.IndexOf("HY-MT", StringComparison.OrdinalIgnoreCase) >= 0 || text.Contains("混元"))
+                return "本地 HY-MT";
+            if (text.IndexOf("Marian", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "离线 Marian";
+            if (text.IndexOf("Gemma", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "本地 Gemma";
+            if (text.IndexOf("Qwen", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "本地 Qwen";
+            if (text.Contains("声学") || text.IndexOf("GOP", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "离线声学评测";
+            if (text.Contains("短语")) return "课堂短语";
             return string.Empty;
         }
 

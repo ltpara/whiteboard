@@ -1,7 +1,10 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
 using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Speech.Synthesis;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,14 +19,32 @@ namespace Whiteboard.App
         private readonly ObservableCollection<BoardEnglishWord> _practiceWords = new ObservableCollection<BoardEnglishWord>();
         private readonly SpeechSynthesizer _speech;
         private readonly VoiceInfo _englishVoice;
+        private readonly ILocalSpeechSynthesisService _sharedSpeechSynthesis;
+        private readonly IAudioPlaybackService _audioPlayback;
+        private readonly bool _useNeuralOrSharedSpeech;
+        private readonly bool _canSpeak;
+        private CancellationTokenSource _speakCts;
+        private bool _closing;
         private int _searchRequestId;
 
         public BoardEnglishPractice Result { get; private set; }
 
         public EnglishWordPracticeEditorWindow(BoardEnglishPractice existing = null)
+            : this(existing, null, null, false)
+        {
+        }
+
+        internal EnglishWordPracticeEditorWindow(
+            BoardEnglishPractice existing,
+            ILocalSpeechSynthesisService sharedSpeechSynthesis,
+            IAudioPlaybackService audioPlayback,
+            bool hasNeuralSpeechModel)
         {
             InitializeComponent();
             _existing = existing?.Clone();
+            _sharedSpeechSynthesis = sharedSpeechSynthesis;
+            _audioPlayback = audioPlayback;
+            _useNeuralOrSharedSpeech = sharedSpeechSynthesis != null && audioPlayback != null && hasNeuralSpeechModel;
             TitleTextBox.Text = _existing?.Title ?? "英语单词练习";
             foreach (BoardEnglishWord word in _existing?.Words ?? Enumerable.Empty<BoardEnglishWord>())
                 _practiceWords.Add(word.Clone());
@@ -34,12 +55,18 @@ namespace Whiteboard.App
             _englishVoice = _speech.GetInstalledVoices().Where(voice => voice.Enabled &&
                     voice.VoiceInfo.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
                 .Select(voice => voice.VoiceInfo).FirstOrDefault();
-            SpeakButton.IsEnabled = _englishVoice != null;
-            DictionaryStatusText.Text = _englishVoice == null
-                ? "离线词典可用。本机没有英语语音，发音按钮需要安装英语语音。"
-                : "离线词典可用，发音使用本机英语语音。";
+            _canSpeak = _useNeuralOrSharedSpeech || _englishVoice != null;
+            SpeakButton.IsEnabled = _canSpeak;
+            DictionaryStatusText.Text = _useNeuralOrSharedSpeech
+                ? "离线词典可用，发音使用离线英语神经语音。"
+                : (_englishVoice == null
+                    ? "离线词典可用。本机没有英语语音，安装离线英语语音包后即可发音。"
+                    : "离线词典可用，发音使用本机英语语音。");
             Closed += (sender, args) =>
             {
+                _closing = true;
+                CancelActiveSharedSpeech();
+                try { _audioPlayback?.Dispose(); } catch { }
                 _speech.SpeakAsyncCancelAll();
                 _speech.Dispose();
             };
@@ -109,16 +136,16 @@ namespace Whiteboard.App
                 return;
             }
             SelectedWordText.Text = word.Word;
-            SelectedPhoneticText.Text = "/" + word.Phonetic + "/";
+            SelectedPhoneticText.Text = "/" + EnglishDictionaryStore.NormalizePhoneticToIpa(word.Phonetic) + "/";
             SelectedTranslationText.Text = word.Translation;
             SelectedDefinitionText.Text = word.Definition;
-            SpeakButton.IsEnabled = _englishVoice != null;
+            SpeakButton.IsEnabled = _canSpeak;
             AddWordButton.IsEnabled = true;
         }
 
         private void Speak_Click(object sender, RoutedEventArgs e)
         {
-            if (_englishVoice == null || ResultsListBox.SelectedItem is not BoardEnglishWord word) return;
+            if (!_canSpeak || ResultsListBox.SelectedItem is not BoardEnglishWord word) return;
             Speak(word.Word);
         }
 
@@ -196,12 +223,63 @@ namespace Whiteboard.App
             AddWordButton.IsEnabled = false;
         }
 
+        private void CancelActiveSharedSpeech()
+        {
+            CancellationTokenSource cts = _speakCts;
+            _speakCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+            try { _audioPlayback?.Stop(); } catch { }
+        }
+
         internal void Speak(string word)
         {
-            if (_englishVoice == null || string.IsNullOrWhiteSpace(word)) return;
+            if (string.IsNullOrWhiteSpace(word) || _closing) return;
+            if (_useNeuralOrSharedSpeech)
+            {
+                _ = SpeakWithSharedTtsAsync(word.Trim());
+                return;
+            }
+            SpeakWithSystemVoice(word);
+        }
+
+        private void SpeakWithSystemVoice(string word)
+        {
+            if (_englishVoice == null) return;
             _speech.SpeakAsyncCancelAll();
             _speech.SelectVoice(_englishVoice.Name);
             _speech.SpeakAsync(word);
+        }
+
+        private async Task SpeakWithSharedTtsAsync(string word)
+        {
+            CancelActiveSharedSpeech();
+            var cts = new CancellationTokenSource();
+            _speakCts = cts;
+            try
+            {
+                SpeechSynthesisResult result = await _sharedSpeechSynthesis.SynthesizeAsync(word, cts.Token);
+                if (_closing || cts.IsCancellationRequested || result?.Audio == null) return;
+                await _audioPlayback.PlayAsync(result.Audio, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Offline neural TTS failed in EnglishWordPracticeEditorWindow; falling back to SAPI.", ex);
+                if (!_closing && _englishVoice != null)
+                    SpeakWithSystemVoice(word);
+            }
+            finally
+            {
+                if (ReferenceEquals(_speakCts, cts))
+                    _speakCts = null;
+                try { cts.Dispose(); } catch { }
+            }
         }
     }
 }

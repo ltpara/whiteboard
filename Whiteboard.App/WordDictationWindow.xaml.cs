@@ -1,6 +1,10 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
 using System;
 using System.Linq;
 using System.Speech.Synthesis;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using Whiteboard.Core.Models;
@@ -11,27 +15,52 @@ namespace Whiteboard.App
     {
         private readonly BoardPoemPractice _practice;
         private readonly SpeechSynthesizer _speech;
-        private readonly bool _hasChineseVoice;
+        private readonly VoiceInfo _chineseVoice;
+        private readonly ILocalSpeechSynthesisService _sharedSpeechSynthesis;
+        private readonly IAudioPlaybackService _audioPlayback;
+        private readonly bool _useNeuralChineseSpeech;
+        private readonly bool _canSpeak;
+        private CancellationTokenSource _speakCts;
+        private bool _closing;
         private int _index;
         private int _correct;
         private bool _answered;
 
         public WordDictationWindow(BoardPoemPractice practice)
+            : this(practice, null, null, false)
+        {
+        }
+
+        internal WordDictationWindow(
+            BoardPoemPractice practice,
+            ILocalSpeechSynthesisService sharedSpeechSynthesis,
+            IAudioPlaybackService audioPlayback,
+            bool hasNeuralChineseSpeech)
         {
             InitializeComponent();
             _practice = practice ?? throw new ArgumentNullException(nameof(practice));
             _practice.Validate();
+            _sharedSpeechSynthesis = sharedSpeechSynthesis;
+            _audioPlayback = audioPlayback;
+            _useNeuralChineseSpeech = sharedSpeechSynthesis != null && audioPlayback != null && hasNeuralChineseSpeech;
             _speech = new SpeechSynthesizer();
-            _hasChineseVoice = _speech.GetInstalledVoices().Any(voice => voice.Enabled &&
-                voice.VoiceInfo.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
-            VoiceStatusText.Text = _hasChineseVoice
-                ? "使用本机中文语音离线朗读。也可由教师读出词语。"
-                : "本机没有可用中文语音，请由教师朗读词语。";
-            ReadWordButton.IsEnabled = _hasChineseVoice;
+            _chineseVoice = _speech.GetInstalledVoices().Where(voice => voice.Enabled &&
+                    voice.VoiceInfo.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+                .Select(voice => voice.VoiceInfo).FirstOrDefault();
+            _canSpeak = _useNeuralChineseSpeech || _chineseVoice != null;
+            VoiceStatusText.Text = _useNeuralChineseSpeech
+                ? "使用离线中文神经语音朗读。也可由教师读出词语。"
+                : (_chineseVoice != null
+                    ? "使用本机中文语音离线朗读。也可由教师读出词语。"
+                    : "本机没有可用中文语音，请由教师朗读词语。");
+            ReadWordButton.IsEnabled = _canSpeak;
             HeadingText.Text = string.IsNullOrWhiteSpace(_practice.Title)
                 ? "词语听写" : _practice.Title + " · 词语听写";
             Closed += (sender, args) =>
             {
+                _closing = true;
+                CancelActiveSharedSpeech();
+                try { _audioPlayback?.Dispose(); } catch { }
                 _speech.SpeakAsyncCancelAll();
                 _speech.Dispose();
             };
@@ -40,12 +69,62 @@ namespace Whiteboard.App
 
         private void ReadWord_Click(object sender, RoutedEventArgs e)
         {
-            if (!_hasChineseVoice || _index >= _practice.DictationWords.Count) return;
+            if (_closing || _index >= _practice.DictationWords.Count) return;
+            string word = _practice.DictationWords[_index];
+            if (string.IsNullOrWhiteSpace(word)) return;
+            if (_useNeuralChineseSpeech)
+            {
+                _ = SpeakWithSharedTtsAsync(word);
+                return;
+            }
+            if (_chineseVoice == null) return;
             _speech.SpeakAsyncCancelAll();
-            _speech.SelectVoiceByHints(VoiceGender.NotSet, VoiceAge.NotSet, 0,
-                _speech.GetInstalledVoices().First(voice => voice.Enabled &&
-                    voice.VoiceInfo.Culture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)).VoiceInfo.Culture);
-            _speech.SpeakAsync(_practice.DictationWords[_index]);
+            _speech.SelectVoice(_chineseVoice.Name);
+            _speech.SpeakAsync(word);
+        }
+
+        private void CancelActiveSharedSpeech()
+        {
+            CancellationTokenSource cts = _speakCts;
+            _speakCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+            try { _audioPlayback?.Stop(); } catch { }
+        }
+
+        private async Task SpeakWithSharedTtsAsync(string word)
+        {
+            CancelActiveSharedSpeech();
+            var cts = new CancellationTokenSource();
+            _speakCts = cts;
+            try
+            {
+                SpeechSynthesisResult result = await _sharedSpeechSynthesis.SynthesizeAsync(word, cts.Token);
+                if (_closing || cts.IsCancellationRequested || result?.Audio == null) return;
+                await _audioPlayback.PlayAsync(result.Audio, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Offline neural Chinese TTS failed in WordDictationWindow; falling back to SAPI.", ex);
+                if (!_closing && _chineseVoice != null)
+                {
+                    _speech.SpeakAsyncCancelAll();
+                    _speech.SelectVoice(_chineseVoice.Name);
+                    _speech.SpeakAsync(word);
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_speakCts, cts))
+                    _speakCts = null;
+                try { cts.Dispose(); } catch { }
+            }
         }
 
         private void CheckAnswer_Click(object sender, RoutedEventArgs e)

@@ -40,10 +40,12 @@ namespace Whiteboard.App
     internal sealed class TutorVoiceSettingsStore
     {
         // Kokoro v1.0 multi-lang official English speaker IDs (verified against model.int8.onnx metadata).
+        // Default accent is British (Emma) so the Kokoro GB lexicon, the bundled British IPA dictionary
+        // (DJ phonetic) and the pronunciation scorer reference stay on the same accent.
         public static readonly TutorVoicePreset[] KokoroPresets =
         {
-            new TutorVoicePreset(3,  "Heart",   "温暖自然美音女声（推荐）"),
-            new TutorVoicePreset(21, "Emma",    "清晰优雅英音女声"),
+            new TutorVoicePreset(21, "Emma",    "清晰优雅英音女声（推荐 · 与词典音标一致）"),
+            new TutorVoicePreset(3,  "Heart",   "温暖自然美音女声"),
             new TutorVoicePreset(2,  "Bella",   "活泼亲切美音女声"),
             new TutorVoicePreset(9,  "Sarah",   "温柔平稳美音女声"),
             new TutorVoicePreset(16, "Michael", "自然清晰美音男声"),
@@ -176,13 +178,14 @@ namespace Whiteboard.App
                 }
             }
 
-            // Default: Kokoro v1.0 af_heart (speakerId=3) + Kokoro v1.1-zh zf_002 (chineseSpeakerId=4) at 0.95x.
-            return new TutorVoiceSettings(speakerId: 3, speed: 0.95f, chineseSpeakerId: 4);
+            // Default: Kokoro v1.0 bf_emma British voice (speakerId=21) so TTS accent matches the
+            // bundled British IPA dictionary, + Kokoro v1.1-zh zf_002 (chineseSpeakerId=4) at 0.95x.
+            return new TutorVoiceSettings(speakerId: 21, speed: 0.95f, chineseSpeakerId: 4);
         }
 
         private sealed class VoiceSettingsFile
         {
-            public int SpeakerId { get; set; } = 3;
+            public int SpeakerId { get; set; } = 21;
             public int ChineseSpeakerId { get; set; } = 4;
             public float Speed { get; set; } = 0.95f;
         }

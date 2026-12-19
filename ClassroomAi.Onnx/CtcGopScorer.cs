@@ -73,20 +73,71 @@ namespace ClassroomAi.Onnx
             var flatTokens = new List<int>();
             var flatEquivIds = new List<int[]>();
             var flatSymbols = new List<string>();
+            var flatIsWeakReducible = new List<bool>();
             var wordPhonemeSpans = new List<(int Start, int Count)>();
 
             foreach (ReferenceWordPhonemes rw in referenceWords)
             {
                 int spanStart = flatTokens.Count;
-                foreach (string sym in rw.Phonemes)
+                bool isWeakFunctionWord = WeakFormFunctionWords.Contains(rw.Word);
+                IReadOnlyList<string> phs = rw.Phonemes;
+                for (int pi = 0; pi < phs.Count; pi++)
                 {
+                    string sym = phs[pi];
+                    string nextSym = pi + 1 < phs.Count ? phs[pi + 1] : null;
+                    string afterNextSym = pi + 2 < phs.Count ? phs[pi + 2] : null;
+
+                    // Fuse vowel + coda /ɹ/ and /aɪ/ + /ə,ɚ/ into wav2vec2-lv-60-espeak's native
+                    // composite tokens when present in the model vocab (e.g. US "park" -> ɑːɹ,
+                    // US "exercise" -> ɚ, GB "requires" -> aɪə) so forced alignment matches single-token peaks.
+                    if (TryFuseEspeakComposite(sym, nextSym, afterNextSym, vocab, out string fused))
+                    {
+                        sym = fused;
+                        pi++;
+                        nextSym = pi + 1 < phs.Count ? phs[pi + 1] : null;
+                    }
+
                     int primary = EnglishPronunciationG2p.ResolvePrimaryTokenId(sym, vocab);
                     if (primary < 0 || primary == blankTokenId || primary >= vocabSize) continue;
                     int[] equiv = EnglishPronunciationG2p.ResolveEquivalentTokenIds(sym, vocab);
                     if (equiv.Length == 0) equiv = new[] { primary };
+
+                    bool isVowel = IsVowelSymbol(sym);
+                    bool weakReducible = sym == "ə" || (isWeakFunctionWord && isVowel);
+                    if (isWeakFunctionWord && isVowel)
+                    {
+                        var expanded = new List<int>(equiv);
+                        foreach (string weakSym in WeakFormSchwaFallbacks)
+                        {
+                            if (vocab.TryGetValue(weakSym, out int wid) && !expanded.Contains(wid))
+                                expanded.Add(wid);
+                        }
+                        if (rw.Word.Equals("our", StringComparison.OrdinalIgnoreCase))
+                        {
+                            foreach (string ourSym in new[] { "ɑː", "ɑːɹ", "aː", "ɑ" })
+                            {
+                                if (vocab.TryGetValue(ourSym, out int oid) && !expanded.Contains(oid))
+                                    expanded.Add(oid);
+                            }
+                        }
+                        equiv = expanded.ToArray();
+                    }
+                    else if (sym == "aʊ" && (nextSym == "ə" || nextSym == "ɚ"))
+                    {
+                        // British RP smoothing of triphthong /aʊə/ in "hour", "our", "power", "flower"
+                        var expanded = new List<int>(equiv);
+                        foreach (string smoothSym in new[] { "ɑː", "ɑːɹ", "aː", "ɑ" })
+                        {
+                            if (vocab.TryGetValue(smoothSym, out int sid) && !expanded.Contains(sid))
+                                expanded.Add(sid);
+                        }
+                        equiv = expanded.ToArray();
+                    }
+
                     flatTokens.Add(primary);
                     flatEquivIds.Add(equiv);
                     flatSymbols.Add(sym);
+                    flatIsWeakReducible.Add(weakReducible);
                 }
                 wordPhonemeSpans.Add((spanStart, flatTokens.Count - spanStart));
             }
@@ -149,6 +200,7 @@ namespace ClassroomAi.Onnx
                 int wordEndFrame = 0;
                 double phonemeScoreSum = 0;
                 double minPhonemeScore = 100.0;
+                double minNonSchwaScore = 100.0;
                 int activePhonemeFrames = 0;
 
                 for (int k = 0; k < pCount; k++)
@@ -171,30 +223,27 @@ namespace ClassroomAi.Onnx
                     phonemeResults.Add(new PhonemePronunciationScore(sym, pScore, tip));
                     phonemeScoreSum += pScore;
                     if (pScore < minPhonemeScore) minPhonemeScore = pScore;
+                    if (!flatIsWeakReducible[idx] && pScore < minNonSchwaScore) minNonSchwaScore = pScore;
                 }
 
                 double rawWordScore = pCount > 0 ? phonemeScoreSum / pCount : 0.0;
                 if (pCount >= 2 && minPhonemeScore < 50.0)
                     rawWordScore = rawWordScore * 0.65 + minPhonemeScore * 0.35;
+                // Reduced schwa can have weak frame-level support in otherwise correct speech.
+                // Clear errors in other phonemes must remain visible even when ASR matches.
+                if (pCount >= 2 && minNonSchwaScore < 50.0)
+                    rawWordScore = Math.Min(rawWordScore, 59.0);
 
-                // Determine omission: if ASR transcript exists and missed this word AND acoustic support is weak
-                bool omitted = false;
-                if (activePhonemeFrames == 0)
-                {
-                    omitted = true;
-                }
-                else if (hasAsr && !wordMatchedInAsr[w])
-                {
-                    if (rawWordScore < 35.0)
-                        omitted = true;
-                    else
-                        // ASR heard a different word: dampen acoustic score to reflect substitution risk
-                        rawWordScore = Math.Min(rawWordScore * 0.78, 65.0);
-                }
-                else if (!hasAsr && rawWordScore < 22.0)
-                {
-                    omitted = true;
-                }
+                // Acoustic GOP is the primary signal. K12 learner ASR transcripts are noisy, so an ASR
+                // mismatch must not zero or heavily dampen a word that was actually pronounced; only
+                // treat a word as omitted when its acoustic support is truly near-zero. When ASR heard
+                // a different word AND acoustics are only mediocre (<80), apply a mild substitution
+                // dampening so clear substitutions (e.g. three -> free) are still flagged.
+                bool omitted = activePhonemeFrames == 0 ||
+                    rawWordScore < 15.0 ||
+                    (hasAsr && !wordMatchedInAsr[w] && rawWordScore < 20.0);
+                if (!omitted && hasAsr && !wordMatchedInAsr[w] && rawWordScore < 80.0)
+                    rawWordScore = Math.Min(rawWordScore * 0.85, 74.0);
 
                 double finalWordScore = omitted ? 0.0 : rawWordScore;
                 PronunciationWordStatus status = WordPronunciationScore.ClassifyScore(finalWordScore, omitted);
@@ -257,7 +306,29 @@ namespace ClassroomAi.Onnx
                 fluency = Math.Max(0.0, Math.Min(100.0, (rateScore - pausePenalty) * completenessFactor));
             }
 
-            double overall = accuracy * 0.60 + completeness * 0.25 + fluency * 0.15;
+            double overall = accuracy * 0.70 + completeness * 0.15 + fluency * 0.15;
+            int weakOrOmittedWords = 0;
+            for (int i = 0; i < wordScores.Count; i++)
+            {
+                if (wordScores[i].Status == PronunciationWordStatus.NeedsPractice ||
+                    wordScores[i].Status == PronunciationWordStatus.Omitted)
+                {
+                    weakOrOmittedWords++;
+                }
+            }
+
+            // Never let completeness=100 or fluency=96 mask mispronounced/omitted words into an inflated high score.
+            if (weakOrOmittedWords > 0 && referenceWords.Count > 0)
+            {
+                overall = Math.Min(overall, accuracy + 2.0);
+                double weakRatio = (double)weakOrOmittedWords / referenceWords.Count;
+                if (weakRatio >= 0.50)
+                    overall = Math.Min(overall, 68.0);
+                else if (weakRatio >= 0.30)
+                    overall = Math.Min(overall, 74.0);
+                else
+                    overall = Math.Min(overall, 84.0);
+            }
             if (nonOmittedWords == 0) overall = 0.0;
 
             return new PronunciationScoreSummary(overall, accuracy, completeness, fluency, engineName, wordScores);
@@ -517,6 +588,87 @@ namespace ClassroomAi.Onnx
             }
             if (lower.EndsWith("e", StringComparison.Ordinal) && count > 1) count--;
             return Math.Max(1, count);
+        }
+
+        private static readonly HashSet<string> WeakFormFunctionWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "a", "an", "the", "to", "of", "for", "from", "at", "and", "or", "but",
+            "our", "your", "her", "his", "their", "are", "was", "were", "can",
+            "that", "them", "us", "as", "than", "have", "has", "had", "do", "does"
+        };
+
+        private static readonly string[] WeakFormSchwaFallbacks = { "ə", "ɚ", "ɐ", "ᵻ" };
+
+        private static readonly HashSet<string> VowelPhonemeSymbols = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "iː", "i", "ɪ", "uː", "u", "ʊ", "ɑː", "ɑ", "ɔː", "ɔ", "ɜː", "ɜ", "ɚ", "ə", "ɐ", "ʌ", "ᵻ",
+            "ɛ", "e", "æ", "eɪ", "oʊ", "əʊ", "ɒ", "aɪ", "aʊ", "ɔɪ", "a", "aː", "o", "oː",
+            "ɑːɹ", "ɔːɹ", "oːɹ", "ɛɹ", "ɪɹ", "ʊɹ", "aɪə", "aɪɚ", "iə", "eə", "ʊə"
+        };
+
+        private static bool IsVowelSymbol(string sym) =>
+            !string.IsNullOrEmpty(sym) && VowelPhonemeSymbols.Contains(sym);
+
+        private static bool TryFuseEspeakComposite(
+            string sym,
+            string nextSym,
+            string afterNextSym,
+            IReadOnlyDictionary<string, int> vocab,
+            out string fused)
+        {
+            fused = null;
+            if (string.IsNullOrEmpty(sym) || string.IsNullOrEmpty(nextSym) || vocab == null)
+                return false;
+
+            // Triphthongs /aɪə/ and /aɪɚ/ (e.g. "requires", "fire", "tired")
+            if (sym == "aɪ" && (nextSym == "ə" || nextSym == "ɚ"))
+            {
+                string candidate = nextSym == "ɚ" ? "aɪɚ" : "aɪə";
+                if (vocab.ContainsKey(candidate))
+                {
+                    fused = candidate;
+                    return true;
+                }
+            }
+
+            // Coda rhotic vowel + /ɹ/ fusion (only when NOT followed by a vowel, so intervocalic
+            // /ɹ/ like "very" or "around" remains a separate consonant state)
+            if (nextSym == "ɹ" && !IsVowelSymbol(afterNextSym))
+            {
+                string candidate = null;
+                switch (sym)
+                {
+                    case "ə":
+                    case "ɜː":
+                    case "ɜ":
+                        candidate = "ɚ";
+                        break;
+                    case "ɑː":
+                    case "ɑ":
+                        candidate = "ɑːɹ";
+                        break;
+                    case "ɔː":
+                    case "ɔ":
+                        candidate = "ɔːɹ";
+                        break;
+                    case "ɛ":
+                        candidate = "ɛɹ";
+                        break;
+                    case "ɪ":
+                        candidate = "ɪɹ";
+                        break;
+                    case "ʊ":
+                        candidate = "ʊɹ";
+                        break;
+                }
+                if (candidate != null && vocab.ContainsKey(candidate))
+                {
+                    fused = candidate;
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

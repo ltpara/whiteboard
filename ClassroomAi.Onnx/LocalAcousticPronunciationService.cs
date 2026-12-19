@@ -38,10 +38,16 @@ namespace ClassroomAi.Onnx
 
         public LocalAcousticPronunciationService(
             LocalPronunciationOptions options,
-            GopCalibrationParameters calibration = null)
+            GopCalibrationParameters calibration = null,
+            Func<string, string> fallbackIpaLookup = null,
+            Func<bool> preferBritishProvider = null)
         {
             _options = options ?? throw new ArgumentNullException(nameof(options));
-            _g2p = new EnglishPronunciationG2p(options.OptionalLexiconDirectory);
+            _g2p = new EnglishPronunciationG2p(
+                optionalLexiconDirectory: options.OptionalLexiconDirectory,
+                primaryModelDirectory: options.ModelDirectory,
+                fallbackIpaLookup: fallbackIpaLookup,
+                preferBritishProvider: preferBritishProvider);
             _hasCustomCalibration = calibration != null;
             _calibration = calibration ?? new GopCalibrationParameters();
         }

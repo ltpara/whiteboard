@@ -139,7 +139,7 @@ namespace Whiteboard.App
                     break;
 
                 case TutorAvatarState.Celebrating:
-                    StateText.Text = "太棒啦！继续加油";
+                    StateText.Text = "达标通过";
                     StatusDot.Fill = CelebratingDotBrush;
                     OuterPulseRing.Fill = CelebratingRingBrush;
                     InnerPulseRing.Fill = CelebratingRingBrush;

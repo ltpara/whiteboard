@@ -18,16 +18,58 @@ using System.Threading.Tasks;
 
 namespace ClassroomAi.Tests;
 
-internal static class Program
+internal static partial class Program
 {
     private static async Task<int> Main(string[] args)
     {
         try
         {
+            if (args.Contains("--k12-stage2-probe"))
+            {
+                await RunK12Stage2DirectProbeAsync(null);
+                return 0;
+            }
+            int k12AuditIndex = Array.IndexOf(args, "--k12-model-audit");
+            if (k12AuditIndex >= 0)
+            {
+                string modelRootArg = (k12AuditIndex + 1 < args.Length && !args[k12AuditIndex + 1].StartsWith("--", StringComparison.Ordinal))
+                    ? args[k12AuditIndex + 1] : null;
+                int marianIdx = Array.IndexOf(args, "--marian-dir");
+                string marianArg = (marianIdx >= 0 && marianIdx + 1 < args.Length) ? args[marianIdx + 1] : null;
+                int k12ReportIdx = Array.IndexOf(args, "--k12-report");
+                string k12ReportArg = (k12ReportIdx >= 0 && k12ReportIdx + 1 < args.Length) ? args[k12ReportIdx + 1] : null;
+                await RunK12FullModelAuditAsync(modelRootArg, marianArg, k12ReportArg);
+                return 0;
+            }
+            int localGrammarIndex = Array.IndexOf(args, "--local-grammar-model");
+            if (localGrammarIndex >= 0)
+            {
+                if (localGrammarIndex + 1 >= args.Length)
+                    throw new ArgumentException("Missing directory argument after --local-grammar-model.");
+                int reportIndex = Array.IndexOf(args, "--local-grammar-report");
+                if (reportIndex >= 0 && reportIndex + 1 >= args.Length)
+                    throw new ArgumentException("Missing file path argument after --local-grammar-report.");
+                await RunLocalGrammarVerificationTests(args[localGrammarIndex + 1], reportIndex >= 0 ? args[reportIndex + 1] : null);
+                return 0;
+            }
+            if (args.Contains("--protocol-only"))
+            {
+                await RunOnlineProtocolTests();
+                return 0;
+            }
+            if (args.Contains("--grammar-only"))
+            {
+                int reportIndex = Array.IndexOf(args, "--grammar-report");
+                RunGrammarAccuracyTests(reportIndex >= 0 && reportIndex + 1 < args.Length ? args[reportIndex + 1] : null);
+                RunPronunciationScoreBoundaryTests();
+                Console.WriteLine("Grammar accuracy checks passed.");
+                return 0;
+            }
             RunCoreTests();
             RunPlanBUpgradeTests();
             RunKokoroPhonemizerTests();
             await RunGrammarAndOnlineFallbackTests();
+            await RunOnlineProtocolTests();
             RunK12SafetyGuardTests();
             await RunPronunciationEngineTests();
             await RunHybridFallbackTests();
@@ -38,14 +80,20 @@ internal static class Program
             await RunLlmBindingAndMissingModelTest();
             RunHunyuanTranslatorUnitTests();
             RunTranslationAndErrorSentenceRegressionTests();
+            RunGrammarAccuracyTests();
+            RunPronunciationScoreBoundaryTests();
 
             string modelDirectory = GetModelDirectory(args);
             if (modelDirectory != null)
                 await RunModelSmokeTest(modelDirectory);
+            else
+                Console.WriteLine("MARIAN_MODEL_SMOKE status=SKIP reason=model_directory_argument_not_supplied");
 
             string[] fullModelSmokeArguments = GetFullModelSmokeArguments(args);
             if (fullModelSmokeArguments != null)
                 await RunFullModelSmokeTest(fullModelSmokeArguments[0], fullModelSmokeArguments[1]);
+            else
+                Console.WriteLine("ASR_ALIGNMENT_TUTOR_SMOKE status=SKIP reason=model_root_and_wav_arguments_not_supplied");
 
             if (Array.Exists(args, a => string.Equals(a, "--pronunciation-calibrate", StringComparison.OrdinalIgnoreCase)))
                 await RunPronunciationCalibrationAsync();
@@ -126,17 +174,43 @@ internal static class Program
 
     private static void RunTranslationAndErrorSentenceRegressionTests()
     {
-        // 1. Mixed Chinese-English classroom sentences should detect as ChineseToEnglish
+        // 1. Mixed Chinese-English classroom sentences should never fall into an Ambiguous/Unknown dead-zone
         Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("我今天学习 English"),
             "Mixed Chinese sentence with single English word should detect ChineseToEnglish.");
         Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("求 sin(x) 的最大值"),
             "Chinese math prompt with formula should detect ChineseToEnglish.");
         Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("这是AI课堂"),
             "Chinese sentence with short acronym should detect ChineseToEnglish.");
-        Equal(TranslationDirection.Unknown, LanguageDirectionDetector.Detect("AI你好"),
-            "Balanced 2-unit mixed short input should remain Unknown.");
-        Equal(TranslationDirection.EnglishToChinese, LanguageDirectionDetector.Detect("这是一个AI classroom example"),
-            "Mostly English phrase with short Chinese prefix should detect EnglishToChinese.");
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("我想学 English and math"),
+            "Mixed Chinese frame with English subject words must detect ChineseToEnglish.");
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("我爱吃 apple banana"),
+            "Mixed Chinese sentence with two English nouns must detect ChineseToEnglish (never Unknown).");
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("AI你好"),
+            "Short mixed Chinese/English input with CJK majority must detect ChineseToEnglish (never Unknown).");
+        Equal(TranslationDirection.EnglishToChinese, LanguageDirectionDetector.Detect("I love eating 火锅 and dumplings."),
+            "Mostly English sentence with embedded Chinese term should detect EnglishToChinese.");
+        Equal(TranslationDirection.EnglishToChinese, LanguageDirectionDetector.Detect("I eat 苹果"),
+            "Tie broken by leading Latin script should detect EnglishToChinese.");
+
+        // 1b. Mixed Chinese/English segmented TTS splitter + SAPI speed mapping
+        var mixedRuns = LanguageRoutingSpeechSynthesisService.SplitIntoLanguageRuns("Good job! 你真棒！Try again.");
+        Equal(3, mixedRuns.Count, "Mixed sentence should split into 3 alternating EN/ZH/EN speech runs.");
+        True(!mixedRuns[0].IsChinese && mixedRuns[1].IsChinese && !mixedRuns[2].IsChinese,
+            "Expected EN -> ZH -> EN run alternation.");
+        Equal(-3, ClassroomAi.SystemSpeech.SystemSpeechSynthesisOptions.MapSpeedToSapiRate(0.78f), "0.78x slow demo should map to SAPI rate -3.");
+        Equal(0, ClassroomAi.SystemSpeech.SystemSpeechSynthesisOptions.MapSpeedToSapiRate(1.0f), "1.0x speed should map to SAPI rate 0.");
+        Equal(3, ClassroomAi.SystemSpeech.SystemSpeechSynthesisOptions.MapSpeedToSapiRate(1.25f), "1.25x speed should map to SAPI rate +3.");
+
+        // 1c. Pronunciation G2P fallback IPA lookup when TTS/en lexicon directory is missing
+        var fallbackG2p = new EnglishPronunciationG2p(
+            optionalLexiconDirectory: Path.Combine(Path.GetTempPath(), "nonexistent-tts-dir-" + Guid.NewGuid().ToString("N")),
+            primaryModelDirectory: null,
+            fallbackIpaLookup: w => w.Equals("pronunciation", StringComparison.OrdinalIgnoreCase)
+                ? "prəˌnʌnsiˈeɪʃən"
+                : null);
+        var pronPh = fallbackG2p.ConvertWord("pronunciation");
+        True(pronPh.Contains("eɪ") && pronPh.Contains("ʃ") && pronPh.Contains("ʌ"),
+            $"Expected fallback IPA G2P for 'pronunciation' without TTS/en dir, got: {string.Join(" ", pronPh)}");
 
         // 2. Untranslated gibberish echo detector
         True(TranslationTextCleaner.IsLikelyUntranslatedEcho(
@@ -193,6 +267,16 @@ internal static class Program
             "Take an umbrella with you.",
             "He is an NBA player.",
             "She bought an MP3 player.",
+            "I need help with my homework.",
+            "I need sleep.",
+            "My birthday is on May 5th.",
+            "The game started on the morning of June 1st.",
+            "We are on summer vacation.",
+            "I am still tired from yesterday.",
+            "I have lived here since last year.",
+            "I am talking about last weekend.",
+            "It is read by many students.",
+            "I wish you very good luck.",
         };
         foreach (string valid in validCases)
         {
@@ -216,6 +300,210 @@ internal static class Program
             shortAgree, 0, shortAgree.Length, shortAgree, "I agree with you.", "动词用法", "agree不能加am");
         True(narrowedAgree != null && narrowedAgree.OriginalFragment == "am agree" && narrowedAgree.SuggestedFragment == "agree",
             $"Expected narrowed span 'am agree' -> 'agree', got '{narrowedAgree?.OriginalFragment}' -> '{narrowedAgree?.SuggestedFragment}'.");
+
+        // 5b. Spoken elliptical greeting/expression false-positive guards
+        string greeting = "Hello, nice to meet you.";
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                greeting, -1, 0, "nice to meet you", "it is nice to meet you", "语序", "需要主语和系动词 is") == null,
+            "Must reject pedantic 'nice to meet you -> it is nice to meet you' false positive.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                greeting, 0, greeting.Length, greeting, "Hello, it is nice to meet you.", "语序", "补主语") == null,
+            "Must reject whole-sentence narrowed 'nice -> it is nice' false positive on 'Hello, nice to meet you.'.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "Glad to meet you!", -1, 0, "Glad to meet you", "I am glad to meet you", "语法", "补主语") == null,
+            "Must reject pedantic 'Glad to meet you -> I am glad to meet you' false positive.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "Sorry to bother you.", -1, 0, "Sorry to bother you", "I'm sorry to bother you", "语法", "补主语") == null,
+            "Must reject pedantic 'Sorry to bother you -> I'm sorry to bother you' false positive.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "Good to see you again.", -1, 0, "Good to see you", "It's good to see you", "语法", "补主语") == null,
+            "Must reject pedantic 'Good to see you -> It's good to see you' false positive.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "Sounds great!", -1, 0, "Sounds great", "That sounds great", "语法", "补主语") == null,
+            "Must reject pedantic 'Sounds great -> That sounds great' false positive.");
+        // Do not blindly suppress fragment completeness or weekday singular/plural fixes (exam accuracy first)
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "In Beijing.", -1, 0, "In Beijing.", "I live in Beijing.", "语法", "原句缺少主谓结构") != null,
+            "Fragment completeness feedback must not be silently swallowed by validator.");
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                "On Sunday.", -1, 0, "On Sunday.", "On Sundays.", "单复数", "每周日习惯用复数") != null,
+            "Weekday plural feedback must not be silently swallowed by validator.");
+        // Real preposition error on a fragment must NOT be rejected
+        GrammarCorrection wrongPrepFragment = GrammarCorrectionValidator.LocateAndNormalize(
+            "On Beijing.", -1, 0, "On Beijing", "In Beijing", "介词", "城市前用 in");
+        True(wrongPrepFragment != null && wrongPrepFragment.SuggestedFragment == "In Beijing",
+            "Genuine preposition error 'On Beijing.' -> 'In Beijing' must still be kept.");
+        // Real missing-subject error must NOT be rejected
+        GrammarCorrection missingItSunny = GrammarCorrectionValidator.LocateAndNormalize(
+            "Is sunny today.", -1, 0, "Is sunny", "It is sunny", "语法", "缺少主语 It");
+        True(missingItSunny != null && missingItSunny.SuggestedFragment == "It is sunny",
+            "Genuine missing-subject error 'Is sunny today.' -> 'It is sunny' must still be kept.");
+
+        // 5c. Standard spoken greeting/formula fast-path whitelist & strict error sensitivity
+        string[] validFormulas =
+        {
+            "Hello, nice to meet you.",
+            "Hi! Nice to meet you too.",
+            "Good morning, how are you today?",
+            "I'm fine, thank you.",
+            "Thank you very much!",
+            "Good to see you again."
+        };
+        foreach (string formula in validFormulas)
+            True(GrammarCorrectionValidator.IsStandardSpokenFormula(formula),
+                $"Expected standard spoken formula fast-path for '{formula}'.");
+
+        string[] nonFormulas =
+        {
+            "Hello, nice to met you.",
+            "How is you?",
+            "Thank you very many.",
+            "Good moring!",
+            "Nice to meet your.",
+            "Is sunny today.",
+            "I like play basketball.",
+            "Sounds cool!",
+            "Long time no see.",
+            "I wanna go."
+        };
+        foreach (string nonFormula in nonFormulas)
+            True(!GrammarCorrectionValidator.IsStandardSpokenFormula(nonFormula),
+                $"Mistake or non-formula '{nonFormula}' must NOT bypass full grammar review.");
+
+        // 5d. StrictHighPrecision rule mode vs Full fallback mode + severity filtering + binary logit softmax math
+        var strictRules = new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
+        string[] contextualValidSentences =
+        {
+            "I know he went yesterday.",
+            "I remember what happened last summer.",
+            "I like to play piano music.",
+            "I bought three banana smoothies.",
+            "We joined two book festivals.",
+            "I saw you very happy at the party.",
+            "The shop is open on winter weekends.",
+            "How many apple orchards are there?",
+            "I need help with my homework.",
+            "I need sleep.",
+            "My birthday is on May 5th.",
+            "We are on summer vacation."
+        };
+        foreach (string s in contextualValidSentences)
+        {
+            GrammarFeedbackResult sr = strictRules.ReviewAsync(new GrammarFeedbackRequest(s, ""), CancellationToken.None).GetAwaiter().GetResult();
+            Equal(0, sr.Corrections.Count, $"StrictHighPrecision must not false-positive on '{s}', got '{sr.CorrectedText}'.");
+        }
+        GrammarFeedbackResult strictHard = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("I am agree and she don't like gooder book.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        True(strictHard.Corrections.Count >= 3,
+            $"StrictHighPrecision must still catch zero-ambiguity hard K12 errors, got {strictHard.Corrections.Count}: {strictHard.CorrectedText}");
+
+        // Passive voice must NOT be miscorrected to progressive "-ing" by rule engine
+        GrammarFeedbackResult passiveGuard = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("The book was write by a famous writer.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        True(!passiveGuard.CorrectedText.Contains("was writing"),
+            $"Passive voice must never be rewritten into progressive 'was writing', got: {passiveGuard.CorrectedText}");
+        GrammarFeedbackResult fullPassiveGuard = rules.ReviewAsync(
+            new GrammarFeedbackRequest("The book was write by a famous writer.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        True(!fullPassiveGuard.CorrectedText.Contains("was writing"),
+            $"Full rule mode must also never rewrite 'was write by' into 'was writing', got: {fullPassiveGuard.CorrectedText}");
+        // Bare transport preposition error "in train" -> "by train", without hitting "in train stations" or "in the train"
+        GrammarFeedbackResult inTrainFix = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("We went to Beijing in train.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("We went to Beijing by train.", inTrainFix.CorrectedText, "Expected 'in train' -> 'by train'.");
+        GrammarFeedbackResult validTrainContext = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("We met in train stations and sat in the train.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal(0, validTrainContext.Corrections.Count, "Valid 'in train stations' / 'in the train' must not trigger.");
+
+        // Zero-ambiguity Chinglish: "my speaking English" -> "my spoken English", while keeping "practice speaking English"
+        GrammarFeedbackResult speakingEnglishFix = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("I want to practice my speaking English.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("I want to practice my spoken English.", speakingEnglishFix.CorrectedText,
+            "Expected 'my speaking English' -> 'my spoken English'.");
+        GrammarFeedbackResult validSpeakingEnglish = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("We can practice speaking English in our lessons.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal(0, validSpeakingEnglish.Corrections.Count, "Valid 'practice speaking English' must not trigger.");
+
+        // Exam-penalized informal slang contractions must be flagged in both StrictHighPrecision and Full modes
+        GrammarFeedbackResult slangFix = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("I wanna go and I am gonna try.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("I want to go and I am going to try.", slangFix.CorrectedText,
+            "Expected exam-standard correction for informal wanna/gonna.");
+
+        string promptWithNegationRule = TutorPromptPolicy.BuildSystemPrompt("everyday English", TutorDifficultyLevel.Intermediate, "Emma", false);
+        True(promptWithNegationRule.Contains("won't") && promptWithNegationRule.Contains("positive or negative meaning"),
+            "Tutor system prompt must instruct the tutor to respect negative/refusal meaning.");
+        True(promptWithNegationRule.Contains("NEVER flatter") && promptWithNegationRule.Contains("real exams"),
+            "Tutor system prompt must enforce exam-aligned honesty without flattery.");
+        Equal(0.50, LocalEnglishTutorService.DefaultGrammarErrorProbabilityThreshold,
+            "Logit confidence gate threshold must be neutral 0.50 (no high-threshold error suppression).");
+        GrammarFeedbackResult goodInEnglishContext = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("I am good in English class.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal(0, goodInEnglishContext.Corrections.Count,
+            "StrictHighPrecision must not false-positive on 'good in English class'.");
+        GrammarFeedbackResult goodInEnglishErr = strictRules.ReviewAsync(
+            new GrammarFeedbackRequest("She is good in English.", ""), CancellationToken.None).GetAwaiter().GetResult();
+        Equal("She is good at English.", goodInEnglishErr.CorrectedText,
+            "StrictHighPrecision must catch 'good in English' -> 'good at English'.");
+
+        // Severity filter: reject explicit style/polish tags, keep 'error' and unlabeled corrections (never silently swallow real errors)
+        True(GrammarCorrectionValidator.IsNonErrorSeverity("style"), "'style' must be treated as non-error severity.");
+        True(GrammarCorrectionValidator.IsNonErrorSeverity("polish"), "'polish' must be treated as non-error severity.");
+        True(GrammarCorrectionValidator.IsErrorSeverity("error"), "'error' must be accepted as an error severity.");
+        string mixedSeverityJson = "{\"corrections\":[{\"original\":\"In Beijing.\",\"suggestion\":\"I live in Beijing.\",\"category\":\"语法\",\"severity\":\"style\",\"explanation\":\"口语简答补全\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"severity\":\"error\",\"explanation\":\"固定搭配 good at\"}]}";
+        IReadOnlyList<GrammarCorrection> filteredSeverity = OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "In Beijing. She is good in English.", mixedSeverityJson);
+        Equal(1, filteredSeverity.Count, "Severity='style' items must be filtered out while severity='error' items remain.");
+        Equal("good at English", filteredSeverity[0].SuggestedFragment, "Expected real error item to remain after style filtering.");
+        Equal(1, OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "He don't like apples.", "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"explanation\":\"主语为第三人称单数\"}]}").Count,
+            "A real grammar correction without explicit severity must not be silently discarded.");
+        Equal(0, OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "He don't like apples.", "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"severity\":\"style\",\"explanation\":\"润色\"}]}").Count,
+            "A correction explicitly marked severity='style' must be filtered out.");
+        Equal(1, OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
+            "He don't like apples.", "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"severity\":\"error\",\"explanation\":\"主语为第三人称单数\"}]}").Count,
+            "A correction explicitly marked severity='error' must remain accepted.");
+
+        var localGrammarService = new LocalEnglishTutorService(new LocalTutorOptions(
+            Path.Combine(Path.GetTempPath(), "local-grammar-parser-test")));
+        try
+        {
+            var localParser = typeof(LocalEnglishTutorService).GetMethod(
+                "ParseGrammarCorrections", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            True(localParser != null, "Local grammar correction parser reflection lookup");
+            string[] localSeverityJson =
+            {
+                "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"severity\":\"style\",\"explanation\":\"润色\"}]}",
+                "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"explanation\":\"主语为第三人称单数\"}]}",
+                "{\"corrections\":[{\"original\":\"don't\",\"suggestion\":\"doesn't\",\"category\":\"主谓一致\",\"severity\":\"error\",\"explanation\":\"主语为第三人称单数\"}]}"
+            };
+            int[] expectedLocalCounts = { 0, 1, 1 };
+            for (int i = 0; i < localSeverityJson.Length; i++)
+            {
+                var localParsed = (IReadOnlyList<GrammarCorrection>)localParser.Invoke(
+                    localGrammarService, new object[] { "He don't like apples.", localSeverityJson[i] });
+                Equal(expectedLocalCounts[i], localParsed.Count,
+                    "Local grammar parser must filter explicit style tags while keeping real errors.");
+            }
+        }
+        finally
+        {
+            localGrammarService.DisposeAsync().GetAwaiter().GetResult();
+        }
+
+        // Logit gate full-vocabulary softmax probability math
+        float[] errHighLogits = { 0f, 12.0f, 2.0f, 1.0f };
+        double pHigh = LocalEnglishTutorService.ComputeBinarySoftmaxProbability(errHighLogits, new[] { 1 }, new[] { 2, 3 });
+        True(pHigh > 0.999, $"Expected high error probability > 0.999, got {pHigh:F5}");
+        float[] okHighLogits = { 0f, 1.5f, 11.5f, 2.0f };
+        double pLow = LocalEnglishTutorService.ComputeBinarySoftmaxProbability(okHighLogits, new[] { 1 }, new[] { 2, 3 });
+        True(pLow < 0.001, $"Expected low error probability < 0.001, got {pLow:F5}");
+        double pWithDominantUnrelatedToken = LocalEnglishTutorService.ComputeBinarySoftmaxProbability(
+            new[] { 10f, 3f, 0f }, new[] { 1 }, new[] { 2 });
+        True(pWithDominantUnrelatedToken < 0.001,
+            $"Unrelated high-logit token must reduce full-vocabulary error mass, got {pWithDominantUnrelatedToken:F6}");
+        double pFailOpen = LocalEnglishTutorService.ComputeBinarySoftmaxProbability(errHighLogits, Array.Empty<int>(), new[] { 2 });
+        Equal(1.0, pFailOpen, "Empty verdict token list must fail-open to 1.0.");
 
         // 6. Small-LLM hallucination sanitizer
         var badSpell = new GrammarCorrection(0, 5, "aple", "apple", "单复数", "主语后面应该用复数形式 went。");
@@ -343,6 +631,28 @@ internal static class Program
             try { ModelFileManifestValidator.ValidateDirectory(traversalDirectory); }
             catch (ModelResourceException) { rejectedTraversal = true; }
             True(rejectedTraversal, "Model package manifest cannot read outside its directory");
+
+            // Process-wide manifest SHA-256 cache hits cleanly and invalidates immediately if file is modified
+            string cachedDir = Path.Combine(temporaryDirectory, "cached-manifest");
+            Directory.CreateDirectory(cachedDir);
+            string payloadPath = Path.Combine(cachedDir, "model.bin");
+            byte[] payloadBytes = Encoding.UTF8.GetBytes("hello-model-weights-v1");
+            File.WriteAllBytes(payloadPath, payloadBytes);
+            string payloadHash;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                payloadHash = BitConverter.ToString(sha.ComputeHash(payloadBytes)).Replace("-", string.Empty).ToLowerInvariant();
+            File.WriteAllText(Path.Combine(cachedDir, "manifest.json"),
+                "{\"schemaVersion\":1,\"files\":[{\"path\":\"model.bin\",\"size\":" + payloadBytes.Length +
+                ",\"sha256\":\"" + payloadHash + "\"}]}");
+            ModelFileManifestValidator.ClearCache();
+            ModelFileManifestValidator.ValidateDirectory(cachedDir);
+            ModelFileManifestValidator.ValidateDirectory(cachedDir); // Cache hit
+            File.WriteAllBytes(payloadPath, Encoding.UTF8.GetBytes("tampered-weights-v2!!"));
+            File.SetLastWriteTimeUtc(payloadPath, DateTime.UtcNow.AddSeconds(5));
+            bool caughtTamper = false;
+            try { ModelFileManifestValidator.ValidateDirectory(cachedDir); }
+            catch (ModelResourceException) { caughtTamper = true; }
+            True(caughtTamper, "Manifest validation cache must invalidate immediately when a model file changes.");
         }
         finally
         {
@@ -417,12 +727,12 @@ internal static class Program
             LanguageDirectionDetector.Detect("請兩人一組，轮流提问。"), "Chinese direction");
         Equal(TranslationDirection.EnglishToChinese,
             LanguageDirectionDetector.Detect("Please turn to page twelve."), "English direction");
-        Equal(TranslationDirection.EnglishToChinese,
-            LanguageDirectionDetector.Detect("这是一个AI classroom example"), "Majority-English mixed input");
+        Equal(TranslationDirection.ChineseToEnglish,
+            LanguageDirectionDetector.Detect("这是一个AI classroom example"), "Mixed Chinese-frame input with English nouns");
         Equal(TranslationDirection.ChineseToEnglish,
             LanguageDirectionDetector.Detect("这是AI课堂"), "Majority-Chinese mixed input");
-        Equal(TranslationDirection.Unknown,
-            LanguageDirectionDetector.Detect("AI你好"), "Ambiguous mixed input");
+        Equal(TranslationDirection.EnglishToChinese,
+            LanguageDirectionDetector.Detect("Hello everyone, today we study 语法 and 词汇."), "Majority-English mixed input");
         Equal(TranslationDirection.Unknown,
             LanguageDirectionDetector.Detect("مرحبا"), "Unsupported script");
         True(LanguageDirectionDetector.IsNumericOrPunctuationOnly(" １２，345! 😀 "), "Numeric and punctuation input");
@@ -1084,7 +1394,7 @@ internal static class Program
             "Expected LocateAndNormalize to recover miscounted index and normalize category.");
 
         // OpenAI JSON parser handles markdown code fences & missing startIndex
-        string fencedJson = "```json\n{\"corrections\":[{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"preposition\",\"explanation\":\"固定搭配 good at\"}]}\n```";
+        string fencedJson = "```json\n{\"corrections\":[{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"preposition\",\"severity\":\"error\",\"explanation\":\"固定搭配 good at\"}]}\n```";
         IReadOnlyList<GrammarCorrection> parsed = OpenAiCompatibleGrammarFeedbackService.ParseCorrections(
             "She is good in English.", fencedJson);
         True(parsed.Count == 1 && parsed[0].StartIndex == 7 && parsed[0].Category == "介词",
@@ -1098,6 +1408,32 @@ internal static class Program
         GrammarFeedbackResult fp2 = await rules.ReviewAsync(
             new GrammarFeedbackRequest("We took three school buses, ate two apple pies, and had a 10 minute break both day and night.", ""), CancellationToken.None);
         Equal(0, fp2.Corrections.Count, "Should not miscorrect compound noun modifiers or 'both ... and ...', got: " + fp2.CorrectedText);
+
+        foreach (string sentence in new[] {
+            "I have two boy scouts in my class.", "She is reading two book reviews.",
+            "We saw two bus stops.", "We visited three school districts.",
+            "They discussed two book recommendations." })
+        {
+            GrammarFeedbackResult compound = await rules.ReviewAsync(
+                new GrammarFeedbackRequest(sentence, ""), CancellationToken.None);
+            Equal(sentence, compound.CorrectedText, "Correct compound noun must be preserved");
+            Equal(0, compound.Corrections.Count, "Compound noun must not receive a plural correction");
+        }
+        foreach (var sentence in new[] {
+            (Source: "I have two apple.", Expected: "I have two apples."),
+            (Source: "Two boy are in my class.", Expected: "Two boys are in my class."),
+            (Source: "I read two book yesterday.", Expected: "I read two books yesterday."),
+            (Source: "I read two book this week.", Expected: "I read two books this week."),
+            (Source: "I ate two apple this morning.", Expected: "I ate two apples this morning."),
+            (Source: "Two boy was late.", Expected: "Two boys was late."),
+            (Source: "Two dog sometimes bark.", Expected: "Two dogs sometimes bark."),
+            (Source: "Two boy helps me.", Expected: "Two boys helps me."),
+            (Source: "Two bird jumps.", Expected: "Two birds jumps.") })
+        {
+            GrammarFeedbackResult plural = await rules.ReviewAsync(
+                new GrammarFeedbackRequest(sentence.Source, ""), CancellationToken.None);
+            Equal(sentence.Expected, plural.CorrectedText, "Actual plural error must still be corrected");
+        }
 
         GrammarFeedbackResult fp3 = await rules.ReviewAsync(
             new GrammarFeedbackRequest("It is play time.", ""), CancellationToken.None);
@@ -1388,6 +1724,50 @@ internal static class Program
         IReadOnlyList<ReferenceWordPhonemes> oov = g2p.ConvertSentence("glimpt");
         True(oov.Count == 1 && oov[0].Phonemes.Count >= 4, "Expected rule fallback G2P for OOV word");
 
+        // 1b. Accent consistency: CoreK12 + external US/GB lexicons switch dynamically to match
+        // the selected British or American Kokoro voice (no half-British/half-American mismatch).
+        IReadOnlyList<ReferenceWordPhonemes> brWords = g2p.ConvertSentence("water home dog park four there not can't");
+        Equal("w ɔː t ə", string.Join(" ", brWords[0].Phonemes), "GB non-rhotic 'water'");
+        Equal("h əʊ m", string.Join(" ", brWords[1].Phonemes), "GB GOAT 'home'");
+        True(brWords[2].Phonemes.Contains("ɒ"), "GB LOT 'dog'");
+        Equal("p ɑː k", string.Join(" ", brWords[3].Phonemes), "GB non-rhotic 'park'");
+        Equal("f ɔː", string.Join(" ", brWords[4].Phonemes), "GB non-rhotic 'four'");
+        Equal("ð ɛ ə", string.Join(" ", brWords[5].Phonemes), "GB non-rhotic 'there'");
+        Equal("n ɒ t", string.Join(" ", brWords[6].Phonemes), "GB LOT 'not'");
+        Equal("k ɑː n t", string.Join(" ", brWords[7].Phonemes), "GB BATH 'can't'");
+
+        bool useBritishAccent = true;
+        string lexiconFixture = CreateTemporaryDirectory();
+        try
+        {
+            File.WriteAllLines(Path.Combine(lexiconFixture, "lexicon-gb-en.txt"), new[] { "cat k ˈ a t", "bag b ˈ a ɡ", "tomato t ə m ˈ ɑ ː t Q" });
+            File.WriteAllLines(Path.Combine(lexiconFixture, "lexicon-us-en.txt"), new[] { "cat k ˈ æ t", "bag b ˈ æ ɡ", "tomato t ə m ˈ A ɾ O" });
+            var dynamicG2p = new EnglishPronunciationG2p(
+                optionalLexiconDirectory: lexiconFixture,
+                preferBritishProvider: () => useBritishAccent);
+            Equal("k æ t", string.Join(" ", dynamicG2p.ConvertWord("cat")), "Loaded GB cat reference");
+            Equal("b æ ɡ", string.Join(" ", dynamicG2p.ConvertWord("bag")), "Loaded GB bag reference");
+            Equal("t ə m ɑː t əʊ", string.Join(" ", dynamicG2p.ConvertWord("tomato")), "Loaded GB tomato reference");
+            Equal("p ɑː k", string.Join(" ", dynamicG2p.ConvertWord("park")), "Dynamic GB park reference");
+
+            useBritishAccent = false;
+            Equal("t ə m eɪ ɾ oʊ", string.Join(" ", dynamicG2p.ConvertWord("tomato")), "Dynamic US tomato reference");
+            Equal("p ɑː ɹ k", string.Join(" ", dynamicG2p.ConvertWord("park")), "Dynamic US rhotic park reference");
+            Equal("w ɔː t ɚ", string.Join(" ", dynamicG2p.ConvertWord("water")), "Dynamic US rhotic water reference");
+            Equal("k æ n t", string.Join(" ", dynamicG2p.ConvertWord("can't")), "Dynamic US TRAP can't reference");
+            Equal("n ɑ t", string.Join(" ", dynamicG2p.ConvertWord("not")), "Dynamic US LOT not reference");
+            Equal("h oʊ m", string.Join(" ", dynamicG2p.ConvertWord("home")), "Dynamic US GOAT home reference");
+        }
+        finally { Directory.Delete(lexiconFixture, recursive: true); }
+        True(EnglishPronunciationG2p.MapMisakiToEspeakIpa("h ˈ Q m", isBritish: true).Contains("əʊ"),
+            "Expected GB Misaki Q to map to /əʊ/");
+        Equal("k æ t", string.Join(" ", EnglishPronunciationG2p.MapMisakiToEspeakIpa("k ˈ a t", isBritish: true)),
+            "GB Misaki cat must use the acoustic TRAP vowel");
+        Equal("b æ ɡ", string.Join(" ", EnglishPronunciationG2p.MapMisakiToEspeakIpa("b ˈ a ɡ", isBritish: true)),
+            "GB Misaki bag must use the acoustic TRAP vowel");
+        True(EnglishPronunciationG2p.ParseStandardIpaToEspeakPhonemes("həˈləʊ").Contains("əʊ"),
+            "Expected British IPA /əʊ/ to be preserved for acoustic reference");
+
         var flapVocab = new Dictionary<string, int>(StringComparer.Ordinal) { ["t"] = 1, ["ɾ"] = 2 };
         int[] flapIds = EnglishPronunciationG2p.ResolveEquivalentTokenIds("t", flapVocab);
         True(flapIds.Contains(1) && flapIds.Contains(2), "Expected American flap /ɾ/ in /t/ equivalence group");
@@ -1427,6 +1807,46 @@ internal static class Program
             "Expected Chinese articulation tip on weak /θ/ phoneme");
         True(stdSummary.OverallScore - misSummary.OverallScore >= 10.0,
             "Expected clear score gap between standard and mispronounced speech");
+        True(misSummary.WeakOrOmittedWordCount == 1 && misSummary.OverallScore <= 84.0 && misSummary.RewardStars == 0,
+            $"A sentence with a weak word must earn zero stars, got score={misSummary.OverallScore:F1}, weak={misSummary.WeakOrOmittedWordCount}, stars={misSummary.RewardStars}");
+        Equal("需重点纠正", misSummary.GradeTitle,
+            "Sentence with a weak word must identify the need for correction.");
+        True(!misSummary.IsPassing, "A sentence with a weak word must fail the current strict passing rule");
+
+        // 2b-iii. Noisy ASR must not zero or dampen an acoustically strong word: identical acoustic
+        // audio as standard read, but ASR misheard "three" as "free".
+        PronunciationScoreSummary asrNoiseSummary = CtcGopScorer.ScoreFromLogits(
+            stdLogits, stdLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have free books", TimeSpan.Zero, "TestEngine", cal);
+        Equal(PronunciationWordStatus.Good, asrNoiseSummary.Words[2].Status,
+            "ASR misrecognition must not mark an acoustically well-pronounced word as weak/omitted");
+        Equal(100.0, asrNoiseSummary.CompletenessScore,
+            "ASR misrecognition must not reduce completeness when every word has acoustic support");
+        True(Math.Abs(asrNoiseSummary.OverallScore - stdSummary.OverallScore) <= 0.1,
+            $"ASR mismatch must not change acoustic score ({asrNoiseSummary.OverallScore:F1} vs {stdSummary.OverallScore:F1})");
+
+        // 2b-ii. Anti-inflation check: 2 out of 4 words mispronounced (50% weak) must cap overall <= 68 even with completeness=100
+        float[] halfWeakLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
+            overrideIndex: 4, overrideToken: 12);
+        // Also corrupt "books" phonemes (indices 7..10) to wrong token 1
+        int totalFramesHw = halfWeakLogits.Length / vocabSize;
+        for (int p = 7; p <= 10; p++)
+        {
+            int startF = p * 6;
+            for (int f = startF; f < Math.Min(totalFramesHw, startF + 4); f++)
+            {
+                for (int v = 0; v < vocabSize; v++) halfWeakLogits[f * vocabSize + v] = -6.0f;
+                halfWeakLogits[f * vocabSize + 1] = 8.0f;
+            }
+        }
+        PronunciationScoreSummary halfWeakSummary = CtcGopScorer.ScoreFromLogits(
+            halfWeakLogits, totalFramesHw, vocabSize, 0, vocab, refWords,
+            "I have three books", TimeSpan.Zero, "TestEngine", cal);
+        True(halfWeakSummary.WeakOrOmittedWordCount >= 2 && halfWeakSummary.OverallScore <= 68.0 &&
+             halfWeakSummary.RewardStars == 0 && !halfWeakSummary.IsPassing,
+            $"50% weak words must cap overall <= 68, award 0 stars and fail even when ASR completeness=100, got overall={halfWeakSummary.OverallScore:F1}, weak={halfWeakSummary.WeakOrOmittedWordCount}, stars={halfWeakSummary.RewardStars}");
+        True(halfWeakSummary.GradeTitle == "需重点纠正" || halfWeakSummary.GradeTitle == "未达标，需重读",
+            "Half-weak sentence must be labeled as needing correction, got " + halfWeakSummary.GradeTitle);
 
         // 2c. Omitted word: "three" frames blanked & absent in ASR transcript
         float[] omitLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
@@ -1437,6 +1857,54 @@ internal static class Program
         Equal(PronunciationWordStatus.Omitted, omitSummary.Words[2].Status, "Expected 'three' to be marked Omitted");
         Equal(0.0, omitSummary.Words[2].AccuracyScore, "Expected omitted word score 0");
         True(omitSummary.CompletenessScore <= 75.5, $"Expected completeness <= 75%, got {omitSummary.CompletenessScore:F1}");
+        True(!omitSummary.IsPassing && omitSummary.RewardStars == 0, "Omitted read must not pass or earn stars");
+        PronunciationScoreSummary matchingAsrOmission = CtcGopScorer.ScoreFromLogits(
+            omitLogits, omitLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have three books", TimeSpan.Zero, "TestEngine", cal);
+        Equal(PronunciationWordStatus.Omitted, matchingAsrOmission.Words[2].Status,
+            "Acoustically missing word must remain omitted when ASR fills in the target word");
+
+        var longOmittedWords = Enumerable.Range(0, 9).Select(index => new WordPronunciationScore(
+            "word" + index, index == 2 ? 0 : 99, TimeSpan.Zero, TimeSpan.Zero,
+            index == 2 ? PronunciationWordStatus.Omitted : PronunciationWordStatus.Good)).ToArray();
+        var highOmittedSummary = new PronunciationScoreSummary(84, 86, 88.9, 96, "Test", longOmittedWords);
+        True(!highOmittedSummary.IsPassing && highOmittedSummary.RewardStars == 0,
+            "One omission in a high-scoring long sentence must not pass or earn stars");
+        var incompleteSummary = new PronunciationScoreSummary(90, 99, 80, 96, "Test", stdSummary.Words);
+        True(!incompleteSummary.IsPassing && incompleteSummary.RewardStars == 0,
+            "Incomplete assessment must not pass when the engine did not label a missing word");
+
+        float[] severeLogits = (float[])stdLogits.Clone();
+        foreach (int phonemeIndex in new[] { 4, 8 })
+        {
+            int firstFrame = 2 + phonemeIndex * 6;
+            for (int frame = firstFrame; frame < firstFrame + 4; frame++)
+            {
+                for (int id = 0; id < vocabSize; id++) severeLogits[frame * vocabSize + id] = 0;
+                severeLogits[frame * vocabSize + 12] = 8;
+                severeLogits[frame * vocabSize + targetSeq[phonemeIndex]] = 3.5f;
+            }
+        }
+        PronunciationScoreSummary severeSummary = CtcGopScorer.ScoreFromLogits(
+            severeLogits, severeLogits.Length / vocabSize, vocabSize, 0, vocab, refWords,
+            "I have three books", TimeSpan.Zero, "TestEngine", cal);
+        True(severeSummary.Words[2].Status == PronunciationWordStatus.NeedsPractice &&
+             severeSummary.Words[3].Status == PronunciationWordStatus.NeedsPractice &&
+             !severeSummary.IsPassing && severeSummary.RewardStars == 0,
+            "Matching ASR must not hide two clear phoneme errors behind word averages");
+
+        var schwaVocab = new Dictionary<string, int> { ["<pad>"] = 0, ["t"] = 1, ["eɪ"] = 2, ["b"] = 3, ["ə"] = 4, ["l"] = 5 };
+        var schwaReference = new[] { new ReferenceWordPhonemes("table", 0, 5, new[] { "t", "eɪ", "b", "ə", "l" }) };
+        float[] schwaLogits = BuildSyntheticCtcLogits(schwaVocab.Count, new[] { 1, 2, 3, 4, 5 }, 4, 2, 3, 5);
+        for (int frame = 0; frame < schwaLogits.Length / schwaVocab.Count; frame++)
+            if (schwaLogits[frame * schwaVocab.Count + 5] == 8)
+                schwaLogits[frame * schwaVocab.Count + 4] = 3.5f;
+        PronunciationScoreSummary schwaSummary = CtcGopScorer.ScoreFromLogits(
+            schwaLogits, schwaLogits.Length / schwaVocab.Count, schwaVocab.Count, 0, schwaVocab,
+            schwaReference, "table", TimeSpan.Zero, "Test", cal);
+        True(schwaSummary.Words[0].AccuracyScore >= 60 &&
+             schwaSummary.Words[0].Status != PronunciationWordStatus.NeedsPractice,
+            "A reduced schwa alone must not trigger the clear-phoneme-error cap");
 
         // 2d. Abnormal pause reduces fluency score
         float[] pauseLogits = BuildSyntheticCtcLogits(vocabSize, targetSeq, framesPerPhoneme: 4, gapFramesBetween: 2,
@@ -1586,6 +2054,49 @@ internal static class Program
                     $"Expected real ONNX standard ({realStd.ScoreSummary.OverallScore:F1}) >> mispronounced ({realMis.ScoreSummary.OverallScore:F1})");
                 Equal(PronunciationWordStatus.NeedsPractice, realMis.ScoreSummary.Words[2].Status,
                     "Expected real ONNX to flag mispronounced 'three' as NeedsPractice");
+                PronunciationAssessmentResult matchingAsrMis = await scorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three books.", misAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(misAudio.Audio, null), recognizedText: "I have three books"),
+                    CancellationToken.None);
+                True(matchingAsrMis.ScoreSummary != null && !matchingAsrMis.ScoreSummary.IsPassing &&
+                    matchingAsrMis.ScoreSummary.RewardStars == 0 && matchingAsrMis.ScoreSummary.WeakOrOmittedWordCount >= 2,
+                    "Real wrong audio must fail even when ASR text matches the target");
+
+                using var hostScorer = new LocalAcousticPronunciationService(new LocalPronunciationOptions(
+                    installedModelDir, Path.Combine(localData, "ltpara", "Whiteboard", "Models", "ClassroomAi", "TTS", "en")));
+                SpeechSynthesisResult longOmitAudio = await tts.SynthesizeAsync("I have red books in my school bag.", CancellationToken.None);
+                PronunciationAssessmentResult longOmit = await hostScorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three red books in my school bag.", longOmitAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(longOmitAudio.Audio, null), recognizedText: "I have red books in my school bag"),
+                    CancellationToken.None);
+                True(longOmit.ScoreSummary != null && !longOmit.ScoreSummary.IsPassing && longOmit.ScoreSummary.RewardStars == 0,
+                    "Real high-scoring long omission must not pass or earn stars");
+                PronunciationAssessmentResult filledAsrOmission = await hostScorer.AssessAsync(
+                    new PronunciationAssessmentRequest("I have three red books in my school bag.", longOmitAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(longOmitAudio.Audio, null), recognizedText: "I have three red books in my school bag"),
+                    CancellationToken.None);
+                True(filledAsrOmission.ScoreSummary != null && !filledAsrOmission.ScoreSummary.IsPassing &&
+                     filledAsrOmission.ScoreSummary.RewardStars == 0 &&
+                     filledAsrOmission.ScoreSummary.Words[2].Status == PronunciationWordStatus.Omitted,
+                    "ASR normalization must not turn a real omitted content word into a passing read");
+                foreach (string word in new[] { "cat", "bag" })
+                {
+                    string sentence = "I have a " + word + ".";
+                    SpeechSynthesisResult wordAudio = await tts.SynthesizeAsync(sentence, CancellationToken.None);
+                    PronunciationAssessmentResult wordAssessment = await hostScorer.AssessAsync(
+                        new PronunciationAssessmentRequest(sentence, wordAudio.Audio,
+                            AudioQualityAnalyzer.Analyze(wordAudio.Audio, null), recognizedText: sentence), CancellationToken.None);
+                    True(wordAssessment.ScoreSummary != null && wordAssessment.ScoreSummary.Words.Last().AccuracyScore >= 85,
+                        "Correct real audio for " + word + " must retain a good acoustic score");
+                }
+                const string schwaSentence = "The cat is not on the table.";
+                SpeechSynthesisResult schwaAudio = await tts.SynthesizeAsync(schwaSentence, CancellationToken.None);
+                PronunciationAssessmentResult schwaAssessment = await hostScorer.AssessAsync(
+                    new PronunciationAssessmentRequest(schwaSentence, schwaAudio.Audio,
+                        AudioQualityAnalyzer.Analyze(schwaAudio.Audio, null), recognizedText: schwaSentence), CancellationToken.None);
+                True(schwaAssessment.ScoreSummary != null && schwaAssessment.ScoreSummary.IsPassing &&
+                     schwaAssessment.ScoreSummary.WeakOrOmittedWordCount == 0,
+                    "Correct speech with a reduced schwa must not be labeled as having a clear word error");
 
                 SpeechSynthesisResult omitAudio = await tts.SynthesizeAsync("I have books.", CancellationToken.None);
                 PronunciationAssessmentResult realOmit = await scorer.AssessAsync(
@@ -1597,8 +2108,13 @@ internal static class Program
                     "Expected real ONNX to mark missing 'three' as Omitted");
                 True(realOmit.ScoreSummary.CompletenessScore <= 75.5,
                     $"Expected real ONNX omitted completeness <= 75%, got {realOmit.ScoreSummary.CompletenessScore:F1}");
+                Console.WriteLine("PRONUNCIATION_REAL_ONNX status=PASS sources=system_tts_and_silence");
             }
+            else
+                Console.WriteLine("PRONUNCIATION_REAL_ONNX status=PARTIAL silence=PASS real_speech=SKIP reason=no_english_system_voice");
         }
+        else
+            Console.WriteLine("PRONUNCIATION_REAL_ONNX status=SKIP reason=model_not_installed");
     }
 
     private static AudioClip AttenuatePcm16Clip(AudioClip clip, double gain)

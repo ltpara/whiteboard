@@ -5,27 +5,23 @@ namespace ClassroomAi.Core.Translation
 {
     public static class LanguageDirectionDetector
     {
-        private const double PrimaryLanguageThreshold = 0.60;
-
         public static TranslationDirection Detect(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return TranslationDirection.Unknown;
 
             int chineseLetters = 0;
             int latinLetters = 0;
-            int weightedLatinUnits = 0;
+            int latinWords = 0;
             int otherLetters = 0;
-            int currentLatinRun = 0;
+            bool inLatinWord = false;
+            int firstScript = 0; // 1 = CJK, 2 = Latin
+
             for (int index = 0; index < text.Length;)
             {
                 if (char.IsSurrogate(text[index]) &&
                     (!char.IsHighSurrogate(text[index]) || index + 1 >= text.Length || !char.IsLowSurrogate(text[index + 1])))
                 {
-                    if (currentLatinRun > 0)
-                    {
-                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
-                        currentLatinRun = 0;
-                    }
+                    inLatinWord = false;
                     index++;
                     continue;
                 }
@@ -35,53 +31,55 @@ namespace ClassroomAi.Core.Translation
                 index += char.IsSurrogatePair(text, index) ? 2 : 1;
                 if (!IsLetter(category))
                 {
-                    if (currentLatinRun > 0)
-                    {
-                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
-                        currentLatinRun = 0;
-                    }
+                    // Allow apostrophe inside English contractions (don't, I'm) to stay one word.
+                    if (!(inLatinWord && (codePoint == '\'' || codePoint == '\u2019')))
+                        inLatinWord = false;
                     continue;
                 }
 
                 if (IsCjkIdeograph(codePoint))
                 {
-                    if (currentLatinRun > 0)
-                    {
-                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
-                        currentLatinRun = 0;
-                    }
+                    inLatinWord = false;
                     chineseLetters++;
+                    if (firstScript == 0) firstScript = 1;
                 }
                 else if (IsLatinLetter(codePoint))
                 {
                     latinLetters++;
-                    currentLatinRun++;
+                    if (!inLatinWord)
+                    {
+                        latinWords++;
+                        inLatinWord = true;
+                    }
+                    if (firstScript == 0) firstScript = 2;
                 }
                 else
                 {
-                    if (currentLatinRun > 0)
-                    {
-                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
-                        currentLatinRun = 0;
-                    }
+                    inLatinWord = false;
                     otherLetters++;
                 }
             }
-            if (currentLatinRun > 0)
-                weightedLatinUnits += Math.Min(currentLatinRun, 2);
 
             int supportedLetters = chineseLetters + latinLetters + otherLetters;
             if (supportedLetters == 0) return TranslationDirection.Unknown;
 
-            // Cap each contiguous Latin word at 2 semantic units when mixed with CJK so embedding
-            // a single English word or math symbol (e.g. "我今天学习 English", "求 sin(x) 的最大值")
-            // does not overwhelm a Chinese sentence on raw letter count alone.
-            int weightedTotal = chineseLetters + weightedLatinUnits + otherLetters;
-            double chineseShare = (double)chineseLetters / weightedTotal;
-            if (chineseShare >= PrimaryLanguageThreshold) return TranslationDirection.ChineseToEnglish;
-            double latinShare = (double)weightedLatinUnits / weightedTotal;
-            if (latinShare >= PrimaryLanguageThreshold) return TranslationDirection.EnglishToChinese;
-            return TranslationDirection.Unknown;
+            // Unsupported script dominates (e.g. Arabic/Cyrillic/Japanese Kana-only with no CJK/Latin)
+            if (chineseLetters == 0 && latinLetters == 0)
+                return TranslationDirection.Unknown;
+            if (otherLetters > chineseLetters + latinWords &&
+                (double)(chineseLetters + latinWords) / (chineseLetters + latinWords + otherLetters) < 0.40)
+                return TranslationDirection.Unknown;
+
+            if (latinWords == 0) return TranslationDirection.ChineseToEnglish;
+            if (chineseLetters == 0) return TranslationDirection.EnglishToChinese;
+
+            // Mixed Chinese-English text: compare CJK characters vs English word count (1:1 semantic units)
+            // with zero Ambiguous/Unknown dead-zone. Break exact ties by which script leads the utterance
+            // (e.g. "我想学 English and math" -> 3 CJK vs 3 English words, starts with CJK -> Zh->En;
+            //  "I eat 苹果" -> 2 English words vs 2 CJK, starts with Latin -> En->Zh).
+            if (chineseLetters > latinWords) return TranslationDirection.ChineseToEnglish;
+            if (latinWords > chineseLetters) return TranslationDirection.EnglishToChinese;
+            return firstScript == 2 ? TranslationDirection.EnglishToChinese : TranslationDirection.ChineseToEnglish;
         }
 
         public static bool IsNumericOrPunctuationOnly(string text)

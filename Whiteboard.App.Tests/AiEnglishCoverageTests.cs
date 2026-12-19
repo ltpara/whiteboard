@@ -1,0 +1,470 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Speech;
+using ClassroomAi.Core.Translation;
+using ClassroomAi.Windows;
+using Whiteboard.Core.Infrastructure;
+using Whiteboard.Core.Models;
+
+namespace Whiteboard.App.Tests
+{
+    internal static partial class Program
+    {
+        private static void RunAiEnglishVerificationSuite()
+        {
+            var failures = new List<string>();
+            foreach (Action check in new Action[] { AiEnglishRegressionChecks, AiEnglishCoverageChecks,
+                TranslationToolIsNonModalAndTeachingScoped, TranslationWindowVoiceSwapAndInsertWorkTogether,
+                SelectedCanvasTextOneClickTranslationAndAppendUndo, TutorTranscriptDocxTxtJsonRoundTripAndLessonImport,
+                TutorSummaryInsertUndoAndPreparationModeAccess, EnglishDictionaryCardsAndDictationRoundTrip,
+                PronunciationSettingsStoreEncryptsAndRoundTrips })
+            {
+                try { check(); Console.WriteLine("AI_SUITE_PASS " + check.Method.Name); }
+                catch (Exception error) { failures.Add(check.Method.Name + " " + error); }
+            }
+            foreach (string failure in failures) Console.WriteLine("AI_SUITE_FAIL " + failure);
+            Assert(failures.Count == 0, "AI verification failed " + failures.Count + " groups.");
+            Console.WriteLine("AI English complete automated suite passed.");
+        }
+
+        private static void AiEnglishCoverageChecks()
+        {
+            var failures = new List<string>();
+            foreach (Action check in new Action[] { GrammarHintsRespectErrorsAndCorrectSentences,
+                ManualTranslationsRejectStaleResults, VoiceFailuresAndAutomaticLimitRestoreControls,
+                TutorRecordingReviewAndCaptureLoss, HiddenTutorRecordingStopsOnReset,
+                TutorOldRecognitionCannotChangeNewSession, TutorOldCaptureStopCannotChangeNewSession, PracticeScoringRewardsMatchResult,
+                PracticeScoringRejectsOldSession, PkKeepsBestAttemptsAndResets,
+                OfflineWavBatchContinuesAfterInvalidFile, OfflineWavBatchRejectsOldSession, ContinuousDialogueSubmitsAfterSpeechAndCancelsListen,
+                WavLoaderRejectsMalformedChunks, WavLoaderAcceptsAdditionalChunks })
+            {
+                try { check(); Console.WriteLine("AI_COVERAGE_PASS " + check.Method.Name); }
+                catch (Exception error) { failures.Add(check.Method.Name + " " + error); }
+            }
+            foreach (string failure in failures) Console.WriteLine("AI_COVERAGE_FAIL " + failure);
+            Assert(failures.Count == 0, "Extended AI coverage failed " + failures.Count + " checks.");
+        }
+
+        private static void SetAiField(object target, string field, object value) =>
+            target.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+
+        private static void WaitAiBackground(TutorWindow tutor)
+        {
+            for (int i = 0; i < 3; i++)
+                WaitForTask(Task.WhenAll(Get<IEnumerable<Task>>(tutor, "_backgroundTasks").Where(t => !t.IsCompleted).ToArray()));
+        }
+
+        private static TutorWindow CreateCoverageTutor(CoverageRecognition recognition, CoverageCapture capture,
+            CoveragePronunciation pronunciation = null, CoverageConversation conversation = null)
+        {
+            var tutor = new TutorWindow(new TutorWindowServices(new AiRegressionTranslation(), recognition,
+                conversation ?? new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, pronunciation,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "coverage-profiles.json")), _ => capture,
+                "Coverage", _directory, false));
+            tutor.Show(); tutor.Hide();
+            SetAiField(tutor, "_hasSenseVoiceModel", true);
+            SetAiField(tutor, "_hasTutorModel", true);
+            tutor.MicrophoneSelector.ItemsSource = new[] { new AudioInputDevice(0, "Coverage microphone") };
+            tutor.MicrophoneSelector.SelectedIndex = 0;
+            tutor.LangEnglishRadio.IsChecked = true;
+            SetAiField(tutor, "_audioCapture", capture);
+            SetAiField(tutor, "_activeDeviceNumber", 0);
+            Call(tutor, "UpdateFeatureReadiness");
+            return tutor;
+        }
+
+        private static void GrammarHintsRespectErrorsAndCorrectSentences()
+        {
+            var window = new TranslationWindow(new TranslationWindowServices(new AiRegressionTranslation(), ownsVoiceServices: false));
+            window.Show(); window.Hide();
+            try
+            {
+                foreach (var sample in new[] { ("He are happy.", "He is happy."), ("I has a dog.", "I have a dog."),
+                    ("They goes to school.", "They go to school."), ("She don't likes apples.", "She doesn't like apples."),
+                    ("I am not agree with you.", "I do not agree with you."), ("I have went home.", "I have gone home."),
+                    ("I have two watch.", "I have two watches."), ("He is a honest boy.", "He is an honest boy.") })
+                {
+                    window.UpdateSourceGrammarHintCard(sample.Item1, TranslationDirection.EnglishToChinese);
+                    Assert(window.SourceGrammarHintCard.Visibility == Visibility.Visible &&
+                        Get<string>(window, "_suggestedCorrectedSource") == sample.Item2,
+                        "Wrong grammar hint for " + sample.Item1 + " -> " + Get<string>(window, "_suggestedCorrectedSource"));
+                }
+                foreach (string sentence in new[] { "Can you tell me where the library is?", "I have two book reviews.",
+                    "There is a lot of progress.", "I saw you very happy at the party.", "I see that she went yesterday.",
+                    "I don't like apples.", "My speaking English helps her learn.", "I like to play piano music." })
+                {
+                    window.UpdateSourceGrammarHintCard(sentence, TranslationDirection.EnglishToChinese);
+                    Assert(window.SourceGrammarHintCard.Visibility == Visibility.Collapsed, "False grammar hint for " + sentence);
+                }
+            }
+            finally { window.Close(); }
+        }
+
+        private static void ManualTranslationsRejectStaleResults()
+        {
+            var translator = new AiRegressionTranslation { Delay = true };
+            var window = new TranslationWindow(new TranslationWindowServices(translator, ownsVoiceServices: false));
+            window.Show(); window.Hide();
+            try
+            {
+                window.InputText.Text = "Old sentence.";
+                Task old = window.TranslateCurrentAsync();
+                window.InputText.Text = "New sentence.";
+                Task current = window.TranslateCurrentAsync();
+                translator.Complete(1, "新结果"); WaitForTask(current);
+                translator.Complete(0, "旧结果"); WaitForTask(old);
+                Assert(window.TranslationText.Text == "新结果" && window.InputText.Text == "New sentence.", "Old manual translation replaced current result.");
+            }
+            finally { window.Close(); }
+        }
+
+        private static void VoiceFailuresAndAutomaticLimitRestoreControls()
+        {
+            foreach (int scenario in new[] { 0, 1, 2, 3 })
+            {
+                var capture = new CoverageCapture { StartFailure = scenario == 1 };
+                var recognition = new CoverageRecognition { Failure = scenario == 2 ? new IOException("ASR unavailable") : null };
+                var window = new TranslationWindow(new TranslationWindowServices(new AiRegressionTranslation(),
+                    speechRecognition: recognition, createAudioCapture: _ => capture,
+                    resolveCaptureDeviceNumber: () => scenario == 0 ? (int?)null : 0,
+                    hasSpeechRecognitionModel: true, ownsVoiceServices: false));
+                window.Show(); window.Hide();
+                try
+                {
+                    bool started = window.StartVoiceTranslation();
+                    if (scenario < 2)
+                    {
+                        Assert(!started && !capture.IsRecording, "Voice input started without an available microphone.");
+                        if (scenario == 1) Assert(capture.Disposed, "Failed microphone start was not disposed.");
+                    }
+                    else
+                    {
+                        Assert(started, "Voice failure test did not record.");
+                        if (scenario == 3) Call(window, "VoiceLimitTimer_Tick", window, EventArgs.Empty);
+                        else WaitForTask(window.StopVoiceTranslationAsync());
+                        Assert(capture.Disposed && !capture.IsRecording && !Get<bool>(window, "_isFinishingVoice") &&
+                            window.VoiceTranslateButton.IsEnabled && window.TranslateButton.IsEnabled,
+                            "Voice finalization did not restore controls.");
+                        if (scenario == 3) Assert(window.TranslationText.Text.Length > 0, "Automatic limit did not finalize translation.");
+                    }
+                }
+                finally { window.Close(); }
+            }
+        }
+
+        private static void TutorRecordingReviewAndCaptureLoss()
+        {
+            var capture = new CoverageCapture(); var recognition = new CoverageRecognition(); var conversation = new CoverageConversation();
+            var tutor = CreateCoverageTutor(recognition, capture, conversation: conversation);
+            try
+            {
+                tutor.ConfirmBeforeSendCheckBox.IsChecked = true;
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                Assert(capture.IsRecording && !tutor.MicrophoneSelector.IsEnabled, "Tutor recording did not start.");
+                WaitForTask((Task)Call(tutor, "CancelRecordingAfterCaptureLossAsync"));
+                Assert(!capture.IsRecording && tutor.MicrophoneSelector.IsEnabled && recognition.Calls == 0,
+                    "Capture loss submitted audio or retained disabled controls.");
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                WaitForTask((Task)Call(tutor, "FinishRecordingAsync"));
+                Assert(tutor.RecognitionReviewStrip.Visibility == Visibility.Visible && recognition.Calls == 1 && conversation.Calls == 0,
+                    "Tutor did not stop at recognition confirmation.");
+                tutor.RecognitionReviewTextBox.Text = "I have two books.";
+                Call(tutor, "CommitPendingVoiceReview"); WaitAiBackground(tutor);
+                Assert(tutor.RecognitionReviewStrip.Visibility == Visibility.Collapsed && conversation.Calls == 1 &&
+                    conversation.LastText == "I have two books.", "Edited recognition was not sent exactly once.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void HiddenTutorRecordingStopsOnReset()
+        {
+            var host = CreateWindow(BoardDocument.CreateNew(), new RecoveryStore(Path.Combine(_directory, "coverage-hidden-tutor")), () => MessageBoxResult.No);
+            var capture = new CoverageCapture(); var tutor = CreateCoverageTutor(new CoverageRecognition(), capture);
+            try
+            {
+                host.Show(); host.Hide();
+                tutor.Owner = host;
+                Set(host, "_tutorWindow", tutor);
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                Assert(capture.IsRecording, "Hidden tutor regression did not start capture.");
+                tutor.SetDockMode(CompanionDockMode.MinimizedToOrb);
+                Call(host, "ResetTutorTool");
+                Assert(!capture.IsRecording && capture.Disposed && Get<TutorWindow>(host, "_tutorWindow") == null,
+                    "Hidden tutor recording survived reset.");
+            }
+            finally { tutor.Close(); host.Close(); }
+        }
+
+        private static void TutorOldRecognitionCannotChangeNewSession()
+        {
+            var recognition = new CoverageRecognition { Delay = true }; var capture = new CoverageCapture();
+            var tutor = CreateCoverageTutor(recognition, capture);
+            try
+            {
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                Task old = (Task)Call(tutor, "FinishRecordingAsync");
+                WaitForTask((Task)Call(tutor, "RestartSessionAsync", (Task)null));
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                recognition.Complete("Old transcript."); WaitForTask(old);
+                Assert(capture.IsRecording && !tutor.MicrophoneSelector.IsEnabled && !tutor.CalibrateButton.IsEnabled &&
+                    tutor.RecognitionReviewStrip.Visibility == Visibility.Collapsed &&
+                    Get<object>(tutor, "_recordButtonState").ToString() == "Recording",
+                    "Old recognition changed the new recording after restart.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static PronunciationScoreSummary CoverageScore(bool weak = false) => new PronunciationScoreSummary(95, 95, 100, 95, "Coverage scorer",
+            Enumerable.Range(0, 4).Select(index => new WordPronunciationScore("word" + index, weak && index == 0 ? 55 : 95,
+                TimeSpan.Zero, TimeSpan.FromSeconds(1), weak && index == 0 ? PronunciationWordStatus.NeedsPractice : PronunciationWordStatus.Good)));
+
+        private static void TutorOldCaptureStopCannotChangeNewSession()
+        {
+            var recognition = new CoverageRecognition(); var capture = new CoverageCapture { DelayNextStop = true };
+            var tutor = CreateCoverageTutor(recognition, capture);
+            try
+            {
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                Task old = (Task)Call(tutor, "FinishRecordingAsync");
+                WaitForTask((Task)Call(tutor, "RestartSessionAsync", (Task)null));
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                capture.CompleteStop(); WaitForTask(old);
+                Assert(capture.IsRecording && recognition.Calls == 0 && !tutor.MicrophoneSelector.IsEnabled &&
+                    Get<object>(tutor, "_recordButtonState").ToString() == "Recording" && capture.DelayedStopToken.IsCancellationRequested,
+                    "Old capture stop submitted a transcript or changed the new recording.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void PracticeScoringRewardsMatchResult()
+        {
+            foreach (int scenario in new[] { 0, 1, 2, 3, 4 })
+            {
+                var pronunciation = new CoveragePronunciation { Summary = CoverageScore(scenario == 1), Rejected = scenario == 2 };
+                if (scenario == 3) pronunciation.Summary = new PronunciationScoreSummary(74, 74, 100, 95, "Coverage", CoverageScore().Words);
+                if (scenario == 4) pronunciation.Summary = new PronunciationScoreSummary(95, 95, 99.9, 95, "Coverage", CoverageScore().Words);
+                var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), pronunciation);
+                try
+                {
+                    tutor.EnterPracticeModeFromExternal("I have three books.");
+                    var clip = CoverageCapture.Clip;
+                    Task<bool> scoring = (Task<bool>)Call(tutor, "ProcessPracticeAsync", "I have three books.", clip,
+                        AudioQualityAnalyzer.Analyze(clip, null), "I have three books.",
+                        new SpeechRecognitionRequest(clip, SpeechLanguage.English, Get<Guid>(tutor, "_sessionId"), Guid.NewGuid(), 1));
+                    WaitForTask(scoring);
+                    Assert(scoring.Result == (scenario == 0) && Get<int>(tutor, "_energyStars") == (scenario == 0 ? 3 : 0),
+                        "Practice UI awarded incorrect stars or passed a weak/rejected read.");
+                    if (scenario == 4) Assert(tutor.SessionStatusText.Text.Contains("完整度") &&
+                        !tutor.SessionStatusText.Text.Contains("未达到 75"), "Incomplete reading was incorrectly described as a low overall score.");
+                }
+                finally { tutor.Close(); }
+            }
+        }
+
+        private static void PracticeScoringRejectsOldSession()
+        {
+            var pronunciation = new CoveragePronunciation { Delay = true, Summary = CoverageScore() };
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), pronunciation);
+            try
+            {
+                var clip = CoverageCapture.Clip;
+                Task<bool> scoring = (Task<bool>)Call(tutor, "ProcessPracticeAsync", "I have three books.", clip,
+                    AudioQualityAnalyzer.Analyze(clip, null), "I have three books.", new SpeechRecognitionRequest(clip, SpeechLanguage.English));
+                WaitForTask((Task)Call(tutor, "RestartSessionAsync", (Task)null));
+                pronunciation.Complete(); WaitForTask(scoring);
+                Assert(!scoring.Result && Get<int>(tutor, "_energyStars") == 0 && Get<IEnumerable>(tutor, "_cards").Cast<object>().Count() == 0,
+                    "Late pronunciation score changed a restarted session.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void PkKeepsBestAttemptsAndResets()
+        {
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture());
+            try
+            {
+                tutor.EnterPracticeModeFromExternal("I have three books."); tutor.StartPkMode();
+                tutor.RecordPkAttempt("Alice", CoverageScore());
+                tutor.RecordPkAttempt("alice", new PronunciationScoreSummary(80, 80, 100, 80, "Coverage", CoverageScore().Words));
+                tutor.RecordPkAttempt("Bob", CoverageScore());
+                object[] scores = Get<IEnumerable>(tutor, "_pkScores").Cast<object>().ToArray();
+                Assert(scores.Length == 2 && scores.All(s => AiCardProperty<double>(s, "OverallScore") == 95), "PK lost a best attempt or duplicated a student.");
+                Call(tutor, "ExitPracticeMode");
+                Assert(!Get<bool>(tutor, "_isPkModeActive") && Get<IEnumerable>(tutor, "_pkScores").Cast<object>().Count() == 0,
+                    "Exiting practice retained PK state.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void OfflineWavBatchContinuesAfterInvalidFile()
+        {
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), new CoveragePronunciation { Summary = CoverageScore() });
+            try
+            {
+                string first = Path.Combine(_directory, "Alice.wav"), bad = Path.Combine(_directory, "broken.wav"), last = Path.Combine(_directory, "Bob.wav");
+                File.WriteAllBytes(first, BuildMinimalPcm16Wav(16000, 16000)); File.WriteAllText(bad, "broken"); File.WriteAllBytes(last, BuildMinimalPcm16Wav(16000, 16000));
+                Task<int> batch = tutor.AssessOfflineWavFilesAsync(new[] { first, bad, last }, "I have three books."); WaitForTask(batch);
+                Assert(batch.Result == 2 && tutor.ConversationPanel.Children.Count == 2, "Invalid WAV prevented later valid submissions from grading.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void ContinuousDialogueSubmitsAfterSpeechAndCancelsListen()
+        {
+            var recognition = new CoverageRecognition(); var capture = new CoverageCapture(); var tutor = CreateCoverageTutor(recognition, capture);
+            try
+            {
+                SetAiField(tutor, "_continuousDialogueMode", true);
+                tutor.ConfirmBeforeSendCheckBox.IsChecked = true;
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                SetAiField(tutor, "_recordingStartedUtc", DateTime.UtcNow.AddSeconds(-5));
+                Call(tutor, "OnContinuousDialogueLevelChanged", 0.0, 0.0);
+                Assert(capture.IsRecording, "Initial silence submitted an empty conversation turn.");
+                Call(tutor, "OnContinuousDialogueLevelChanged", 0.1, 0.2);
+                SetAiField(tutor, "_continuousLastVoiceUtc", DateTime.UtcNow.AddSeconds(-3));
+                Call(tutor, "OnContinuousDialogueLevelChanged", 0.0, 0.0);
+                WaitAiBackground(tutor);
+                Assert(!capture.IsRecording && recognition.Calls == 1 && tutor.RecognitionReviewStrip.Visibility == Visibility.Visible,
+                    "Continuous speech pause did not submit exactly one turn. recording=" + capture.IsRecording + " calls=" + recognition.Calls);
+                Call(tutor, "ScheduleContinuousAutoListenIfEnabled", Get<Guid>(tutor, "_sessionId"));
+                Assert(Get<object>(tutor, "_continuousAutoListenCts") != null, "Continuous listening was not scheduled.");
+                Call(tutor, "CancelContinuousAutoListen"); WaitAiBackground(tutor);
+                Assert(!capture.IsRecording && Get<object>(tutor, "_continuousAutoListenCts") == null, "Canceled auto-listening started another recording.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void OfflineWavBatchRejectsOldSession()
+        {
+            var pronunciation = new CoveragePronunciation { Delay = true, Summary = CoverageScore() };
+            var recognition = new CoverageRecognition();
+            var tutor = CreateCoverageTutor(recognition, new CoverageCapture(), pronunciation);
+            try
+            {
+                string first = Path.Combine(_directory, "batch-old-first.wav"), second = Path.Combine(_directory, "batch-old-second.wav");
+                File.WriteAllBytes(first, BuildMinimalPcm16Wav(16000, 16000)); File.WriteAllBytes(second, BuildMinimalPcm16Wav(16000, 16000));
+                Task<int> batch = tutor.AssessOfflineWavFilesAsync(new[] { first, second }, "I have three books.");
+                WaitForTask((Task)Call(tutor, "RestartSessionAsync", (Task)null));
+                pronunciation.Complete(); WaitForTask(batch);
+                Assert(batch.Result == 0 && recognition.Calls == 1 && Get<IEnumerable>(tutor, "_cards").Cast<object>().Count() == 0 &&
+                    tutor.SessionStatusText.Text.Contains("新对话"), "Old WAV batch modified the restarted session or graded another file.");
+            }
+            finally { tutor.Close(); }
+        }
+
+        private static void WavLoaderRejectsMalformedChunks()
+        {
+            foreach (int scenario in new[] { 0, 1, 2, 3, 4, 5 })
+            {
+                byte[] bytes = BuildMinimalPcm16Wav(16000, 16000);
+                if (scenario == 0) Array.Copy(BitConverter.GetBytes(64000), 0, bytes, 40, 4);
+                if (scenario == 1) Array.Copy(BitConverter.GetBytes(4), 0, bytes, 16, 4);
+                if (scenario == 2) Array.Copy(BitConverter.GetBytes(-1), 0, bytes, 40, 4);
+                if (scenario == 3) Array.Copy(BitConverter.GetBytes(bytes.Length + 100), 0, bytes, 4, 4);
+                if (scenario == 4) Array.Copy(BitConverter.GetBytes(28), 0, bytes, 4, 4);
+                if (scenario == 5) Array.Copy(BitConverter.GetBytes(0), 0, bytes, 40, 4);
+                bool rejected = false;
+                try { WavAudioClipLoader.LoadFromBytes(bytes); } catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Malformed WAV chunk accepted in scenario " + scenario);
+            }
+        }
+
+        private static void WavLoaderAcceptsAdditionalChunks()
+        {
+            byte[] original = BuildMinimalPcm16Wav(16000, 16000);
+            var bytes = original.ToList();
+            bytes.InsertRange(36, new byte[] { (byte)'J', (byte)'U', (byte)'N', (byte)'K', 3, 0, 0, 0, 1, 2, 3, 0 });
+            byte[] withJunk = bytes.ToArray();
+            Array.Copy(BitConverter.GetBytes(withJunk.Length - 8), 0, withJunk, 4, 4);
+            AudioClip clip = WavAudioClipLoader.LoadFromBytes(withJunk);
+            Assert(clip.SampleRate == 16000 && clip.Duration == TimeSpan.FromSeconds(1), "Odd-size optional WAV chunk changed valid PCM loading.");
+            bytes = original.ToList(); bytes.InsertRange(36, new byte[] { 0, 0 });
+            byte[] extendedFmt = bytes.ToArray();
+            Array.Copy(BitConverter.GetBytes(18), 0, extendedFmt, 16, 4);
+            Array.Copy(BitConverter.GetBytes(extendedFmt.Length - 8), 0, extendedFmt, 4, 4);
+            clip = WavAudioClipLoader.LoadFromBytes(extendedFmt);
+            Assert(clip.Duration == TimeSpan.FromSeconds(1), "Extended PCM format chunk was rejected.");
+        }
+
+        private sealed class CoverageCapture : IAudioCaptureService
+        {
+            public static readonly AudioClip Clip = new AudioClip(BuildMinimalPcm16Wav(16000, 16000), 16000, 1, 16, TimeSpan.FromSeconds(1));
+            public event EventHandler<AudioLevelChangedEventArgs> LevelChanged { add { } remove { } }
+            public bool IsRecording { get; private set; }
+            public bool Disposed;
+            public bool StartFailure;
+            public bool DelayNextStop;
+            public CancellationToken DelayedStopToken;
+            private readonly TaskCompletionSource<AudioClip> _pendingStop = new TaskCompletionSource<AudioClip>();
+            public string DeviceName => "Coverage microphone";
+            public void StartRecording() { if (StartFailure) throw new IOException("Device unavailable"); IsRecording = true; }
+            public Task<AudioClip> GetSnapshotAsync(CancellationToken token) => Task.FromResult(Clip);
+            public Task<AudioClip> StopRecordingAsync(CancellationToken token)
+            {
+                IsRecording = false;
+                if (DelayNextStop) { DelayNextStop = false; DelayedStopToken = token; return _pendingStop.Task; }
+                return Task.FromResult(Clip);
+            }
+            public void CompleteStop() => _pendingStop.SetResult(Clip);
+            public void CancelRecording() => IsRecording = false;
+            public void Dispose() { Disposed = true; IsRecording = false; }
+        }
+
+        private sealed class CoverageRecognition : ISpeechRecognitionService
+        {
+            public string Text = "I have three books.";
+            public int Calls;
+            public Exception Failure;
+            public bool Delay;
+            private SpeechRecognitionRequest _request;
+            private readonly TaskCompletionSource<SpeechRecognitionResult> _pending = new TaskCompletionSource<SpeechRecognitionResult>();
+            public Task<SpeechRecognitionResult> TranscribeAsync(SpeechRecognitionRequest request, CancellationToken token)
+            {
+                Calls++; _request = request;
+                if (Failure != null) return Task.FromException<SpeechRecognitionResult>(Failure);
+                return Delay ? _pending.Task : Task.FromResult(Result(request, Text));
+            }
+            public void Complete(string text) => _pending.SetResult(Result(_request, text));
+            private static SpeechRecognitionResult Result(SpeechRecognitionRequest request, string text) => new SpeechRecognitionResult(request, text, SpeechLanguage.English, null, TimeSpan.Zero);
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
+        }
+
+        private sealed class CoveragePronunciation : IPronunciationAssessmentService
+        {
+            public PronunciationScoreSummary Summary;
+            public bool Rejected, Delay;
+            private PronunciationAssessmentRequest _request;
+            private readonly TaskCompletionSource<PronunciationAssessmentResult> _pending = new TaskCompletionSource<PronunciationAssessmentResult>();
+            public Task<PronunciationAssessmentResult> AssessAsync(PronunciationAssessmentRequest request, CancellationToken token)
+            { _request = request; return Delay ? _pending.Task : Task.FromResult(Result()); }
+            private PronunciationAssessmentResult Result() => new PronunciationAssessmentResult(_request,
+                Rejected ? PronunciationAssessmentStatus.AudioRejected : PronunciationAssessmentStatus.Completed,
+                Rejected ? "Rejected audio" : "Complete", Array.Empty<PronunciationFeedback>(), TimeSpan.Zero, Rejected ? null : Summary);
+            public void Complete() => _pending.SetResult(Result());
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
+        }
+
+        private sealed class CoverageConversation : ILocalConversationService
+        {
+            public int Calls;
+            public string LastText;
+            public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken token) => ReplyAsync(request, null, token);
+            public Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> progress, CancellationToken token)
+            { Calls++; LastText = request.StudentText; return Task.FromResult(new TutorReply(request, "Hello. How are you?", TimeSpan.Zero)); }
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
+        }
+    }
+}

@@ -1,4 +1,5 @@
 using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 using System;
@@ -22,11 +23,13 @@ namespace Whiteboard.App
         private DispatcherTimer _voiceLimitTimer;
         private IAudioCaptureService _voiceCapture;
         private CancellationTokenSource _voiceSessionCts;
+        private CancellationTokenSource _voicePreviewAsrCts;
         private CancellationTokenSource _voicePreviewCts;
         private CancellationTokenSource _speakCts;
         private Task _activePreviewTask = Task.CompletedTask;
         private DateTime _voiceStartedUtc;
         private string _lastPreviewTranscript = string.Empty;
+        private string _lastTranslatedPreviewTranscript = string.Empty;
         private bool _isVoiceRecording;
         private bool _isFinishingVoice;
         private bool _isSpeakingTranslation;
@@ -123,6 +126,7 @@ namespace Whiteboard.App
             _voiceSessionCts = new CancellationTokenSource();
             _isVoiceRecording = true;
             _lastPreviewTranscript = string.Empty;
+            _lastTranslatedPreviewTranscript = string.Empty;
             _voiceStartedUtc = DateTime.UtcNow;
             _turnId = Guid.NewGuid();
 
@@ -172,23 +176,35 @@ namespace Whiteboard.App
         {
             IAudioCaptureService capture = _voiceCapture;
             CancellationTokenSource sessionCts = _voiceSessionCts;
+            Guid turnId = _turnId;
+            long asrRevision = _revision;
             if (capture == null || sessionCts == null || sessionCts.IsCancellationRequested || !_isVoiceRecording)
                 return;
 
+            CancellationTokenSource previewAsrCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+            _voicePreviewAsrCts?.Cancel();
+            _voicePreviewAsrCts?.Dispose();
+            _voicePreviewAsrCts = previewAsrCts;
+
             try
             {
-                AudioClip snapshot = await capture.GetSnapshotAsync(sessionCts.Token);
+                AudioClip snapshot = await capture.GetSnapshotAsync(previewAsrCts.Token);
                 if (snapshot == null || snapshot.Duration < TimeSpan.FromMilliseconds(350) ||
-                    !_isVoiceRecording || sessionCts.IsCancellationRequested)
+                    !_isVoiceRecording || previewAsrCts.IsCancellationRequested ||
+                    !IsCurrentVoiceResult(sessionCts, turnId, asrRevision))
                     return;
 
                 SpeechLanguage lang = MapDirectionToSpeechLanguage(_selectedDirection);
-                var asrRequest = new SpeechRecognitionRequest(snapshot, lang, _sessionId, _turnId, _revision);
-                SpeechRecognitionResult asrResult = await _services.SpeechRecognition.TranscribeAsync(asrRequest, sessionCts.Token);
-                if (!_isVoiceRecording || sessionCts.IsCancellationRequested) return;
+                var asrRequest = new SpeechRecognitionRequest(snapshot, lang, _sessionId, turnId, asrRevision);
+                SpeechRecognitionResult asrResult = await _services.SpeechRecognition.TranscribeAsync(asrRequest, previewAsrCts.Token);
+                if (!_isVoiceRecording || previewAsrCts.IsCancellationRequested ||
+                    !IsCurrentVoiceResult(sessionCts, turnId, asrRevision)) return;
 
                 string text = (asrResult?.Text ?? string.Empty).Trim();
-                if (string.IsNullOrEmpty(text) || string.Equals(text, _lastPreviewTranscript, StringComparison.Ordinal))
+                if (string.IsNullOrEmpty(text) ||
+                    (string.Equals(text, _lastPreviewTranscript, StringComparison.Ordinal) &&
+                     (!_services.EnableLivePreviewTranslation ||
+                      string.Equals(text, _lastTranslatedPreviewTranscript, StringComparison.Ordinal))))
                     return;
 
                 _lastPreviewTranscript = text;
@@ -197,8 +213,6 @@ namespace Whiteboard.App
                 InputText.CaretIndex = InputText.Text.Length;
                 _suppressTextChanged = false;
 
-                // Plan A: When high-accuracy HY-MT1.5 or online API handles final translation, skip
-                // low-quality intermediate Marian previews during live dictation to prevent translation flicker.
                 if (!_services.EnableLivePreviewTranslation || _services.PreviewTranslation == null)
                 {
                     TranslationStatusText.Text = "正在听写，松手后自动高精度翻译…";
@@ -206,23 +220,34 @@ namespace Whiteboard.App
                     return;
                 }
 
-                // Latest-Wins live preview translation using fast low-latency preview provider (offline Marian)
+                K12SafetyDecision safety = K12ContentGuard.CheckTranslationInput(text);
+                if (!safety.IsAllowed)
+                {
+                    TranslationText.Text = safety.UserNotice;
+                    TranslationStatusText.Text = "K12 课堂安全护栏";
+                    UpdateActionButtonsState();
+                    return;
+                }
+
+                // Timer ticks serialize previews and unchanged transcripts do not submit again.
                 _voicePreviewCts?.Cancel();
                 _voicePreviewCts?.Dispose();
                 var previewCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
                 _voicePreviewCts = previewCts;
 
                 long previewRev = ++_revision;
-                var previewReq = new TranslationRequest(text, _selectedDirection, _sessionId, _turnId, previewRev);
+                var previewReq = new TranslationRequest(text, _selectedDirection, _sessionId, turnId, previewRev);
                 TranslationResult previewResult = await _services.PreviewTranslation.TranslateAsync(previewReq, previewCts.Token);
-                if (previewCts.IsCancellationRequested || !_isVoiceRecording || previewRev != _revision)
+                if (previewCts.IsCancellationRequested || !_isVoiceRecording ||
+                    !IsCurrentVoiceResult(sessionCts, turnId, previewRev))
                     return;
 
                 if (previewResult != null && !string.IsNullOrWhiteSpace(previewResult.TranslatedText))
                 {
                     _lastAppliedDirection = previewResult.Direction;
                     TranslationText.Text = previewResult.TranslatedText;
-                    string previewTag = TutorK12Helpers.FormatOnlineEngineTag(previewResult.ProviderName);
+                    _lastTranslatedPreviewTranscript = text;
+                    string previewTag = TutorK12Helpers.FormatEngineDisplayTag(previewResult.ProviderName);
                     TranslationStatusText.Text = string.IsNullOrEmpty(previewTag)
                         ? "实时预览"
                         : "实时预览 · " + previewTag;
@@ -247,10 +272,14 @@ namespace Whiteboard.App
             _voiceClockTimer.Stop();
             _voiceLimitTimer.Stop();
 
+            _voicePreviewAsrCts?.Cancel();
             _voicePreviewCts?.Cancel();
             IAudioCaptureService capture = _voiceCapture;
             _voiceCapture = null;
             CancellationTokenSource sessionCts = _voiceSessionCts;
+            CancellationToken sessionToken = sessionCts?.Token ?? CancellationToken.None;
+            Guid turnId = _turnId;
+            long finalRevision = ++_revision;
 
             ApplyVoiceButtonVisual(isRecording: false);
             VoiceTranslateButton.IsEnabled = false;
@@ -264,7 +293,7 @@ namespace Whiteboard.App
                 {
                     try
                     {
-                        finalClip = await capture.StopRecordingAsync(sessionCts?.Token ?? CancellationToken.None);
+                        finalClip = await capture.StopRecordingAsync(sessionToken);
                     }
                     finally
                     {
@@ -272,20 +301,20 @@ namespace Whiteboard.App
                     }
                 }
 
-                if (_closing) return;
+                if (!IsCurrentVoiceResult(sessionCts, turnId, finalRevision)) return;
 
                 string finalText = _lastPreviewTranscript;
                 if (finalClip != null && finalClip.Duration >= TimeSpan.FromMilliseconds(200))
                 {
                     SpeechLanguage lang = MapDirectionToSpeechLanguage(_selectedDirection);
-                    var finalAsrReq = new SpeechRecognitionRequest(finalClip, lang, _sessionId, _turnId, ++_revision);
+                    var finalAsrReq = new SpeechRecognitionRequest(finalClip, lang, _sessionId, turnId, finalRevision);
                     SpeechRecognitionResult asrResult = await _services.SpeechRecognition.TranscribeAsync(
-                        finalAsrReq, sessionCts?.Token ?? CancellationToken.None);
+                        finalAsrReq, sessionToken);
                     if (!string.IsNullOrWhiteSpace(asrResult?.Text))
                         finalText = asrResult.Text.Trim();
                 }
 
-                if (_closing) return;
+                if (!IsCurrentVoiceResult(sessionCts, turnId, finalRevision)) return;
                 VoiceStatusPill.Visibility = Visibility.Collapsed;
 
                 if (string.IsNullOrWhiteSpace(finalText))
@@ -308,7 +337,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                if (!_closing)
+                if (IsCurrentVoiceResult(sessionCts, turnId, finalRevision))
                 {
                     StatusText.Text = "语音翻译失败，可重试";
                     TranslationStatusText.Text = ex.Message;
@@ -317,27 +346,45 @@ namespace Whiteboard.App
             }
             finally
             {
-                _isFinishingVoice = false;
-                if (!_closing)
+                if (ReferenceEquals(_voiceSessionCts, sessionCts))
                 {
-                    VoiceStatusPill.Visibility = Visibility.Collapsed;
-                    VoiceTranslateButton.IsEnabled = _services.CanUseVoiceInput;
-                    SwapDirectionButton.IsEnabled = true;
-                    TranslateButton.IsEnabled = true;
-                    UpdateActionButtonsState();
+                    _voiceSessionCts = null;
+                    _isFinishingVoice = false;
+                    if (!_closing)
+                    {
+                        VoiceStatusPill.Visibility = Visibility.Collapsed;
+                        VoiceTranslateButton.IsEnabled = _services.CanUseVoiceInput;
+                        SwapDirectionButton.IsEnabled = true;
+                        TranslateButton.IsEnabled = true;
+                        UpdateActionButtonsState();
+                    }
                 }
+                sessionCts?.Dispose();
             }
         }
 
+        private bool IsCurrentVoiceResult(CancellationTokenSource sessionCts, Guid turnId, long revision) =>
+            !_closing && sessionCts != null && !sessionCts.IsCancellationRequested &&
+            ReferenceEquals(_voiceSessionCts, sessionCts) && turnId == _turnId && revision == _revision;
+
         private void CancelVoiceIfActive()
         {
-            if (!_isVoiceRecording && _voiceCapture == null) return;
+            if (!_isVoiceRecording && !_isFinishingVoice && _voiceCapture == null && _voiceSessionCts == null) return;
+            bool wasFinishing = _isFinishingVoice;
             _isVoiceRecording = false;
+            _isFinishingVoice = false;
+            _activePreviewTask = Task.CompletedTask;
             _voicePreviewTimer?.Stop();
             _voiceClockTimer?.Stop();
             _voiceLimitTimer?.Stop();
+            _voicePreviewAsrCts?.Cancel();
             _voicePreviewCts?.Cancel();
-            _voiceSessionCts?.Cancel();
+            CancellationTokenSource sessionCts = _voiceSessionCts;
+            _voiceSessionCts = null;
+            sessionCts?.Cancel();
+            // Pending finalization owns its source until completion. A canceled old operation
+            // must not dispose or reset the recording state of a newly started session.
+            if (!wasFinishing) sessionCts?.Dispose();
 
             IAudioCaptureService capture = _voiceCapture;
             _voiceCapture = null;
@@ -483,6 +530,8 @@ namespace Whiteboard.App
                 _voiceLimitTimer.Tick -= VoiceLimitTimer_Tick;
             }
 
+            _voicePreviewAsrCts?.Dispose();
+            _voicePreviewAsrCts = null;
             _voicePreviewCts?.Dispose();
             _voicePreviewCts = null;
             _voiceSessionCts?.Dispose();

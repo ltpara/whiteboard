@@ -153,6 +153,55 @@ namespace Whiteboard.App.Tests
             Call(main, "RunEnglishPractice_Click", null, new RoutedEventArgs());
             Call(main, "ExitTeachingMode");
 
+            // Accent consistency: default English voice is British (Emma 21), matching the British IPA
+            // dictionary; legacy saved phonetics are normalized on word cards; engine tags are explicit.
+            Assert(TutorVoiceSettingsStore.KokoroPresets[0].SpeakerId == 21 &&
+                ClassroomAi.Sherpa.KokoroEnglishPhonemizer.IsBritishSpeaker(TutorVoiceSettingsStore.KokoroPresets[0].SpeakerId) &&
+                new TutorVoiceSettingsStore(Path.Combine(_directory, "voice-default.json")).Load().SpeakerId == 21,
+                "The default English voice must be the British Emma speaker matching the British IPA dictionary.");
+            var legacyPractice = new BoardEnglishPractice
+            {
+                Words = new List<BoardEnglishWord>
+                {
+                    new BoardEnglishWord { Word = "apple", Phonetic = "'æpl", Translation = "n. 苹果" }
+                }
+            };
+            List<BoardElement> legacyCards = EnglishWordPracticeBuilder.CreateElements(legacyPractice, 960, 540);
+            Assert(legacyCards.Count == 1 && legacyCards[0].Content.Contains("/ˈæpl/") &&
+                legacyCards[0].RichText != null && legacyCards[0].RichText.Paragraphs[1].Runs[0].Text == "/ˈæpl/",
+                "Legacy ASCII phonetics must be normalized to IPA on generated word cards.");
+            Assert(TutorK12Helpers.FormatOnlineEngineTag("本地 Gemma4") == string.Empty &&
+                TutorK12Helpers.FormatEngineDisplayTag("本地 Gemma4") == "本地 Gemma" &&
+                TutorK12Helpers.FormatEngineDisplayTag("本地 HY-MT") == "本地 HY-MT" &&
+                TutorK12Helpers.FormatEngineDisplayTag("离线 Marian") == "离线 Marian" &&
+                TutorK12Helpers.FormatEngineDisplayTag("在线 API (deepseek-chat)") == "online" &&
+                TutorK12Helpers.FormatEngineDisplayTag("本地声学评测 (Wav2Vec2-GOP)") == "离线声学评测",
+                "Engine display tags must distinguish local engines while keeping online-mode detection strict.");
+
+            // Editor window & Chinese dictation window work through offline neural TTS without Windows voice packs.
+            var neuralEditor = new EnglishWordPracticeEditorWindow(null,
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), hasNeuralSpeechModel: true);
+            neuralEditor.Show();
+            neuralEditor.Hide();
+            Assert(neuralEditor.SpeakButton.IsEnabled && neuralEditor.DictionaryStatusText.Text.Contains("神经语音"),
+                "Word practice editor must enable pronunciation via offline neural TTS even without a Windows English voice.");
+            neuralEditor.Close();
+
+            var dictationPractice = new BoardPoemPractice
+            {
+                Title = "静夜思",
+                Author = "李白",
+                Lines = new List<string> { "床前明月光" },
+                DictationWords = new List<string> { "明月" }
+            };
+            var neuralDictation = new WordDictationWindow(dictationPractice,
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), hasNeuralChineseSpeech: true);
+            neuralDictation.Show();
+            neuralDictation.Hide();
+            Assert(neuralDictation.ReadWordButton.IsEnabled && neuralDictation.VoiceStatusText.Text.Contains("神经语音"),
+                "Word dictation window must enable reading via offline neural Chinese TTS without a Windows Chinese voice.");
+            neuralDictation.Close();
+
             var customEntry = new EnglishWordEntryEditorWindow();
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {

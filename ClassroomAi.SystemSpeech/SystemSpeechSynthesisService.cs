@@ -77,8 +77,18 @@ namespace ClassroomAi.SystemSpeech
             using (var synthesizer = new SpeechSynthesizer())
             using (var output = new MemoryStream())
             {
-                SelectVoiceForText(synthesizer, text);
-                synthesizer.Rate = _options.Rate;
+                int effectiveRate = _options.Rate;
+                if (_options.SpeedProvider != null)
+                {
+                    try { effectiveRate = SystemSpeechSynthesisOptions.MapSpeedToSapiRate(_options.SpeedProvider()); }
+                    catch { effectiveRate = _options.Rate; }
+                }
+                synthesizer.Rate = effectiveRate;
+
+                PromptBuilder mixedPrompt = TryBuildMixedLanguagePrompt(synthesizer, text);
+                if (mixedPrompt == null)
+                    SelectVoiceForText(synthesizer, text);
+
                 synthesizer.SetOutputToWaveStream(output);
                 var completed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
                 EventHandler<SpeakCompletedEventArgs> handler = (sender, args) =>
@@ -98,7 +108,10 @@ namespace ClassroomAi.SystemSpeech
                         catch (ObjectDisposedException) { }
                     }))
                     {
-                        synthesizer.SpeakAsync(text);
+                        if (mixedPrompt != null)
+                            synthesizer.SpeakAsync(mixedPrompt);
+                        else
+                            synthesizer.SpeakAsync(text);
                         Exception error = await completed.Task.ConfigureAwait(false);
                         cancellationToken.ThrowIfCancellationRequested();
                         if (error != null)
@@ -128,6 +141,60 @@ namespace ClassroomAi.SystemSpeech
                 stopwatch.Stop();
                 return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed);
             }
+        }
+
+        private PromptBuilder TryBuildMixedLanguagePrompt(SpeechSynthesizer synthesizer, string text)
+        {
+            IReadOnlyList<(string Segment, bool IsChinese)> runs =
+                LanguageRoutingSpeechSynthesisService.SplitIntoLanguageRuns(text);
+            if (runs.Count <= 1) return null;
+
+            string zhVoice = FindInstalledVoiceName(synthesizer, "zh", "zh-CN");
+            string enVoice = ResolveEnglishVoiceName(synthesizer);
+            if (string.IsNullOrEmpty(zhVoice) || string.IsNullOrEmpty(enVoice))
+                return null;
+
+            var builder = new PromptBuilder();
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (i > 0)
+                    builder.AppendBreak(TimeSpan.FromMilliseconds(110));
+                builder.StartVoice(runs[i].IsChinese ? zhVoice : enVoice);
+                builder.AppendText(runs[i].Segment);
+                builder.EndVoice();
+            }
+            return builder;
+        }
+
+        private static string FindInstalledVoiceName(SpeechSynthesizer synthesizer, string culturePrefix, string preferredCulture)
+        {
+            string fallback = null;
+            foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+            {
+                if (!installedVoice.Enabled ||
+                    !installedVoice.VoiceInfo.Culture.Name.StartsWith(culturePrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(installedVoice.VoiceInfo.Culture.Name, preferredCulture, StringComparison.OrdinalIgnoreCase))
+                    return installedVoice.VoiceInfo.Name;
+                if (fallback == null)
+                    fallback = installedVoice.VoiceInfo.Name;
+            }
+            return fallback;
+        }
+
+        private string ResolveEnglishVoiceName(SpeechSynthesizer synthesizer)
+        {
+            if (!string.IsNullOrWhiteSpace(_options.VoiceName))
+            {
+                foreach (InstalledVoice installedVoice in synthesizer.GetInstalledVoices())
+                {
+                    if (installedVoice.Enabled &&
+                        string.Equals(installedVoice.VoiceInfo.Name, _options.VoiceName, StringComparison.OrdinalIgnoreCase) &&
+                        installedVoice.VoiceInfo.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                        return installedVoice.VoiceInfo.Name;
+                }
+            }
+            return FindInstalledVoiceName(synthesizer, "en", "en-US");
         }
 
         private void SelectVoiceForText(SpeechSynthesizer synthesizer, string text)

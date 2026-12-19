@@ -1,6 +1,10 @@
+using ClassroomAi.Core.Conversation;
+using ClassroomAi.Core.Speech;
 using System;
 using System.Linq;
 using System.Speech.Synthesis;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -13,6 +17,11 @@ namespace Whiteboard.App
         private readonly BoardEnglishPractice _practice;
         private readonly SpeechSynthesizer _speech;
         private readonly VoiceInfo _englishVoice;
+        private readonly ILocalSpeechSynthesisService _sharedSpeechSynthesis;
+        private readonly IAudioPlaybackService _audioPlayback;
+        private readonly bool _useNeuralOrSharedSpeech;
+        private CancellationTokenSource _speakCts;
+        private bool _closing;
         private int _cardIndex;
         private int _dictationIndex;
         private int _correct;
@@ -20,23 +29,43 @@ namespace Whiteboard.App
         private bool _showMeaning;
 
         public EnglishWordPracticeWindow(BoardEnglishPractice practice)
+            : this(practice, null, null, false)
+        {
+        }
+
+        internal EnglishWordPracticeWindow(
+            BoardEnglishPractice practice,
+            ILocalSpeechSynthesisService sharedSpeechSynthesis,
+            IAudioPlaybackService audioPlayback,
+            bool hasNeuralSpeechModel)
         {
             InitializeComponent();
             _practice = practice ?? throw new ArgumentNullException(nameof(practice));
             _practice.Validate();
+            _sharedSpeechSynthesis = sharedSpeechSynthesis;
+            _audioPlayback = audioPlayback;
+            _useNeuralOrSharedSpeech = sharedSpeechSynthesis != null && audioPlayback != null && hasNeuralSpeechModel;
+
             _speech = new SpeechSynthesizer();
             _englishVoice = _speech.GetInstalledVoices().Where(voice => voice.Enabled &&
                     voice.VoiceInfo.Culture.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
                 .Select(voice => voice.VoiceInfo).FirstOrDefault();
-            VoiceStatusText.Text = _englishVoice == null
-                ? "本机没有英语语音，可以由教师读出单词。"
-                : "使用本机英语语音离线朗读。";
+
+            bool canSpeak = _useNeuralOrSharedSpeech || _englishVoice != null;
+            VoiceStatusText.Text = _useNeuralOrSharedSpeech
+                ? "使用离线英语神经语音清晰朗读。"
+                : (_englishVoice != null
+                    ? "使用本机英语语音离线朗读。"
+                    : "本机没有英语语音，可以由教师读出单词。");
             DictationVoiceStatusText.Text = VoiceStatusText.Text;
-            CardSpeakButton.IsEnabled = _englishVoice != null;
-            DictationSpeakButton.IsEnabled = _englishVoice != null;
+            CardSpeakButton.IsEnabled = canSpeak;
+            DictationSpeakButton.IsEnabled = canSpeak;
             HeadingText.Text = _practice.Title;
             Closed += (sender, args) =>
             {
+                _closing = true;
+                CancelActiveSharedSpeech();
+                try { _audioPlayback?.Dispose(); } catch { }
                 _speech.SpeakAsyncCancelAll();
                 _speech.Dispose();
             };
@@ -129,7 +158,7 @@ namespace Whiteboard.App
         {
             BoardEnglishWord word = _practice.Words[_cardIndex];
             CardWordText.Text = word.Word;
-            CardPhoneticText.Text = "/" + word.Phonetic + "/";
+            CardPhoneticText.Text = "/" + EnglishDictionaryStore.NormalizePhoneticToIpa(word.Phonetic) + "/";
             CardTranslationText.Text = word.Translation;
             CardDefinitionText.Text = word.Definition;
             ProgressText.Text = (_cardIndex + 1) + " / " + _practice.Words.Count;
@@ -182,12 +211,62 @@ namespace Whiteboard.App
             if (!_answered) AnswerTextBox.Focus();
         }
 
+        private void CancelActiveSharedSpeech()
+        {
+            CancellationTokenSource cts = _speakCts;
+            _speakCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+            try { _audioPlayback?.Stop(); } catch { }
+        }
+
         private void Speak(string word)
         {
-            if (_englishVoice == null || string.IsNullOrWhiteSpace(word)) return;
+            if (string.IsNullOrWhiteSpace(word) || _closing) return;
+            if (_useNeuralOrSharedSpeech)
+            {
+                _ = SpeakWithSharedTtsAsync(word.Trim());
+                return;
+            }
+            if (_englishVoice == null) return;
             _speech.SpeakAsyncCancelAll();
             _speech.SelectVoice(_englishVoice.Name);
             _speech.SpeakAsync(word);
+        }
+
+        private async Task SpeakWithSharedTtsAsync(string word)
+        {
+            CancelActiveSharedSpeech();
+            var cts = new CancellationTokenSource();
+            _speakCts = cts;
+            try
+            {
+                SpeechSynthesisResult result = await _sharedSpeechSynthesis.SynthesizeAsync(word, cts.Token);
+                if (_closing || cts.IsCancellationRequested || result?.Audio == null) return;
+                await _audioPlayback.PlayAsync(result.Audio, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Offline neural TTS failed in EnglishWordPracticeWindow; falling back to SAPI.", ex);
+                if (!_closing && _englishVoice != null)
+                {
+                    _speech.SpeakAsyncCancelAll();
+                    _speech.SelectVoice(_englishVoice.Name);
+                    _speech.SpeakAsync(word);
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_speakCts, cts))
+                    _speakCts = null;
+                try { cts.Dispose(); } catch { }
+            }
         }
 
         private static Brush Brush(string value) => new SolidColorBrush((Color)

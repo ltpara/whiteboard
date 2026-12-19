@@ -23,7 +23,8 @@ namespace ClassroomAi.Core.Feedback
         private readonly Func<OpenAiCompatibleTranslationOptions> _optionsProvider;
         private readonly HttpClient _httpClient;
         private readonly bool _ownsHttpClient;
-        private readonly RuleBasedGrammarFeedbackService _ruleChecker = new RuleBasedGrammarFeedbackService();
+        private readonly RuleBasedGrammarFeedbackService _ruleChecker =
+            new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
         private int _disposed;
 
         static OpenAiCompatibleGrammarFeedbackService()
@@ -72,7 +73,7 @@ namespace ClassroomAi.Core.Feedback
             cancellationToken.ThrowIfCancellationRequested();
 
             string source = (request.OriginalText ?? string.Empty).Trim();
-            if (source.Length == 0)
+            if (source.Length == 0 || GrammarCorrectionValidator.IsStandardSpokenFormula(source))
                 return new GrammarFeedbackResult(request, Array.Empty<GrammarCorrection>(), request.OriginalText, TimeSpan.Zero);
 
             OpenAiCompatibleTranslationOptions options = _optionsProvider();
@@ -83,9 +84,9 @@ namespace ClassroomAi.Core.Feedback
             Uri endpoint = options.ResolveChatCompletionsUri();
 
             string systemPrompt =
-                "你是专业的 K12 英语语法老师，负责检查中小学生英语句子中的常见语法错误，重点关注【单复数】、【时态】、【介词】、【主谓一致】、【冠词】。" +
-                "只返回严格 JSON：{\"corrections\":[{\"original\":\"原句中错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"单复数|时态|介词|主谓一致|冠词\",\"explanation\":\"25字以内简短简体中文解释\"}]}。" +
-                "规则：1) original 必须逐字复制自原句；2) 尽量拆分到最小错误短语，不要无故整句改写；3) 若句子语法正确无明显错误，返回 {\"corrections\":[]}；4) 不要点评发音或标点风格。";
+                "你是严谨、实事求是的 K12 英语考试标准语法老师，负责检查中小学生英语句子中的真实语法、拼写、固定搭配、中式英语及非规范缩略（如 wanna/gonna/gotta）错误，重点关注【单复数】、【时态】、【介词】、【主谓一致】、【冠词】、【拼写】、【搭配】。" +
+                "只返回严格 JSON：{\"corrections\":[{\"original\":\"原句中错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"单复数|时态|介词|主谓一致|冠词|拼写|搭配|规范表达|语序|语法\",\"severity\":\"error|style\",\"explanation\":\"25字以内准确简体中文解释\"}]}。" +
+                "规则：1) original 必须逐字复制自原句，尽量拆分到最小错误短语；2) 凡考试会扣分的语法、搭配、中式英语及非规范缩略错误必须全部标 \"error\"，绝不放水；只有完全正确句子的纯同义润色才标 \"style\"；3) 仅当原句在标准英语中完全无误时才返回 {\"corrections\":[]}；4) 不要点评发音或标点风格。保留原句的否定含义和数量。结合上下文判断动名词，My speaking English helps her learn 和 I appreciate his speaking English 都是正确结构。";
 
             string userPrompt = string.IsNullOrWhiteSpace(request.ConversationContext)
                 ? "请检查这句学生英语的语法错误（只输出 JSON）：\n" + source
@@ -123,11 +124,12 @@ namespace ClassroomAi.Core.Feedback
                             throw new InvalidOperationException($"Online grammar API returned HTTP {(int)response.StatusCode}.");
 
                         string content = ExtractAssistantContent(responseBody);
+                        ValidateCorrectionsContent(content);
                         IReadOnlyList<GrammarCorrection> modelCorrections = ParseCorrections(request.OriginalText, content);
                         GrammarFeedbackResult ruleResult = await _ruleChecker.ReviewAsync(request, cancellationToken)
                             .ConfigureAwait(false);
                         IReadOnlyList<GrammarCorrection> merged = GrammarCorrectionValidator.Merge(
-                            request.OriginalText, modelCorrections, ruleResult.Corrections);
+                            request.OriginalText, ruleResult.Corrections, modelCorrections);
                         string correctedText = GrammarCorrectionValidator.Apply(request.OriginalText, merged);
                         stopwatch.Stop();
                         return new GrammarFeedbackResult(request, merged, correctedText, stopwatch.Elapsed);
@@ -164,6 +166,26 @@ namespace ClassroomAi.Core.Feedback
             throw new InvalidOperationException("Online grammar API response did not contain choices[0].message.content.");
         }
 
+        private static void ValidateCorrectionsContent(string content)
+        {
+            int firstBrace = content.IndexOf('{');
+            int lastBrace = content.LastIndexOf('}');
+            if (firstBrace < 0 || lastBrace <= firstBrace)
+                throw new InvalidOperationException("Online grammar API returned invalid corrections JSON.");
+            using (JsonDocument document = JsonDocument.Parse(content.Substring(firstBrace, lastBrace - firstBrace + 1)))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty("corrections", out JsonElement array) ||
+                    array.ValueKind != JsonValueKind.Array)
+                    throw new InvalidOperationException("Online grammar API response did not contain a corrections array.");
+                foreach (JsonElement item in array.EnumerateArray())
+                    if (item.ValueKind != JsonValueKind.Object ||
+                        !TryGetString(item, "original", out string original) || string.IsNullOrWhiteSpace(original) ||
+                        !TryGetString(item, "suggestion", out string suggestion) || string.IsNullOrWhiteSpace(suggestion))
+                        throw new InvalidOperationException("Online grammar API response contained an invalid correction.");
+            }
+        }
+
         public static IReadOnlyList<GrammarCorrection> ParseCorrections(string source, string content)
         {
             if (string.IsNullOrWhiteSpace(content)) return Array.Empty<GrammarCorrection>();
@@ -187,6 +209,9 @@ namespace ClassroomAi.Core.Feedback
                         if (item.ValueKind != JsonValueKind.Object) continue;
                         if (!TryGetString(item, "original", out string original) ||
                             !TryGetString(item, "suggestion", out string suggestion))
+                            continue;
+                        if (TryGetString(item, "severity", out string severity) &&
+                            GrammarCorrectionValidator.IsNonErrorSeverity(severity))
                             continue;
 
                         int hintedStart = TryGetInt(item, "startIndex", out int start) ? start : -1;

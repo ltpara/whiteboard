@@ -218,13 +218,10 @@ namespace Whiteboard.App.Tests
                 transWindow.Close();
             }
 
-            // 6. Plan A (high-accuracy single-shot mode): live dictation populates InputText without calling preview translator,
-            // then stopping voice triggers primaryTranslator directly without low-quality preview flicker.
-            var planAPrimary = new StubPhase3TranslationService("本地 HY-MT");
-            var planAPreview = new StubPhase3TranslationService("离线 Marian 预览");
-            var planAServices = new TranslationWindowServices(
-                translation: planAPrimary,
-                previewTranslation: planAPreview,
+            // 6. The high-accuracy provider supplies both live preview and final translation.
+            var highAccuracyPrimary = new StubPhase3TranslationService("本地 HY-MT");
+            var highAccuracyServices = new TranslationWindowServices(
+                translation: highAccuracyPrimary,
                 speechRecognition: new StubPhase3SpeechRecognitionService("请翻到第十二页"),
                 speechSynthesis: fakeTts,
                 audioPlayback: fakePlayback,
@@ -232,26 +229,24 @@ namespace Whiteboard.App.Tests
                 resolveCaptureDeviceNumber: () => 0,
                 hasSpeechRecognitionModel: true,
                 hasSpeechSynthesis: true,
-                ownsVoiceServices: false,
-                enableLivePreviewTranslation: false);
-            var planAWindow = new TranslationWindow(planAServices);
-            planAWindow.Show();
-            planAWindow.Hide();
+                ownsVoiceServices: false);
+            var highAccuracyWindow = new TranslationWindow(highAccuracyServices);
+            highAccuracyWindow.Show();
+            highAccuracyWindow.Hide();
             try
             {
-                Assert(planAWindow.StartVoiceTranslation(), "Plan A voice translation failed to start.");
-                planAWindow.RunVoiceSnapshotPreviewAsync().GetAwaiter().GetResult();
-                Assert(planAWindow.InputText.Text == "请翻到第十二页",
-                    "Plan A voice dictation did not populate live source transcript.");
-                Assert(planAPreview.CallCount == 0 && planAPrimary.CallCount == 0,
-                    "Plan A should skip intermediate low-quality preview translation while recording.");
-                planAWindow.StopVoiceTranslationAsync().GetAwaiter().GetResult();
-                Assert(planAPrimary.CallCount == 1 && planAWindow.TranslationText.Text == "Please turn to page twelve.",
-                    "Plan A stopping voice did not run high-accuracy primary translation.");
+                Assert(highAccuracyWindow.StartVoiceTranslation(), "High-accuracy voice translation failed to start.");
+                highAccuracyWindow.RunVoiceSnapshotPreviewAsync().GetAwaiter().GetResult();
+                Assert(highAccuracyWindow.InputText.Text == "请翻到第十二页" && highAccuracyPrimary.CallCount == 1 &&
+                    highAccuracyWindow.TranslationText.Text == "Please turn to page twelve.",
+                    "High-accuracy provider did not display translation while recording.");
+                highAccuracyWindow.StopVoiceTranslationAsync().GetAwaiter().GetResult();
+                Assert(highAccuracyPrimary.CallCount == 2 && highAccuracyWindow.TranslationText.Text == "Please turn to page twelve.",
+                    "Stopping voice did not regenerate final high-accuracy translation.");
             }
             finally
             {
-                planAWindow.Close();
+                highAccuracyWindow.Close();
             }
         }
 
@@ -638,6 +633,83 @@ namespace Whiteboard.App.Tests
                 cwSnap, "这份课件一共讲了什么目录？", isOnlineModel: false);
             Assert(offlineOverview.IncludedOutline && offlineOverview.ContextText.Contains("[Courseware Outline (40 pages)]"),
                 "Offline overview query must include the compact multi-page courseware outline.");
+
+            // 6. Offline spelling checker: zero false positives on UK/proper-noun words, catches real + sentence-start typos + exam-penalized slang
+            string[] validSpellSentences =
+            {
+                "My favourite colour is blue and we went to the theatre on Saturday.",
+                "I learnt a lot while travelling to the city centre.",
+                "We cancelled the programme and organised a dialogue.",
+                "I live in Chengdu and love eating hotpot and banana smoothies.",
+                "Xiaoming and Lina visited Dali, Beijing, and Shanghai with Emma."
+            };
+            foreach (string validSent in validSpellSentences)
+            {
+                var found = new System.Collections.Generic.List<ClassroomAi.Core.Feedback.GrammarCorrection>();
+                EnglishDictionaryStore.AppendOfflineSpellingCorrections(validSent, found);
+                Assert(found.Count == 0,
+                    $"Offline spellchecker false positive on '{validSent}': {string.Join(", ", found.Select(c => c.OriginalFragment + "->" + c.SuggestedFragment))}");
+            }
+
+            var slangList = new System.Collections.Generic.List<ClassroomAi.Core.Feedback.GrammarCorrection>();
+            EnglishDictionaryStore.AppendOfflineSpellingCorrections("I wanna learn more and I am gonna try my best.", slangList);
+            Assert(slangList.Count == 2 &&
+                   slangList[0].OriginalFragment == "wanna" && slangList[0].SuggestedFragment == "want to" &&
+                   slangList[1].OriginalFragment == "gonna" && slangList[1].SuggestedFragment == "going to",
+                $"Informal exam-penalized slang must be corrected to standard forms, got: {string.Join(", ", slangList.Select(c => c.OriginalFragment + "->" + c.SuggestedFragment))}");
+
+            var typoList = new System.Collections.Generic.List<ClassroomAi.Core.Feedback.GrammarCorrection>();
+            EnglishDictionaryStore.AppendOfflineSpellingCorrections("Tomorow I will eat an aple with my freind.", typoList);
+            Assert(typoList.Count == 3 &&
+                   typoList[0].OriginalFragment == "Tomorow" && typoList[0].SuggestedFragment == "Tomorrow" &&
+                   typoList[1].OriginalFragment == "aple" && typoList[1].SuggestedFragment == "apple" &&
+                   typoList[2].OriginalFragment == "freind" && typoList[2].SuggestedFragment == "friend",
+                $"Expected sentence-start + lowercase typos caught, got: {string.Join(", ", typoList.Select(c => c.OriginalFragment + "->" + c.SuggestedFragment))}");
+
+            // 7. PriorityAsyncLock scheduling: Interactive jumps ahead of Normal/Background, FIFO within equal priority, cancel-safe, TryEnterImmediate
+            var prioLock = new PriorityAsyncLock();
+            Assert(prioLock.TryEnterImmediate(), "Unlocked PriorityAsyncLock must allow TryEnterImmediate.");
+            Assert(!prioLock.TryEnterImmediate(), "Held PriorityAsyncLock must reject TryEnterImmediate.");
+
+            var executionOrder = new System.Collections.Generic.List<string>();
+            var cancelCts = new CancellationTokenSource();
+            Task bgTask = prioLock.EnterAsync((int)TutorWorkPriority.Background, CancellationToken.None)
+                .ContinueWith(_ => { executionOrder.Add("bg"); prioLock.Release(); }, TaskScheduler.Default);
+            Task canceledNormalTask = prioLock.EnterAsync((int)TutorWorkPriority.Normal, cancelCts.Token);
+            Task normTask = prioLock.EnterAsync((int)TutorWorkPriority.Normal, CancellationToken.None)
+                .ContinueWith(_ => { executionOrder.Add("norm"); prioLock.Release(); }, TaskScheduler.Default);
+            Task inter1Task = prioLock.EnterAsync((int)TutorWorkPriority.Interactive, CancellationToken.None)
+                .ContinueWith(_ => { executionOrder.Add("inter1"); prioLock.Release(); }, TaskScheduler.Default);
+            Task inter2Task = prioLock.EnterAsync((int)TutorWorkPriority.Interactive, CancellationToken.None)
+                .ContinueWith(_ => { executionOrder.Add("inter2"); prioLock.Release(); }, TaskScheduler.Default);
+
+            cancelCts.Cancel();
+            bool canceledObserved = false;
+            try { canceledNormalTask.GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { canceledObserved = true; }
+            Assert(canceledObserved, "Canceled queued waiter must observe OperationCanceledException.");
+
+            prioLock.Release();
+            Task.WaitAll(new[] { bgTask, normTask, inter1Task, inter2Task }, TimeSpan.FromSeconds(5));
+            Assert(string.Join(",", executionOrder) == "inter1,inter2,norm,bg",
+                $"Expected priority order 'inter1,inter2,norm,bg', got '{string.Join(",", executionOrder)}'.");
+            Assert(!prioLock.IsHeld && prioLock.TryEnterImmediate(),
+                "PriorityAsyncLock must be cleanly unlocked after all waiters finish.");
+            prioLock.Release();
+            Assert(TutorProcessService.DefaultIdleTimeoutWhenWindowsClosed == TimeSpan.FromMinutes(2) &&
+                   TutorProcessService.DefaultIdleTimeoutWhenWindowOpen == TimeSpan.FromMinutes(15),
+                "Expected configured idle worker auto-reclaim timeouts.");
+
+            // 8. Dictionary IPA normalization: zero Cyrillic U+04D9/U+0454 or ASCII stress/length marks across dictionary entries
+            string helloIpa = EnglishDictionaryStore.TryGetNormalizedIpa("hello");
+            string pronIpa = EnglishDictionaryStore.TryGetNormalizedIpa("pronunciation");
+            string waterIpa = EnglishDictionaryStore.TryGetNormalizedIpa("water");
+            Assert(!string.IsNullOrEmpty(helloIpa) && !helloIpa.Contains('\u04D9') && !helloIpa.Contains('\'') && helloIpa.Contains('ə') && helloIpa.Contains('ˈ'),
+                $"Expected clean IPA for 'hello', got '{helloIpa}'.");
+            Assert(!string.IsNullOrEmpty(pronIpa) && !pronIpa.Contains('\u04D9') && pronIpa.Contains("eɪ") && pronIpa.Contains('ʃ'),
+                $"Expected clean IPA for 'pronunciation', got '{pronIpa}'.");
+            Assert(!string.IsNullOrEmpty(waterIpa) && !waterIpa.Contains(':') && waterIpa.Contains('ː') && !waterIpa.Contains('\u04D9'),
+                $"Expected clean IPA for 'water', got '{waterIpa}'.");
         }
 
         private static void TutorSummaryInsertUndoAndPreparationModeAccess()

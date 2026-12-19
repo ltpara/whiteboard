@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -8,6 +10,62 @@ namespace ClassroomAi.Core.Resources
 {
     public static class ModelFileManifestValidator
     {
+        private sealed class ValidatedFileStamp
+        {
+            public string FullPath { get; }
+            public long Length { get; }
+            public long LastWriteTimeUtcTicks { get; }
+
+            public ValidatedFileStamp(string fullPath, long length, long lastWriteTimeUtcTicks)
+            {
+                FullPath = fullPath;
+                Length = length;
+                LastWriteTimeUtcTicks = lastWriteTimeUtcTicks;
+            }
+        }
+
+        private sealed class CachedDirectoryValidation
+        {
+            public ValidatedFileStamp ManifestStamp { get; }
+            public ValidatedFileStamp[] FileStamps { get; }
+
+            public CachedDirectoryValidation(ValidatedFileStamp manifestStamp, ValidatedFileStamp[] fileStamps)
+            {
+                ManifestStamp = manifestStamp;
+                FileStamps = fileStamps;
+            }
+
+            public bool IsStillFresh()
+            {
+                if (!StampMatches(ManifestStamp)) return false;
+                for (int i = 0; i < FileStamps.Length; i++)
+                {
+                    if (!StampMatches(FileStamps[i])) return false;
+                }
+                return true;
+            }
+
+            private static bool StampMatches(ValidatedFileStamp stamp)
+            {
+                try
+                {
+                    var info = new FileInfo(stamp.FullPath);
+                    return info.Exists &&
+                           info.Length == stamp.Length &&
+                           info.LastWriteTimeUtc.Ticks == stamp.LastWriteTimeUtcTicks;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        private static readonly ConcurrentDictionary<string, CachedDirectoryValidation> ValidationCache =
+            new ConcurrentDictionary<string, CachedDirectoryValidation>(StringComparer.OrdinalIgnoreCase);
+
+        public static void ClearCache() => ValidationCache.Clear();
+
         public static void ValidateDirectory(string modelDirectory)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
@@ -18,8 +76,15 @@ namespace ClassroomAi.Core.Resources
             if (!Directory.Exists(rootPath) || !File.Exists(manifestPath))
                 throw new ModelResourceException("The offline model package or its manifest is missing.");
 
+            if (ValidationCache.TryGetValue(rootPath, out CachedDirectoryValidation cached) && cached.IsStillFresh())
+                return;
+
             try
             {
+                var manifestInfo = new FileInfo(manifestPath);
+                var manifestStamp = new ValidatedFileStamp(manifestPath, manifestInfo.Length, manifestInfo.LastWriteTimeUtc.Ticks);
+                var validatedStamps = new List<ValidatedFileStamp>();
+
                 using (FileStream manifestStream = File.OpenRead(manifestPath))
                 using (JsonDocument document = JsonDocument.Parse(manifestStream))
                 {
@@ -43,22 +108,26 @@ namespace ClassroomAi.Core.Resources
                         string candidatePath = Path.GetFullPath(Path.Combine(rootPath, relativePath));
                         if (!candidatePath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
                             throw new ModelResourceException("The offline model manifest contains a path outside its package directory.");
-                        ValidateFile(candidatePath, expectedSize, expectedHash);
+                        validatedStamps.Add(ValidateFile(candidatePath, expectedSize, expectedHash));
                     }
                 }
+
+                ValidationCache[rootPath] = new CachedDirectoryValidation(manifestStamp, validatedStamps.ToArray());
             }
             catch (ModelResourceException)
             {
+                ValidationCache.TryRemove(rootPath, out _);
                 throw;
             }
             catch (Exception exception) when (exception is IOException || exception is JsonException ||
                                                exception is UnauthorizedAccessException || exception is FormatException)
             {
+                ValidationCache.TryRemove(rootPath, out _);
                 throw new ModelResourceException("The offline model manifest is invalid or could not be read.", exception);
             }
         }
 
-        private static void ValidateFile(string filePath, long expectedSize, string expectedHash)
+        private static ValidatedFileStamp ValidateFile(string filePath, long expectedSize, string expectedHash)
         {
             if (!File.Exists(filePath))
                 throw new ModelResourceException("The offline model package is missing a required file.");
@@ -75,6 +144,8 @@ namespace ClassroomAi.Core.Resources
                 if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                     throw new ModelResourceException("An offline model file failed SHA-256 validation.");
             }
+
+            return new ValidatedFileStamp(filePath, fileInfo.Length, fileInfo.LastWriteTimeUtc.Ticks);
         }
 
         private static string ReadString(JsonElement parent, string name)

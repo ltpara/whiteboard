@@ -54,9 +54,14 @@ namespace Whiteboard.App
         {
             BoardPoemPractice practice = ActivePage?.PoemPractice;
             if (!CanUseTeachingTools || practice?.DictationWords == null || practice.DictationWords.Count == 0) return;
-            var window = new WordDictationWindow(practice.Clone());
-            if (IsVisible) window.Owner = this;
-            window.ShowDialog();
+            ClassroomAi.Core.Conversation.ILocalSpeechSynthesisService sharedSpeech =
+                GetSharedSpeechSynthesisService(out _, out _, out bool hasDedicatedChineseSpeech);
+            using (var dictationPlayback = new ClassroomAi.Windows.WindowsAudioPlaybackService())
+            {
+                var window = new WordDictationWindow(practice.Clone(), sharedSpeech, dictationPlayback, hasDedicatedChineseSpeech);
+                if (IsVisible) window.Owner = this;
+                window.ShowDialog();
+            }
         }
     }
 }

@@ -235,9 +235,9 @@ namespace Whiteboard.App
             {
                 WeakWordsWrapPanel.Children.Add(new TextBlock
                 {
-                    Text = "🌟 本节课暂无明显发音薄弱词，全班发音都很棒！",
+                    Text = "本节课暂无 60 分以下发音薄弱词记录。",
                     FontSize = 13.5,
-                    Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61))
+                    Foreground = new SolidColorBrush(Color.FromRgb(71, 85, 105))
                 });
                 return;
             }

@@ -17,6 +17,7 @@ internal sealed class TutorHost : IProgress<string>
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
+        service.WarmUpInBackground();
         string parentDir = Path.GetDirectoryName(Path.GetFullPath(modelDirectory));
         string translatorDir = string.IsNullOrWhiteSpace(parentDir)
             ? null
@@ -88,6 +89,10 @@ internal sealed class TutorHost : IProgress<string>
                 Send(new { Error = "Translator worker only supports TranslateText requests." });
             }
         }
+        catch (OperationCanceledException)
+        {
+            Send(new { Canceled = true });
+        }
         catch (Exception error)
         {
             Send(new { Error = error.Message });
@@ -106,7 +111,21 @@ internal sealed class TutorHost : IProgress<string>
             string cleanedLine = line.TrimStart('\uFEFF');
             using var json = JsonDocument.Parse(cleanedLine);
             var input = json.RootElement;
-            if (input.TryGetProperty("ClassifySolidSketchPrompt", out var sketchPrompt))
+            if (input.TryGetProperty("WarmUp", out _))
+            {
+                await service.WarmUpAsync(token);
+                Send(new { Ready = true });
+            }
+            else if (input.TryGetProperty("ProbeGrammarLogit", out var probeText))
+            {
+                string ctx = input.TryGetProperty("ConversationContext", out var ctxProp)
+                    ? (ctxProp.GetString() ?? string.Empty)
+                    : string.Empty;
+                var (pError, topToken, elapsedMs) = await service.ProbeSpokenGrammarLogitAsync(
+                    probeText.GetString(), ctx, token);
+                Send(new { ErrorProbability = pError, TopToken = topToken, ElapsedMs = elapsedMs });
+            }
+            else if (input.TryGetProperty("ClassifySolidSketchPrompt", out var sketchPrompt))
             {
                 var (kind, confidence) = await service.ClassifySolidSketchAsync(sketchPrompt.GetString(), token);
                 Send(new { Kind = kind, Confidence = confidence });
@@ -170,6 +189,10 @@ internal sealed class TutorHost : IProgress<string>
                 var result = await service.ReviewAsync(request, token);
                 Send(new { result.Corrections });
             }
+        }
+        catch (OperationCanceledException)
+        {
+            Send(new { Canceled = true });
         }
         catch (Exception error)
         {

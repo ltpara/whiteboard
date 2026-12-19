@@ -119,13 +119,57 @@ namespace ClassroomAi.Core.Feedback
                 : new List<WordPronunciationScore>(words).ToArray();
         }
 
-        public int RewardStars => OverallScore >= 90.0 ? 3 : OverallScore >= 75.0 ? 2 : OverallScore >= 60.0 ? 1 : 0;
+        public int WeakOrOmittedWordCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _words.Length; i++)
+                {
+                    if (_words[i].Status == PronunciationWordStatus.NeedsPractice ||
+                        _words[i].Status == PronunciationWordStatus.Omitted)
+                    {
+                        count++;
+                    }
+                }
+                return count;
+            }
+        }
 
-        public string GradeTitle =>
-            OverallScore >= 90.0 ? "发音小达人"
-            : OverallScore >= 75.0 ? "读得很棒"
-            : OverallScore >= 60.0 ? "继续加油"
-            : "再练一遍";
+        /// <summary>
+        /// Strict exam-aligned passing rule: overall >= 75, 100% completeness, and zero
+        /// mispronounced (&lt;60) or omitted words.
+        /// </summary>
+        public bool IsPassing =>
+            OverallScore >= 75.0 &&
+            CompletenessScore >= 100.0 &&
+            WeakOrOmittedWordCount == 0;
+
+        public int RewardStars
+        {
+            get
+            {
+                if (!IsPassing) return 0;
+                return OverallScore >= 90.0 ? 3
+                    : OverallScore >= 80.0 ? 2
+                    : OverallScore >= 75.0 ? 1
+                    : 0;
+            }
+        }
+
+        public string GradeTitle
+        {
+            get
+            {
+                if (WeakOrOmittedWordCount > 0)
+                    return OverallScore >= 60.0 ? "需重点纠正" : "未达标，需重读";
+                return OverallScore >= 90.0 ? "发音优秀"
+                    : OverallScore >= 80.0 ? "发音良好"
+                    : OverallScore >= 75.0 ? "基本达标"
+                    : OverallScore >= 60.0 ? "需改进"
+                    : "未达标，需重读";
+            }
+        }
 
         private static double ClampScore(double value)
         {

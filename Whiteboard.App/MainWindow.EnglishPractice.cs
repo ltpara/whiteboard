@@ -17,13 +17,20 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             CommitSelectedElementGeometry();
 
-            var editor = new EnglishWordPracticeEditorWindow(ActivePage.EnglishPractice);
-            if (IsVisible) editor.Owner = this;
-            if (editor.ShowDialog() != true || editor.Result == null) return;
+            ClassroomAi.Core.Conversation.ILocalSpeechSynthesisService sharedSpeech =
+                GetSharedSpeechSynthesisService(out _, out bool hasNeuralSpeech, out _);
+            BoardEnglishPractice editedResult;
+            using (var editorPlayback = new ClassroomAi.Windows.WindowsAudioPlaybackService())
+            {
+                var editor = new EnglishWordPracticeEditorWindow(ActivePage.EnglishPractice, sharedSpeech, editorPlayback, hasNeuralSpeech);
+                if (IsVisible) editor.Owner = this;
+                if (editor.ShowDialog() != true || editor.Result == null) return;
+                editedResult = editor.Result.Clone();
+            }
 
             BoardPage page = ActivePage;
             BoardEnglishPractice before = page.EnglishPractice?.Clone();
-            BoardEnglishPractice after = editor.Result.Clone();
+            BoardEnglishPractice after = editedResult;
             List<BoardElement> elements = EnglishWordPracticeBuilder.CreateElements(after,
                 _document.CanvasWidth, _document.CanvasHeight);
             string[] ids = elements.Select(element => element.Id).ToArray();
@@ -55,9 +62,14 @@ namespace Whiteboard.App
         {
             BoardEnglishPractice practice = ActivePage?.EnglishPractice;
             if (!CanUseTeachingTools || practice?.Words == null || practice.Words.Count == 0) return;
-            var window = new EnglishWordPracticeWindow(practice.Clone());
-            if (IsVisible) window.Owner = this;
-            window.ShowDialog();
+            ClassroomAi.Core.Conversation.ILocalSpeechSynthesisService sharedSpeech =
+                GetSharedSpeechSynthesisService(out _, out bool hasNeuralSpeech, out _);
+            using (var playback = new ClassroomAi.Windows.WindowsAudioPlaybackService())
+            {
+                var window = new EnglishWordPracticeWindow(practice.Clone(), sharedSpeech, playback, hasNeuralSpeech);
+                if (IsVisible) window.Owner = this;
+                window.ShowDialog();
+            }
         }
     }
 }
