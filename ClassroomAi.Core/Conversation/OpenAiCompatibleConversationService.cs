@@ -292,7 +292,7 @@ namespace ClassroomAi.Core.Conversation
             };
 
             int historyCount = request.History == null ? 0 : request.History.Count;
-            int start = Math.Max(0, historyCount - 10);
+            int start = Math.Max(0, historyCount - 16);
             for (int i = start; i < historyCount; i++)
             {
                 ConversationMessage item = request.History[i];
@@ -512,7 +512,7 @@ namespace ClassroomAi.Core.Conversation
         private static string LimitText(string text)
         {
             if (string.IsNullOrEmpty(text)) return string.Empty;
-            return text.Length <= 1200 ? text : text.Substring(text.Length - 1200);
+            return text.Length <= 3000 ? text : text.Substring(text.Length - 3000);
         }
 
         private static string Truncate(string text, int maxLen)

@@ -12,9 +12,9 @@ namespace ClassroomAi.Llm
         public int MaximumHistoryMessages { get; }
         public int MaximumMessageCharacters { get; }
 
-        public LocalTutorOptions(string modelDirectory, int numberOfThreads = 4, uint contextSize = 4096,
-            int maximumResponseTokens = 320, int maximumHistoryMessages = 10,
-            int maximumMessageCharacters = 1200)
+        public LocalTutorOptions(string modelDirectory, int numberOfThreads = 4, uint contextSize = 8192,
+            int maximumResponseTokens = 320, int maximumHistoryMessages = 16,
+            int maximumMessageCharacters = 3000)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit local tutor model directory is required.", nameof(modelDirectory));

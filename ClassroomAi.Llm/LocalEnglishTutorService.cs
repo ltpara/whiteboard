@@ -618,13 +618,17 @@ namespace ClassroomAi.Llm
             {
                 IHistoryTransform historyTransform = CreateHistoryTransform();
                 bool isDetailedRequest = TutorPromptPolicy.IsDetailedRequest(studentText);
-                int effectiveMaxTokens = isDetailedRequest
+                int desiredMaxTokens = isDetailedRequest
                     ? Math.Min(1280, Math.Max(_options.MaximumResponseTokens, 1024))
                     : _options.MaximumResponseTokens;
                 string systemPrompt = WithNoThinkIfQwen3(
                     BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest));
-                int promptTokenBudget = Math.Max(256, (int)_options.ContextSize - effectiveMaxTokens - 128);
                 Func<string, int> tokenCounter = text => CountPromptTokens(context, text);
+                var systemProbe = new ChatHistory();
+                systemProbe.AddMessage(AuthorRole.System, systemPrompt);
+                int systemPromptTokens = tokenCounter(historyTransform.HistoryToText(systemProbe));
+                (int effectiveMaxTokens, int promptTokenBudget) = CalculateTutorTokenBudgets(
+                    _options.ContextSize, desiredMaxTokens, systemPromptTokens);
 
                 string boundedStudentText = FitTextToTokenBudget(
                     studentText,
@@ -637,11 +641,15 @@ namespace ClassroomAi.Llm
                     },
                     promptTokenBudget);
 
+                // Keep full 8K promptTokenBudget available for the current turn (e.g., long teacher/student
+                // passages), while softly capping cumulative history tokens so pure-CPU prefill stays snappy
+                // even after several consecutive long study-material replies.
+                int historyPromptTokenBudget = CalculateHistoryPromptTokenBudget(promptTokenBudget);
                 IReadOnlyList<ConversationMessage> recentHistory = SelectRecentHistoryWithinBudget(
                     request.History,
                     _options.MaximumHistoryMessages,
                     _options.MaximumMessageCharacters,
-                    promptTokenBudget,
+                    historyPromptTokenBudget,
                     candidateMessages =>
                     {
                         var probe = new ChatHistory();
@@ -1127,6 +1135,40 @@ namespace ClassroomAi.Llm
 
             selectedReversed.Reverse();
             return selectedReversed;
+        }
+
+        public static (int MaximumResponseTokens, int PromptTokenBudget) CalculateTutorTokenBudgets(
+            uint contextSize, int desiredMaximumResponseTokens, int systemPromptTokens)
+        {
+            if (contextSize < 512 || contextSize > 32768)
+                throw new ArgumentOutOfRangeException(nameof(contextSize));
+            if (desiredMaximumResponseTokens < 1)
+                throw new ArgumentOutOfRangeException(nameof(desiredMaximumResponseTokens));
+            if (systemPromptTokens < 0)
+                throw new ArgumentOutOfRangeException(nameof(systemPromptTokens));
+
+            const int ContextSafetyReserveTokens = 128;
+            const int MinimumCurrentInputTokens = 32;
+            int availableResponseTokens = (int)contextSize - systemPromptTokens -
+                MinimumCurrentInputTokens - ContextSafetyReserveTokens;
+            if (availableResponseTokens < 1)
+            {
+                throw new InvalidOperationException(
+                    "The configured context window is too small for the tutor prompt. Increase the context size.");
+            }
+
+            int maximumResponseTokens = Math.Min(desiredMaximumResponseTokens, availableResponseTokens);
+            int promptTokenBudget = (int)contextSize - maximumResponseTokens - ContextSafetyReserveTokens;
+            return (maximumResponseTokens, promptTokenBudget);
+        }
+
+        public const int DefaultSoftHistoryPromptTokenCap = 2800;
+
+        public static int CalculateHistoryPromptTokenBudget(
+            int promptTokenBudget, int softHistoryCap = DefaultSoftHistoryPromptTokenCap)
+        {
+            if (promptTokenBudget <= 0) return 0;
+            return softHistoryCap > 0 ? Math.Min(promptTokenBudget, softHistoryCap) : promptTokenBudget;
         }
 
         private static int EstimateHistoryTokens(IReadOnlyList<ConversationMessage> messages, int maxChars)

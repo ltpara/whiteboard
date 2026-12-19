@@ -1243,6 +1243,40 @@ internal static class Program
         True(LocalEnglishTutorService.EstimateTokenCount(trimmedHuge) <= 500 && trimmedHuge.Length > 0,
             "FitTextToTokenBudget must bound oversized single student input within token budget.");
 
+        var defaultTutorOptions = new LocalTutorOptions(Path.GetTempPath());
+        Equal(8192u, defaultTutorOptions.ContextSize, "Local tutor should default to an 8K context window");
+        Equal(16, defaultTutorOptions.MaximumHistoryMessages, "Local tutor should retain up to 16 recent history messages (8 turns)");
+        Equal(3000, defaultTutorOptions.MaximumMessageCharacters, "Local tutor should preserve full study-material replies up to 3000 chars");
+        Equal(2800, LocalEnglishTutorService.CalculateHistoryPromptTokenBudget(7040),
+            "History prompt budget should apply CPU-friendly soft cap when context is large");
+        Equal(1024, LocalEnglishTutorService.CalculateHistoryPromptTokenBudget(1024),
+            "History prompt budget must respect smaller context windows");
+        (int smallContextResponseTokens, int smallContextPromptBudget) =
+            LocalEnglishTutorService.CalculateTutorTokenBudgets(512, 1024, systemPromptTokens: 250);
+        Equal(102, smallContextResponseTokens,
+            "Detailed response token allowance must shrink to fit a small context window");
+        Equal(282, smallContextPromptBudget,
+            "Small-context prompt budget must retain room for system and current user input");
+        True(smallContextPromptBudget + smallContextResponseTokens + 128 <= 512,
+            "Prompt and response budgets must stay inside the configured context window");
+        (int normalContextResponseTokens, int normalContextPromptBudget) =
+            LocalEnglishTutorService.CalculateTutorTokenBudgets(8192, 1024, systemPromptTokens: 250);
+        Equal(1024, normalContextResponseTokens,
+            "Detailed response token allowance should remain unchanged when the context has room");
+        Equal(7040, normalContextPromptBudget,
+            "Normal-context prompt budget must reserve output tokens and context safety margin");
+        bool rejectedUnworkablySmallContext = false;
+        try
+        {
+            LocalEnglishTutorService.CalculateTutorTokenBudgets(512, 1024, systemPromptTokens: 400);
+        }
+        catch (InvalidOperationException)
+        {
+            rejectedUnworkablySmallContext = true;
+        }
+        True(rejectedUnworkablySmallContext,
+            "A context window that cannot hold the system prompt and a reply must fail with a clear error");
+
         // TutorPromptPolicy detects material/list/detailed requests without triggering on short casual chat
         True(TutorPromptPolicy.IsDetailedRequest("Please gather 5 facts about the solar system."),
             "Expected English material request to activate detailed output mode.");
