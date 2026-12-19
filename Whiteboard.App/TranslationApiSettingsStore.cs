@@ -13,6 +13,7 @@ namespace Whiteboard.App
         private readonly string _filePath;
         private readonly object _gate = new object();
         private OpenAiCompatibleTranslationOptions _cached;
+        private bool _useDedicatedHunyuanTranslator;
 
         public event EventHandler SettingsChanged;
 
@@ -21,6 +22,19 @@ namespace Whiteboard.App
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentException("A settings file path is required.", nameof(filePath));
             _filePath = Path.GetFullPath(filePath);
+        }
+
+        public bool UseDedicatedHunyuanTranslator
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    if (_cached == null)
+                        _cached = ReadFromDiskOrEnvironment();
+                    return _useDedicatedHunyuanTranslator;
+                }
+            }
         }
 
         public OpenAiCompatibleTranslationOptions Load()
@@ -33,11 +47,15 @@ namespace Whiteboard.App
             }
         }
 
-        public void Save(OpenAiCompatibleTranslationOptions options)
+        public void Save(OpenAiCompatibleTranslationOptions options, bool? useDedicatedHunyuanTranslator = null)
         {
             if (options == null) throw new ArgumentNullException(nameof(options));
             lock (_gate)
             {
+                if (_cached == null)
+                    _cached = ReadFromDiskOrEnvironment();
+
+                bool effectiveUseHunyuan = useDedicatedHunyuanTranslator ?? _useDedicatedHunyuanTranslator;
                 string directory = Path.GetDirectoryName(_filePath);
                 if (!string.IsNullOrEmpty(directory))
                     Directory.CreateDirectory(directory);
@@ -48,7 +66,8 @@ namespace Whiteboard.App
                     BaseUrl = options.BaseUrl,
                     Model = options.Model,
                     TimeoutSeconds = (int)Math.Max(3, Math.Min(120, Math.Round(options.Timeout.TotalSeconds))),
-                    ProtectedApiKey = ProtectSecret(options.ApiKey)
+                    ProtectedApiKey = ProtectSecret(options.ApiKey),
+                    UseDedicatedHunyuanTranslator = effectiveUseHunyuan
                 };
 
                 string temporaryPath = _filePath + ".tmp." + Guid.NewGuid().ToString("N");
@@ -71,6 +90,7 @@ namespace Whiteboard.App
                 }
 
                 _cached = options;
+                _useDedicatedHunyuanTranslator = effectiveUseHunyuan;
             }
 
             SettingsChanged?.Invoke(this, EventArgs.Empty);
@@ -87,6 +107,7 @@ namespace Whiteboard.App
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (data != null)
                     {
+                        _useDedicatedHunyuanTranslator = data.UseDedicatedHunyuanTranslator;
                         string apiKey = UnprotectSecret(data.ProtectedApiKey);
                         string baseUrl = string.IsNullOrWhiteSpace(data.BaseUrl)
                             ? OpenAiCompatibleTranslationOptions.DefaultBaseUrl
@@ -155,6 +176,7 @@ namespace Whiteboard.App
             public string Model { get; set; }
             public int TimeoutSeconds { get; set; } = 15;
             public string ProtectedApiKey { get; set; }
+            public bool UseDedicatedHunyuanTranslator { get; set; }
         }
     }
 }

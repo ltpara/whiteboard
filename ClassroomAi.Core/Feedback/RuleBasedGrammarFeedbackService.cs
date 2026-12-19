@@ -161,6 +161,17 @@ namespace ClassroomAi.Core.Feedback
                 ["contain"] = "contains", ["consist"] = "consists"
             };
 
+        private static readonly Dictionary<string, string> BeStativePastVerbs =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["agree"] = "agreed", ["disagree"] = "disagreed", ["know"] = "knew",
+                ["want"] = "wanted", ["need"] = "needed", ["believe"] = "believed",
+                ["understand"] = "understood", ["belong"] = "belonged", ["remember"] = "remembered",
+                ["forget"] = "forgot", ["hope"] = "hoped", ["wish"] = "wished",
+                ["prefer"] = "preferred", ["depend"] = "depended", ["exist"] = "existed",
+                ["contain"] = "contained", ["consist"] = "consisted"
+            };
+
         private static readonly Regex PluralQuantifierRegex = new Regex(
             @"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|many|several|few|these|those|both|[2-9]|[1-9]\d)\s+([a-zA-Z]+)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -172,6 +183,44 @@ namespace ClassroomAi.Core.Feedback
         private static readonly Regex ArticleVowelRegex = new Regex(
             @"\ba\s+(apple|orange|egg|elephant|umbrella|hour|eraser|animal|idea|English|interesting|exciting|old)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ArticleConsonantRegex = new Regex(
+            @"\b(an)\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly HashSet<string> SilentHWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "hour", "hours", "hourly", "honest", "honestly", "honesty",
+            "honor", "honour", "honorable", "honourable", "heir", "heiress", "herb", "herbal"
+        };
+
+        private static readonly HashSet<string> ConsonantSoundVowelLetterWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "university", "universities", "uniform", "uniforms", "useful", "usual", "usually",
+            "unit", "units", "union", "unions", "unique", "united", "user", "users",
+            "European", "Europeans", "one"
+        };
+
+        private static readonly Regex GerundAfterVerbRegex = new Regex(
+            @"\b(enjoy|enjoys|enjoyed|finish|finishes|finished|practice|practices|practiced|practise|practises|practised|mind|minds|minded|avoid|avoids|avoided|suggest|suggests|suggested)\s+to\s+([a-zA-Z]+)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex IrregularComparativeTypoRegex = new Regex(
+            @"\b(gooder|goodest|badder|baddest|farer|littler|manyer|mucher)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Dictionary<string, string> IrregularComparativeFixes =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["gooder"] = "better",
+                ["goodest"] = "best",
+                ["badder"] = "worse",
+                ["baddest"] = "worst",
+                ["farer"] = "farther",
+                ["littler"] = "less",
+                ["manyer"] = "more",
+                ["mucher"] = "more"
+            };
 
         private static readonly Regex PastMarkerRegex = new Regex(
             @"\b(yesterday|last\s+(night|week|month|year|weekend|summer|winter|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|just\s+now|\d+\s+(days?|weeks?|months?|years?)\s+ago)\b",
@@ -289,11 +338,35 @@ namespace ClassroomAi.Core.Feedback
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex ThirdPersonDontRegex = new Regex(
-            @"\b(he|she|it)\s+don't\b",
+            @"\b(he|she|it)\s+(don't|do\s+not)(?:\s+([a-zA-Z]+))?\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex PluralDoesntRegex = new Regex(
-            @"\b(I|you|we|they)\s+doesn't\b",
+            @"\b(I|you|we|they)\s+(doesn't|does\s+not)(?:\s+([a-zA-Z]+))?\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex VeryBeforeVerbRegex = new Regex(
+            @"\b(I|we|you|they|he|she|it)\s+very\s+(like|likes|liked|love|loves|loved|enjoy|enjoys|enjoyed|want|wants|wanted|miss|misses|missed|hate|hates|hated|hope|hopes|hoped)\s+([^.,!?;:\r\n]{1,40})(?=[.,!?;:\r\n]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex AlthoughButRegex = new Regex(
+            @"\b(?:Although|Though)\b[^.!?\r\n]{2,80}?,\s*(but\s+([a-zA-Z]+))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BecauseSoRegex = new Regex(
+            @"\bBecause\b[^.!?\r\n]{2,80}?,\s*(so\s+([a-zA-Z]+))\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex MissingBeBeforeDegreeAdjRegex = new Regex(
+            @"\b(I|we|you|they|he|she|it)\s+(very|so|really|too|quite)\s+(happy|sad|tall|short|big|small|good|bad|nice|cute|kind|angry|tired|hungry|thirsty|busy|free|late|early|cold|hot|warm|cool|clever|smart|funny|friendly|excited|interested|afraid|sorry|sure|ready|healthy|strong|weak|beautiful|pretty|handsome|young|old|new|fast|slow|easy|hard|difficult|important|famous|popular|clean|dirty|quiet|noisy|rich|poor|full|empty|right|wrong|fine|well|ok|okay)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HaveYearsOldRegex = new Regex(
+            @"\b(I|we|you|they|he|she|it)\s+(have|has|had)\s+(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+(years?\s+old)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex DirectWhUninvertedRegex = new Regex(
+            @"(?:^|[.!?]\s+)(Where|What|When|Why|How|Who)\s+(I|you|he|she|it|we|they)\s+(am|is|are|was|were|can|will|would|should|could)\b(?=[^.!?\r\n]*\?)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Dictionary<string, string> SubjectToObjectPronouns =
@@ -392,6 +465,32 @@ namespace ClassroomAi.Core.Feedback
                     article + " " + nextWord,
                     "冠词",
                     $"「{nextWord}」以元音音素开头，前面的不定冠词应使用 an。"));
+            }
+
+            foreach (Match match in ArticleConsonantRegex.Matches(text))
+            {
+                string art = match.Groups[1].Value;
+                string nextWord = match.Groups[2].Value;
+                if (nextWord.Length < 2) continue;
+                // Skip all-caps acronyms (e.g. "an NBA player", "an MP3", "an FBI agent")
+                if (nextWord.Length <= 5 && char.IsUpper(nextWord[0]) && char.IsUpper(nextWord[1]))
+                    continue;
+                if (SilentHWords.Contains(nextWord)) continue;
+
+                char firstLower = char.ToLowerInvariant(nextWord[0]);
+                bool startsWithVowelLetter = firstLower == 'a' || firstLower == 'e' || firstLower == 'i' || firstLower == 'o' || firstLower == 'u';
+                bool isConsonantSound = (!startsWithVowelLetter && char.IsLower(nextWord[0])) ||
+                                        ConsonantSoundVowelLetterWords.Contains(nextWord);
+                if (!isConsonantSound) continue;
+
+                string fixedArt = char.IsUpper(art[0]) ? "A" : "a";
+                corrections.Add(new GrammarCorrection(
+                    match.Index,
+                    match.Length,
+                    match.Value,
+                    fixedArt + " " + nextWord,
+                    "冠词",
+                    $"「{nextWord}」以辅音音素开头，前面的不定冠词应使用 a，不用 an。"));
             }
         }
 
@@ -510,21 +609,171 @@ namespace ClassroomAi.Core.Feedback
                     "比较级", $"「{comp}」本身已经是比较级，前面不需要再加 more。"));
             }
 
-            // 8. Auxiliary do/does agreement: "he don't" / "I doesn't"
+            // 8. Auxiliary do/does agreement (contracted & uncontracted): "he don't" / "She do not likes" / "I doesn't"
             foreach (Match m in ThirdPersonDontRegex.Matches(text))
             {
                 string subj = m.Groups[1].Value;
-                corrections.Add(new GrammarCorrection(
-                    m.Index, m.Length, m.Value, $"{subj} doesn't",
-                    "主谓一致", $"第三人称单数主语「{subj}」在一般现在时否定句中应使用 doesn't。"));
+                string aux = m.Groups[2].Value;
+                string nextVerb = m.Groups[3].Value;
+                bool isUncontracted = aux.IndexOf("not", StringComparison.OrdinalIgnoreCase) >= 0;
+                string fixedAux = isUncontracted ? "does not" : "doesn't";
+                if (!string.IsNullOrEmpty(nextVerb) && ThirdPersonToBaseVerbs.TryGetValue(nextVerb, out string baseVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, m.Length, m.Value, $"{subj} {fixedAux} {baseVerb}",
+                        "主谓一致", $"第三人称单数主语「{subj}」否定用 {fixedAux}，且后面的实义动词要还原为原形 {baseVerb}。"));
+                }
+                else
+                {
+                    int auxEnd = m.Groups[2].Index + m.Groups[2].Length;
+                    int spanLen = auxEnd - m.Index;
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, spanLen, text.Substring(m.Index, spanLen), $"{subj} {fixedAux}",
+                        "主谓一致", $"第三人称单数主语「{subj}」在一般现在时否定句中应使用 {fixedAux}。"));
+                }
             }
             foreach (Match m in PluralDoesntRegex.Matches(text))
             {
                 string subj = m.Groups[1].Value;
-                corrections.Add(new GrammarCorrection(
-                    m.Index, m.Length, m.Value, $"{subj} don't",
-                    "主谓一致", $"主语「{subj}」在一般现在时否定句中应使用 don't，不用 doesn't。"));
+                string aux = m.Groups[2].Value;
+                string nextVerb = m.Groups[3].Value;
+                bool isUncontracted = aux.IndexOf("not", StringComparison.OrdinalIgnoreCase) >= 0;
+                string fixedAux = isUncontracted ? "do not" : "don't";
+                if (!string.IsNullOrEmpty(nextVerb) && ThirdPersonToBaseVerbs.TryGetValue(nextVerb, out string baseVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, m.Length, m.Value, $"{subj} {fixedAux} {baseVerb}",
+                        "主谓一致", $"主语「{subj}」否定应用 {fixedAux}，且后面的动词要还原为原形 {baseVerb}。"));
+                }
+                else
+                {
+                    int auxEnd = m.Groups[2].Index + m.Groups[2].Length;
+                    int spanLen = auxEnd - m.Index;
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, spanLen, text.Substring(m.Index, spanLen), $"{subj} {fixedAux}",
+                        "主谓一致", $"主语「{subj}」在一般现在时否定句中应使用 {fixedAux}，不用 {aux}。"));
+                }
             }
+
+            // 9. Chinglish "I very like English" -> "I like English very much"
+            foreach (Match m in VeryBeforeVerbRegex.Matches(text))
+            {
+                string subj = m.Groups[1].Value;
+                string verb = m.Groups[2].Value;
+                string obj = m.Groups[3].Value.TrimEnd();
+                if (obj.Length == 0) continue;
+                bool isThirdSing = subj.Equals("he", StringComparison.OrdinalIgnoreCase) ||
+                                   subj.Equals("she", StringComparison.OrdinalIgnoreCase) ||
+                                   subj.Equals("it", StringComparison.OrdinalIgnoreCase);
+                string fixedVerb = verb;
+                if (isThirdSing && ThirdPersonSingularVerbs.TryGetValue(verb, out string third))
+                    fixedVerb = third;
+                else if (!isThirdSing && ThirdPersonToBaseVerbs.TryGetValue(verb, out string baseV))
+                    fixedVerb = baseV;
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{subj} {fixedVerb} {obj} very much",
+                    "语序", "副词 very 不能直接修饰实义动词，表示“非常……”应将 very much 放在宾语后面。"));
+            }
+
+            // 10. Paired conjunction redundancy: "Although ..., but ..." and "Because ..., so ..."
+            foreach (Match m in AlthoughButRegex.Matches(text))
+            {
+                Group span = m.Groups[1];
+                string nextWord = m.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    span.Index, span.Length, span.Value, nextWord,
+                    "连词", "英语中 although/though 不能与 but 连用，应去掉多余的 but。"));
+            }
+            foreach (Match m in BecauseSoRegex.Matches(text))
+            {
+                Group span = m.Groups[1];
+                string nextWord = m.Groups[2].Value;
+                corrections.Add(new GrammarCorrection(
+                    span.Index, span.Length, span.Value, nextWord,
+                    "连词", "英语中 because 不能与 so 连用，应去掉多余的 so。"));
+            }
+
+            // 11. Missing linking verb 'be' before degree adverb + adjective: "I very happy today." -> "I am very happy today."
+            foreach (Match m in MissingBeBeforeDegreeAdjRegex.Matches(text))
+            {
+                if (IsPrecededByAuxiliaryOrTo(text, m.Index)) continue;
+                string subj = m.Groups[1].Value;
+                if ((subj.Equals("it", StringComparison.OrdinalIgnoreCase) ||
+                     subj.Equals("you", StringComparison.OrdinalIgnoreCase)) &&
+                    IsPrecededByObjectTakingVerb(text, m.Index))
+                    continue;
+                string adv = m.Groups[2].Value;
+                string adj = m.Groups[3].Value;
+                string clause = ExtractLocalClause(text, m.Index);
+                bool past = PastMarkerRegex.IsMatch(clause);
+                string beVerb = ResolveBeVerbForSubject(subj, past);
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{subj} {beVerb} {adv} {adj}",
+                    "动词用法", $"英文中形容词「{adj}」不能直接跟在主语后作谓语，中间需加上系动词 {beVerb}。"));
+            }
+
+            // 12. Age with have/has: "He has 10 years old." -> "He is 10 years old."
+            foreach (Match m in HaveYearsOldRegex.Matches(text))
+            {
+                string subj = m.Groups[1].Value;
+                string haveVerb = m.Groups[2].Value;
+                string ageNum = m.Groups[3].Value;
+                string yearsOld = m.Groups[4].Value;
+                bool past = haveVerb.Equals("had", StringComparison.OrdinalIgnoreCase);
+                string beVerb = ResolveBeVerbForSubject(subj, past);
+                corrections.Add(new GrammarCorrection(
+                    m.Index, m.Length, m.Value, $"{subj} {beVerb} {ageNum} {yearsOld}",
+                    "动词用法", $"英文表达年龄要用 be 动词（{beVerb}），不能直译为 {haveVerb}。"));
+            }
+
+            // 13. Direct Wh-question missing subject-auxiliary inversion: "Where you are going?" -> "Where are you going?"
+            foreach (Match m in DirectWhUninvertedRegex.Matches(text))
+            {
+                Group whGroup = m.Groups[1];
+                string wh = whGroup.Value;
+                string subj = m.Groups[2].Value;
+                string aux = m.Groups[3].Value;
+                int spanStart = whGroup.Index;
+                int spanLen = (m.Index + m.Length) - spanStart;
+                string normSubj = subj.Equals("I", StringComparison.OrdinalIgnoreCase) ? "I" : subj.ToLowerInvariant();
+                corrections.Add(new GrammarCorrection(
+                    spanStart, spanLen, text.Substring(spanStart, spanLen), $"{wh} {aux.ToLowerInvariant()} {normSubj}",
+                    "语序", $"特殊疑问句中需将「{aux.ToLowerInvariant()}」提到主语「{normSubj}」前面。"));
+            }
+
+            // 14. Verbs requiring gerund (-ing) instead of infinitive (to + verb): "I enjoy to read" -> "I enjoy reading"
+            foreach (Match m in GerundAfterVerbRegex.Matches(text))
+            {
+                string headVerb = m.Groups[1].Value;
+                string baseVerb = m.Groups[2].Value;
+                if (ProgressiveIngVerbs.TryGetValue(baseVerb, out string ingVerb))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, m.Length, m.Value, $"{headVerb} {ingVerb}",
+                        "动词搭配", $"「{headVerb}」后面接动词作宾语时需用动名词形式 {ingVerb}，不能接 to {baseVerb}。"));
+                }
+            }
+
+            // 15. Irregular comparative/superlative typos: "gooder" -> "better", "badder" -> "worse"
+            foreach (Match m in IrregularComparativeTypoRegex.Matches(text))
+            {
+                if (IrregularComparativeFixes.TryGetValue(m.Value, out string fixedForm))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        m.Index, m.Length, m.Value, PreserveCase(m.Value, fixedForm),
+                        "比较级", $"「{m.Value}」是不规则形容词/副词的误拼，正确形式应为 {fixedForm}。"));
+                }
+            }
+        }
+
+        private static string ResolveBeVerbForSubject(string subject, bool past)
+        {
+            if (subject.Equals("I", StringComparison.OrdinalIgnoreCase)) return past ? "was" : "am";
+            if (subject.Equals("he", StringComparison.OrdinalIgnoreCase) ||
+                subject.Equals("she", StringComparison.OrdinalIgnoreCase) ||
+                subject.Equals("it", StringComparison.OrdinalIgnoreCase))
+                return past ? "was" : "is";
+            return past ? "were" : "are";
         }
 
         private static void CheckTenseAndAgreement(string text, List<GrammarCorrection> corrections)
@@ -570,8 +819,10 @@ namespace ClassroomAi.Core.Feedback
                     continue;
                 if (BeStativeThirdPersonVerbs.TryGetValue(verb, out string thirdPersonForm))
                 {
-                    string subject = ExtractSubjectFromBePrefix(prefix, out bool isThirdSingular);
-                    string fixedVerb = isThirdSingular ? thirdPersonForm : verb.ToLowerInvariant();
+                    string subject = ExtractSubjectFromBePrefix(prefix, out bool isThirdSingular, out bool isPastTense);
+                    string fixedVerb = isPastTense && BeStativePastVerbs.TryGetValue(verb, out string pastForm)
+                        ? pastForm
+                        : (isThirdSingular ? thirdPersonForm : verb.ToLowerInvariant());
                     string suggestion = $"{subject} {fixedVerb}";
                     corrections.Add(new GrammarCorrection(
                         match.Index,
@@ -651,6 +902,10 @@ namespace ClassroomAi.Core.Feedback
                          subject.Equals("she", StringComparison.OrdinalIgnoreCase) ||
                          subject.Equals("it", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (verb.Equals("do", StringComparison.OrdinalIgnoreCase) &&
+                        ReadNextWordInSameClause(text, match.Index + match.Length).Equals("not", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
                     if (ThirdPersonSingularVerbs.TryGetValue(verb, out string thirdPerson))
                     {
                         corrections.Add(new GrammarCorrection(
@@ -957,6 +1212,34 @@ namespace ClassroomAi.Core.Feedback
                    prev.Equals("to", StringComparison.OrdinalIgnoreCase);
         }
 
+        private static bool IsPrecededByObjectTakingVerb(string text, int index)
+        {
+            if (index <= 0) return false;
+            int end = index - 1;
+            while (end >= 0 && char.IsWhiteSpace(text[end])) end--;
+            if (end < 0) return false;
+            int start = end;
+            while (start > 0 && char.IsLetter(text[start - 1])) start--;
+            string prev = text.Substring(start, end - start + 1);
+            return prev.Equals("make", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("makes", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("made", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("find", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("finds", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("found", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("keep", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("keeps", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("kept", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("call", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("calls", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("called", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("consider", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("leave", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("leaves", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("left", StringComparison.OrdinalIgnoreCase) ||
+                   prev.Equals("feel", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsWholePhrase(string text, int start, int length)
         {
             int end = start + length;
@@ -972,14 +1255,19 @@ namespace ClassroomAi.Core.Feedback
             return char.ToUpperInvariant(suggestion[0]) + suggestion.Substring(1);
         }
 
-        private static string ExtractSubjectFromBePrefix(string prefix, out bool isThirdSingular)
+        private static string ExtractSubjectFromBePrefix(string prefix, out bool isThirdSingular, out bool isPastTense)
         {
             string trimmed = (prefix ?? string.Empty).Trim();
             int splitIdx = trimmed.IndexOfAny(new[] { ' ', '\t', '\'' });
             string subject = splitIdx > 0 ? trimmed.Substring(0, splitIdx) : trimmed;
+            string bePart = splitIdx > 0 ? trimmed.Substring(splitIdx + 1).Trim() : string.Empty;
             isThirdSingular = subject.Equals("he", StringComparison.OrdinalIgnoreCase) ||
                               subject.Equals("she", StringComparison.OrdinalIgnoreCase) ||
-                              subject.Equals("it", StringComparison.OrdinalIgnoreCase);
+                              subject.Equals("it", StringComparison.OrdinalIgnoreCase) ||
+                              subject.Equals("who", StringComparison.OrdinalIgnoreCase) ||
+                              subject.Equals("what", StringComparison.OrdinalIgnoreCase);
+            isPastTense = bePart.Equals("was", StringComparison.OrdinalIgnoreCase) ||
+                          bePart.Equals("were", StringComparison.OrdinalIgnoreCase);
             return subject;
         }
 

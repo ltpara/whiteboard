@@ -28,14 +28,22 @@ namespace Whiteboard.App
         private readonly TextBlock _formulaText;
         private readonly Button _ticksToggleButton;
         private readonly Button _gridToggleButton;
+        private readonly Button _panToggleButton;
         private readonly Path _ticksIcon;
         private readonly Path _gridIcon;
+        private readonly Path _panIcon;
+        private readonly Grid _plotHost;
         private readonly Grid _floatingToolbarHost;
         private readonly ScaleTransform _toolbarInverseScale;
         private readonly bool _interactive;
 
         private BoardFunctionGraph _gestureStart;
         private string _activeParameter;
+        private bool _panModeEnabled;
+        private bool _isPanningPlot;
+        private Point _panStartPoint;
+        private double _panStartXMin, _panStartXMax, _panStartYMin, _panStartYMax;
+        private BoardFunctionGraph _panStartGraph;
         private double _canvasScale = 1.0;
         private bool _placeToolbarBelow = true;
 
@@ -68,8 +76,9 @@ namespace Whiteboard.App
             cardRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             cardRoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(compactSide ? 152 : 198) });
 
-            // Left column: Coordinate plot + floating Seewo bottom-right toolbar (刻度 / 网格 / 复位 / − / +)
+            // Left column: Coordinate plot + floating Seewo bottom-right toolbar (刻度 / 网格 / 平移 / 复位 / − / +)
             var plotHost = new Grid { ClipToBounds = true, Background = Brushes.White };
+            _plotHost = plotHost;
             _plot = new FunctionGraphView(_graph, Math.Max(120, width - (compactSide ? 152 : 198)), Math.Max(100, height), showFormulaFooter: false);
             _plot.Width = double.NaN;
             _plot.Height = double.NaN;
@@ -80,6 +89,12 @@ namespace Whiteboard.App
             if (slidersEnabled)
             {
                 plotHost.MouseWheel += OnPlotHostMouseWheel;
+                plotHost.MouseLeftButtonDown += OnPlotHostMouseLeftButtonDown;
+                plotHost.MouseRightButtonDown += OnPlotHostMouseRightButtonDown;
+                plotHost.MouseMove += OnPlotHostMouseMove;
+                plotHost.MouseLeftButtonUp += OnPlotHostMouseUp;
+                plotHost.MouseRightButtonUp += OnPlotHostMouseUp;
+                plotHost.LostMouseCapture += (s, e) => EndPlotPan();
             }
 
             var overlayBar = new StackPanel
@@ -110,9 +125,15 @@ namespace Whiteboard.App
             _gridToggleButton = CreateOverlayIconButton(_gridIcon, "显示/隐藏网格线", () => ToggleGrid());
             _gridToggleButton.Tag = "ToggleGrid";
 
+            _panIcon = CreateVectorIcon("M8,2 L8,14 M2,8 L14,8 M6,4 L8,2 L10,4 M6,12 L8,14 L10,12 M4,6 L2,8 L4,10 M12,6 L14,8 L12,10");
+            _panToggleButton = CreateOverlayIconButton(_panIcon, "拖拽平移坐标系（或右键直接拖拽）", () => TogglePanMode());
+            _panToggleButton.Tag = "TogglePanMode";
+
             toggleRow.Children.Add(_ticksToggleButton);
             toggleRow.Children.Add(CreateVerticalDivider());
             toggleRow.Children.Add(_gridToggleButton);
+            toggleRow.Children.Add(CreateVerticalDivider());
+            toggleRow.Children.Add(_panToggleButton);
             togglePill.Child = toggleRow;
             overlayBar.Children.Add(togglePill);
 
@@ -492,11 +513,93 @@ namespace Whiteboard.App
             CommitDirectChange(previous, "坐标刻度");
         }
 
+        public void TogglePanMode()
+        {
+            _panModeEnabled = !_panModeEnabled;
+            _plotHost.Cursor = _panModeEnabled ? Cursors.SizeAll : Cursors.Arrow;
+            UpdateOverlayToggleStyles();
+        }
+
         private void OnPlotHostMouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (!_interactive) return;
             ZoomBy(e.Delta > 0 ? 0.8 : 1.25);
             e.Handled = true;
+        }
+
+        private void OnPlotHostMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_interactive || !_panModeEnabled || e.ClickCount >= 2) return;
+            BeginPlotPan(e.GetPosition(_plotHost));
+            e.Handled = true;
+        }
+
+        private void OnPlotHostMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!_interactive) return;
+            BeginPlotPan(e.GetPosition(_plotHost));
+            e.Handled = true;
+        }
+
+        private void BeginPlotPan(Point startPos)
+        {
+            _isPanningPlot = true;
+            _panStartPoint = startPos;
+            _panStartXMin = _graph.XMinimum;
+            _panStartXMax = _graph.XMaximum;
+            _panStartYMin = _graph.YMinimum;
+            _panStartYMax = _graph.YMaximum;
+            _panStartGraph = _graph.Clone();
+            _plotHost.CaptureMouse();
+            _plotHost.Cursor = Cursors.ScrollAll;
+        }
+
+        private void OnPlotHostMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_isPanningPlot) return;
+            if (e.LeftButton != MouseButtonState.Pressed && e.RightButton != MouseButtonState.Pressed)
+            {
+                EndPlotPan();
+                return;
+            }
+
+            double w = Math.Max(20.0, _plotHost.ActualWidth);
+            double h = Math.Max(20.0, _plotHost.ActualHeight);
+            Point pos = e.GetPosition(_plotHost);
+            double dxWorld = (pos.X - _panStartPoint.X) / w * (_panStartXMax - _panStartXMin);
+            double dyWorld = (pos.Y - _panStartPoint.Y) / h * (_panStartYMax - _panStartYMin);
+
+            double nextXMin = Math.Max(-500000, Math.Min(500000, Math.Round(_panStartXMin - dxWorld, 4)));
+            double nextXMax = Math.Max(nextXMin + 0.5, Math.Min(500000, Math.Round(_panStartXMax - dxWorld, 4)));
+            double nextYMin = Math.Max(-500000, Math.Min(500000, Math.Round(_panStartYMin + dyWorld, 4)));
+            double nextYMax = Math.Max(nextYMin + 0.5, Math.Min(500000, Math.Round(_panStartYMax + dyWorld, 4)));
+
+            _graph.XMinimum = nextXMin;
+            _graph.XMaximum = nextXMax;
+            _graph.YMinimum = nextYMin;
+            _graph.YMaximum = nextYMax;
+            _plot.SetGraph(_graph);
+            ParametersPreviewChanged?.Invoke(this, new FunctionGraphParameterChangedEventArgs(_panStartGraph, _graph, "平移视图"));
+            e.Handled = true;
+        }
+
+        private void OnPlotHostMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_isPanningPlot) return;
+            EndPlotPan();
+            e.Handled = true;
+        }
+
+        private void EndPlotPan()
+        {
+            if (!_isPanningPlot) return;
+            _isPanningPlot = false;
+            if (_plotHost.IsMouseCaptured) _plotHost.ReleaseMouseCapture();
+            _plotHost.Cursor = _panModeEnabled ? Cursors.SizeAll : Cursors.Arrow;
+            BoardFunctionGraph previous = _panStartGraph;
+            _panStartGraph = null;
+            if (previous != null && !SameCoefficients(previous, _graph))
+                ParametersCommitted?.Invoke(this, new FunctionGraphParameterChangedEventArgs(previous, _graph, "平移视图"));
         }
 
         private void CommitDirectChange(BoardFunctionGraph previous, string actionLabel)
@@ -519,6 +622,12 @@ namespace Whiteboard.App
 
             _gridToggleButton.Background = _graph.ShowGrid ? activeBg : inactiveBg;
             _gridIcon.Stroke = _graph.ShowGrid ? activeStroke : inactiveStroke;
+
+            if (_panToggleButton != null && _panIcon != null)
+            {
+                _panToggleButton.Background = _panModeEnabled ? activeBg : inactiveBg;
+                _panIcon.Stroke = _panModeEnabled ? activeStroke : inactiveStroke;
+            }
         }
 
         private static Path CreateVectorIcon(string pathData)

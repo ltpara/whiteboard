@@ -10,7 +10,7 @@ namespace Whiteboard.App
         public event Action<FunctionCurveState> InsertCurveRequested;
         public event Action<byte[], string> SnapshotRequested;
 
-        public FunctionToolWindow(FunctionCurveState initialCurve = null)
+        public FunctionToolWindow(FunctionCurveState initialCurve = null, FunctionViewportState initialViewport = null)
         {
             InitializeComponent();
             SourceInitialized += (s, e) => WindowDockLayoutHelper.ClampDialogToWorkArea(this, Owner);
@@ -40,7 +40,7 @@ namespace Whiteboard.App
             };
 
             if (initialCurve != null)
-                Workspace.LoadCurveState(initialCurve);
+                Workspace.LoadCurveState(initialCurve, initialViewport);
         }
 
         public FunctionToolWorkspace ToolWorkspace => Workspace;

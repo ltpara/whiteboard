@@ -150,29 +150,38 @@ namespace ClassroomAi.Core.Feedback
                 return null;
 
             // If a small LLM returned the whole sentence when only 1-3 words actually changed
-            // (e.g. "Can you tell me what is happen with the weather." -> "...what is happening..."),
-            // trim identical leading/trailing words to recover the exact minimal diff instead of dropping it.
+            // (e.g. "I am agree with you." -> "I agree with you.", or
+            // "Can you tell me what is happen with the weather." -> "...what is happening..."),
+            // trim identical leading/trailing words to recover the exact minimal diff.
             string trimmedSource = source.Trim();
-            if (trimmedSource.Length >= 25 &&
-                resolvedLength > trimmedSource.Length * 0.70 &&
-                CountWords(exactOriginal) >= 6)
+            bool isLongWholeSentence = trimmedSource.Length >= 25 &&
+                                       resolvedLength > trimmedSource.Length * 0.70 &&
+                                       CountWords(exactOriginal) >= 6;
+            bool isShortWholeSentence = !isLongWholeSentence &&
+                                        resolvedLength >= trimmedSource.Length * 0.70 &&
+                                        CountWords(exactOriginal) >= 3;
+
+            if (isLongWholeSentence || isShortWholeSentence)
             {
                 if (TryNarrowWholeSentenceCorrection(
                     exactOriginal, suggestion,
                     out int deltaStart, out string narrowedOriginal, out string narrowedSuggestion) &&
-                    CountWords(narrowedOriginal) <= 3 &&
-                    narrowedOriginal.Length <= trimmedSource.Length * 0.45)
+                    narrowedOriginal.Length < exactOriginal.Length &&
+                    (!isLongWholeSentence || (CountWords(narrowedOriginal) <= 3 && narrowedOriginal.Length <= trimmedSource.Length * 0.45)))
                 {
                     resolvedStart += deltaStart;
                     resolvedLength = narrowedOriginal.Length;
                     exactOriginal = narrowedOriginal;
                     suggestion = narrowedSuggestion;
                 }
-                else
+                else if (isLongWholeSentence)
                 {
                     return null;
                 }
             }
+
+            if (IsLikelyFalsePositiveModelCorrection(source, resolvedStart, exactOriginal, suggestion))
+                return null;
 
             // Preserve leading capitalization if the original fragment starts a sentence and model lowercased it.
             if (exactOriginal.Length > 0 && char.IsUpper(exactOriginal[0]) &&
@@ -327,12 +336,17 @@ namespace ClassroomAi.Core.Feedback
             origStart = lastSpaceBoundary;
             suggStart = lastSpaceBoundary;
 
-            // Trim trailing sentence punctuation difference (e.g. '.' vs '?') so we can compare trailing words cleanly
+            // Tentatively strip trailing sentence punctuation so we can detect common trailing words
+            // (e.g. "... happen with the weather." -> "... happening with the weather?").
+            // If no common trailing words exist and the punctuation itself changed, keep the punctuation
+            // so genuine end-of-sentence punctuation fixes are not silently dropped.
             int origEnd = original.Length;
             int suggEnd = suggestion.Length;
+            bool strippedDifferentPunct = false;
             if (origEnd > origStart && suggEnd > suggStart &&
                 IsSentenceEndPunct(original[origEnd - 1]) && IsSentenceEndPunct(suggestion[suggEnd - 1]))
             {
+                strippedDifferentPunct = original[origEnd - 1] != suggestion[suggEnd - 1];
                 origEnd--;
                 suggEnd--;
             }
@@ -354,22 +368,101 @@ namespace ClassroomAi.Core.Feedback
                 }
             }
 
+            if (strippedDifferentPunct && bestOrigEnd == origEnd && bestSuggEnd == suggEnd)
+            {
+                bestOrigEnd = original.Length;
+                bestSuggEnd = suggestion.Length;
+            }
+
             if (bestOrigEnd <= origStart || bestSuggEnd <= suggStart)
                 return false;
 
-            string candOrig = original.Substring(origStart, bestOrigEnd - origStart).Trim();
+            int trimmedOrigStart = origStart;
+            int trimmedOrigEnd = bestOrigEnd;
+            while (trimmedOrigStart < trimmedOrigEnd && char.IsWhiteSpace(original[trimmedOrigStart]))
+                trimmedOrigStart++;
+            while (trimmedOrigEnd > trimmedOrigStart && char.IsWhiteSpace(original[trimmedOrigEnd - 1]))
+                trimmedOrigEnd--;
+
+            string candOrig = original.Substring(trimmedOrigStart, trimmedOrigEnd - trimmedOrigStart);
             string candSugg = suggestion.Substring(suggStart, bestSuggEnd - suggStart).Trim();
             if (candOrig.Length == 0 || candSugg.Length == 0 ||
                 string.Equals(candOrig, candSugg, StringComparison.Ordinal))
                 return false;
 
-            int leadingTrim = original.IndexOf(candOrig, origStart, StringComparison.Ordinal);
-            if (leadingTrim < 0) return false;
-
-            deltaStart = leadingTrim;
+            deltaStart = trimmedOrigStart;
             narrowedOriginal = candOrig;
             narrowedSuggestion = candSugg;
             return true;
+        }
+
+        private static bool IsLikelyFalsePositiveModelCorrection(
+            string source,
+            int resolvedStart,
+            string exactOriginal,
+            string suggestion)
+        {
+            // 1. Reject invalid "Because ..., so ..." -> "Because ..., therefore ..." substitution
+            if (exactOriginal.Equals("so", StringComparison.OrdinalIgnoreCase) &&
+                suggestion.Equals("therefore", StringComparison.OrdinalIgnoreCase) &&
+                source.IndexOf("because", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            // 2. Reject inverting a grammatically valid embedded indirect-question clause
+            // (e.g. "Can you tell me where the library is?" -> "is the library")
+            if (resolvedStart > 0)
+            {
+                string prefix = source.Substring(0, resolvedStart);
+                bool hasIndirectIntro =
+                    prefix.IndexOf("tell me", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("know", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("wonder", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("ask", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("understand", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("remember", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("show me", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool hasWhIntro =
+                    prefix.IndexOf("where", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("what", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("who", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("when", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("why", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("how", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    prefix.IndexOf("whether", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (hasIndirectIntro && hasWhIntro)
+                {
+                    string[] origWords = exactOriginal.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    string[] suggWords = suggestion.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (origWords.Length >= 2 && origWords.Length == suggWords.Length)
+                    {
+                        string origLast = origWords[origWords.Length - 1].TrimEnd('?', '.', '!');
+                        string suggFirst = suggWords[0];
+                        bool isBeOrAux = origLast.Equals("is", StringComparison.OrdinalIgnoreCase) ||
+                                         origLast.Equals("are", StringComparison.OrdinalIgnoreCase) ||
+                                         origLast.Equals("was", StringComparison.OrdinalIgnoreCase) ||
+                                         origLast.Equals("were", StringComparison.OrdinalIgnoreCase) ||
+                                         origLast.Equals("am", StringComparison.OrdinalIgnoreCase);
+                        if (isBeOrAux && origLast.Equals(suggFirst, StringComparison.OrdinalIgnoreCase))
+                        {
+                            bool sameSubject = true;
+                            for (int i = 0; i < origWords.Length - 1; i++)
+                            {
+                                if (!origWords[i].Equals(suggWords[i + 1].TrimEnd('?', '.', '!'), StringComparison.OrdinalIgnoreCase))
+                                {
+                                    sameSubject = false;
+                                    break;
+                                }
+                            }
+                            if (sameSubject) return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static bool IsSentenceEndPunct(char c) =>

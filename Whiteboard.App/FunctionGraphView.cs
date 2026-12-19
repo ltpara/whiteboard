@@ -253,24 +253,60 @@ namespace Whiteboard.App
         {
             int count = Math.Max(256, Math.Min(2048, (int)Math.Ceiling(plot.Width * 2)));
             double xSpan = _graph.XMaximum - _graph.XMinimum;
-            bool hasPrevious = false;
-            Point previous = new Point();
+            double ySpan = Math.Max(1.0, _graph.YMaximum - _graph.YMinimum);
+            double jumpLimit = ySpan * 1.8;
+            double yLower = _graph.YMinimum - ySpan * 3.0;
+            double yUpper = _graph.YMaximum + ySpan * 3.0;
+
+            Func<double, double> evaluate = _curveState != null
+                ? FunctionFamilyAnalyzer.CompileCurveEvaluator(_curveState)
+                : (Func<double, double>)(x => _expression.Evaluate(x, _graph));
+
             Brush strokeBrush = _curveState != null ? TryParseBrush(_curveState.ColorHex, CurveBrush) : CurveBrush;
-            var pen = new Pen(strokeBrush, 2.6) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-            for (int index = 0; index <= count; index++)
+            var pen = new Pen(strokeBrush, 2.6)
             {
-                double x = _graph.XMinimum + xSpan * index / count;
-                double y = _curveState != null
-                    ? FunctionFamilyAnalyzer.EvaluateCurve(_curveState, x)
-                    : _expression.Evaluate(x, _graph);
-                bool valid = !double.IsNaN(y) && !double.IsInfinity(y) && y >= _graph.YMinimum && y <= _graph.YMaximum;
-                if (!valid) { hasPrevious = false; continue; }
-                var current = new Point(MapX(x, plot), MapY(y, plot));
-                if (hasPrevious && Math.Abs(current.Y - previous.Y) <= plot.Height * .65)
-                    dc.DrawLine(pen, previous, current);
-                previous = current;
-                hasPrevious = true;
+                LineJoin = PenLineJoin.Round,
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round
+            };
+            pen.Freeze();
+
+            var geometry = new StreamGeometry();
+            using (StreamGeometryContext ctx = geometry.Open())
+            {
+                bool hasOpenFigure = false;
+                double prevY = double.NaN;
+
+                for (int index = 0; index <= count; index++)
+                {
+                    double x = _graph.XMinimum + xSpan * index / count;
+                    double y = evaluate(x);
+                    bool valid = !double.IsNaN(y) && !double.IsInfinity(y) && Math.Abs(y) < 1e6;
+                    if (valid && hasOpenFigure && Math.Abs(y - prevY) > jumpLimit)
+                        hasOpenFigure = false;
+
+                    if (!valid || y < yLower || y > yUpper)
+                    {
+                        hasOpenFigure = false;
+                        prevY = double.NaN;
+                        continue;
+                    }
+
+                    var current = new Point(MapX(x, plot), MapY(y, plot));
+                    if (!hasOpenFigure)
+                    {
+                        ctx.BeginFigure(current, false, false);
+                        hasOpenFigure = true;
+                    }
+                    else
+                    {
+                        ctx.LineTo(current, true, true);
+                    }
+                    prevY = y;
+                }
             }
+            geometry.Freeze();
+            dc.DrawGeometry(null, pen, geometry);
         }
 
         private void DrawKeyPoints(DrawingContext dc, Rect plot)

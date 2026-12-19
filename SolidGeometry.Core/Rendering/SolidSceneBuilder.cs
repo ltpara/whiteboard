@@ -462,7 +462,11 @@ namespace SolidGeometry.Core.Rendering
                 (byte)Math.Round(SolidGeometryState.Clamp(state.FillOpacity, 0.1, 1.0) * 255.0);
 
             var halves = new[] { split.PositiveHalf, split.NegativeHalf }
-                .OrderByDescending(m => m.Faces.SelectMany(f => f.Vertices).Average(v => camera.Project(v).Depth))
+                .Where(m => m != null && m.Faces != null && m.Faces.Any(f => f.Vertices != null && f.Vertices.Count >= 3))
+                .OrderByDescending(m => m.Faces
+                    .Where(f => f.Vertices != null && f.Vertices.Count >= 3)
+                    .SelectMany(f => f.Vertices)
+                    .Average(v => camera.Project(v).Depth))
                 .ToList();
 
             foreach (SolidMesh half in halves)
@@ -470,6 +474,7 @@ namespace SolidGeometry.Core.Rendering
                 var frontMap = new Dictionary<int, bool>();
                 foreach (SolidMeshFace face in half.Faces)
                 {
+                    if (face.Vertices == null || face.Vertices.Count < 3) continue;
                     var projected = face.Vertices.Select(camera.Project).ToList();
                     Vec3 vn = camera.WorldToViewNormal(face.ComputeNormal());
                     bool isFront = vn.Y < 1e-4;

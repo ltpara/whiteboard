@@ -25,6 +25,7 @@ namespace ClassroomAi.Onnx
         private readonly GopCalibrationParameters _calibration;
         private readonly bool _hasCustomCalibration;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
+        private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private readonly object _disposeLock = new object();
 
         private InferenceSession _session;
@@ -79,17 +80,42 @@ namespace ClassroomAi.Onnx
                     Array.Empty<PronunciationFeedback>(), TimeSpan.Zero);
             }
 
-            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            CancellationTokenSource linkedCts;
             try
             {
-                ThrowIfDisposed();
-                cancellationToken.ThrowIfCancellationRequested();
-                return await Task.Run(() => AssessCore(request, cancellationToken), CancellationToken.None)
-                    .ConfigureAwait(false);
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
             }
-            finally
+            catch (ObjectDisposedException)
             {
-                _workQueue.Release();
+                throw new ObjectDisposedException(nameof(LocalAcousticPronunciationService));
+            }
+
+            using (linkedCts)
+            {
+                try
+                {
+                    await _workQueue.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(LocalAcousticPronunciationService));
+                }
+
+                try
+                {
+                    ThrowIfDisposed();
+                    linkedCts.Token.ThrowIfCancellationRequested();
+                    return await Task.Run(() => AssessCore(request, linkedCts.Token), CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(LocalAcousticPronunciationService));
+                }
+                finally
+                {
+                    _workQueue.Release();
+                }
             }
         }
 
@@ -100,10 +126,13 @@ namespace ClassroomAi.Onnx
 
         public Task DisposeAsync()
         {
+            Interlocked.Exchange(ref _disposeRequested, 1);
+            try { _disposeCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+
             lock (_disposeLock)
             {
                 if (_disposeTask != null) return _disposeTask;
-                Interlocked.Exchange(ref _disposeRequested, 1);
                 _disposeTask = DisposeCoreAsync();
                 return _disposeTask;
             }
@@ -473,6 +502,8 @@ namespace ClassroomAi.Onnx
             finally
             {
                 _workQueue.Release();
+                _workQueue.Dispose();
+                _disposeCts.Dispose();
             }
         }
 

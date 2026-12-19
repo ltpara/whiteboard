@@ -13,7 +13,7 @@ namespace ClassroomAi.ConsoleHost;
 
 internal sealed class TutorHost : IProgress<string>
 {
-    public static async Task<int> RunAsync(string modelDirectory)
+    public static async Task<int> RunAsync(string modelDirectory, bool loadDedicatedTranslator = true)
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
@@ -21,7 +21,7 @@ internal sealed class TutorHost : IProgress<string>
         string translatorDir = string.IsNullOrWhiteSpace(parentDir)
             ? null
             : Path.Combine(parentDir, "Translator");
-        using var dedicatedTranslator = LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
+        using var dedicatedTranslator = loadDedicatedTranslator && LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
             ? new LocalHunyuanTranslationService(translatorDir)
             : null;
         dedicatedTranslator?.WarmUpInBackground();
@@ -38,6 +38,60 @@ internal sealed class TutorHost : IProgress<string>
             if (command == null) break;
         }
         return 0;
+    }
+
+    public static async Task<int> RunTranslatorOnlyAsync(string translatorDirectory)
+    {
+        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        using var dedicatedTranslator = new LocalHunyuanTranslationService(translatorDirectory);
+        dedicatedTranslator.WarmUpInBackground();
+        string line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            using var cancellation = new CancellationTokenSource();
+            Task current = Task.Run(() => ProcessTranslationOnlyAsync(dedicatedTranslator, line, cancellation.Token));
+            string command = Console.ReadLine();
+            if (command != "done") cancellation.Cancel();
+            await current;
+            if (command == null) break;
+        }
+        return 0;
+    }
+
+    private static async Task ProcessTranslationOnlyAsync(
+        LocalHunyuanTranslationService dedicatedTranslator,
+        string line,
+        CancellationToken token)
+    {
+        try
+        {
+            string cleanedLine = line.TrimStart('\uFEFF');
+            using var json = JsonDocument.Parse(cleanedLine);
+            var input = json.RootElement;
+            if (input.TryGetProperty("TranslateText", out var translateText))
+            {
+                TranslationDirection direction = input.TryGetProperty("Direction", out var dirProp)
+                    ? (TranslationDirection)dirProp.GetInt32()
+                    : TranslationDirection.Auto;
+                var request = new TranslationRequest(translateText.GetString(), direction);
+                var result = await dedicatedTranslator.TranslateAsync(request, token);
+                Send(new
+                {
+                    result.TranslatedText,
+                    Direction = (int)result.Direction,
+                    Status = (int)result.Status,
+                    result.ProviderName
+                });
+            }
+            else
+            {
+                Send(new { Error = "Translator worker only supports TranslateText requests." });
+            }
+        }
+        catch (Exception error)
+        {
+            Send(new { Error = error.Message });
+        }
     }
 
     private static async Task ProcessAsync(

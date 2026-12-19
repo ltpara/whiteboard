@@ -58,7 +58,39 @@ namespace SolidGeometry.Wpf
         private double _normalDragMinOffset = -1.2;
         private double _normalDragMaxOffset = 1.2;
 
-        // Direct drag-to-scale corner grip & wheel zoom state
+        private static readonly Brush GuideDotBrush = CreateFrozenBrush(Color.FromArgb(145, 59, 130, 246));
+        private static readonly Pen GuideDotPen = CreateFrozenPen(Color.FromArgb(190, 255, 255, 255), 1.2);
+        private static readonly Brush PickedAnchorBrush = CreateFrozenBrush(Color.FromRgb(234, 88, 12));
+        private static readonly Brush HoverSnapBrush = CreateFrozenBrush(Color.FromArgb(200, 37, 99, 235));
+        private static readonly Pen AnchorWhiteBorderPen = CreateFrozenPen(Colors.White, 2.0);
+        private static readonly Pen SectionPreviewDashPen = CreateFrozenDashPen(Color.FromRgb(234, 88, 12), 2.2, 4, 3);
+        private static readonly Pen CutLineDashPen = CreateFrozenDashPen(Color.FromRgb(239, 68, 68), 2.5, 6, 4);
+
+        private static Brush CreateFrozenBrush(Color color)
+        {
+            var b = new SolidColorBrush(color);
+            b.Freeze();
+            return b;
+        }
+
+        private static Pen CreateFrozenPen(Color color, double thickness)
+        {
+            var p = new Pen(CreateFrozenBrush(color), thickness);
+            p.Freeze();
+            return p;
+        }
+
+        private static Pen CreateFrozenDashPen(Color color, double thickness, double dash, double gap)
+        {
+            var p = new Pen(CreateFrozenBrush(color), thickness)
+            {
+                DashStyle = new DashStyle(new double[] { dash, gap }, 0)
+            };
+            p.Freeze();
+            return p;
+        }
+
+        // Direct drag-to-scale corner grip & wheel/pinch zoom state
         private bool _draggingZoomHandle;
         private bool _hoverZoomHandle;
         private Point _zoomDragStartPoint;
@@ -66,6 +98,11 @@ namespace SolidGeometry.Wpf
         private bool _showZoomBadge;
         private readonly DispatcherTimer _zoomBadgeTimer;
         private bool _suppressZoomHandle;
+        private readonly Dictionary<int, Point> _activeTouches = new Dictionary<int, Point>();
+        private bool _isPinchZooming;
+        private double _pinchStartDistance;
+        private double _pinchStartZoom = 1.0;
+        private SolidGeometryState _pinchStartState;
 
         // 3-point section picking state
         private readonly List<SolidEdgeAnchor> _pickedAnchors = new List<SolidEdgeAnchor>();
@@ -130,6 +167,23 @@ namespace SolidGeometry.Wpf
                     _zoomHandleLayer.InvalidateVisual();
                 }
             };
+            Unloaded += SolidGeometryViewport_Unloaded;
+        }
+
+        private void SolidGeometryViewport_Unloaded(object sender, RoutedEventArgs e)
+        {
+            _animTimer.Stop();
+            _zoomBadgeTimer.Stop();
+            _animatingUnfold = false;
+            _animatingView = false;
+            _activeTouches.Clear();
+            _isPinchZooming = false;
+            _pinchStartState = null;
+            if (_showZoomBadge)
+            {
+                _showZoomBadge = false;
+                _zoomHandleLayer.InvalidateVisual();
+            }
         }
 
         internal bool SuppressZoomHandle
@@ -348,38 +402,30 @@ namespace SolidGeometry.Wpf
             // Overlay 3-point section picking preview (including touch-friendly edge midpoint guides)
             if (_interactionMode == SolidViewportInteractionMode.PickSectionPoints && _lastScene?.Camera != null)
             {
-                var guideDotBrush = new SolidColorBrush(Color.FromArgb(145, 59, 130, 246));
-                var guideDotPen = new Pen(new SolidColorBrush(Color.FromArgb(190, 255, 255, 255)), 1.2);
                 for (int e = 0; e < SolidMeshCatalog.CubeEdges.Length; e++)
                 {
                     Vec2 midScreen = _lastScene.Camera.ProjectToScreen(SolidMeshCatalog.EvaluateCubeEdge(e, 0.5));
-                    drawingContext.DrawEllipse(guideDotBrush, guideDotPen, new Point(midScreen.X, midScreen.Y), 3.6, 3.6);
+                    drawingContext.DrawEllipse(GuideDotBrush, GuideDotPen, new Point(midScreen.X, midScreen.Y), 3.6, 3.6);
                 }
 
                 var pickedPoints = _pickedAnchors
                     .Select(a => _lastScene.Camera.ProjectToScreen(SolidMeshCatalog.EvaluateCubeEdge(a.EdgeIndex, a.Parameter)))
                     .ToList();
 
-                var previewPen = new Pen(new SolidColorBrush(Color.FromRgb(234, 88, 12)), 2.2)
-                {
-                    DashStyle = new DashStyle(new double[] { 4, 3 }, 0)
-                };
                 for (int i = 0; i < pickedPoints.Count; i++)
                 {
                     Point pt = new Point(pickedPoints[i].X, pickedPoints[i].Y);
                     if (i > 0)
-                        drawingContext.DrawLine(previewPen, new Point(pickedPoints[i - 1].X, pickedPoints[i - 1].Y), pt);
-                    drawingContext.DrawEllipse(new SolidColorBrush(Color.FromRgb(234, 88, 12)),
-                        new Pen(Brushes.White, 2), pt, 7, 7);
+                        drawingContext.DrawLine(SectionPreviewDashPen, new Point(pickedPoints[i - 1].X, pickedPoints[i - 1].Y), pt);
+                    drawingContext.DrawEllipse(PickedAnchorBrush, AnchorWhiteBorderPen, pt, 7, 7);
                 }
 
                 if (_hoverSnap != null)
                 {
                     Point sp = new Point(_hoverSnap.ScreenPoint.X, _hoverSnap.ScreenPoint.Y);
                     if (pickedPoints.Count > 0)
-                        drawingContext.DrawLine(previewPen, new Point(pickedPoints[pickedPoints.Count - 1].X, pickedPoints[pickedPoints.Count - 1].Y), sp);
-                    drawingContext.DrawEllipse(new SolidColorBrush(Color.FromArgb(200, 37, 99, 235)),
-                        new Pen(Brushes.White, 2), sp, 7.5, 7.5);
+                        drawingContext.DrawLine(SectionPreviewDashPen, new Point(pickedPoints[pickedPoints.Count - 1].X, pickedPoints[pickedPoints.Count - 1].Y), sp);
+                    drawingContext.DrawEllipse(HoverSnapBrush, AnchorWhiteBorderPen, sp, 7.5, 7.5);
                     DrawHintPill(drawingContext, _hoverSnap.Description, new Point(sp.X + 12, sp.Y - 24));
                 }
             }
@@ -387,11 +433,7 @@ namespace SolidGeometry.Wpf
             // Overlay line-cut gesture preview
             if (_interactionMode == SolidViewportInteractionMode.LineCutSection && _isLineCutting)
             {
-                var cutPen = new Pen(new SolidColorBrush(Color.FromRgb(239, 68, 68)), 2.5)
-                {
-                    DashStyle = new DashStyle(new double[] { 6, 4 }, 0)
-                };
-                drawingContext.DrawLine(cutPen, _cutLineStart, _cutLineEnd);
+                drawingContext.DrawLine(CutLineDashPen, _cutLineStart, _cutLineEnd);
             }
 
             if (!string.IsNullOrEmpty(_transientHint) && _interactive)
@@ -529,7 +571,7 @@ namespace SolidGeometry.Wpf
                     Vec2 tip = _lastScene.NormalHandle.Position;
                     Vec2 axis2D = (tip - origin).Normalized();
                     _normalDragAxis2D = axis2D.LengthSquared < 0.01 ? new Vec2(0, -1) : axis2D;
-                    (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors);
+                    (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
                     _gestureStartState = _state.Clone();
                     _gestureOperation = "平移切面";
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -734,6 +776,96 @@ namespace SolidGeometry.Wpf
                 return;
             }
             base.OnKeyDown(e);
+        }
+
+        protected override void OnTouchDown(TouchEventArgs e)
+        {
+            if (!_interactive)
+            {
+                base.OnTouchDown(e);
+                return;
+            }
+
+            _activeTouches[e.TouchDevice.Id] = e.GetTouchPoint(this).Position;
+            if (_activeTouches.Count == 2)
+            {
+                // Transition smoothly into two-finger pinch-to-zoom on classroom touchscreens
+                if (_gestureStartState != null)
+                {
+                    EndRotationEdit();
+                    ReleaseMouseCapture();
+                }
+                _isLineCutting = false;
+                _draggedAnchorIndex = -1;
+                _draggingNormalHandle = false;
+                _draggingZoomHandle = false;
+                StopAnimation(commit: true);
+
+                var pts = _activeTouches.Values.ToArray();
+                double dist = (pts[0] - pts[1]).Length;
+                if (dist > 8.0)
+                {
+                    _isPinchZooming = true;
+                    _pinchStartDistance = dist;
+                    _pinchStartZoom = _state.EffectiveZoom;
+                    _pinchStartState = _state.Clone();
+                    _showZoomBadge = true;
+                    _zoomBadgeTimer.Stop();
+                    InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_pinchStartState, _state, "双指缩放立体"));
+                    e.TouchDevice.Capture(this);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            base.OnTouchDown(e);
+        }
+
+        protected override void OnTouchMove(TouchEventArgs e)
+        {
+            if (!_interactive)
+            {
+                base.OnTouchMove(e);
+                return;
+            }
+
+            if (_activeTouches.ContainsKey(e.TouchDevice.Id))
+                _activeTouches[e.TouchDevice.Id] = e.GetTouchPoint(this).Position;
+
+            if (_isPinchZooming && _activeTouches.Count >= 2 && _pinchStartDistance > 8.0)
+            {
+                var pts = _activeTouches.Values.Take(2).ToArray();
+                double dist = (pts[0] - pts[1]).Length;
+                double factor = dist / _pinchStartDistance;
+                double nextZoom = SolidGeometryState.Clamp(_pinchStartZoom * factor,
+                    SolidGeometryState.MinZoomScale, SolidGeometryState.MaxZoomScale);
+                if (Math.Abs(nextZoom - _state.EffectiveZoom) > 0.002)
+                {
+                    _state.SetZoomScale(nextZoom);
+                    RefreshVisuals();
+                    StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_pinchStartState, _state, "双指缩放立体"));
+                }
+                e.Handled = true;
+                return;
+            }
+            base.OnTouchMove(e);
+        }
+
+        protected override void OnTouchUp(TouchEventArgs e)
+        {
+            _activeTouches.Remove(e.TouchDevice.Id);
+            if (_isPinchZooming && _activeTouches.Count < 2)
+            {
+                _isPinchZooming = false;
+                SolidGeometryState prev = _pinchStartState;
+                _pinchStartState = null;
+                ReleaseAllTouchCaptures();
+                ShowTransientZoomBadge();
+                if (prev != null && !StatesEquivalent(prev, _state))
+                    StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(prev, _state, "双指缩放立体"));
+                e.Handled = true;
+                return;
+            }
+            base.OnTouchUp(e);
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)

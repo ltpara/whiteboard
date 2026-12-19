@@ -121,7 +121,184 @@ namespace ClassroomAi.Core.Translation
             if (direction == TranslationDirection.EnglishToChinese)
                 result = CollapseCjkSpaces(result);
 
+            result = StripUnexpectedLatexFormatting(source, result);
             return result;
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex LatexTextCommandRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"\\(?:text|mathrm|operatorname|mathbf|mathit)\s*\{([^{}]*)\}",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly System.Text.RegularExpressions.Regex LatexInlineMathRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"\$\$([^$]+?)\$\$|\$([^$\r\n]+?)\$",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly System.Text.RegularExpressions.Regex LatexSimpleScriptBraceRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"([\^_])\{([A-Za-z0-9+\-]+)\}",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// Unwraps LLM-injected LaTeX inline math ($...$, \text{...}) back into readable plain text
+        /// when the original source text did not use LaTeX delimiters, while preserving real currency like "$5 and $10".
+        /// </summary>
+        public static string StripUnexpectedLatexFormatting(string sourceText, string translatedText)
+        {
+            if (string.IsNullOrEmpty(translatedText)) return string.Empty;
+            string source = sourceText ?? string.Empty;
+            if (source.IndexOf('$') >= 0 ||
+                source.IndexOf("\\text{", StringComparison.Ordinal) >= 0 ||
+                source.IndexOf("\\mathrm{", StringComparison.Ordinal) >= 0)
+            {
+                return translatedText;
+            }
+
+            if (translatedText.IndexOf('$') < 0 && translatedText.IndexOf('\\') < 0)
+                return translatedText;
+
+            string cleaned = LatexTextCommandRegex.Replace(translatedText, "$1");
+            cleaned = LatexInlineMathRegex.Replace(cleaned, match =>
+            {
+                string inner = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+                if (string.IsNullOrEmpty(inner)) return match.Value;
+                // Currency pairs like "$5 and $10" have trailing whitespace before the next '$'
+                if (char.IsWhiteSpace(inner[0]) || char.IsWhiteSpace(inner[inner.Length - 1]))
+                    return match.Value;
+
+                bool hasMathSignal =
+                    inner.IndexOf('=') >= 0 || inner.IndexOf('^') >= 0 || inner.IndexOf('_') >= 0 ||
+                    inner.IndexOf('<') >= 0 || inner.IndexOf('>') >= 0 || inner.IndexOf('\\') >= 0 ||
+                    inner.IndexOf('+') >= 0 || inner.IndexOf('/') >= 0 || inner.IndexOf('(') >= 0 ||
+                    inner.IndexOf(' ') >= 0 && System.Text.RegularExpressions.Regex.IsMatch(inner, @"^\d+(?:\.\d+)?\s+[A-Za-z°%]+(?:/[A-Za-z0-9\^]+)?$") ||
+                    (inner.Length <= 4 && char.IsLetter(inner[0]));
+                if (!hasMathSignal)
+                    return match.Value;
+
+                string unwrapped = inner
+                    .Replace("\\times", "×")
+                    .Replace("\\cdot", "·")
+                    .Replace("\\div", "÷")
+                    .Replace("\\pm", "±")
+                    .Replace("\\le", "≤")
+                    .Replace("\\ge", "≥")
+                    .Replace("\\neq", "≠")
+                    .Replace("\\approx", "≈");
+                unwrapped = LatexSimpleScriptBraceRegex.Replace(unwrapped, "$1$2");
+                // Collapse accidental double spaces left after unwrapping \text{ kg}
+                while (unwrapped.Contains("  "))
+                    unwrapped = unwrapped.Replace("  ", " ");
+                return unwrapped.Trim();
+            });
+
+            return cleaned;
+        }
+
+        public static bool ContainsCjkCharacters(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c >= '\u4E00' && c <= '\u9FFF')
+                    return true;
+            }
+            return false;
+        }
+
+        public static string InsertSpacesBetweenAsciiAndCjk(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            var sb = new StringBuilder(text.Length + 8);
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (i > 0)
+                {
+                    char prev = text[i - 1];
+                    bool prevAsciiAlnum = (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9');
+                    bool currAsciiAlnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+                    bool prevCjk = prev >= '\u4E00' && prev <= '\u9FFF';
+                    bool currCjk = c >= '\u4E00' && c <= '\u9FFF';
+                    if ((prevAsciiAlnum && currCjk) || (prevCjk && currAsciiAlnum))
+                        sb.Append(' ');
+                }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Returns true when the translation model echoed back multi-word or long nonsense/untranslatable
+        /// input unchanged with zero characters of the target language script.
+        /// </summary>
+        public static bool IsLikelyUntranslatedEcho(
+            string sourceText,
+            string translatedText,
+            TranslationDirection direction)
+        {
+            if (string.IsNullOrWhiteSpace(sourceText) || string.IsNullOrWhiteSpace(translatedText))
+                return false;
+            if (direction != TranslationDirection.EnglishToChinese && direction != TranslationDirection.ChineseToEnglish)
+                return false;
+
+            string normSrc = NormalizeForEchoCompare(sourceText, out int srcLetters, out int srcWords);
+            string normDst = NormalizeForEchoCompare(translatedText, out _, out _);
+            if (normSrc.Length == 0 || !string.Equals(normSrc, normDst, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (srcWords < 2 && srcLetters < 12)
+                return false;
+
+            bool hasTargetScript = false;
+            foreach (char c in translatedText)
+            {
+                if (direction == TranslationDirection.EnglishToChinese)
+                {
+                    if ((c >= '\u4E00' && c <= '\u9FFF') || (c >= '\u3400' && c <= '\u4DBF'))
+                    {
+                        hasTargetScript = true;
+                        break;
+                    }
+                }
+                else
+                {
+                    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+                    {
+                        hasTargetScript = true;
+                        break;
+                    }
+                }
+            }
+
+            return !hasTargetScript;
+        }
+
+        private static string NormalizeForEchoCompare(string text, out int letterCount, out int wordCount)
+        {
+            letterCount = 0;
+            wordCount = 0;
+            var sb = new StringBuilder(text.Length);
+            bool inWord = false;
+            foreach (char c in text)
+            {
+                if (char.IsLetterOrDigit(c))
+                {
+                    sb.Append(char.ToLowerInvariant(c));
+                    if (char.IsLetter(c)) letterCount++;
+                    if (!inWord)
+                    {
+                        inWord = true;
+                        wordCount++;
+                    }
+                }
+                else
+                {
+                    inWord = false;
+                }
+            }
+            return sb.ToString();
         }
 
         public static string CollapseCjkSpaces(string line)

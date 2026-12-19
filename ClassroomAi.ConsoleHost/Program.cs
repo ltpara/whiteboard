@@ -13,7 +13,11 @@ internal static class Program
     private static async Task<int> Main(string[] args)
     {
         if (args.Length == 2 && args[0] == "--tutor")
-            return await TutorHost.RunAsync(args[1]);
+            return await TutorHost.RunAsync(args[1], loadDedicatedTranslator: true);
+        if (args.Length == 3 && args[0] == "--tutor" && args[2] == "--no-translator")
+            return await TutorHost.RunAsync(args[1], loadDedicatedTranslator: false);
+        if (args.Length == 2 && args[0] == "--translator")
+            return await TutorHost.RunTranslatorOnlyAsync(args[1]);
 
         if (args.Length < 1 || args.Contains("--help", StringComparer.OrdinalIgnoreCase))
         {

@@ -18,6 +18,50 @@ namespace SolidGeometry.Wpf
     /// </summary>
     internal static class Solid3DSceneBuilder
     {
+        // Pre-built frozen unit-space curved meshes: transformed on the GPU via Transform3DGroup
+        // so 60fps rotation/zoom allocates zero vertex buffers for Sphere, Cylinder, and Cone.
+        private static readonly MeshGeometry3D CachedSphereMesh = BuildUnitSphereMesh(1.15, latSegments: 32, lonSegments: 48);
+        private static readonly MeshGeometry3D CachedCylinderBarrelMesh = BuildUnitCylinderBarrelMesh(0.95, 1.2, segments: 64);
+        private static readonly MeshGeometry3D CachedCylinderBottomDisk = BuildUnitDiskMesh(0.95, -1.2, topCap: false, segments: 64);
+        private static readonly MeshGeometry3D CachedCylinderTopDisk = BuildUnitDiskMesh(0.95, 1.2, topCap: true, segments: 64);
+        private static readonly MeshGeometry3D CachedConeSideMesh = BuildUnitConeSideMesh(1.05, -1.1, 1.25, segments: 64);
+        private static readonly MeshGeometry3D CachedConeBottomDisk = BuildUnitDiskMesh(1.05, -1.1, topCap: false, segments: 64);
+
+        private static readonly Light[] DarkStudioLights = CreateFrozenLights(isDark: true);
+        private static readonly Light[] LightStudioLights = CreateFrozenLights(isDark: false);
+
+        private static Light[] CreateFrozenLights(bool isDark)
+        {
+            Light[] lights = isDark
+                ? new Light[]
+                {
+                    new AmbientLight(Color.FromRgb(110, 138, 168)),
+                    new DirectionalLight(Color.FromRgb(255, 253, 248), new Vector3D(0.50, 0.74, -0.46)),
+                    new DirectionalLight(Color.FromRgb(125, 211, 252), new Vector3D(-0.68, 0.22, 0.40))
+                }
+                : new Light[]
+                {
+                    new AmbientLight(Color.FromRgb(88, 106, 134)),
+                    new DirectionalLight(Color.FromRgb(255, 251, 242), new Vector3D(0.50, 0.74, -0.46)),
+                    new DirectionalLight(Color.FromRgb(105, 162, 238), new Vector3D(-0.68, 0.18, 0.42))
+                };
+            foreach (Light light in lights) light.Freeze();
+            return lights;
+        }
+
+        private static Transform3D BuildCameraWorldTransform(ViewCamera cam, double persp)
+        {
+            Quat q = cam.Orientation.Normalized();
+            var transform = new Transform3DGroup();
+            transform.Children.Add(new RotateTransform3D(new QuaternionRotation3D(new Quaternion(q.X, q.Y, q.Z, q.W))));
+            if (persp > 0.01 && Math.Abs(persp - 1.0) > 1e-4)
+                transform.Children.Add(new ScaleTransform3D(1.0, persp, 1.0));
+            if (Math.Abs(cam.CenterX) > 1e-6 || Math.Abs(cam.CenterY) > 1e-6)
+                transform.Children.Add(new TranslateTransform3D(-cam.CenterX, 0.0, cam.CenterY));
+            transform.Freeze();
+            return transform;
+        }
+
         public static void PopulateViewport(
             Viewport3D viewport,
             SolidGeometryState state,
@@ -107,18 +151,19 @@ namespace SolidGeometry.Wpf
                 SplitCubeResult split = CrossSectionSolver.BuildSplitCubeMeshes(solidMesh, section, state.SectionSplitGap);
                 if (split != null)
                 {
-                    AddSplitHalvesToGroup(group, state, split, cam, MapPoint, MapNormal, frontAlpha, backAlpha, isDark);
+                    AddSplitHalvesToGroup(group, state, section, split, cam, MapPoint, MapNormal, frontAlpha, backAlpha, isDark);
                     viewport.Children.Add(new ModelVisual3D { Content = group });
                     return;
                 }
             }
 
-            // 2. Smooth analytical-normal curved solids (Sphere, Cylinder, Cone) — ZERO polygonal facets!
+            // 2. Smooth analytical-normal curved solids (Sphere, Cylinder, Cone) — ZERO polygonal facets & GPU-transformed cached meshes!
             if (state.Kind == SolidGeometryKind.Sphere ||
                 state.Kind == SolidGeometryKind.Cylinder ||
                 state.Kind == SolidGeometryKind.Cone)
             {
-                AddSmoothCurvedSolidToGroup(group, state, section, hasInternalSection, MapPoint, MapNormal, frontAlpha, backAlpha, isTranslucent, isDark);
+                Transform3D worldTransform = BuildCameraWorldTransform(cam, persp);
+                AddSmoothCurvedSolidToGroup(group, state, section, hasInternalSection, worldTransform, MapPoint, MapNormal, frontAlpha, backAlpha, isTranslucent, isDark);
                 viewport.Children.Add(new ModelVisual3D { Content = group });
                 return;
             }
@@ -131,31 +176,9 @@ namespace SolidGeometry.Wpf
 
         private static void AddStudioLights(Model3DGroup group, bool isDark)
         {
-            if (isDark)
-            {
-                // Luminous holographic studio rig tuned for dark green smart nano-blackboards (#173B31)
-                group.Children.Add(new AmbientLight(Color.FromRgb(110, 138, 168)));
-                group.Children.Add(new DirectionalLight(
-                    Color.FromRgb(255, 253, 248),
-                    new Vector3D(0.50, 0.74, -0.46)));
-                group.Children.Add(new DirectionalLight(
-                    Color.FromRgb(125, 211, 252),
-                    new Vector3D(-0.68, 0.22, 0.40)));
-                return;
-            }
-
-            // Cool-neutral ambient so shadow faces stay vibrant & crystal-clear
-            group.Children.Add(new AmbientLight(Color.FromRgb(88, 106, 134)));
-
-            // Single crisp warm top-left-front key light (clean studio specular highlight + strong 3D face separation)
-            group.Children.Add(new DirectionalLight(
-                Color.FromRgb(255, 251, 242),
-                new Vector3D(0.50, 0.74, -0.46)));
-
-            // Soft cool sapphire bottom-right rim fill light (subtle bounce without creating competing double specular dots)
-            group.Children.Add(new DirectionalLight(
-                Color.FromRgb(105, 162, 238),
-                new Vector3D(-0.68, 0.18, 0.42)));
+            Light[] lights = isDark ? DarkStudioLights : LightStudioLights;
+            for (int i = 0; i < lights.Length; i++)
+                group.Children.Add(lights[i]);
         }
 
         private static void AddSmoothCurvedSolidToGroup(
@@ -163,6 +186,7 @@ namespace SolidGeometry.Wpf
             SolidGeometryState state,
             CrossSectionResult section,
             bool hasInternalSection,
+            Transform3D worldTransform,
             Func<Vec3, Point3D> mapPoint,
             Func<Vec3, Vector3D> mapNormal,
             byte frontAlpha,
@@ -174,28 +198,25 @@ namespace SolidGeometry.Wpf
             Material frontMat = CreateCrystalMaterial(baseRgb, frontAlpha, specularPower: 58.0, specularOpacity: 0.78, isDark: isDark);
             Material backMat = CreateCrystalMaterial(BlendColor(baseRgb, Color.FromRgb(96, 165, 250), 0.22), backAlpha, specularPower: 28.0, specularOpacity: 0.28, isDark: isDark);
 
-            var meshes = new List<MeshGeometry3D>();
+            MeshGeometry3D[] meshes;
             if (state.Kind == SolidGeometryKind.Sphere)
             {
-                meshes.Add(BuildSmoothSphereMesh(1.15, latSegments: 32, lonSegments: 48, mapPoint, mapNormal));
+                meshes = new[] { CachedSphereMesh };
             }
             else if (state.Kind == SolidGeometryKind.Cylinder)
             {
-                meshes.Add(BuildSmoothCylinderBarrelMesh(0.95, 1.2, segments: 64, mapPoint, mapNormal));
-                meshes.Add(BuildSmoothDiskMesh(0.95, -1.2, topCap: false, segments: 64, mapPoint, mapNormal));
-                meshes.Add(BuildSmoothDiskMesh(0.95, 1.2, topCap: true, segments: 64, mapPoint, mapNormal));
+                meshes = new[] { CachedCylinderBarrelMesh, CachedCylinderBottomDisk, CachedCylinderTopDisk };
             }
-            else if (state.Kind == SolidGeometryKind.Cone)
+            else
             {
-                meshes.Add(BuildSmoothConeSideMesh(1.05, -1.1, 1.25, segments: 64, mapPoint, mapNormal));
-                meshes.Add(BuildSmoothDiskMesh(1.05, -1.1, topCap: false, segments: 64, mapPoint, mapNormal));
+                meshes = new[] { CachedConeSideMesh, CachedConeBottomDisk };
             }
 
             if (isTranslucent)
             {
                 // Pass 1: Back shell (interior depth)
                 foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, null) { BackMaterial = backMat });
+                    group.Children.Add(new GeometryModel3D(m, null) { BackMaterial = backMat, Transform = worldTransform });
 
                 // Pass 2: Internal glowing cross-section plate
                 if (hasInternalSection)
@@ -203,12 +224,12 @@ namespace SolidGeometry.Wpf
 
                 // Pass 3: Front glossy glass shell
                 foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, frontMat));
+                    group.Children.Add(new GeometryModel3D(m, frontMat) { Transform = worldTransform });
             }
             else
             {
                 foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, frontMat) { BackMaterial = backMat });
+                    group.Children.Add(new GeometryModel3D(m, frontMat) { BackMaterial = backMat, Transform = worldTransform });
 
                 if (hasInternalSection)
                     AddSectionPlate(group, state, section, mapPoint, mapNormal);
@@ -276,6 +297,7 @@ namespace SolidGeometry.Wpf
         private static void AddSplitHalvesToGroup(
             Model3DGroup group,
             SolidGeometryState state,
+            CrossSectionResult section,
             SplitCubeResult split,
             ViewCamera cam,
             Func<Vec3, Point3D> mapPoint,
@@ -284,12 +306,30 @@ namespace SolidGeometry.Wpf
             byte backAlpha,
             bool isDark)
         {
-            var halves = new[] { split.PositiveHalf, split.NegativeHalf }
-                .OrderByDescending(m => m.Faces.SelectMany(f => f.Vertices).Average(v => cam.Project(v).Depth))
+            double shiftDist = state.SectionSplitGap * 0.62;
+            Vec3 shiftVec = section.PlaneNormal * shiftDist;
+            var taggedHalves = new[]
+                {
+                    (Mesh: split.PositiveHalf, Shift: shiftVec),
+                    (Mesh: split.NegativeHalf, Shift: -shiftVec)
+                }
+                .Where(item => item.Mesh != null && item.Mesh.Faces != null &&
+                               item.Mesh.Faces.Any(f => f.Vertices != null && f.Vertices.Count >= 3))
+                .OrderByDescending(item => item.Mesh.Faces
+                    .Where(f => f.Vertices != null && f.Vertices.Count >= 3)
+                    .SelectMany(f => f.Vertices)
+                    .Average(v => cam.Project(v).Depth))
                 .ToList();
 
-            foreach (SolidMesh half in halves)
+            bool isCurvedSolid = state.Kind == SolidGeometryKind.Sphere ||
+                                 state.Kind == SolidGeometryKind.Cylinder ||
+                                 state.Kind == SolidGeometryKind.Cone;
+            Material sectionMat = CreateSectionMaterial(ParseHex(state.SectionColorHex));
+
+            foreach (var entry in taggedHalves)
             {
+                SolidMesh half = entry.Mesh;
+                Vec3 halfShift = entry.Shift;
                 var backItems = new List<(double Depth, GeometryModel3D Model)>();
                 var frontItems = new List<(double Depth, GeometryModel3D Model)>();
 
@@ -301,11 +341,12 @@ namespace SolidGeometry.Wpf
                     bool isFront = vn.Y < 1e-4;
                     double avgDepth = face.Vertices.Average(v => cam.Project(v).Depth);
 
-                    MeshGeometry3D geo = BuildConvexFaceMesh(face.Vertices, wn, mapPoint, mapNormal);
+                    MeshGeometry3D geo = (!face.IsSectionCap && isCurvedSolid)
+                        ? BuildSmoothSplitFaceMesh(face.Vertices, wn, state.Kind, halfShift, mapPoint, mapNormal)
+                        : BuildConvexFaceMesh(face.Vertices, wn, mapPoint, mapNormal);
                     if (face.IsSectionCap)
                     {
-                        Material secMat = CreateSectionMaterial(ParseHex(state.SectionColorHex));
-                        var model = new GeometryModel3D(geo, secMat) { BackMaterial = secMat };
+                        var model = new GeometryModel3D(geo, sectionMat) { BackMaterial = sectionMat };
                         if (isFront) frontItems.Add((avgDepth, model));
                         else backItems.Add((avgDepth, model));
                     }
@@ -314,7 +355,7 @@ namespace SolidGeometry.Wpf
                         Color faceRgb = AdjustForTheme(ParseHex(state.GetFaceColorHex(face.FaceIndex)), isDark);
                         if (isFront)
                         {
-                            Material mat = CreateCrystalMaterial(faceRgb, frontAlpha, specularPower: 42.0, specularOpacity: 0.70, isDark: isDark);
+                            Material mat = CreateCrystalMaterial(faceRgb, frontAlpha, specularPower: isCurvedSolid ? 54.0 : 42.0, specularOpacity: 0.72, isDark: isDark);
                             frontItems.Add((avgDepth, new GeometryModel3D(geo, mat)));
                         }
                         else
@@ -330,6 +371,76 @@ namespace SolidGeometry.Wpf
                 foreach (var item in frontItems.OrderByDescending(x => x.Depth))
                     group.Children.Add(item.Model);
             }
+        }
+
+        private static MeshGeometry3D BuildSmoothSplitFaceMesh(
+            IReadOnlyList<Vec3> vertices,
+            Vec3 flatWorldNormal,
+            SolidGeometryKind kind,
+            Vec3 halfShift,
+            Func<Vec3, Point3D> mapPoint,
+            Func<Vec3, Vector3D> mapNormal)
+        {
+            var mesh = new MeshGeometry3D();
+            Vector3D flatMappedN = mapNormal(flatWorldNormal);
+            bool isCylinderSide = kind == SolidGeometryKind.Cylinder && Math.Abs(flatWorldNormal.Z) < 0.7;
+            bool isConeSide = kind == SolidGeometryKind.Cone && flatWorldNormal.Z > -0.7;
+            double coneSlant = Math.Sqrt(1.05 * 1.05 + 2.35 * 2.35);
+            double coneNr = 2.35 / coneSlant;
+            double coneNz = 1.05 / coneSlant;
+
+            var pts = new Point3D[vertices.Count];
+            for (int i = 0; i < vertices.Count; i++)
+            {
+                pts[i] = mapPoint(vertices[i]);
+                mesh.Positions.Add(pts[i]);
+
+                Vec3 local = vertices[i] - halfShift;
+                Vec3 smoothN = flatWorldNormal;
+                if (kind == SolidGeometryKind.Sphere && local.LengthSquared > 1e-6)
+                {
+                    smoothN = local.Normalized();
+                }
+                else if (isCylinderSide)
+                {
+                    Vec3 radial = new Vec3(local.X, local.Y, 0);
+                    if (radial.LengthSquared > 1e-6) smoothN = radial.Normalized();
+                }
+                else if (isConeSide)
+                {
+                    Vec3 radial = new Vec3(local.X, local.Y, 0);
+                    if (radial.LengthSquared > 1e-6)
+                    {
+                        Vec3 rUnit = radial.Normalized();
+                        smoothN = new Vec3(rUnit.X * coneNr, rUnit.Y * coneNr, coneNz).Normalized();
+                    }
+                }
+                mesh.Normals.Add(mapNormal(smoothN));
+            }
+
+            Vector3D e1 = pts[1] - pts[0];
+            Vector3D e2 = pts[2] - pts[0];
+            Vector3D triCross = Vector3D.CrossProduct(e1, e2);
+            bool flip = Vector3D.DotProduct(triCross, flatMappedN) < 0;
+
+            for (int i = 1; i < vertices.Count - 1; i++)
+            {
+                if (flip)
+                {
+                    mesh.TriangleIndices.Add(0);
+                    mesh.TriangleIndices.Add(i + 1);
+                    mesh.TriangleIndices.Add(i);
+                }
+                else
+                {
+                    mesh.TriangleIndices.Add(0);
+                    mesh.TriangleIndices.Add(i);
+                    mesh.TriangleIndices.Add(i + 1);
+                }
+            }
+
+            mesh.Freeze();
+            return mesh;
         }
 
         private static void AddSectionPlate(
@@ -388,12 +499,7 @@ namespace SolidGeometry.Wpf
             return mesh;
         }
 
-        private static MeshGeometry3D BuildSmoothSphereMesh(
-            double radius,
-            int latSegments,
-            int lonSegments,
-            Func<Vec3, Point3D> mapPoint,
-            Func<Vec3, Vector3D> mapNormal)
+        private static MeshGeometry3D BuildUnitSphereMesh(double radius, int latSegments, int lonSegments)
         {
             var mesh = new MeshGeometry3D();
             for (int lat = 0; lat <= latSegments; lat++)
@@ -404,9 +510,11 @@ namespace SolidGeometry.Wpf
                 for (int lon = 0; lon <= lonSegments; lon++)
                 {
                     double theta = Math.PI * 2.0 * lon / lonSegments;
-                    Vec3 unit = new Vec3(cosPhi * Math.Cos(theta), cosPhi * Math.Sin(theta), sinPhi);
-                    mesh.Positions.Add(mapPoint(unit * radius));
-                    mesh.Normals.Add(mapNormal(unit));
+                    double ux = cosPhi * Math.Cos(theta);
+                    double uy = cosPhi * Math.Sin(theta);
+                    double uz = sinPhi;
+                    mesh.Positions.Add(new Point3D(ux * radius, uy * radius, uz * radius));
+                    mesh.Normals.Add(new Vector3D(ux, uy, uz));
                 }
             }
 
@@ -434,12 +542,7 @@ namespace SolidGeometry.Wpf
             return mesh;
         }
 
-        private static MeshGeometry3D BuildSmoothCylinderBarrelMesh(
-            double radius,
-            double halfHeight,
-            int segments,
-            Func<Vec3, Point3D> mapPoint,
-            Func<Vec3, Vector3D> mapNormal)
+        private static MeshGeometry3D BuildUnitCylinderBarrelMesh(double radius, double halfHeight, int segments)
         {
             var mesh = new MeshGeometry3D();
             for (int i = 0; i <= segments; i++)
@@ -447,12 +550,11 @@ namespace SolidGeometry.Wpf
                 double a = Math.PI * 2.0 * i / segments;
                 double cx = Math.Cos(a);
                 double sy = Math.Sin(a);
-                Vec3 nWorld = new Vec3(cx, sy, 0);
-                Vector3D n = mapNormal(nWorld);
+                var n = new Vector3D(cx, sy, 0);
 
-                mesh.Positions.Add(mapPoint(new Vec3(cx * radius, sy * radius, -halfHeight)));
+                mesh.Positions.Add(new Point3D(cx * radius, sy * radius, -halfHeight));
                 mesh.Normals.Add(n);
-                mesh.Positions.Add(mapPoint(new Vec3(cx * radius, sy * radius, halfHeight)));
+                mesh.Positions.Add(new Point3D(cx * radius, sy * radius, halfHeight));
                 mesh.Normals.Add(n);
             }
 
@@ -476,30 +578,24 @@ namespace SolidGeometry.Wpf
             return mesh;
         }
 
-        private static MeshGeometry3D BuildSmoothConeSideMesh(
-            double radius,
-            double bottomZ,
-            double apexZ,
-            int segments,
-            Func<Vec3, Point3D> mapPoint,
-            Func<Vec3, Vector3D> mapNormal)
+        private static MeshGeometry3D BuildUnitConeSideMesh(double radius, double bottomZ, double apexZ, int segments)
         {
             var mesh = new MeshGeometry3D();
             double h = apexZ - bottomZ;
             double slant = Math.Sqrt(radius * radius + h * h);
             double nr = h / slant;
             double nz = radius / slant;
-            Point3D apexPt = mapPoint(new Vec3(0, 0, apexZ));
+            var apexPt = new Point3D(0, 0, apexZ);
 
             for (int i = 0; i <= segments; i++)
             {
                 double a = Math.PI * 2.0 * i / segments;
                 double cx = Math.Cos(a);
                 double sy = Math.Sin(a);
-                Vec3 nWorld = new Vec3(cx * nr, sy * nr, nz).Normalized();
-                Vector3D n = mapNormal(nWorld);
+                var n = new Vector3D(cx * nr, sy * nr, nz);
+                n.Normalize();
 
-                mesh.Positions.Add(mapPoint(new Vec3(cx * radius, sy * radius, bottomZ)));
+                mesh.Positions.Add(new Point3D(cx * radius, sy * radius, bottomZ));
                 mesh.Normals.Add(n);
                 mesh.Positions.Add(apexPt);
                 mesh.Normals.Add(n);
@@ -520,25 +616,18 @@ namespace SolidGeometry.Wpf
             return mesh;
         }
 
-        private static MeshGeometry3D BuildSmoothDiskMesh(
-            double radius,
-            double z,
-            bool topCap,
-            int segments,
-            Func<Vec3, Point3D> mapPoint,
-            Func<Vec3, Vector3D> mapNormal)
+        private static MeshGeometry3D BuildUnitDiskMesh(double radius, double z, bool topCap, int segments)
         {
             var mesh = new MeshGeometry3D();
-            Vec3 nWorld = new Vec3(0, 0, topCap ? 1 : -1);
-            Vector3D n = mapNormal(nWorld);
+            var n = new Vector3D(0, 0, topCap ? 1 : -1);
 
-            mesh.Positions.Add(mapPoint(new Vec3(0, 0, z)));
+            mesh.Positions.Add(new Point3D(0, 0, z));
             mesh.Normals.Add(n);
 
             for (int i = 0; i <= segments; i++)
             {
                 double a = Math.PI * 2.0 * i / segments;
-                mesh.Positions.Add(mapPoint(new Vec3(Math.Cos(a) * radius, Math.Sin(a) * radius, z)));
+                mesh.Positions.Add(new Point3D(Math.Cos(a) * radius, Math.Sin(a) * radius, z));
                 mesh.Normals.Add(n);
             }
 

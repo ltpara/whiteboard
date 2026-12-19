@@ -9,11 +9,23 @@ namespace Whiteboard.App
     public partial class TranslationApiSettingsDialog : Window
     {
         private readonly TranslationApiSettingsStore _store;
+        private readonly bool _hasDedicatedHunyuanModel;
+        private readonly bool _hasLocalTutorModel;
         private CancellationTokenSource _testCancellation;
 
         internal TranslationApiSettingsDialog(TranslationApiSettingsStore store)
+            : this(store, hasDedicatedHunyuanModel: true, hasLocalTutorModel: true)
+        {
+        }
+
+        internal TranslationApiSettingsDialog(
+            TranslationApiSettingsStore store,
+            bool hasDedicatedHunyuanModel,
+            bool hasLocalTutorModel)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
+            _hasDedicatedHunyuanModel = hasDedicatedHunyuanModel;
+            _hasLocalTutorModel = hasLocalTutorModel;
             InitializeComponent();
 
             OpenAiCompatibleTranslationOptions current = _store.Load();
@@ -25,6 +37,26 @@ namespace Whiteboard.App
                 ? OpenAiCompatibleTranslationOptions.DefaultModel
                 : current.Model;
             ApiKeyPasswordBox.Password = current.ApiKey ?? string.Empty;
+
+            if (!_hasDedicatedHunyuanModel)
+            {
+                UseHunyuanTranslatorCheckBox.IsChecked = false;
+                UseHunyuanTranslatorCheckBox.IsEnabled = false;
+                HunyuanHintText.Text = "未检测到混元离线翻译模型文件（Models\\ClassroomAi\\Translator\\*.gguf），当前默认由本地外教或轻量离线引擎负责翻译。";
+            }
+            else if (!_hasLocalTutorModel)
+            {
+                UseHunyuanTranslatorCheckBox.IsChecked = true;
+                UseHunyuanTranslatorCheckBox.IsEnabled = false;
+                HunyuanHintText.Text = "当前仅检测到混元翻译模型（未安装本地外教模型），离线翻译将自动使用混元模型。";
+            }
+            else
+            {
+                UseHunyuanTranslatorCheckBox.IsChecked = _store.UseDedicatedHunyuanTranslator;
+                UseHunyuanTranslatorCheckBox.IsEnabled = true;
+                HunyuanHintText.Text = "默认关闭：仅使用本地外教模型（如 Gemma-4）兼顾翻译，节省约 1.5 GB 内存（推荐 8 GB 电脑）；开启后需额外约 1.5 GB 内存（推荐 16 GB+ 电脑），关闭后将立即释放混元进程内存。";
+            }
+
             UpdateFieldStates();
             Closed += (s, e) =>
             {
@@ -135,7 +167,10 @@ namespace Whiteboard.App
 
             try
             {
-                _store.Save(options);
+                bool? useHunyuan = UseHunyuanTranslatorCheckBox.IsEnabled
+                    ? (bool?)(UseHunyuanTranslatorCheckBox.IsChecked == true)
+                    : null;
+                _store.Save(options, useHunyuan);
                 DialogResult = true;
                 Close();
             }

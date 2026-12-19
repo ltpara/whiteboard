@@ -19,6 +19,8 @@ namespace Whiteboard.App
         private bool _continuousSpeechDetected;
         private bool _continuousAutoSubmitting;
         private DateTime _continuousLastVoiceUtc;
+        private double _continuousVoiceRmsThreshold = 0.015;
+        private double _continuousVoicePeakThreshold = 0.045;
         private CancellationTokenSource _continuousAutoListenCts;
         private bool _stageSubtitleMode;
 
@@ -217,7 +219,8 @@ namespace Whiteboard.App
                 StartOperation(async () =>
                 {
                     await SpeakReplyAsync(greeting, sessionId, _sessionCancellation.Token);
-                    ScheduleContinuousAutoListenIfEnabled(sessionId);
+                    if (!_playbackInterruptedByUser)
+                        ScheduleContinuousAutoListenIfEnabled(sessionId);
                 });
             }
         }
@@ -239,11 +242,21 @@ namespace Whiteboard.App
             }
         }
 
-        private void ResetContinuousSilenceTracking()
+        private void ResetContinuousSilenceTracking(AudioQualityProfile calibratedProfile = null)
         {
             _continuousSpeechDetected = false;
             _continuousAutoSubmitting = false;
             _continuousLastVoiceUtc = DateTime.UtcNow;
+            if (calibratedProfile != null && calibratedProfile.IsCalibrated && calibratedProfile.SpeechFrameRmsThreshold > 0)
+            {
+                _continuousVoiceRmsThreshold = Math.Max(0.008, Math.Min(0.18, calibratedProfile.SpeechFrameRmsThreshold));
+                _continuousVoicePeakThreshold = Math.Max(0.025, Math.Min(0.45, _continuousVoiceRmsThreshold * 2.8));
+            }
+            else
+            {
+                _continuousVoiceRmsThreshold = 0.015;
+                _continuousVoicePeakThreshold = 0.045;
+            }
         }
 
         private void OnContinuousDialogueLevelChanged(double rms, double peak)
@@ -254,7 +267,7 @@ namespace Whiteboard.App
                 return;
 
             DateTime now = DateTime.UtcNow;
-            if (rms >= 0.015 || peak >= 0.045)
+            if (rms >= _continuousVoiceRmsThreshold || peak >= _continuousVoicePeakThreshold)
             {
                 _continuousSpeechDetected = true;
                 _continuousLastVoiceUtc = now;

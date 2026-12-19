@@ -104,6 +104,7 @@ namespace Whiteboard.App.Tests
             var fakePlayback = new StubPhase3AudioPlaybackService();
             var fakeCapture = new StubPhase3AudioCaptureService();
 
+            string sentToPractice = null;
             var services = new TranslationWindowServices(
                 translation: primaryTranslator,
                 previewTranslation: previewTranslator,
@@ -115,6 +116,7 @@ namespace Whiteboard.App.Tests
                 hasSpeechRecognitionModel: true,
                 hasSpeechSynthesis: true,
                 insertToWhiteboard: hostWindow.InsertBilingualCardToWhiteboard,
+                sendToTutorPractice: sentence => sentToPractice = sentence,
                 ownsVoiceServices: false);
 
             var transWindow = new TranslationWindow(services);
@@ -171,6 +173,42 @@ namespace Whiteboard.App.Tests
                 Assert(transWindow.WordDictionaryCard.Visibility == Visibility.Visible &&
                     !string.IsNullOrWhiteSpace(transWindow.DictPhoneticText.Text),
                     "Offline dictionary card did not render phonetic for single English word 'library'.");
+                transWindow.UpdateSourceGrammarHintCard("I am agree with you.", TranslationDirection.EnglishToChinese);
+                Assert(transWindow.SourceGrammarHintCard.Visibility == Visibility.Visible &&
+                    transWindow.SourceGrammarCorrectedText.Text.Contains("I agree with you."),
+                    "SourceGrammarHintCard did not warn on English error sentence 'I am agree with you.'.");
+
+                // Send-to-tutor-practice must prefer the corrected English sentence over the erroneous input
+                transWindow.InputText.Text = "I am agree with you.";
+                transWindow.UpdateSourceGrammarHintCard("I am agree with you.", TranslationDirection.EnglishToChinese);
+                Assert(transWindow.SendCurrentEnglishToTutorPractice() && sentToPractice == "I agree with you.",
+                    $"SendCurrentEnglishToTutorPractice should send corrected sentence 'I agree with you.', got '{sentToPractice}'.");
+
+                Assert(transWindow.ApplySuggestedSourceCorrectionAndRetranslate(),
+                    "ApplySuggestedSourceCorrectionAndRetranslate returned false.");
+                Assert(transWindow.InputText.Text == "I agree with you." &&
+                    transWindow.SourceGrammarHintCard.Visibility == Visibility.Collapsed,
+                    "Applying grammar correction did not replace InputText or hide hint card.");
+
+                // Offline dictionary spell-check catches typos without false positives on valid sentences / proper nouns
+                transWindow.UpdateSourceGrammarHintCard("I like eeting aples.", TranslationDirection.EnglishToChinese);
+                Assert(transWindow.SourceGrammarHintCard.Visibility == Visibility.Visible &&
+                    transWindow.SourceGrammarCorrectedText.Text.Contains("eating") &&
+                    transWindow.SourceGrammarCorrectedText.Text.Contains("apples"),
+                    $"Offline spell-check did not suggest 'eating'/'apples': '{transWindow.SourceGrammarCorrectedText.Text}'.");
+                transWindow.UpdateSourceGrammarHintCard("Emma visited Beijing yesterday.", TranslationDirection.EnglishToChinese);
+                Assert(transWindow.SourceGrammarHintCard.Visibility == Visibility.Collapsed,
+                    $"Offline spell-check falsely flagged valid proper-noun sentence: '{transWindow.SourceGrammarCorrectedText.Text}'.");
+
+                // Starting voice dictation must clear any lingering dictionary or grammar hint card
+                transWindow.UpdateWordDictionaryCard("library", "图书馆");
+                transWindow.UpdateSourceGrammarHintCard("I am agree with you.", TranslationDirection.EnglishToChinese);
+                Assert(transWindow.StartVoiceTranslation(), "Restarting voice translation failed.");
+                Assert(transWindow.WordDictionaryCard.Visibility == Visibility.Collapsed &&
+                    transWindow.SourceGrammarHintCard.Visibility == Visibility.Collapsed,
+                    "StartVoiceTranslation did not hide stale dictionary/grammar cards.");
+                Call(transWindow, "CancelVoiceIfActive");
+
                 transWindow.LargeDisplayToggle.IsChecked = true;
                 Assert(transWindow.TranslationText.FontSize >= 30,
                     "Large display mode did not enlarge TranslationText font size.");
@@ -693,6 +731,47 @@ namespace Whiteboard.App.Tests
                     $"Unexpected preflight report items count: {report.Items.Count}");
                 var preflightWin = new ClassroomPreflightWindow(sampleTempRoot, sampleTempRoot, null, null);
                 Assert(preflightWin != null, "ClassroomPreflightWindow failed to instantiate.");
+
+                // 4e. Dedicated HY-MT1.5 opt-in setting defaults to OFF (use Gemma/tutor) and persists across reloads
+                string apiSettingsPath = Path.Combine(sampleTempRoot, "translation-api.json");
+                var apiStore = new TranslationApiSettingsStore(apiSettingsPath);
+                Assert(!apiStore.UseDedicatedHunyuanTranslator,
+                    "UseDedicatedHunyuanTranslator should default to false.");
+                apiStore.Save(new OpenAiCompatibleTranslationOptions(false, "https://api.deepseek.com/v1", "sk-test", "deepseek-chat"),
+                    useDedicatedHunyuanTranslator: true);
+                Assert(apiStore.UseDedicatedHunyuanTranslator,
+                    "UseDedicatedHunyuanTranslator should become true after saving.");
+
+                // Toggling online mode without specifying HY-MT flag must preserve UseDedicatedHunyuanTranslator
+                apiStore.Save(new OpenAiCompatibleTranslationOptions(true, "https://api.deepseek.com/v1", "sk-test", "deepseek-chat"));
+                var reloadedStore = new TranslationApiSettingsStore(apiSettingsPath);
+                Assert(reloadedStore.UseDedicatedHunyuanTranslator && reloadedStore.Load().Enabled,
+                    "Reloaded TranslationApiSettingsStore lost UseDedicatedHunyuanTranslator preference.");
+
+                // Dialog reflects persisted setting and disables checkbox cleanly when HY-MT is absent
+                var dlgBoth = new TranslationApiSettingsDialog(reloadedStore, hasDedicatedHunyuanModel: true, hasLocalTutorModel: true);
+                Assert(dlgBoth.UseHunyuanTranslatorCheckBox.IsEnabled && dlgBoth.UseHunyuanTranslatorCheckBox.IsChecked == true,
+                    "Settings dialog did not reflect enabled HY-MT setting.");
+                var dlgNoHunyuan = new TranslationApiSettingsDialog(reloadedStore, hasDedicatedHunyuanModel: false, hasLocalTutorModel: true);
+                Assert(!dlgNoHunyuan.UseHunyuanTranslatorCheckBox.IsEnabled && dlgNoHunyuan.UseHunyuanTranslatorCheckBox.IsChecked == false,
+                    "Settings dialog should disable HY-MT checkbox when HY-MT model is absent.");
+
+                // TutorProcessService routing: default OFF uses tutor model, ON uses HY-MT, HY-MT-only auto-falls-back
+                string localModelRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "ltpara", "Whiteboard", "Models", "ClassroomAi");
+                string realTutorDir = Path.Combine(localModelRoot, "Tutor");
+                if (TutorProcessService.HasTutorModelFile(realTutorDir))
+                {
+                    bool hyEnabled = false;
+                    using (var procSvc = new TutorProcessService(realTutorDir, () => hyEnabled))
+                    {
+                        Assert(!procSvc.ShouldUseDedicatedTranslator,
+                            "With HY-MT setting OFF and tutor model present, ShouldUseDedicatedTranslator must be false.");
+                        hyEnabled = true;
+                        Assert(procSvc.ShouldUseDedicatedTranslator == procSvc.IsDedicatedTranslatorAvailable,
+                            "With HY-MT setting ON, ShouldUseDedicatedTranslator should match IsDedicatedTranslatorAvailable.");
+                    }
+                }
             }
             finally
             {

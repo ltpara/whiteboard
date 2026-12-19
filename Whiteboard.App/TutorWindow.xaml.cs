@@ -100,6 +100,7 @@ namespace Whiteboard.App
         private MessageCard _activeTurnStudentCard;
         private PendingVoiceReview _pendingVoiceReview;
         private bool _turnCancelledByUser;
+        private bool _playbackInterruptedByUser;
         private IAudioCaptureService _audioCapture;
         private Task _previewTask = Task.CompletedTask;
         private Guid _sessionId = Guid.NewGuid();
@@ -515,9 +516,7 @@ namespace Whiteboard.App
             _hasChineseSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "zh"));
             _hasEnglishSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "en"));
             string tutorDirectory = System.IO.Path.Combine(_services.ModelDirectory, "Tutor");
-            _hasTutorModel = System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory, "manifest.json")) &&
-                System.IO.File.Exists(System.IO.Path.Combine(tutorDirectory,
-                "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
+            _hasTutorModel = TutorProcessService.HasTutorModelFile(tutorDirectory);
             CheckPronunciationModel();
         }
 
@@ -592,7 +591,7 @@ namespace Whiteboard.App
             else
             {
                 SessionStatusText.Text = _selectedRole == ClassroomRole.Student
-                    ? "点击下方蓝色麦克风，直接开口与 Emma 对话吧！"
+                    ? $"点击下方蓝色麦克风，直接开口与 {_activeTutorName} 对话吧！"
                     : "当前为教师记录模式，发言将作为后续对话的课堂上下文。";
                 MicReadyDot.Fill = MicReadyGreen;
             }
@@ -981,7 +980,7 @@ namespace Whiteboard.App
             if (_isInitializing || _closing) return;
             _selectedRole = TeacherRoleRadio.IsChecked == true ? ClassroomRole.Teacher : ClassroomRole.Student;
             SessionStatusText.Text = _selectedRole == ClassroomRole.Student
-                ? "学生模式：发言后 Emma 会给出英文回复与语法建议。"
+                ? $"学生模式：发言后 {_activeTutorName} 会给出英文回复与语法建议。"
                 : "教师模式：发言会保留为课堂上下文，不触发外教回复。";
         }
 
@@ -1606,9 +1605,19 @@ namespace Whiteboard.App
             }
             if (!IsCurrentSession(review.SessionId)) return;
 
+            K12SafetyDecision safety = K12ContentGuard.CheckStudentInput(edited, fromAsr: false);
+            if (!safety.IsAllowed)
+            {
+                SessionStatusText.Text = safety.UserNotice;
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                return;
+            }
+
             MessageCard card = AddMessageCard(review.Role, edited, editable: true, rawTranscript: review.RawTranscript, review.Language);
             card.TurnId = review.TurnId;
-            if (review.Audio != null)
+            bool textUnchanged = string.Equals(
+                (review.RawTranscript ?? string.Empty).Trim(), edited, StringComparison.OrdinalIgnoreCase);
+            if (review.Audio != null && textUnchanged)
             {
                 card.RecordedPracticeAudio = review.Audio;
                 card.RecordedAudioQuality = review.Quality;
@@ -1620,6 +1629,8 @@ namespace Whiteboard.App
         private void StopTutorPlayback()
         {
             if (!_services.AudioPlayback.IsPlaying && !_tutorReplyInProgress) return;
+            _playbackInterruptedByUser = true;
+            CancelContinuousAutoListen();
             _activeSpeechCancellation?.Cancel();
             _services.AudioPlayback.Stop();
             _playbackTimer.Stop();
@@ -1692,7 +1703,9 @@ namespace Whiteboard.App
 
                 _audioCapture.StartRecording();
                 _recordingStartedUtc = DateTime.UtcNow;
-                ResetContinuousSilenceTracking();
+                AudioQualityProfile activeProfile = null;
+                try { activeProfile = FindCurrentProfile(); } catch { }
+                ResetContinuousSilenceTracking(activeProfile);
                 SetCaptureControlsEnabled(false);
                 _previewTimer.Start();
                 _recordingLimitTimer.Stop();
@@ -1850,7 +1863,15 @@ namespace Whiteboard.App
                 {
                     keepPracticeMode = _practiceReference != null;
                     TranscriptPreviewText.Text = "未识别到清晰语音，请靠近麦克风重试。";
-                    SessionStatusText.Text = "未识别到语音，请再试一次。";
+                    if (_continuousDialogueMode && _practiceReference == null)
+                    {
+                        SessionStatusText.Text = "未识别到清晰语音，连续对话已自动继续聆听…";
+                        ScheduleContinuousAutoListenIfEnabled(request.SessionId);
+                    }
+                    else
+                    {
+                        SessionStatusText.Text = "未识别到语音，请再试一次。";
+                    }
                     return;
                 }
 
@@ -2028,6 +2049,7 @@ namespace Whiteboard.App
                     if (card.Role == ClassroomRole.Student)
                     {
                         _grammarCancellation?.Cancel();
+                        _replyHintCancellation?.Cancel();
                         IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
                         AddHistoryEntry(card.TurnId, ClassroomRole.Student, text);
                         // Instant (<1ms) offline K12 rule pre-check: surface obvious errors immediately
@@ -2133,8 +2155,12 @@ namespace Whiteboard.App
                                     ConversationScrollViewer.ScrollToEnd();
                                     foreach (string readySentence in sentenceBuffer.Append(chunk))
                                     {
-                                        streamedAnySentence = true;
-                                        speechStream.EnqueueSentence(readySentence);
+                                        string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(readySentence);
+                                        if (!string.IsNullOrEmpty(safeSpeech))
+                                        {
+                                            streamedAnySentence = true;
+                                            speechStream.EnqueueSentence(safeSpeech);
+                                        }
                                     }
                                 });
 
@@ -2186,14 +2212,18 @@ namespace Whiteboard.App
 
                                 if (streamedAnySentence)
                                 {
-                                    string tail = sentenceBuffer.Flush();
+                                    string tail = K12ContentGuard.SanitizeStreamSentenceForSpeech(sentenceBuffer.Flush());
                                     if (!string.IsNullOrEmpty(tail))
                                         speechStream.EnqueueSentence(tail);
                                 }
                                 else
                                 {
                                     foreach (string sentence in SpeechSentenceSplitter.SplitIntoSentences(reply.Text))
-                                        speechStream.EnqueueSentence(sentence);
+                                    {
+                                        string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(sentence);
+                                        if (!string.IsNullOrEmpty(safeSpeech))
+                                            speechStream.EnqueueSentence(safeSpeech);
+                                    }
                                 }
 
                                 replyFinished = true;
@@ -2206,7 +2236,8 @@ namespace Whiteboard.App
                                 UpdateStageSubtitle($"🤖 {_activeTutorName}", reply.Text, string.Empty);
                                 TryStartPostReplyBackgroundTasks();
                                 await playbackTask;
-                                ScheduleContinuousAutoListenIfEnabled(sessionId);
+                                if (!_playbackInterruptedByUser && !_turnCancelledByUser)
+                                    ScheduleContinuousAutoListenIfEnabled(sessionId);
                             }
                             finally
                             {
@@ -2346,8 +2377,13 @@ namespace Whiteboard.App
             var ruleReq = new GrammarFeedbackRequest(source, string.Empty, sessionId, card.TurnId);
             GrammarFeedbackResult ruleResult = _instantRuleGrammar.ReviewAsync(ruleReq, CancellationToken.None)
                 .GetAwaiter().GetResult();
+            var combined = new List<GrammarCorrection>();
+            if (ruleResult?.Corrections != null)
+                combined.AddRange(ruleResult.Corrections);
+            try { EnglishDictionaryStore.AppendOfflineSpellingCorrections(source, combined); }
+            catch { }
             IReadOnlyList<GrammarCorrection> ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(
-                source, ruleResult?.Corrections);
+                source, combined);
             if (ruleValid.Count > 0)
                 RenderGrammarFeedbackCard(card, source, ruleReq, ruleValid, ruleResult?.Elapsed ?? TimeSpan.Zero);
             return ruleValid;
@@ -2390,7 +2426,12 @@ namespace Whiteboard.App
             {
                 var quickReq = new GrammarFeedbackRequest(source, string.Empty, sessionId, card.TurnId);
                 GrammarFeedbackResult quickRes = _instantRuleGrammar.ReviewAsync(quickReq, CancellationToken.None).GetAwaiter().GetResult();
-                ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(source, quickRes?.Corrections);
+                var quickCombined = new List<GrammarCorrection>();
+                if (quickRes?.Corrections != null)
+                    quickCombined.AddRange(quickRes.Corrections);
+                try { EnglishDictionaryStore.AppendOfflineSpellingCorrections(source, quickCombined); }
+                catch { }
+                ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(source, quickCombined);
             }
 
             var request = new GrammarFeedbackRequest(source, BuildContextString(), sessionId, card.TurnId);
@@ -2417,8 +2458,11 @@ namespace Whiteboard.App
 
             IReadOnlyList<GrammarCorrection> modelValid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
+            bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
             IReadOnlyList<GrammarCorrection> merged = ruleValid.Count > 0
-                ? GrammarCorrectionValidator.Merge(source, modelValid, ruleValid)
+                ? (onlineApiActive
+                    ? GrammarCorrectionValidator.Merge(source, modelValid, ruleValid)
+                    : GrammarCorrectionValidator.Merge(source, ruleValid, modelValid))
                 : modelValid;
 
             // Avoid unnecessary UI redraw / flicker if the instant rule preview already displayed identical results
@@ -2754,6 +2798,7 @@ namespace Whiteboard.App
             CancellationToken token, bool isStreamingWithLlm)
         {
             _tutorReplyInProgress = true;
+            _playbackInterruptedByUser = false;
             if (!isStreamingWithLlm)
             {
                 SetCaptureControlsEnabled(false);
@@ -2781,7 +2826,7 @@ namespace Whiteboard.App
                         TutorAvatar.SetState(TutorAvatarState.Speaking);
                         ApplyRecordButtonVisual(RecordButtonVisualState.TutorSpeaking);
                         RecordButton.IsEnabled = true;
-                        SessionStatusText.Text = "Emma 正在朗读，点击按钮可随时打断。";
+                        SessionStatusText.Text = $"{_activeTutorName} 正在朗读，点击按钮可随时打断。";
                         _playbackTimer.Start();
                     }
 
@@ -2869,17 +2914,23 @@ namespace Whiteboard.App
                     if (_inputCompleted || _disposed) return;
                     _pendingSentences.Enqueue(sentence.Trim());
                 }
-                _sentenceSignal.Release();
+                SafeRelease(_sentenceSignal);
             }
 
             public void CompleteInput()
             {
                 lock (_gate)
                 {
-                    if (_inputCompleted) return;
+                    if (_inputCompleted || _disposed) return;
                     _inputCompleted = true;
                 }
-                _sentenceSignal.Release();
+                SafeRelease(_sentenceSignal);
+            }
+
+            private static void SafeRelease(SemaphoreSlim signal)
+            {
+                try { signal.Release(); }
+                catch (ObjectDisposedException) { }
             }
 
             public async Task<SpeechSynthesisResult> DequeueAudioAsync(CancellationToken cancellationToken)
@@ -2933,10 +2984,13 @@ namespace Whiteboard.App
                         {
                             _readyClips.Enqueue(result);
                         }
-                        _clipSignal.Release();
+                        SafeRelease(_clipSignal);
                     }
                 }
                 catch (OperationCanceledException)
+                {
+                }
+                catch (ObjectDisposedException)
                 {
                 }
                 catch (Exception ex)
@@ -2952,7 +3006,7 @@ namespace Whiteboard.App
                     {
                         _synthesisCompleted = true;
                     }
-                    _clipSignal.Release();
+                    SafeRelease(_clipSignal);
                     try { _onAllSynthesized?.Invoke(); }
                     catch { }
                 }
@@ -3087,8 +3141,20 @@ namespace Whiteboard.App
                 _processingTurn || _tutorReplyInProgress || _isCalibrating ||
                 (_audioCapture != null && _audioCapture.IsRecording))
                 return;
-            if (string.IsNullOrWhiteSpace(card.SourceTextBox.Text)) return;
+            string edited = (card.SourceTextBox.Text ?? string.Empty).Trim();
+            if (edited.Length == 0) return;
 
+            K12SafetyDecision safety = K12ContentGuard.CheckStudentInput(edited, fromAsr: false);
+            if (!safety.IsAllowed)
+            {
+                ExitCardEditMode(card, restoreText: true);
+                SessionStatusText.Text = safety.UserNotice;
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
+                return;
+            }
+
+            bool textChanged = !string.Equals(
+                (card.OriginalTextBeforeEdit ?? string.Empty).Trim(), edited, StringComparison.OrdinalIgnoreCase);
             ExitCardEditMode(card, restoreText: false);
             RemoveHistoryFromTurn(card.TurnId, card);
             card.TurnId = Guid.NewGuid();
@@ -3096,6 +3162,11 @@ namespace Whiteboard.App
             card.FeedbackPanel.Children.Clear();
             card.PronunciationPanel?.Children.Clear();
             card.PronunciationSummary = null;
+            if (textChanged)
+            {
+                card.RecordedPracticeAudio = null;
+                card.RecordedAudioQuality = null;
+            }
             card.GrammarStatusLabel = null;
             card.TranslationText.Text = string.Empty;
             card.StatusText.Text = "已修订，重新处理…";
@@ -3548,6 +3619,7 @@ namespace Whiteboard.App
                 ReleaseHoldPointerCapture();
 
                 previousCancellation.Cancel();
+                CancelContinuousAutoListen();
                 _turnCancellation?.Cancel();
                 _previewTimer.Stop();
                 _recordingLimitTimer.Stop();
@@ -3591,6 +3663,7 @@ namespace Whiteboard.App
                 PracticeReferenceText.Text = string.Empty;
                 PracticeBanner.Visibility = Visibility.Collapsed;
                 PracticeWordTilesPanel.Children.Clear();
+                ExitPkMode();
                 HintChipsBar.Visibility = Visibility.Collapsed;
                 ShowHintsPillButton.Visibility = Visibility.Collapsed;
                 _latestHints = Array.Empty<string>();
@@ -3599,6 +3672,8 @@ namespace Whiteboard.App
                 DismissPendingVoiceReview(null);
                 ResetWaveformBars();
                 SetWelcomeState();
+                if (_stageSubtitleMode)
+                    RefreshStageSubtitleFromLatestCard();
                 RestoreRecordControls();
                 RestartButton.IsEnabled = true;
                 TutorAvatar.SetState(TutorAvatarState.Idle);
@@ -3819,7 +3894,7 @@ namespace Whiteboard.App
             var stack = new StackPanel();
             stack.Children.Add(new TextBlock
             {
-                Text = "Emma · AI 英语外教",
+                Text = $"{_activeTutorName} · AI 英语外教",
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = TranslationTextBrush,
@@ -3827,7 +3902,7 @@ namespace Whiteboard.App
             });
             stack.Children.Add(new TextBlock
             {
-                Text = "Hi! I'm Emma, your AI English tutor. Ready to practice speaking together?",
+                Text = $"Hi! I'm {_activeTutorName}, your AI English tutor. Ready to practice speaking together?",
                 FontSize = 16.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = PrimaryTextBrush,
@@ -3835,7 +3910,7 @@ namespace Whiteboard.App
             });
             stack.Children.Add(new TextBlock
             {
-                Text = "嗨！我是你的 AI 英语外教 Emma。点击下方麦克风直接开口，或者点击下面的推荐开场白开始：",
+                Text = $"嗨！我是你的 AI 英语外教 {_activeTutorName}。点击下方麦克风直接开口，或者点击下面的推荐开场白开始：",
                 FontSize = 13.5,
                 Foreground = SecondaryTextBrush,
                 TextWrapping = TextWrapping.Wrap,

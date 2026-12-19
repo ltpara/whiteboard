@@ -1,3 +1,4 @@
+using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Translation;
 using System;
@@ -37,6 +38,8 @@ namespace Whiteboard.App
         private CompanionDockMode _dockMode = CompanionDockMode.FloatingCenter;
         private string _activeDictionaryWord;
         private BoardEnglishWord _activeDictionaryEntry;
+        private string _suggestedCorrectedSource;
+        private static readonly RuleBasedGrammarFeedbackService SourceGrammarChecker = new RuleBasedGrammarFeedbackService();
         private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
 
         internal sealed class TranslationHistoryItem
@@ -310,6 +313,7 @@ namespace Whiteboard.App
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
             HideDictionaryCard();
+            HideSourceGrammarHintCard();
             UpdateActionButtonsState();
 
             if (string.IsNullOrWhiteSpace(InputText.Text))
@@ -414,6 +418,7 @@ namespace Whiteboard.App
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
             HideDictionaryCard();
+            HideSourceGrammarHintCard();
             UpdateActionButtonsState();
             StatusText.Text = _isOnlineEnabled != null && _isOnlineEnabled() ? "正在翻译…" : "正在本地翻译…";
 
@@ -424,7 +429,16 @@ namespace Whiteboard.App
                 _lastAppliedDirection = result.Direction;
                 TranslationText.Text = result.TranslatedText;
                 UpdateWordDictionaryCard(sourceText, result.TranslatedText);
-                if (!string.IsNullOrWhiteSpace(result.TranslatedText) &&
+
+                bool isUntranslatedEcho = result.Status != TranslationStatus.DirectionRequired &&
+                    result.Status != TranslationStatus.Unchanged &&
+                    TranslationTextCleaner.IsLikelyUntranslatedEcho(sourceText, result.TranslatedText, result.Direction);
+
+                if (!isUntranslatedEcho)
+                    UpdateSourceGrammarHintCard(sourceText, result.Direction);
+
+                if (!isUntranslatedEcho &&
+                    !string.IsNullOrWhiteSpace(result.TranslatedText) &&
                     result.Status != TranslationStatus.DirectionRequired &&
                     result.Status != TranslationStatus.Unchanged)
                 {
@@ -437,29 +451,38 @@ namespace Whiteboard.App
                     : (result.Direction == TranslationDirection.EnglishToChinese ? "英 → 中" : "");
                 string dirPrefix = string.IsNullOrEmpty(dirTag) ? string.Empty : dirTag + " · ";
 
-                switch (result.Status)
+                if (isUntranslatedEcho)
                 {
-                    case TranslationStatus.DirectionRequired:
-                        StatusText.Text = "方向不明确，请手动选择翻译方向";
-                        TranslationStatusText.Text = "请选择中译英或英译中";
-                        break;
-                    case TranslationStatus.Unchanged:
-                        StatusText.Text = "数字和符号无需翻译";
-                        TranslationStatusText.Text = "原样保留";
-                        break;
-                    case TranslationStatus.PhraseMatched:
-                        StatusText.Text = "翻译完成";
-                        TranslationStatusText.Text = dirPrefix + "课堂审核短语";
-                        break;
-                    default:
-                        StatusText.Text = "翻译完成";
-                        string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
-                        string providerPart = string.IsNullOrEmpty(onlineTag) ? string.Empty : onlineTag + " · ";
-                        TranslationStatusText.Text = $"{dirPrefix}{providerPart}{result.Elapsed.TotalMilliseconds:F0} ms";
-                        break;
+                    StatusText.Text = "原文可能存在拼写错误或无意义内容，未译出有效译文";
+                    TranslationStatusText.Text = dirPrefix + "原样返回，请检查原文";
+                }
+                else
+                {
+                    switch (result.Status)
+                    {
+                        case TranslationStatus.DirectionRequired:
+                            StatusText.Text = "方向不明确，请手动选择翻译方向";
+                            TranslationStatusText.Text = "请选择中译英或英译中";
+                            break;
+                        case TranslationStatus.Unchanged:
+                            StatusText.Text = "数字和符号无需翻译";
+                            TranslationStatusText.Text = "原样保留";
+                            break;
+                        case TranslationStatus.PhraseMatched:
+                            StatusText.Text = "翻译完成";
+                            TranslationStatusText.Text = dirPrefix + "课堂审核短语";
+                            break;
+                        default:
+                            StatusText.Text = "翻译完成";
+                            string onlineTag = TutorK12Helpers.FormatOnlineEngineTag(result.ProviderName);
+                            string providerPart = string.IsNullOrEmpty(onlineTag) ? string.Empty : onlineTag + " · ";
+                            TranslationStatusText.Text = $"{dirPrefix}{providerPart}{result.Elapsed.TotalMilliseconds:F0} ms";
+                            break;
+                    }
                 }
 
                 if (triggerAutoSpeak &&
+                    !isUntranslatedEcho &&
                     !string.IsNullOrWhiteSpace(result.TranslatedText) &&
                     result.Status != TranslationStatus.DirectionRequired)
                 {
@@ -509,6 +532,10 @@ namespace Whiteboard.App
             DictPhoneticText.FontSize = _largeDisplayMode ? 18 : 14;
             DictTranslationText.FontSize = _largeDisplayMode ? 17 : 13.5;
             DictDefinitionText.FontSize = _largeDisplayMode ? 15 : 12;
+            if (SourceGrammarCorrectedText != null)
+                SourceGrammarCorrectedText.FontSize = _largeDisplayMode ? 19 : 14;
+            if (SourceGrammarExplanationText != null)
+                SourceGrammarExplanationText.FontSize = _largeDisplayMode ? 15 : 12;
             StatusText.Text = _largeDisplayMode ? "🔍 已开启大字投屏模式" : "已恢复标准字号";
         }
 
@@ -551,6 +578,87 @@ namespace Whiteboard.App
             _activeDictionaryEntry = null;
             if (WordDictionaryCard != null)
                 WordDictionaryCard.Visibility = Visibility.Collapsed;
+        }
+
+        internal void UpdateSourceGrammarHintCard(string sourceText, TranslationDirection direction)
+        {
+            HideSourceGrammarHintCard();
+            if (SourceGrammarHintCard == null || direction != TranslationDirection.EnglishToChinese)
+                return;
+
+            string trimmed = (sourceText ?? string.Empty).Trim();
+            if (trimmed.Length < 4 || !trimmed.Contains(' '))
+                return;
+
+            try
+            {
+                GrammarFeedbackResult review = SourceGrammarChecker
+                    .ReviewAsync(new GrammarFeedbackRequest(trimmed, "TranslationSourceCheck"), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+
+                var allIssues = new List<GrammarCorrection>();
+                if (review?.Corrections != null)
+                    allIssues.AddRange(review.Corrections);
+
+                // Fast (<2ms) offline dictionary spell-check on lowercase non-overlapping words
+                EnglishDictionaryStore.AppendOfflineSpellingCorrections(trimmed, allIssues);
+
+                IReadOnlyList<GrammarCorrection> merged = GrammarCorrectionValidator.KeepMatchingRanges(trimmed, allIssues);
+                if (merged.Count == 0)
+                    return;
+
+                string corrected = GrammarCorrectionValidator.Apply(trimmed, merged);
+                if (string.IsNullOrWhiteSpace(corrected) ||
+                    string.Equals(corrected.Trim(), trimmed, StringComparison.Ordinal))
+                    return;
+
+                _suggestedCorrectedSource = corrected.Trim();
+                bool spellingOnly = merged.All(c => c.Category == "拼写");
+                string issueKindLabel = spellingOnly ? "拼写错误" : "常见语法/拼写错误";
+                SourceGrammarTitleText.Text = merged.Count == 1
+                    ? $"⚠️ 检测到英文原句存在 1 处{issueKindLabel}"
+                    : $"⚠️ 检测到英文原句存在 {merged.Count} 处{issueKindLabel}";
+                SourceGrammarCorrectedText.Text = "建议改为：" + _suggestedCorrectedSource;
+
+                var details = merged.Take(3)
+                    .Select(c => $"• [{c.Category}] 「{c.OriginalFragment}」→「{c.SuggestedFragment}」：{c.Explanation}");
+                SourceGrammarExplanationText.Text = string.Join("\n", details);
+                SourceGrammarHintCard.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Offline source grammar check in TranslationWindow failed.", ex);
+            }
+        }
+
+        private void HideSourceGrammarHintCard()
+        {
+            _suggestedCorrectedSource = null;
+            if (SourceGrammarHintCard != null)
+                SourceGrammarHintCard.Visibility = Visibility.Collapsed;
+        }
+
+        private void ApplyGrammarCorrectionButton_Click(object sender, RoutedEventArgs e)
+        {
+            ApplySuggestedSourceCorrectionAndRetranslate();
+        }
+
+        internal bool ApplySuggestedSourceCorrectionAndRetranslate()
+        {
+            if (_closing || _isVoiceRecording || string.IsNullOrWhiteSpace(_suggestedCorrectedSource))
+                return false;
+
+            string corrected = _suggestedCorrectedSource;
+            _debounceTimer.Stop();
+            InvalidateCurrentTranslation();
+            HideSourceGrammarHintCard();
+            _suppressTextChanged = true;
+            InputText.Text = corrected;
+            InputText.CaretIndex = InputText.Text.Length;
+            _suppressTextChanged = false;
+            _turnId = Guid.NewGuid();
+            _ = TranslateCurrentAsync(triggerAutoSpeak: false);
+            return true;
         }
 
         internal bool PinActiveDictionaryWordAsFlashcard()
@@ -652,6 +760,7 @@ namespace Whiteboard.App
             TranslationStatusText.Text = "历史记录回填";
             StatusText.Text = "已恢复历史翻译，可朗读或插入白板";
             UpdateWordDictionaryCard(item.Source, item.Translated);
+            UpdateSourceGrammarHintCard(item.Source, item.Direction);
             UpdateActionButtonsState();
         }
 
@@ -711,10 +820,14 @@ namespace Whiteboard.App
         internal bool SendCurrentEnglishToTutorPractice()
         {
             if (_services.SendToTutorPractice == null) return false;
-            string english = ResolveBestEnglishSentenceForPractice();
+            bool usedCorrected = !string.IsNullOrWhiteSpace(_suggestedCorrectedSource) &&
+                                 ContainsAsciiLetters(_suggestedCorrectedSource);
+            string english = usedCorrected ? _suggestedCorrectedSource : ResolveBestEnglishSentenceForPractice();
             if (string.IsNullOrEmpty(english)) return false;
             _services.SendToTutorPractice(english);
-            StatusText.Text = "🎯 已送入 AI 英语外教跟读打分";
+            StatusText.Text = usedCorrected
+                ? "🎯 已自动按改正句送入 AI 英语外教跟读打分"
+                : "🎯 已送入 AI 英语外教跟读打分";
             return true;
         }
 
@@ -779,6 +892,7 @@ namespace Whiteboard.App
             TranslationStatusText.Text = string.Empty;
             TranslationStatusText.ToolTip = null;
             HideDictionaryCard();
+            HideSourceGrammarHintCard();
             StatusText.Text = "输入中文或英文，或点击下方麦克风实时翻译";
             UpdateActionButtonsState();
             InputText.Focus();

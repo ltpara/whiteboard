@@ -914,7 +914,7 @@ namespace SolidGeometry.Wpf
             {
                 if (_state.SectionMode != SolidSectionMode.Arbitrary) return;
                 var rotated = CrossSectionSolver.RotateArbitrarySectionPlane(
-                    _state.SectionAnchors, _state.SectionNormalOffset, deltaPitchDeg, deltaYawDeg);
+                    _state.SectionAnchors, _state.SectionNormalOffset, deltaPitchDeg, deltaYawDeg, _state.Kind);
                 if (rotated == null || rotated.Count != 3) return;
                 ApplyDiscreteEdit("微调切面倾角", st => st.SetArbitrarySection(rotated, 0.0));
             };
@@ -1044,7 +1044,7 @@ namespace SolidGeometry.Wpf
             _normalOffsetSlider.IsEnabled = _interactive && hasArbitrary;
             _tiltButtonsGrid.IsEnabled = _interactive && hasArbitrary;
             _splitGapSlider.Value = _state.SectionSplitGap;
-            _splitGapSlider.IsEnabled = _interactive && hasArbitrary;
+            _splitGapSlider.IsEnabled = _interactive && _state.SectionEnabled;
             _extractCardToggle.IsEnabled = _interactive && _state.SectionEnabled;
             _extractCardToggle.IsChecked = _state.SectionEnabled && _state.ShowSectionCard;
 

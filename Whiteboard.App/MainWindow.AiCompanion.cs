@@ -216,7 +216,8 @@ namespace Whiteboard.App
                     GetClassroomAiModelRoot(),
                     AppDomain.CurrentDomain.BaseDirectory,
                     () => GetTranslationApiSettingsStore().Load(),
-                    () => pronunciationSettings.Load())
+                    () => pronunciationSettings.Load(),
+                    () => GetTranslationApiSettingsStore().UseDedicatedHunyuanTranslator)
                 {
                     Owner = ownerOverride ?? this
                 };

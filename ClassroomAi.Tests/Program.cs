@@ -37,6 +37,7 @@ internal static class Program
             await RunMissingModelTest();
             await RunLlmBindingAndMissingModelTest();
             RunHunyuanTranslatorUnitTests();
+            RunTranslationAndErrorSentenceRegressionTests();
 
             string modelDirectory = GetModelDirectory(args);
             if (modelDirectory != null)
@@ -82,6 +83,23 @@ internal static class Program
         True(chunks.Count >= 3 && chunks.All(c => c.Length <= 140),
             $"Expected multi-chunk split for long slide, got {chunks.Count} chunks.");
 
+        // 3b. Single long paragraph split across sentences joins without inserting hard line breaks mid-paragraph
+        string longSinglePara = string.Concat(Enumerable.Repeat(
+            "First sentence here is quite detailed for testing. ", 6)).Trim();
+        var paraChunks = LocalHunyuanTranslationService.SplitIntoParagraphChunks(longSinglePara, maxCharsPerChunk: 120);
+        True(paraChunks.Count >= 2 && paraChunks[0].StartsNewParagraph && paraChunks.Skip(1).All(c => !c.StartsNewParagraph),
+            "Long single paragraph continuation slices should not mark StartsNewParagraph.");
+        string joinedEn = LocalHunyuanTranslationService.JoinTranslatedChunks(
+            new[] { ("Sentence one.", true), ("Sentence two.", false), ("Next paragraph.", true) },
+            TranslationDirection.ChineseToEnglish);
+        Equal("Sentence one. Sentence two.\nNext paragraph.", joinedEn,
+            "Same-paragraph English chunks should join with space, new paragraph with newline.");
+        string joinedZh = LocalHunyuanTranslationService.JoinTranslatedChunks(
+            new[] { ("第一句。", true), ("第二句。", false), ("第二段。", true) },
+            TranslationDirection.EnglishToChinese);
+        Equal("第一句。第二句。\n第二段。", joinedZh,
+            "Same-paragraph Chinese chunks should join directly without inserting newline.");
+
         // 4. Missing directory returns null cleanly
         True(LocalHunyuanTranslationService.FindModelFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))) == null,
             "FindModelFile should return null for nonexistent directory.");
@@ -104,6 +122,174 @@ internal static class Program
             }
             True(threwDisposed, "LocalHunyuanTranslationService should throw ObjectDisposedException after DisposeAsync.");
         }
+    }
+
+    private static void RunTranslationAndErrorSentenceRegressionTests()
+    {
+        // 1. Mixed Chinese-English classroom sentences should detect as ChineseToEnglish
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("我今天学习 English"),
+            "Mixed Chinese sentence with single English word should detect ChineseToEnglish.");
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("求 sin(x) 的最大值"),
+            "Chinese math prompt with formula should detect ChineseToEnglish.");
+        Equal(TranslationDirection.ChineseToEnglish, LanguageDirectionDetector.Detect("这是AI课堂"),
+            "Chinese sentence with short acronym should detect ChineseToEnglish.");
+        Equal(TranslationDirection.Unknown, LanguageDirectionDetector.Detect("AI你好"),
+            "Balanced 2-unit mixed short input should remain Unknown.");
+        Equal(TranslationDirection.EnglishToChinese, LanguageDirectionDetector.Detect("这是一个AI classroom example"),
+            "Mostly English phrase with short Chinese prefix should detect EnglishToChinese.");
+
+        // 2. Untranslated gibberish echo detector
+        True(TranslationTextCleaner.IsLikelyUntranslatedEcho(
+                "asdfghjkl qwerty zxcvbn", "asdfghjkl qwerty zxcvbn", TranslationDirection.EnglishToChinese),
+            "Multi-word untranslated gibberish echo should be flagged.");
+        True(!TranslationTextCleaner.IsLikelyUntranslatedEcho(
+                "iPhone", "iPhone", TranslationDirection.EnglishToChinese),
+            "Single short brand token should not be flagged as gibberish echo.");
+        True(!TranslationTextCleaner.IsLikelyUntranslatedEcho(
+                "Hello world", "你好，世界", TranslationDirection.EnglishToChinese),
+            "Normal Chinese translation should not be flagged as echo.");
+
+        // 3. K12 error-sentence rules
+        var rules = new RuleBasedGrammarFeedbackService();
+        (string src, string expected)[] errorCases =
+        {
+            ("I very like English.", "I like English very much."),
+            ("Although it rained, but we still went out.", "Although it rained, we still went out."),
+            ("Because it rained, so I stayed at home.", "Because it rained, I stayed at home."),
+            ("I very happy today.", "I am very happy today."),
+            ("He has 10 years old.", "He is 10 years old."),
+            ("Where you are going?", "Where are you going?"),
+            ("She do not likes apples.", "She does not like apples."),
+            ("I am agree with you.", "I agree with you."),
+            ("He is know my name.", "He knows my name."),
+            ("I have an book.", "I have a book."),
+            ("She studies at an university.", "She studies at a university."),
+            ("This is an useful tool.", "This is a useful tool."),
+            ("I enjoy to read books.", "I enjoy reading books."),
+            ("She finished to write her homework.", "She finished writing her homework."),
+            ("This book is gooder than that one.", "This book is better than that one."),
+            ("His score is badder today.", "His score is worse today."),
+        };
+        foreach (var (src, expected) in errorCases)
+        {
+            GrammarFeedbackResult res = rules.ReviewAsync(new GrammarFeedbackRequest(src, ""), CancellationToken.None).GetAwaiter().GetResult();
+            True(res.Corrections.Count > 0 && res.CorrectedText == expected,
+                $"Rule check failed for '{src}': got '{res.CorrectedText}', expected '{expected}'.");
+        }
+
+        // 4. Zero false positives on valid sentences
+        string[] validCases =
+        {
+            "Can you tell me where the library is?",
+            "I find it very good.",
+            "It makes you very happy.",
+            "Where are you going?",
+            "He is 10 years old.",
+            "I like English very much.",
+            "Although it rained, we still went out.",
+            "Because it rained, I stayed at home.",
+            "Wait for an hour.",
+            "He is an honest boy.",
+            "Take an umbrella with you.",
+            "He is an NBA player.",
+            "She bought an MP3 player.",
+        };
+        foreach (string valid in validCases)
+        {
+            GrammarFeedbackResult res = rules.ReviewAsync(new GrammarFeedbackRequest(valid, ""), CancellationToken.None).GetAwaiter().GetResult();
+            Equal(0, res.Corrections.Count, $"False positive on valid sentence '{valid}' -> '{res.CorrectedText}'.");
+        }
+
+        // 5. Model false-positive & narrowing guards
+        string indirectQ = "Can you tell me where the library is?";
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                indirectQ, -1, 0, "the library is", "is the library", "语序", "疑问句语序") == null,
+            "Must reject model inversion of valid embedded indirect question.");
+
+        string becauseSo = "Because it rained, so I stayed at home.";
+        True(GrammarCorrectionValidator.LocateAndNormalize(
+                becauseSo, -1, 0, "so", "therefore", "连词", "改为therefore") == null,
+            "Must reject replacing 'so' with 'therefore' inside 'Because ..., so ...'.");
+
+        string shortAgree = "I am agree with you.";
+        GrammarCorrection narrowedAgree = GrammarCorrectionValidator.LocateAndNormalize(
+            shortAgree, 0, shortAgree.Length, shortAgree, "I agree with you.", "动词用法", "agree不能加am");
+        True(narrowedAgree != null && narrowedAgree.OriginalFragment == "am agree" && narrowedAgree.SuggestedFragment == "agree",
+            $"Expected narrowed span 'am agree' -> 'agree', got '{narrowedAgree?.OriginalFragment}' -> '{narrowedAgree?.SuggestedFragment}'.");
+
+        // 6. Small-LLM hallucination sanitizer
+        var badSpell = new GrammarCorrection(0, 5, "aple", "apple", "单复数", "主语后面应该用复数形式 went。");
+        GrammarCorrection cleanSpell = LocalEnglishTutorService.SanitizeSmallModelCorrection(badSpell);
+        Equal("拼写", cleanSpell.Category, "Sanitizer should reclassify mislabeled spelling fix from 单复数 to 拼写.");
+        True(cleanSpell.Explanation.Contains("拼写"), "Sanitizer should replace hallucinated explanation on spelling fix.");
+
+        var badOrder = new GrammarCorrection(6, 7, "you are", "are you", "单复数", "现在进行时要加单复数。");
+        GrammarCorrection cleanOrder = LocalEnglishTutorService.SanitizeSmallModelCorrection(badOrder);
+        Equal("语序", cleanOrder.Category, "Sanitizer should reclassify mislabeled word-order swap to 语序.");
+        True(!cleanOrder.Explanation.Contains("现在进行时"), "Sanitizer should replace hallucinated tense explanation.");
+
+        // 7. Qwen3 <think>...</think> stripping (both static and streaming across split chunks)
+        Equal("Great job! What color do you like?",
+            LocalEnglishTutorService.StripThinkBlocks("<think>\n\n</think>\n\nGreat job! What color do you like?"),
+            "StripThinkBlocks should remove empty Qwen3 think tags cleanly.");
+        Equal("{\"corrections\":[]}",
+            LocalEnglishTutorService.StripThinkBlocks("<think>Let me check grammar carefully.</think>\n{\"corrections\":[]}"),
+            "StripThinkBlocks should remove non-empty Qwen3 think blocks before JSON.");
+
+        var collectMethod = typeof(LocalEnglishTutorService).GetMethod(
+            "CollectGenerationAsync",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        async IAsyncEnumerable<string> FakeQwen3Stream()
+        {
+            yield return "<th";
+            await Task.Yield();
+            yield return "ink>\nLet me think";
+            yield return " about this.\n</thi";
+            yield return "nk>\n\nHello ";
+            yield return "class!";
+        }
+        var streamedChunks = new List<string>();
+        var progress = new Progress<string>(c => streamedChunks.Add(c));
+        var sb = new StringBuilder();
+        string collectedQwen3 = ((Task<string>)collectMethod.Invoke(null, new object[] { FakeQwen3Stream(), sb, progress, CancellationToken.None }))
+            .GetAwaiter().GetResult();
+        Equal("Hello class!", collectedQwen3, "Streaming CollectGenerationAsync should strip split <think> tags cleanly.");
+        True(!string.Concat(streamedChunks).Contains("think"), "Streamed TTS chunks must never leak <think> reasoning.");
+
+        // 8. Gemma 4 thought channel and trailing control-token stripping
+        Equal("Hello! How are you?",
+            LocalEnglishTutorService.StripThinkBlocks("<|channel>thought\nchecking\n<channel|>Hello! How are you?\n<|im_end|>"),
+            "StripThinkBlocks should remove Gemma 4 thought channels and trailing control tokens.");
+        async IAsyncEnumerable<string> FakeGemma4Stream()
+        {
+            yield return "Hello! ";
+            await Task.Yield();
+            yield return "How are you?\n<|im";
+            yield return "_end|>";
+        }
+        var gemmaChunks = new List<string>();
+        var gemmaSb = new StringBuilder();
+        string collectedGemma = ((Task<string>)collectMethod.Invoke(null,
+            new object[] { FakeGemma4Stream(), gemmaSb, new Progress<string>(c => gemmaChunks.Add(c)), CancellationToken.None }))
+            .GetAwaiter().GetResult();
+        Equal("Hello! How are you?", collectedGemma, "Streaming CollectGenerationAsync should strip split trailing control tokens.");
+        True(!string.Concat(gemmaChunks).Contains("im_end"), "Streamed chunks must never leak <|im_end|>.");
+
+        // 9. LaTeX inline-math cleaner + currency safety + ASCII/CJK boundary spacing
+        Equal("根据牛顿第二定律 F = ma，当 m = 2.5 kg 且 a = 4 m/s^2 时，力是 10 N。",
+            TranslationTextCleaner.CleanModelOutput(
+                "According to Newton's second law F = ma, when m = 2.5 kg and a = 4 m/s^2, the force is 10 N.",
+                "根据牛顿第二定律 $F = ma$，当 $m = 2.5 \\text{ kg}$ 且 $a = 4 \\text{ m/s}^2$ 时，力是 $10 \\text{ N}$。",
+                TranslationDirection.EnglishToChinese),
+            "CleanModelOutput should strip unexpected LaTeX math delimiters from plain-text physics translations.");
+        Equal("It costs $5 and $10 today.",
+            TranslationTextCleaner.StripUnexpectedLatexFormatting("今天花费5美元和10美元。", "It costs $5 and $10 today."),
+            "StripUnexpectedLatexFormatting must never corrupt currency values.");
+        Equal("DNA 图谱",
+            TranslationTextCleaner.InsertSpacesBetweenAsciiAndCjk("DNA图谱"),
+            "InsertSpacesBetweenAsciiAndCjk should separate glued ASCII acronyms from CJK characters.");
+        True(TranslationTextCleaner.ContainsCjkCharacters("download the DNA图谱."),
+            "ContainsCjkCharacters should detect leaked CJK characters inside English output.");
     }
 
     private static async Task RunAudioQualityTests()
@@ -923,6 +1109,20 @@ internal static class Program
         True(leadPast.CorrectedText == "Yesterday, I went to the park. Last week, she ate an apple. I played football yesterday, and she is happy now.",
             "Expected leading-comma past tense detection without bleeding across ', and', got: " + leadPast.CorrectedText);
 
+        // Stative verbs after be: who/what is -> 3rd-person singular; was/were -> past tense
+        GrammarFeedbackResult stative = await rules.ReviewAsync(
+            new GrammarFeedbackRequest("Who is know the answer? I was agree and he was know it.", ""), CancellationToken.None);
+        True(stative.CorrectedText == "Who knows the answer? I agreed and he knew it.",
+            "Expected stative verb rules to preserve 3rd-person singular for who/what and past tense for was/were, got: " + stative.CorrectedText);
+
+        // Whole-sentence narrowing must preserve trailing punctuation fixes (e.g. '.' -> '?')
+        string punctSource = "Does he likes apple.";
+        GrammarCorrection punctFixed = GrammarCorrectionValidator.LocateAndNormalize(
+            punctSource, 0, punctSource.Length, punctSource, "Does he like apples?", "语法", "疑问句修正");
+        True(punctFixed != null &&
+             GrammarCorrectionValidator.Apply(punctSource, new[] { punctFixed }) == "Does he like apples?",
+            "Expected whole-sentence narrowing to preserve trailing punctuation fix.");
+
         // Excessive whole-sentence rewrite filter (>70% of long sentence with >=6 words)
         string longSentence = "Yesterday I went to the big city park with my best friends.";
         GrammarCorrection excessiveRewrite = GrammarCorrectionValidator.LocateAndNormalize(
@@ -994,6 +1194,14 @@ internal static class Program
         string sanitized = K12ContentGuard.SanitizeTutorOutput("Let's talk about suicide.", "Michael", "school life");
         True(!sanitized.Contains("suicide") && sanitized.Contains("school life"),
             "SanitizeTutorOutput must redirect unsafe replies to classroom topic.");
+
+        // Streamed sentence TTS sanitizer must drop unsafe sentences and strip stray Chinese/markdown
+        Equal(string.Empty, K12ContentGuard.SanitizeStreamSentenceForSpeech("Don't talk about suicide."),
+            "SanitizeStreamSentenceForSpeech must suppress unsafe sentences before TTS.");
+        Equal("Great job!", K12ContentGuard.SanitizeStreamSentenceForSpeech("**Great job!**（太棒了）"),
+            "SanitizeStreamSentenceForSpeech must strip markdown and stray Chinese before TTS.");
+        Equal(string.Empty, K12ContentGuard.SanitizeStreamSentenceForSpeech("中文说明。"),
+            "SanitizeStreamSentenceForSpeech must return empty for pure Chinese.");
 
         // TutorRequest propagates dynamic TutorName
         var req = new TutorRequest("Hi", "Greetings", Array.Empty<ConversationMessage>(), difficulty: TutorDifficultyLevel.Beginner, tutorName: "Michael");

@@ -91,7 +91,8 @@ namespace Whiteboard.App
             OpenAiCompatibleTranslationOptions onlineApiOptions,
             AzurePronunciationOptions azurePronunciationOptions,
             CancellationToken cancellationToken,
-            bool skipNetworkProbe = false)
+            bool skipNetworkProbe = false,
+            bool useDedicatedHunyuanTranslator = false)
         {
             return Task.Run(async () =>
             {
@@ -101,7 +102,7 @@ namespace Whiteboard.App
                     CheckMicrophone(),
                     CheckAsrModels(modelRoot),
                     CheckTtsEngines(modelRoot),
-                    await CheckConversationAndTranslationAsync(modelRoot, appBaseDirectory, onlineApiOptions, skipNetworkProbe, cancellationToken).ConfigureAwait(false),
+                    await CheckConversationAndTranslationAsync(modelRoot, appBaseDirectory, onlineApiOptions, skipNetworkProbe, useDedicatedHunyuanTranslator, cancellationToken).ConfigureAwait(false),
                     CheckPronunciationScorer(modelRoot, azurePronunciationOptions),
                     CheckOcrAndSampleLessons(appBaseDirectory)
                 };
@@ -207,11 +208,12 @@ namespace Whiteboard.App
             string appBaseDirectory,
             OpenAiCompatibleTranslationOptions onlineOptions,
             bool skipNetworkProbe,
+            bool useDedicatedHunyuanTranslator,
             CancellationToken cancellationToken)
         {
             string tutorDir = Path.Combine(modelRoot, "Tutor");
-            bool hasQwen = File.Exists(Path.Combine(tutorDir, "manifest.json")) &&
-                           File.Exists(Path.Combine(tutorDir, "qwen2.5-1.5b-instruct-q4_k_m.gguf"));
+            string tutorGgufPath = TutorProcessService.FindTutorModelFile(tutorDir);
+            bool hasQwen = !string.IsNullOrEmpty(tutorGgufPath);
             string translatorDir = Path.Combine(modelRoot, "Translator");
             bool hasHunyuan = Directory.Exists(translatorDir) &&
                               Directory.GetFiles(translatorDir, "*.gguf")
@@ -244,9 +246,19 @@ namespace Whiteboard.App
             {
                 var parts = new List<string>();
                 if (hasOnline) parts.Add(onlineStatus);
-                if (hasHunyuan) parts.Add("本地 HY-MT1.5 专用翻译就绪");
-                if (hasQwen) parts.Add("本地 Qwen2.5-1.5B 外教就绪");
-                if (hasMarian && !hasHunyuan) parts.Add("离线 Marian 翻译就绪");
+                bool hunyuanActive = hasHunyuan && (useDedicatedHunyuanTranslator || !hasQwen);
+                if (hasQwen)
+                {
+                    string tutorModelName = Path.GetFileNameWithoutExtension(tutorGgufPath);
+                    parts.Add(hunyuanActive
+                        ? $"本地外教 ({tutorModelName}) 就绪"
+                        : $"本地外教与翻译 ({tutorModelName}) 就绪");
+                }
+                if (hunyuanActive)
+                    parts.Add("独立混元 HY-MT1.5 翻译已启用");
+                else if (hasHunyuan)
+                    parts.Add("混元 HY-MT1.5 已安装（默认未启用，可在设置开启）");
+                if (hasMarian && !hunyuanActive && !hasQwen) parts.Add("离线 Marian 翻译就绪");
                 PreflightSeverity sev = (hasOnline && !onlineReachable && !hasQwen && !hasHunyuan)
                     ? PreflightSeverity.Degraded
                     : PreflightSeverity.Ready;

@@ -13,12 +13,19 @@ namespace ClassroomAi.Core.Translation
 
             int chineseLetters = 0;
             int latinLetters = 0;
+            int weightedLatinUnits = 0;
             int otherLetters = 0;
+            int currentLatinRun = 0;
             for (int index = 0; index < text.Length;)
             {
                 if (char.IsSurrogate(text[index]) &&
                     (!char.IsHighSurrogate(text[index]) || index + 1 >= text.Length || !char.IsLowSurrogate(text[index + 1])))
                 {
+                    if (currentLatinRun > 0)
+                    {
+                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
+                        currentLatinRun = 0;
+                    }
                     index++;
                     continue;
                 }
@@ -26,22 +33,53 @@ namespace ClassroomAi.Core.Translation
                 int codePoint = char.ConvertToUtf32(text, index);
                 UnicodeCategory category = CharUnicodeInfo.GetUnicodeCategory(text, index);
                 index += char.IsSurrogatePair(text, index) ? 2 : 1;
-                if (!IsLetter(category)) continue;
+                if (!IsLetter(category))
+                {
+                    if (currentLatinRun > 0)
+                    {
+                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
+                        currentLatinRun = 0;
+                    }
+                    continue;
+                }
 
                 if (IsCjkIdeograph(codePoint))
+                {
+                    if (currentLatinRun > 0)
+                    {
+                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
+                        currentLatinRun = 0;
+                    }
                     chineseLetters++;
+                }
                 else if (IsLatinLetter(codePoint))
+                {
                     latinLetters++;
+                    currentLatinRun++;
+                }
                 else
+                {
+                    if (currentLatinRun > 0)
+                    {
+                        weightedLatinUnits += Math.Min(currentLatinRun, 2);
+                        currentLatinRun = 0;
+                    }
                     otherLetters++;
+                }
             }
+            if (currentLatinRun > 0)
+                weightedLatinUnits += Math.Min(currentLatinRun, 2);
 
             int supportedLetters = chineseLetters + latinLetters + otherLetters;
             if (supportedLetters == 0) return TranslationDirection.Unknown;
 
-            double chineseShare = (double)chineseLetters / supportedLetters;
+            // Cap each contiguous Latin word at 2 semantic units when mixed with CJK so embedding
+            // a single English word or math symbol (e.g. "我今天学习 English", "求 sin(x) 的最大值")
+            // does not overwhelm a Chinese sentence on raw letter count alone.
+            int weightedTotal = chineseLetters + weightedLatinUnits + otherLetters;
+            double chineseShare = (double)chineseLetters / weightedTotal;
             if (chineseShare >= PrimaryLanguageThreshold) return TranslationDirection.ChineseToEnglish;
-            double latinShare = (double)latinLetters / supportedLetters;
+            double latinShare = (double)weightedLatinUnits / weightedTotal;
             if (latinShare >= PrimaryLanguageThreshold) return TranslationDirection.EnglishToChinese;
             return TranslationDirection.Unknown;
         }

@@ -459,6 +459,7 @@ namespace FunctionGraph.Wpf
             double dx = (xMax - xMin) / samples;
             double ySpan = Math.Max(1.0, yMax - yMin);
             double jumpLimit = ySpan * 1.8;
+            Func<double, double> evaluate = FunctionFamilyAnalyzer.CompileCurveEvaluator(curve);
 
             var geometry = new StreamGeometry();
             using (StreamGeometryContext ctx = geometry.Open())
@@ -469,7 +470,7 @@ namespace FunctionGraph.Wpf
                 for (int i = 0; i <= samples; i++)
                 {
                     double wx = xMin + i * dx;
-                    double wy = FunctionFamilyAnalyzer.EvaluateCurve(curve, wx);
+                    double wy = evaluate(wx);
 
                     bool valid = !double.IsNaN(wy) && !double.IsInfinity(wy) && Math.Abs(wy) < 1e6;
                     if (valid && hasOpenFigure && Math.Abs(wy - prevY) > jumpLimit)

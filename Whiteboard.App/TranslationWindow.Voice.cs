@@ -130,6 +130,8 @@ namespace Whiteboard.App
             InputText.Text = string.Empty;
             _suppressTextChanged = false;
             TranslationText.Text = string.Empty;
+            HideDictionaryCard();
+            HideSourceGrammarHintCard();
             TranslationStatusText.Text = "实时语音监听中…";
             StatusText.Text = "正在聆听，请直接说中文或英文…";
 

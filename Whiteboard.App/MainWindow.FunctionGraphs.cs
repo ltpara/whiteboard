@@ -39,11 +39,14 @@ namespace Whiteboard.App
             OpenFunctionToolWindow();
         }
 
-        internal void OpenFunctionToolWindow(FunctionCurveState initialCurve = null, string editingElementId = null)
+        internal void OpenFunctionToolWindow(
+            FunctionCurveState initialCurve = null,
+            string editingElementId = null,
+            FunctionViewportState initialViewport = null)
         {
             if (_isPreviewMode) return;
             EnsureOnnxMathFormulaRecognizerRegistered();
-            var toolWindow = new FunctionToolWindow(initialCurve);
+            var toolWindow = new FunctionToolWindow(initialCurve, initialViewport);
             if (IsVisible) toolWindow.Owner = this;
 
             toolWindow.InsertCurveRequested += curve =>
@@ -210,7 +213,19 @@ namespace Whiteboard.App
                 FunctionCurveState curve = FunctionCurveState.FromJson(element.FunctionGraph.CurveStateJson);
                 if (curve != null)
                 {
-                    OpenFunctionToolWindow(curve, element.Id);
+                    var savedViewport = new FunctionViewportState
+                    {
+                        XMin = element.FunctionGraph.XMinimum,
+                        XMax = element.FunctionGraph.XMaximum,
+                        YMin = element.FunctionGraph.YMinimum,
+                        YMax = element.FunctionGraph.YMaximum,
+                        XTick = element.FunctionGraph.XTick,
+                        YTick = element.FunctionGraph.YTick,
+                        ShowGrid = element.FunctionGraph.ShowGrid,
+                        ShowAxisTicks = element.FunctionGraph.ShowAxisTicks,
+                        UsePiTicks = curve.Family == FunctionFamily.Trigonometric
+                    };
+                    OpenFunctionToolWindow(curve, element.Id, savedViewport);
                     return;
                 }
             }

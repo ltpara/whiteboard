@@ -129,9 +129,33 @@ namespace Whiteboard.Core.Models
                     case '-': return left - right;
                     case '*': return left * right;
                     case '/': return left / right;
-                    case '^': return Math.Pow(left, right);
+                    case '^': return SafePow(left, right);
                     default: throw new InvalidOperationException("Unknown function operator.");
                 }
+            }
+
+            private static double SafePow(double baseVal, double exp)
+            {
+                if (baseVal < 0 && !double.IsNaN(exp) && !double.IsInfinity(exp))
+                {
+                    double nearestInt = Math.Round(exp);
+                    if (Math.Abs(exp - nearestInt) < 1e-9)
+                        return Math.Pow(baseVal, nearestInt);
+                    int[] oddDenoms = { 3, 5, 7, 9 };
+                    for (int i = 0; i < oddDenoms.Length; i++)
+                    {
+                        int q = oddDenoms[i];
+                        double scaled = exp * q;
+                        double pRounded = Math.Round(scaled);
+                        if (Math.Abs(scaled - pRounded) < 1e-6)
+                        {
+                            long p = (long)pRounded;
+                            double mag = Math.Pow(-baseVal, exp);
+                            return (p & 1L) != 0 ? -mag : mag;
+                        }
+                    }
+                }
+                return Math.Pow(baseVal, exp);
             }
         }
         private sealed class FunctionNode : Node

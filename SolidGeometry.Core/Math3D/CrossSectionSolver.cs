@@ -573,15 +573,23 @@ namespace SolidGeometry.Core.Math3D
             IList<SolidEdgeAnchor> anchors,
             double normalOffset,
             double deltaPitchDeg,
-            double deltaYawDeg)
+            double deltaYawDeg,
+            SolidGeometryKind kind = SolidGeometryKind.Cube)
         {
             if (anchors == null || anchors.Count != 3) return null;
-            SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
+            var probeState = new SolidGeometryState { Kind = kind };
+            SolidMesh solidMesh = SolidMeshCatalog.CreateMesh(probeState);
             Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
             Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(anchors[1].EdgeIndex, anchors[1].Parameter);
             Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(anchors[2].EdgeIndex, anchors[2].Parameter);
-            CrossSectionResult current = ComputePlaneSection(cube, p1, p2, p3, normalOffset, isCube: true);
-            if (!current.IsValid) return null;
+            CrossSectionResult current = ComputePlaneSection(solidMesh, p1, p2, p3, normalOffset, kind);
+            if (!current.IsValid)
+            {
+                // Fallback to cube intersection if the solid didn't intersect at current offset
+                SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
+                current = ComputePlaneSection(cube, p1, p2, p3, normalOffset, SolidGeometryKind.Cube);
+                if (!current.IsValid) return null;
+            }
 
             Quat qYaw = Quat.FromAxisAngle(Vec3.UnitZ, deltaYawDeg * Math.PI / 180.0);
             Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, deltaPitchDeg * Math.PI / 180.0);
@@ -591,8 +599,44 @@ namespace SolidGeometry.Core.Math3D
                 newNormal = -newNormal;
 
             double newD = Vec3.Dot(newNormal, current.Centroid);
-            double support = Math.Abs(newNormal.X) + Math.Abs(newNormal.Y) + Math.Abs(newNormal.Z);
-            newD = SolidGeometryState.Clamp(newD, -support + 0.08, support - 0.08);
+            double cubeSupport = Math.Abs(newNormal.X) + Math.Abs(newNormal.Y) + Math.Abs(newNormal.Z);
+            double minD = -cubeSupport + 0.08;
+            double maxD = cubeSupport - 0.08;
+
+            if (kind == SolidGeometryKind.Sphere)
+            {
+                const double sphereBound = 1.05;
+                minD = Math.Max(minD, -sphereBound);
+                maxD = Math.Min(maxD, sphereBound);
+            }
+            else if (kind != SolidGeometryKind.Cube && solidMesh?.Faces != null)
+            {
+                double lo = double.PositiveInfinity;
+                double hi = double.NegativeInfinity;
+                foreach (SolidMeshFace face in solidMesh.Faces)
+                {
+                    foreach (Vec3 v in face.Vertices)
+                    {
+                        double proj = Vec3.Dot(newNormal, v);
+                        if (proj < lo) lo = proj;
+                        if (proj > hi) hi = proj;
+                    }
+                }
+                if (lo < hi)
+                {
+                    double margin = Math.Min(0.10, (hi - lo) * 0.12);
+                    minD = Math.Max(minD, lo + margin);
+                    maxD = Math.Min(maxD, hi - margin);
+                }
+            }
+
+            if (minD > maxD)
+            {
+                double mid = (minD + maxD) * 0.5;
+                minD = maxD = mid;
+            }
+
+            newD = SolidGeometryState.Clamp(newD, minD, maxD);
             return PickThreeBestEdgeAnchorsOnPlane(newNormal, newD);
         }
 

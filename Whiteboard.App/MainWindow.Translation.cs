@@ -667,7 +667,10 @@ namespace Whiteboard.App
         {
             if (_sharedLocalTutor != null) return _sharedLocalTutor;
             string tutorDirectory = Path.Combine(GetClassroomAiModelRoot(), "Tutor");
-            _sharedLocalTutor = new TutorProcessService(tutorDirectory);
+            TranslationApiSettingsStore apiStore = GetTranslationApiSettingsStore();
+            _sharedLocalTutor = new TutorProcessService(
+                tutorDirectory,
+                isDedicatedTranslatorEnabled: () => apiStore.UseDedicatedHunyuanTranslator);
             return _sharedLocalTutor;
         }
 
@@ -713,14 +716,34 @@ namespace Whiteboard.App
 
         private void OpenTranslationApiSettings(Window owner)
         {
-            var dialog = new TranslationApiSettingsDialog(GetTranslationApiSettingsStore())
+            TranslationApiSettingsStore store = GetTranslationApiSettingsStore();
+            TutorProcessService tutorService = GetSharedTutorService();
+            var dialog = new TranslationApiSettingsDialog(
+                store,
+                hasDedicatedHunyuanModel: tutorService.IsDedicatedTranslatorAvailable,
+                hasLocalTutorModel: tutorService.IsModelAvailable)
             {
                 Owner = owner ?? this
             };
             if (dialog.ShowDialog() == true)
             {
+                if (!store.UseDedicatedHunyuanTranslator && tutorService.IsModelAvailable)
+                    _ = ReleaseUnusedHunyuanWorkerAsync(tutorService);
+
                 _translationWindow?.RefreshBackendStatus();
                 _tutorWindow?.RefreshTranslationBackendStatus();
+            }
+        }
+
+        private static async Task ReleaseUnusedHunyuanWorkerAsync(TutorProcessService tutorService)
+        {
+            try
+            {
+                await tutorService.ReleaseDedicatedTranslatorAsync();
+            }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to release idle HY-MT1.5 translator worker process.", exception);
             }
         }
 
@@ -747,9 +770,9 @@ namespace Whiteboard.App
                         isEnabled: () => onlineService.IsAvailable,
                         owned: true),
                     new TranslationProviderStage(
-                        "本地 Qwen",
+                        "本地大模型",
                         sharedQwen,
-                        isEnabled: () => sharedQwen.IsModelAvailable,
+                        isEnabled: () => sharedQwen.IsTranslationAvailable,
                         owned: false),
                     new TranslationProviderStage(
                         "离线 Marian",

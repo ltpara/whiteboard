@@ -6104,6 +6104,18 @@ namespace Whiteboard.App
                     Number(element.SolidGeometry.HideGroundShadow ? 1 : 0);
                     Number(element.SolidGeometry.ShowSectionCard ? 1 : 0);
                 }
+                if (element.FunctionGraph != null)
+                {
+                    Text(element.FunctionGraph.Expression);
+                    Number(element.FunctionGraph.XMinimum); Number(element.FunctionGraph.XMaximum);
+                    Number(element.FunctionGraph.YMinimum); Number(element.FunctionGraph.YMaximum);
+                    Number(element.FunctionGraph.XTick); Number(element.FunctionGraph.YTick);
+                    Number(element.FunctionGraph.CoefficientA); Number(element.FunctionGraph.CoefficientB);
+                    Number(element.FunctionGraph.CoefficientC);
+                    Text(element.FunctionGraph.CurveStateJson);
+                    Number(element.FunctionGraph.ShowGrid ? 1 : 0);
+                    Number(element.FunctionGraph.ShowAxisTicks ? 1 : 0);
+                }
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);
                 Effects(element.TextEffects);

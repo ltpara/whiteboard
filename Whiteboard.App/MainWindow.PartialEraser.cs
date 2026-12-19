@@ -31,9 +31,8 @@ namespace Whiteboard.App
             BoardStroke[] before = page.Strokes.ToArray();
             if (before.Length == 0) return;
 
-            bool clearOnlyClassroomInk = _teachingSession != null &&
-                before.Any(s => !_teachingSession.PreparedStrokeIds.Contains(s.Id));
-            HashSet<string> prepared = clearOnlyClassroomInk ? _teachingSession.PreparedStrokeIds : null;
+            HashSet<string> prepared = _teachingSession?.PreparedStrokeIds;
+            if (prepared != null && before.All(s => prepared.Contains(s.Id))) return;
 
             SelectOnly(null);
             _history.Execute(new UndoableCommand("滑动清屏",

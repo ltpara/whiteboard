@@ -464,6 +464,28 @@ namespace SolidGeometry.Core.Tests
             Assert(rotSec.IsValid && rotSec.WorldPolygon.Count >= 3,
                 "Rotated section anchors produced invalid cross-section.");
 
+            // 2a. Rotating an arbitrary section plane on Sphere (including high-latitude small circle) and Cone stays valid
+            var highLatSphere = CrossSectionSolver.CreatePresetAnchors("SphereHighLatSmall", SolidGeometryKind.Sphere);
+            var rotatedSphere = CrossSectionSolver.RotateArbitrarySectionPlane(highLatSphere, 0.0, 12.0, 15.0, SolidGeometryKind.Sphere);
+            Assert(rotatedSphere != null && rotatedSphere.Count == 3,
+                "RotateArbitrarySectionPlane failed on SphereHighLatSmall.");
+            var sphereRotState = SolidGeometryState.CreateDefault(SolidGeometryKind.Sphere);
+            sphereRotState.SetArbitrarySection(rotatedSphere, 0.0);
+            SolidMesh sphereMesh = SolidMeshCatalog.CreateMesh(sphereRotState);
+            CrossSectionResult sphereRotSec = CrossSectionSolver.ComputeSection(sphereRotState, sphereMesh);
+            Assert(sphereRotSec.IsValid && sphereRotSec.IsCurvedBoundary,
+                "Rotated Sphere section did not produce a valid circular cross-section.");
+
+            var coneAnchors = CrossSectionSolver.CreatePresetAnchors("ConeTiltedEllipse", SolidGeometryKind.Cone);
+            var rotatedCone = CrossSectionSolver.RotateArbitrarySectionPlane(coneAnchors, 0.0, -12.0, 15.0, SolidGeometryKind.Cone);
+            Assert(rotatedCone != null && rotatedCone.Count == 3,
+                "RotateArbitrarySectionPlane failed on Cone.");
+            var coneRotState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cone);
+            coneRotState.SetArbitrarySection(rotatedCone, 0.0);
+            CrossSectionResult coneRotSec = CrossSectionSolver.ComputeSection(coneRotState, SolidMeshCatalog.CreateMesh(coneRotState));
+            Assert(coneRotSec.IsValid && coneRotSec.WorldPolygon.Count >= 3,
+                "Rotated Cone section produced invalid cross-section.");
+
             // 2b. Arbitrary section + 3D split must work on non-cube solids (Cylinder, Sphere, Cone, SquarePyramid) without reverting to Cube
             foreach (SolidGeometryKind nonCubeKind in new[]
             {

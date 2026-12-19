@@ -16,6 +16,7 @@ namespace Whiteboard.App
         private readonly string _appBaseDirectory;
         private readonly Func<OpenAiCompatibleTranslationOptions> _onlineApiProvider;
         private readonly Func<AzurePronunciationOptions> _azurePronunciationProvider;
+        private readonly Func<bool> _useDedicatedHunyuanProvider;
         private CancellationTokenSource _cts;
         private ClassroomPreflightReport _lastReport;
 
@@ -23,7 +24,8 @@ namespace Whiteboard.App
             string modelRoot,
             string appBaseDirectory,
             Func<OpenAiCompatibleTranslationOptions> onlineApiProvider = null,
-            Func<AzurePronunciationOptions> azurePronunciationProvider = null)
+            Func<AzurePronunciationOptions> azurePronunciationProvider = null,
+            Func<bool> useDedicatedHunyuanProvider = null)
         {
             _modelRoot = modelRoot ?? string.Empty;
             _appBaseDirectory = string.IsNullOrWhiteSpace(appBaseDirectory)
@@ -31,6 +33,7 @@ namespace Whiteboard.App
                 : appBaseDirectory;
             _onlineApiProvider = onlineApiProvider;
             _azurePronunciationProvider = azurePronunciationProvider;
+            _useDedicatedHunyuanProvider = useDedicatedHunyuanProvider;
             InitializeComponent();
             Loaded += (s, e) =>
             {
@@ -66,7 +69,8 @@ namespace Whiteboard.App
                     _onlineApiProvider?.Invoke(),
                     _azurePronunciationProvider?.Invoke(),
                     cts.Token,
-                    skipNetworkProbe);
+                    skipNetworkProbe,
+                    _useDedicatedHunyuanProvider?.Invoke() ?? false);
 
                 if (cts.IsCancellationRequested) return;
                 _lastReport = report;

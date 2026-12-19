@@ -49,9 +49,79 @@ namespace FunctionGraph.Core.MathEngine
                  .Replace("ω", "w").Replace("Ω", "w")
                  .Replace("φ", "p").Replace("ϕ", "p").Replace("Φ", "p");
             s = PrefixRegex.Replace(s, string.Empty).Trim();
+            // Convert classroom absolute-value bars |expr| into abs(expr)
+            if (s.IndexOf('|') >= 0)
+                s = ConvertPipeAbsoluteValue(s);
             // Handle "sin x" / "cos 2x" without parentheses by wrapping simple monomial arguments
             s = Regex.Replace(s, @"\b(sin|cos|tan)\s+([+-]?(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
             return s;
+        }
+
+        private static string ConvertPipeAbsoluteValue(string input)
+        {
+            var sb = new System.Text.StringBuilder(input.Length + 8);
+            int openBars = 0;
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = input[i];
+                if (c != '|')
+                {
+                    sb.Append(c);
+                    continue;
+                }
+
+                // Look at previous non-whitespace character to decide whether this '|' opens or closes abs(...)
+                char prev = '\0';
+                for (int j = sb.Length - 1; j >= 0; j--)
+                {
+                    if (!char.IsWhiteSpace(sb[j]))
+                    {
+                        prev = sb[j];
+                        break;
+                    }
+                }
+
+                bool opensNew = openBars == 0 ||
+                                prev == '\0' || prev == '(' || prev == '+' || prev == '-' ||
+                                prev == '*' || prev == '/' || prev == '^' || prev == '=';
+                if (opensNew)
+                {
+                    sb.Append("abs(");
+                    openBars++;
+                }
+                else
+                {
+                    sb.Append(')');
+                    openBars--;
+                }
+            }
+            return sb.ToString();
+        }
+
+        internal static double SafePow(double baseVal, double exp)
+        {
+            if (baseVal < 0 && !double.IsNaN(exp) && !double.IsInfinity(exp))
+            {
+                double nearestInt = Math.Round(exp);
+                if (Math.Abs(exp - nearestInt) < 1e-9)
+                    return Math.Pow(baseVal, nearestInt);
+
+                // Support real odd-denominator rational powers like x^(1/3), x^(2/3), x^(1/5) on x < 0
+                int[] oddDenoms = { 3, 5, 7, 9 };
+                for (int i = 0; i < oddDenoms.Length; i++)
+                {
+                    int q = oddDenoms[i];
+                    double scaled = exp * q;
+                    double pRounded = Math.Round(scaled);
+                    if (Math.Abs(scaled - pRounded) < 1e-6)
+                    {
+                        long p = (long)pRounded;
+                        double mag = Math.Pow(-baseVal, exp);
+                        return (p & 1L) != 0 ? -mag : mag;
+                    }
+                }
+            }
+            return Math.Pow(baseVal, exp);
         }
 
         public static MathFunctionExpression Parse(string source)
@@ -143,7 +213,7 @@ namespace FunctionGraph.Core.MathEngine
                     case '-': return l - r;
                     case '*': return l * r;
                     case '/': return l / r;
-                    case '^': return Math.Pow(l, r);
+                    case '^': return SafePow(l, r);
                     default: throw new InvalidOperationException("Unsupported operator.");
                 }
             }

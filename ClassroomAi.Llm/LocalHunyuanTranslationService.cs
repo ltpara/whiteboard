@@ -68,6 +68,7 @@ namespace ClassroomAi.Llm
         private readonly int _threads;
         private readonly uint _contextSize;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
+        private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private readonly object _disposeLock = new object();
         private LLamaWeights _model;
         private ModelParams _modelParameters;
@@ -95,7 +96,7 @@ namespace ClassroomAi.Llm
             {
                 try
                 {
-                    await _workQueue.WaitAsync().ConfigureAwait(false);
+                    await _workQueue.WaitAsync(_disposeCts.Token).ConfigureAwait(false);
                     try
                     {
                         if (Volatile.Read(ref _disposeRequested) == 0)
@@ -144,8 +145,9 @@ namespace ClassroomAi.Llm
                 ? LanguageDirectionDetector.Detect(request.Text)
                 : request.Direction;
 
-            if (direction == TranslationDirection.Unknown && string.IsNullOrWhiteSpace(request.Text))
-                return new TranslationResult(request, request.Text, TranslationDirection.Unknown,
+            if (string.IsNullOrWhiteSpace(request.Text) ||
+                LanguageDirectionDetector.IsNumericOrPunctuationOnly(request.Text))
+                return new TranslationResult(request, request.Text, direction,
                     TranslationStatus.Unchanged, stopwatch.Elapsed, "本地 HY-MT");
 
             if (direction == TranslationDirection.Unknown || direction == TranslationDirection.Auto)
@@ -160,45 +162,75 @@ namespace ClassroomAi.Llm
             if (string.IsNullOrWhiteSpace(normalizedSource))
                 throw new TranslationIncompleteException("The translation request text is empty.");
 
-            await _workQueue.WaitAsync(cancellationToken).ConfigureAwait(false);
+            CancellationTokenSource linkedCts;
             try
             {
-                ThrowIfDisposed();
-                cancellationToken.ThrowIfCancellationRequested();
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            }
+            catch (ObjectDisposedException)
+            {
+                throw new ObjectDisposedException(nameof(LocalHunyuanTranslationService));
+            }
 
-                string cleaned = await Task.Run(
-                    () => TranslateParagraphsAsync(normalizedSource, direction, cancellationToken),
-                    CancellationToken.None).ConfigureAwait(false);
+            using (linkedCts)
+            {
+                try
+                {
+                    await _workQueue.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(LocalHunyuanTranslationService));
+                }
 
-                if (string.IsNullOrWhiteSpace(cleaned))
-                    throw new TranslationEngineException("The local HY-MT translation model returned an empty result.");
+                try
+                {
+                    ThrowIfDisposed();
+                    linkedCts.Token.ThrowIfCancellationRequested();
 
-                return new TranslationResult(request, cleaned, direction, TranslationStatus.Translated,
-                    stopwatch.Elapsed, "本地 HY-MT");
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (TranslationResourceException)
-            {
-                throw;
-            }
-            catch (TranslationIncompleteException)
-            {
-                throw;
-            }
-            catch (TranslationEngineException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new TranslationEngineException("Local HY-MT translation failed: " + ex.Message, ex);
-            }
-            finally
-            {
-                _workQueue.Release();
+                    string cleaned = await Task.Run(
+                        () => TranslateParagraphsAsync(normalizedSource, direction, linkedCts.Token),
+                        CancellationToken.None).ConfigureAwait(false);
+
+                    linkedCts.Token.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(cleaned))
+                        throw new TranslationEngineException("The local HY-MT translation model returned an empty result.");
+
+                    return new TranslationResult(request, cleaned, direction, TranslationStatus.Translated,
+                        stopwatch.Elapsed, "本地 HY-MT");
+                }
+                catch (ObjectDisposedException)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException) when (Volatile.Read(ref _disposeRequested) != 0 && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(LocalHunyuanTranslationService));
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (TranslationResourceException)
+                {
+                    throw;
+                }
+                catch (TranslationIncompleteException)
+                {
+                    throw;
+                }
+                catch (TranslationEngineException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new TranslationEngineException("Local HY-MT translation failed: " + ex.Message, ex);
+                }
+                finally
+                {
+                    _workQueue.Release();
+                }
             }
         }
 
@@ -208,29 +240,56 @@ namespace ClassroomAi.Llm
             CancellationToken cancellationToken)
         {
             EnsureModelLoaded();
-            List<string> chunks = SplitIntoChunks(source, maxCharsPerChunk: 240);
+            List<(string Text, bool StartsNewParagraph)> chunks = SplitIntoParagraphChunks(source, maxCharsPerChunk: 240);
             if (chunks.Count == 1)
             {
-                string single = await GenerateChunkAsync(chunks[0], direction, cancellationToken).ConfigureAwait(false);
-                return CleanHunyuanOutput(chunks[0], single, direction);
+                string single = await GenerateChunkWithCjkGuardAsync(chunks[0].Text, direction, cancellationToken).ConfigureAwait(false);
+                return single;
             }
 
-            var sb = new StringBuilder();
+            var translatedPieces = new List<(string Text, bool StartsNewParagraph)>(chunks.Count);
             for (int i = 0; i < chunks.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string chunk = chunks[i];
+                (string chunk, bool startsNewParagraph) = chunks[i];
                 if (string.IsNullOrWhiteSpace(chunk))
-                {
-                    if (sb.Length > 0) sb.Append('\n');
                     continue;
-                }
-                string piece = await GenerateChunkAsync(chunk, direction, cancellationToken).ConfigureAwait(false);
-                piece = CleanHunyuanOutput(chunk, piece, direction);
-                if (sb.Length > 0) sb.Append('\n');
-                sb.Append(piece);
+
+                string piece = await GenerateChunkWithCjkGuardAsync(chunk, direction, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(piece))
+                    translatedPieces.Add((piece, startsNewParagraph));
             }
-            return sb.ToString();
+            return JoinTranslatedChunks(translatedPieces, direction);
+        }
+
+        private async Task<string> GenerateChunkWithCjkGuardAsync(
+            string chunk,
+            TranslationDirection direction,
+            CancellationToken cancellationToken)
+        {
+            string raw = await GenerateChunkAsync(chunk, direction, cancellationToken).ConfigureAwait(false);
+            string cleaned = CleanHunyuanOutput(chunk, raw, direction);
+
+            // If ZH->EN leaked untranslated Chinese glued to an ASCII acronym (e.g. "DNA图谱"),
+            // insert spaces at ASCII-CJK boundaries and retry that chunk once.
+            if (direction == TranslationDirection.ChineseToEnglish &&
+                !cancellationToken.IsCancellationRequested &&
+                TranslationTextCleaner.ContainsCjkCharacters(cleaned))
+            {
+                string spaced = TranslationTextCleaner.InsertSpacesBetweenAsciiAndCjk(chunk);
+                if (!string.Equals(spaced, chunk, StringComparison.Ordinal))
+                {
+                    string retryRaw = await GenerateChunkAsync(spaced, direction, cancellationToken).ConfigureAwait(false);
+                    string retryCleaned = CleanHunyuanOutput(chunk, retryRaw, direction);
+                    if (!string.IsNullOrWhiteSpace(retryCleaned) &&
+                        !TranslationTextCleaner.ContainsCjkCharacters(retryCleaned))
+                    {
+                        return retryCleaned;
+                    }
+                }
+            }
+
+            return cleaned;
         }
 
         private async Task<string> GenerateChunkAsync(
@@ -243,32 +302,66 @@ namespace ClassroomAi.Llm
 
             int maxTokens = Math.Min(640, Math.Max(96, chunk.Length * 3 + 48));
             var executor = new StatelessExecutor(_model, _modelParameters);
-            using (var sampler = CreateSampler(temperature: 0.2f, topK: 20, topP: 0.6f, repeatPenalty: 1.05f))
+            try
             {
-                var inference = new InferenceParams
+                using (var sampler = CreateSampler(temperature: 0.2f, topK: 20, topP: 0.6f, repeatPenalty: 1.05f))
                 {
-                    MaxTokens = maxTokens,
-                    AntiPrompts = new[]
+                    var inference = new InferenceParams
                     {
-                        "<｜hy_end▁of▁sentence｜>",
-                        "<｜hy_place▁holder▁no▁2｜>",
-                        "<｜hy_User｜>",
-                        "<|im_end|>",
-                        "<|endoftext|>",
-                        "</s>"
-                    },
-                    SamplingPipeline = sampler
-                };
+                        MaxTokens = maxTokens,
+                        AntiPrompts = new[]
+                        {
+                            "<｜hy_end▁of▁sentence｜>",
+                            "<｜hy_place▁holder▁no▁2｜>",
+                            "<｜hy_User｜>",
+                            "<|im_end|>",
+                            "<|endoftext|>",
+                            "</s>"
+                        },
+                        SamplingPipeline = sampler
+                    };
 
-                var output = new StringBuilder();
-                await foreach (string token in executor.InferAsync(formattedPrompt, inference, cancellationToken))
-                {
+                    var output = new StringBuilder();
+                    await foreach (string token in executor.InferAsync(formattedPrompt, inference, cancellationToken))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (!string.IsNullOrEmpty(token))
+                            output.Append(token);
+                    }
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!string.IsNullOrEmpty(token))
-                        output.Append(token);
+                    return output.ToString().Trim();
                 }
-                return output.ToString().Trim();
             }
+            finally
+            {
+                (executor as IDisposable)?.Dispose();
+            }
+        }
+
+        public static string BuildGlossaryBlock(string source, TranslationDirection direction)
+        {
+            if (string.IsNullOrWhiteSpace(source)) return string.Empty;
+            var glossaryMatches = new List<(string Src, string Dst)>();
+            foreach (var entry in K12Glossary)
+            {
+                if (direction == TranslationDirection.ChineseToEnglish)
+                {
+                    if (source.IndexOf(entry.Zh, StringComparison.Ordinal) >= 0)
+                        glossaryMatches.Add((entry.Zh, entry.En));
+                }
+                else
+                {
+                    if (source.IndexOf(entry.En, StringComparison.OrdinalIgnoreCase) >= 0)
+                        glossaryMatches.Add((entry.En, entry.Zh));
+                }
+                if (glossaryMatches.Count >= 6) break;
+            }
+            if (glossaryMatches.Count == 0) return string.Empty;
+
+            var sb = new StringBuilder();
+            foreach (var pair in glossaryMatches)
+                sb.Append(pair.Src).Append(" => ").AppendLine(pair.Dst);
+            return sb.ToString().TrimEnd();
         }
 
         public static string BuildHunyuanPrompt(string source, TranslationDirection direction)
@@ -310,7 +403,13 @@ namespace ClassroomAi.Llm
 
         public static List<string> SplitIntoChunks(string text, int maxCharsPerChunk = 240)
         {
-            var result = new List<string>();
+            return SplitIntoParagraphChunks(text, maxCharsPerChunk).ConvertAll(c => c.Text);
+        }
+
+        public static List<(string Text, bool StartsNewParagraph)> SplitIntoParagraphChunks(
+            string text, int maxCharsPerChunk = 240)
+        {
+            var result = new List<(string Text, bool StartsNewParagraph)>();
             if (string.IsNullOrEmpty(text)) return result;
 
             string[] paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -320,7 +419,7 @@ namespace ClassroomAi.Llm
             {
                 if (current.Length > 0)
                 {
-                    result.Add(current.ToString());
+                    result.Add((current.ToString(), true));
                     current.Clear();
                 }
             }
@@ -340,26 +439,85 @@ namespace ClassroomAi.Llm
                 else
                 {
                     FlushCurrent();
-                    // Split overly long single paragraph cleanly on sentence boundaries
+                    // Split overly long single paragraph cleanly on sentence boundaries while marking
+                    // continuation slices so joining does not inject hard line breaks mid-paragraph.
                     int start = 0;
+                    bool isFirstSlice = true;
                     while (start < para.Length)
                     {
                         int remain = para.Length - start;
+                        string slice;
                         if (remain <= maxCharsPerChunk)
                         {
-                            result.Add(para.Substring(start).Trim());
-                            break;
+                            slice = para.Substring(start).Trim();
+                            start = para.Length;
                         }
-                        int cut = FindSentenceBoundary(para, start, start + maxCharsPerChunk);
-                        result.Add(para.Substring(start, cut - start).Trim());
-                        start = cut;
+                        else
+                        {
+                            int cut = FindSentenceBoundary(para, start, start + maxCharsPerChunk);
+                            slice = para.Substring(start, cut - start).Trim();
+                            start = cut;
+                        }
+
+                        if (slice.Length > 0)
+                        {
+                            result.Add((slice, isFirstSlice));
+                            isFirstSlice = false;
+                        }
                     }
                 }
             }
 
             FlushCurrent();
-            if (result.Count == 0) result.Add(text.Trim());
+            if (result.Count == 0) result.Add((text.Trim(), true));
             return result;
+        }
+
+        public static string JoinTranslatedChunks(
+            IReadOnlyList<(string Text, bool StartsNewParagraph)> pieces,
+            TranslationDirection direction)
+        {
+            if (pieces == null || pieces.Count == 0) return string.Empty;
+
+            var sb = new StringBuilder();
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                string piece = pieces[i].Text;
+                if (string.IsNullOrWhiteSpace(piece)) continue;
+
+                if (sb.Length > 0)
+                {
+                    if (pieces[i].StartsNewParagraph)
+                    {
+                        sb.Append('\n');
+                    }
+                    else if (direction == TranslationDirection.ChineseToEnglish)
+                    {
+                        char prev = sb[sb.Length - 1];
+                        char next = piece[0];
+                        if (!char.IsWhiteSpace(prev) && !char.IsWhiteSpace(next) &&
+                            next != '.' && next != ',' && next != '!' && next != '?' &&
+                            next != ';' && next != ':' && next != ')')
+                        {
+                            sb.Append(' ');
+                        }
+                    }
+                    else
+                    {
+                        char prev = sb[sb.Length - 1];
+                        char next = piece[0];
+                        if (prev < 128 && next < 128 &&
+                            char.IsLetterOrDigit(prev) && char.IsLetterOrDigit(next))
+                        {
+                            sb.Append(' ');
+                        }
+                    }
+                }
+
+                sb.Append(piece);
+            }
+
+            return sb.ToString();
         }
 
         private static int FindSentenceBoundary(string text, int start, int maxEnd)
@@ -434,6 +592,9 @@ namespace ClassroomAi.Llm
         public Task DisposeAsync()
         {
             Interlocked.Exchange(ref _disposeRequested, 1);
+            try { _disposeCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+
             lock (_disposeLock)
             {
                 if (_disposeTask == null)
@@ -454,6 +615,8 @@ namespace ClassroomAi.Llm
             finally
             {
                 _workQueue.Release();
+                _workQueue.Dispose();
+                _disposeCts.Dispose();
             }
         }
     }

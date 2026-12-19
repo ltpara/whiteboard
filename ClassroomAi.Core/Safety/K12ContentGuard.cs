@@ -102,6 +102,14 @@ namespace ClassroomAi.Core.Safety
             return K12SafetyDecision.Allow();
         }
 
+        private static readonly Regex CjkRangeRegex = new Regex(
+            @"[\u4E00-\u9FFF\u3400-\u4DBF\u3000-\u303F\uFF00-\uFFEF]+",
+            RegexOptions.Compiled);
+
+        private static readonly Regex MarkdownDecorationsRegex = new Regex(
+            @"[*_`#<>~]+",
+            RegexOptions.Compiled);
+
         public static string SanitizeTutorOutput(string reply, string tutorName = "Emma", string topic = "")
         {
             string trimmed = (reply ?? string.Empty).Trim();
@@ -114,6 +122,23 @@ namespace ClassroomAi.Core.Safety
             }
 
             return trimmed;
+        }
+
+        /// <summary>
+        /// Sanitizes a streamed tutor sentence BEFORE it is sent to TTS synthesis so unsafe words,
+        /// stray Chinese characters, or markdown syntax are never read aloud.
+        /// </summary>
+        public static string SanitizeStreamSentenceForSpeech(string sentence)
+        {
+            string trimmed = (sentence ?? string.Empty).Trim();
+            if (trimmed.Length == 0) return string.Empty;
+            if (ContainsSensitiveContent(trimmed)) return string.Empty;
+
+            string cleaned = CjkRangeRegex.Replace(trimmed, " ");
+            cleaned = MarkdownDecorationsRegex.Replace(cleaned, " ");
+            cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
+            bool hasLetterOrDigit = cleaned.Any(c => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || char.IsDigit(c));
+            return hasLetterOrDigit ? cleaned : string.Empty;
         }
 
         public static bool ContainsSensitiveContent(string text)

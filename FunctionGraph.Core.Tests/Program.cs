@@ -184,6 +184,23 @@ namespace FunctionGraph.Core.Tests
             List<FunctionKeyPoint> farPts = FunctionFamilyAnalyzer.ComputeKeyPoints(leading, farVp);
             Assert(farPts.Any(p => p.Kind == FunctionKeyPointKind.Extremum && p.X >= 100000 && p.X <= 100020),
                 "Far-shifted trig extremum was not located inside viewport.");
+
+            // Classroom pipe absolute value |...| and real odd-denominator rational powers on x < 0
+            FunctionCurveState absCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2|x - 1| + 3");
+            var absEval = FunctionFamilyAnalyzer.CompileCurveEvaluator(absCurve);
+            AssertNear(absEval(-2.0), 9.0, "2|-2 - 1| + 3");
+            AssertNear(absEval(1.0), 3.0, "2|1 - 1| + 3");
+            AssertNear(absEval(4.0), 9.0, "2|4 - 1| + 3");
+
+            FunctionCurveState cbrtCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^(1/3)");
+            var cbrtEval = FunctionFamilyAnalyzer.CompileCurveEvaluator(cbrtCurve);
+            AssertNear(cbrtEval(-8.0), -2.0, "(-8)^(1/3) = -2");
+            AssertNear(cbrtEval(8.0), 2.0, "8^(1/3) = 2");
+
+            FunctionCurveState twoThirdsCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^(2/3)");
+            var twoThirdsEval = FunctionFamilyAnalyzer.CompileCurveEvaluator(twoThirdsCurve);
+            AssertNear(twoThirdsEval(-8.0), 4.0, "(-8)^(2/3) = 4");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(twoThirdsCurve, -8.0), 4.0, "EvaluateCurve (-8)^(2/3)");
         }
 
         private static void Assert(bool condition, string message)

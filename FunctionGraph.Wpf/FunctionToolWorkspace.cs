@@ -127,7 +127,7 @@ namespace FunctionGraph.Wpf
                 ClickPrintedFormulaToPlot();
         }
 
-        public void LoadCurveState(FunctionCurveState curveState)
+        public void LoadCurveState(FunctionCurveState curveState, FunctionViewportState viewportOverride = null)
         {
             if (curveState == null) return;
             FunctionCurveState clone = curveState.Clone();
@@ -135,9 +135,19 @@ namespace FunctionGraph.Wpf
             _curves.Add(clone);
             _activeCurve = clone;
             _plotCanvas.SetCurves(_curves, clone.Id);
-            FunctionViewportState vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(clone, _plotCanvas.IsDarkBoard);
-            vp.ShowGrid = _plotCanvas.Viewport?.ShowGrid ?? true;
-            vp.ShowAxisTicks = _plotCanvas.Viewport?.ShowAxisTicks ?? true;
+            FunctionViewportState vp;
+            if (viewportOverride != null &&
+                viewportOverride.XMax > viewportOverride.XMin &&
+                viewportOverride.YMax > viewportOverride.YMin)
+            {
+                vp = viewportOverride.Clone();
+            }
+            else
+            {
+                vp = FunctionFamilyAnalyzer.BuildRecommendedViewport(clone, _plotCanvas.IsDarkBoard);
+                vp.ShowGrid = _plotCanvas.Viewport?.ShowGrid ?? true;
+                vp.ShowAxisTicks = _plotCanvas.Viewport?.ShowAxisTicks ?? true;
+            }
             _plotCanvas.Viewport = vp;
             PresentCandidate(new FunctionRecognitionCandidate(
                 clone.TemplateExpression,

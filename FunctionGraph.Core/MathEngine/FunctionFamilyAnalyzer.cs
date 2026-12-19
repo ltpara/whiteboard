@@ -659,6 +659,74 @@ namespace FunctionGraph.Core.MathEngine
             return rounded.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MathFunctionExpression> ExpressionCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, MathFunctionExpression>(StringComparer.Ordinal);
+
+        private static MathFunctionExpression GetCachedExpression(string template)
+        {
+            if (string.IsNullOrWhiteSpace(template)) return null;
+            if (ExpressionCache.TryGetValue(template, out MathFunctionExpression cached))
+                return cached;
+            if (!MathFunctionExpression.TryParse(template, out MathFunctionExpression parsed))
+                return null;
+            if (ExpressionCache.Count > 256)
+                ExpressionCache.Clear();
+            ExpressionCache.TryAdd(template, parsed);
+            return parsed;
+        }
+
+        /// <summary>
+        /// Builds a fast allocation-free per-point evaluator for plotting loops so expressions
+        /// and parameter dictionaries are resolved once per render instead of per sample point.
+        /// </summary>
+        public static Func<double, double> CompileCurveEvaluator(FunctionCurveState curve)
+        {
+            if (curve == null) return _ => double.NaN;
+            switch (curve.Family)
+            {
+                case FunctionFamily.Linear:
+                {
+                    double k = curve.GetParam("k", 1.0);
+                    double b = curve.GetParam("b", 0.0);
+                    return x => k * x + b;
+                }
+                case FunctionFamily.Quadratic:
+                {
+                    double a = curve.GetParam("a", 1.0);
+                    double b = curve.GetParam("b", 0.0);
+                    double c = curve.GetParam("c", 0.0);
+                    return x => (a * x + b) * x + c;
+                }
+                case FunctionFamily.Trigonometric:
+                {
+                    double amp = curve.GetParam("A", 1.0);
+                    double w = curve.GetParam("w", 1.0);
+                    double p = curve.GetParam("p", 0.0);
+                    double k = curve.GetParam("k", 0.0);
+                    string fn = (curve.TrigKind ?? "sin").ToLowerInvariant();
+                    if (fn == "cos") return x => amp * Math.Cos(w * x + p) + k;
+                    if (fn == "tan")
+                    {
+                        return x =>
+                        {
+                            double angle = w * x + p;
+                            double c = Math.Cos(angle);
+                            if (Math.Abs(c) < 1e-4) return double.NaN;
+                            return amp * (Math.Sin(angle) / c) + k;
+                        };
+                    }
+                    return x => amp * Math.Sin(w * x + p) + k;
+                }
+                default:
+                {
+                    MathFunctionExpression expr = GetCachedExpression(curve.TemplateExpression);
+                    if (expr == null) return _ => double.NaN;
+                    Dictionary<string, double> paramMap = curve.BuildParameterMap();
+                    return x => expr.Evaluate(x, paramMap);
+                }
+            }
+        }
+
         public static double EvaluateCurve(FunctionCurveState curve, double x)
         {
             if (curve == null) return double.NaN;
@@ -694,7 +762,8 @@ namespace FunctionGraph.Core.MathEngine
                 }
                 default:
                 {
-                    if (MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression expr))
+                    MathFunctionExpression expr = GetCachedExpression(curve.TemplateExpression);
+                    if (expr != null)
                         return expr.Evaluate(x, curve.BuildParameterMap());
                     return double.NaN;
                 }

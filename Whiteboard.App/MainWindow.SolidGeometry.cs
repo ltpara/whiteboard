@@ -103,7 +103,7 @@ namespace Whiteboard.App
         {
             if (ActivePage == null) return;
             Rect canvasRect = MapControlRectToCanvas(SolidBoxRecognizeOverlay, overlayRect);
-            await RecognizeBoxedStrokesOnCanvasAsync(canvasRect, useLocalAi: true);
+            await RecognizeBoxedStrokesOnCanvasAsync(canvasRect, useLocalAi: true, offloadToBackground: true);
         }
 
         private void SolidBoxRecognizeOverlay_ExitRequested(object sender, EventArgs e)
@@ -112,7 +112,7 @@ namespace Whiteboard.App
         }
 
         internal async Task<SolidRecognitionResult> RecognizeBoxedStrokesOnCanvasAsync(
-            Rect canvasRect, bool useLocalAi = true)
+            Rect canvasRect, bool useLocalAi = true, bool offloadToBackground = false)
         {
             if (ActivePage == null) return new SolidRecognitionResult { IsRecognized = false };
 
@@ -139,13 +139,18 @@ namespace Whiteboard.App
             try { _boxRecognizeCts?.Cancel(); } catch { }
             _boxRecognizeCts?.Dispose();
             _boxRecognizeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            CancellationToken recognizeToken = _boxRecognizeCts.Token;
 
             SolidBoxRecognizeOverlay.SetBusy(true, $"正在识别框选的 {matchedStrokes.Count} 条笔迹...");
 
             // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, pre-warmed in background when opening box mode)
             OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
-            UnifiedSketchRecognitionResult unified = classifier.Classify(sketchStrokes);
-            await Task.CompletedTask;
+            UnifiedSketchRecognitionResult unified = offloadToBackground
+                ? await Task.Run(() => classifier.Classify(sketchStrokes))
+                : classifier.Classify(sketchStrokes);
+
+            if (recognizeToken.IsCancellationRequested)
+                return new SolidRecognitionResult { IsRecognized = false };
 
             SolidBoxRecognizeOverlay.SetBusy(false);
             if (unified == null || !unified.IsRecognized || unified.Best == null)
