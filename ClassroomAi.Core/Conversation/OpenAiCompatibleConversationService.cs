@@ -286,10 +286,25 @@ namespace ClassroomAi.Core.Conversation
             Uri endpoint = options.ResolveChatCompletionsUri();
 
             bool isDetailedRequest = TutorPromptPolicy.IsDetailedRequest(studentText);
+            string referenceContext = LimitOnlineReferenceContext(request.ReferenceContext);
+            bool hasReferenceContext = referenceContext.Length > 0;
             var messages = new List<object>
             {
-                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest) }
+                new
+                {
+                    role = "system",
+                    content = BuildTutorSystemPrompt(
+                        request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest, hasReferenceContext)
+                }
             };
+            if (hasReferenceContext)
+            {
+                messages.Add(new
+                {
+                    role = "system",
+                    content = "Whiteboard Courseware Reference (use accurately when relevant to the student's question):\n" + referenceContext
+                });
+            }
 
             int historyCount = request.History == null ? 0 : request.History.Count;
             int start = Math.Max(0, historyCount - 16);
@@ -318,8 +333,10 @@ namespace ClassroomAi.Core.Conversation
             string jsonBody = JsonSerializer.Serialize(payload);
             using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                // Allow ample budget for streaming full responses, especially detailed lists/materials.
-                TimeSpan minTimeout = isDetailedRequest ? TimeSpan.FromSeconds(45) : TimeSpan.FromSeconds(20);
+                // Allow ample budget for streaming full responses, detailed lists, or large full-deck courseware context.
+                TimeSpan minTimeout = hasReferenceContext && referenceContext.Length > 20000
+                    ? TimeSpan.FromSeconds(60)
+                    : (isDetailedRequest || hasReferenceContext ? TimeSpan.FromSeconds(45) : TimeSpan.FromSeconds(20));
                 TimeSpan effectiveTimeout = options.Timeout < minTimeout
                     ? minTimeout
                     : options.Timeout;
@@ -503,11 +520,23 @@ namespace ClassroomAi.Core.Conversation
             return string.Empty;
         }
 
+        public const int MaximumOnlineReferenceContextCharacters = 120000;
+
         private static string CleanReply(string raw) => TutorPromptPolicy.CleanDisplayReply(raw);
 
         private static string BuildTutorSystemPrompt(
-            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma", bool isDetailedRequest = false) =>
-            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest);
+            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma",
+            bool isDetailedRequest = false, bool hasReferenceContext = false) =>
+            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest, hasReferenceContext);
+
+        private static string LimitOnlineReferenceContext(string referenceContext)
+        {
+            string trimmed = (referenceContext ?? string.Empty).Trim();
+            if (trimmed.Length == 0) return string.Empty;
+            return trimmed.Length <= MaximumOnlineReferenceContextCharacters
+                ? trimmed
+                : trimmed.Substring(0, MaximumOnlineReferenceContextCharacters);
+        }
 
         private static string LimitText(string text)
         {

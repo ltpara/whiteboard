@@ -64,7 +64,8 @@ namespace ClassroomAi.Core.Conversation
             string topic,
             TutorDifficultyLevel difficulty,
             string tutorName,
-            bool isDetailedRequest)
+            bool isDetailedRequest,
+            bool hasReferenceContext = false)
         {
             string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
             string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
@@ -98,11 +99,16 @@ namespace ClassroomAi.Core.Conversation
                 : conversationalRule +
                   "However, if the student asks for facts, examples, a list, study materials, or a fuller explanation, give a complete and helpful answer instead of cutting it short. ";
 
+            string coursewareRule = hasReferenceContext
+                ? "Rule 5 (Whiteboard Courseware): Reference excerpts from the current classroom courseware are provided. Use those exact facts, examples, tables, and page numbers accurately whenever the student asks about the slides or lesson, while still answering in natural English. "
+                : string.Empty;
+
             return "You are " + name + ", a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
                 rule1 +
                 "Rule 2: NEVER write any Chinese characters, markdown bold markers (**), markdown headings (#), emojis, or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
                 "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
                 "Rule 4 (K12 Safety): Keep all replies 100% age-appropriate, positive, and educational for school children. If the student brings up unsafe, adult, violent, or off-topic content, warmly redirect back to the classroom topic without repeating inappropriate words. " +
+                coursewareRule +
                 "Remember: Plain natural English ONLY, zero Chinese characters, no markdown asterisks (**).";
         }
 

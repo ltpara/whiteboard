@@ -853,6 +853,11 @@
                                               Content="🔄 连续对话" Height="34" Padding="11,0" Margin="0,0,6,4"
                                               ToolTip="外教说完自动进入聆听，停顿 2.2 秒自动提交，无需频繁点按麦克风"
                                               Checked="ContinuousDialogueToggle_Changed" Unchecked="ContinuousDialogueToggle_Changed" />
+                                <ToggleButton x:Name="CoursewareContextToggle" Style="{StaticResource PillToggleButton}"
+                                              Content="📖 关联课件" Height="34" Padding="11,0" Margin="0,0,6,4"
+                                              Visibility="Collapsed" IsChecked="False"
+                                              ToolTip="开启后外教自动读取白板当前课件（在线大模型全课件直出，离线模式按当前页+跨页智能检索）"
+                                              Checked="CoursewareContextToggle_Changed" Unchecked="CoursewareContextToggle_Changed" />
                                 <ToggleButton x:Name="StageSubtitleToggle" Style="{StaticResource PillToggleButton}"
                                               Content="🎬 字幕舞台" Height="34" Padding="11,0" Margin="0,0,6,4"
                                               ToolTip="开启超大双语字幕舞台模式，8 米外后排学生一目了然"

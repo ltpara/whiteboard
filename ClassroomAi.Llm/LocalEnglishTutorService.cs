@@ -6,6 +6,7 @@ using ClassroomAi.Core.Translation;
 using LLama;
 using LLama.Abstractions;
 using LLama.Common;
+using LLama.Native;
 using LLama.Sampling;
 using LLama.Transformers;
 using System;
@@ -27,6 +28,8 @@ namespace ClassroomAi.Llm
         private readonly RuleBasedGrammarFeedbackService _fallbackGrammar = new RuleBasedGrammarFeedbackService();
         private LLamaWeights _model;
         private ModelParams _modelParameters;
+        private LLamaContext _conversationContext;
+        private readonly List<int> _cachedConversationTokens = new List<int>();
         private string _loadedModelFileName;
         private bool _isQwen3Model;
         private Task _disposeTask;
@@ -609,26 +612,84 @@ namespace ClassroomAi.Llm
             }
         }
 
+        private LLamaContext EnsureConversationContext()
+        {
+            if (_conversationContext == null)
+            {
+                _conversationContext = _model.CreateContext(_modelParameters);
+                _cachedConversationTokens.Clear();
+            }
+            return _conversationContext;
+        }
+
+        private void ResetConversationContext()
+        {
+            _cachedConversationTokens.Clear();
+            if (_conversationContext != null)
+            {
+                try { _conversationContext.Dispose(); }
+                catch { }
+                _conversationContext = null;
+            }
+        }
+
+        public static int ComputeReusablePrefixLength(IReadOnlyList<int> cachedTokens, IReadOnlyList<int> incomingTokens)
+        {
+            if (cachedTokens == null || incomingTokens == null || cachedTokens.Count == 0 || incomingTokens.Count <= 1)
+                return 0;
+            // Always decode at least the final prompt token so fresh logits exist for sampling.
+            int maxPrefix = Math.Min(cachedTokens.Count, incomingTokens.Count - 1);
+            int common = 0;
+            while (common < maxPrefix && cachedTokens[common] == incomingTokens[common])
+                common++;
+            return common;
+        }
+
         private async Task<string> GenerateTutorReplyAsync(TutorRequest request, string studentText,
             IProgress<string> partialText, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnsureModelLoaded();
-            using (LLamaContext context = _model.CreateContext(_modelParameters))
+            LLamaContext context = EnsureConversationContext();
+            try
             {
                 IHistoryTransform historyTransform = CreateHistoryTransform();
                 bool isDetailedRequest = TutorPromptPolicy.IsDetailedRequest(studentText);
+                string rawReferenceContext = (request.ReferenceContext ?? string.Empty).Trim();
+                bool hasReferenceContext = rawReferenceContext.Length > 0;
                 int desiredMaxTokens = isDetailedRequest
                     ? Math.Min(1280, Math.Max(_options.MaximumResponseTokens, 1024))
                     : _options.MaximumResponseTokens;
-                string systemPrompt = WithNoThinkIfQwen3(
-                    BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest));
+                string baseSystemPrompt = WithNoThinkIfQwen3(
+                    BuildTutorSystemPrompt(
+                        request.ClassroomTopic, request.Difficulty, request.TutorName,
+                        isDetailedRequest, hasReferenceContext));
                 Func<string, int> tokenCounter = text => CountPromptTokens(context, text);
-                var systemProbe = new ChatHistory();
-                systemProbe.AddMessage(AuthorRole.System, systemPrompt);
-                int systemPromptTokens = tokenCounter(historyTransform.HistoryToText(systemProbe));
+                var baseSystemProbe = new ChatHistory();
+                baseSystemProbe.AddMessage(AuthorRole.System, baseSystemPrompt);
+                int baseSystemTokens = tokenCounter(historyTransform.HistoryToText(baseSystemProbe));
                 (int effectiveMaxTokens, int promptTokenBudget) = CalculateTutorTokenBudgets(
-                    _options.ContextSize, desiredMaxTokens, systemPromptTokens);
+                    _options.ContextSize, desiredMaxTokens, baseSystemTokens);
+
+                string systemPrompt = baseSystemPrompt;
+                if (hasReferenceContext)
+                {
+                    int maxReferenceBudget = Math.Min(1800, Math.Max(0, promptTokenBudget - baseSystemTokens - 256));
+                    if (maxReferenceBudget >= 64)
+                    {
+                        string boundedRef = FitPrefixToTokenBudget(
+                            rawReferenceContext,
+                            candidate =>
+                            {
+                                var probe = new ChatHistory();
+                                probe.AddMessage(AuthorRole.System, baseSystemPrompt + "\n\n[Whiteboard Courseware Reference]\n" + candidate);
+                                return tokenCounter(historyTransform.HistoryToText(probe)) - baseSystemTokens;
+                            },
+                            maxReferenceBudget);
+                        if (!string.IsNullOrWhiteSpace(boundedRef))
+                            systemPrompt = baseSystemPrompt + "\n\n[Whiteboard Courseware Reference]\n" + boundedRef;
+                    }
+                }
 
                 string boundedStudentText = FitTextToTokenBudget(
                     studentText,
@@ -664,30 +725,189 @@ namespace ClassroomAi.Llm
                         return tokenCounter(historyTransform.HistoryToText(probe));
                     });
 
-                var history = new ChatHistory();
-                history.AddMessage(AuthorRole.System, systemPrompt);
+                var fullHistory = new ChatHistory();
+                fullHistory.AddMessage(AuthorRole.System, systemPrompt);
                 foreach (ConversationMessage message in recentHistory)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     AuthorRole role = message.Role == ClassroomRole.Tutor ? AuthorRole.Assistant : AuthorRole.User;
                     string prefix = message.Role == ClassroomRole.Teacher ? "Teacher: " : string.Empty;
-                    history.AddMessage(role, prefix + LimitText(message.Text, _options.MaximumMessageCharacters));
+                    fullHistory.AddMessage(role, prefix + LimitText(message.Text, _options.MaximumMessageCharacters));
                 }
+                fullHistory.AddMessage(AuthorRole.User, boundedStudentText);
 
-                var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = historyTransform;
+                string fullPrompt = historyTransform.HistoryToText(fullHistory);
+                LLamaToken[] promptTokens = context.Tokenize(fullPrompt, addBos: true, special: true);
+                if (promptTokens == null || promptTokens.Length == 0)
+                    throw new InvalidOperationException("Failed to tokenize tutor prompt.");
+
                 using (var sampler = CreateSampler(temperature: 0.45f, repeatPenalty: 1.12f))
                 {
-                    var inference = CreateInferenceParameters(effectiveMaxTokens, sampler);
-                    var output = new System.Text.StringBuilder();
-                    IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, boundedStudentText), inference, cancellationToken);
-                    string rawAnswer = await CollectGenerationAsync(generation, output, partialText, cancellationToken)
+                    string rawAnswer = await GenerateWithPrefixCacheAsync(
+                        context, promptTokens, effectiveMaxTokens, sampler, partialText, cancellationToken)
                         .ConfigureAwait(false);
                     string cleanedAnswer = TutorPromptPolicy.CleanDisplayReply(rawAnswer);
                     return K12ContentGuard.SanitizeTutorOutput(cleanedAnswer, request.TutorName, request.ClassroomTopic);
                 }
             }
+            catch
+            {
+                // Cancellation or decode error may leave the KV cache mid-stream; reset cleanly for the next turn.
+                ResetConversationContext();
+                throw;
+            }
+        }
+
+        private async Task<string> GenerateWithPrefixCacheAsync(
+            LLamaContext context,
+            LLamaToken[] promptTokens,
+            int maxTokens,
+            ISamplingPipeline sampler,
+            IProgress<string> partialText,
+            CancellationToken cancellationToken)
+        {
+            var incomingIds = new int[promptTokens.Length];
+            for (int i = 0; i < promptTokens.Length; i++)
+                incomingIds[i] = (int)promptTokens[i];
+
+            int reusablePrefix = ComputeReusablePrefixLength(_cachedConversationTokens, incomingIds);
+            if (reusablePrefix == 0)
+            {
+                if (_cachedConversationTokens.Count > 0)
+                {
+                    context.NativeHandle.MemoryClear(false);
+                    _cachedConversationTokens.Clear();
+                }
+            }
+            else if (reusablePrefix < _cachedConversationTokens.Count)
+            {
+                context.NativeHandle.MemorySequenceRemove(LLamaSeqId.Zero, reusablePrefix, -1);
+                // Verify KV tail truncation succeeded (important for sliding-window attention models like Gemma-4).
+                int maxPos = (int)context.NativeHandle.MemorySequenceMaxPosition(LLamaSeqId.Zero);
+                if (maxPos != reusablePrefix - 1)
+                {
+                    context.NativeHandle.MemoryClear(false);
+                    _cachedConversationTokens.Clear();
+                    reusablePrefix = 0;
+                }
+                else
+                {
+                    _cachedConversationTokens.RemoveRange(reusablePrefix, _cachedConversationTokens.Count - reusablePrefix);
+                }
+            }
+
+            int batchSize = Math.Max(1, (int)context.BatchSize);
+            var batch = new LLamaBatch();
+            int lastLogitIndex = 0;
+
+            for (int offset = reusablePrefix; offset < promptTokens.Length; offset += batchSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                batch.Clear();
+                int count = Math.Min(batchSize, promptTokens.Length - offset);
+                for (int i = 0; i < count; i++)
+                {
+                    int pos = offset + i;
+                    bool needLogits = pos == promptTokens.Length - 1;
+                    int idx = batch.Add(promptTokens[pos], pos, LLamaSeqId.Zero, needLogits);
+                    if (needLogits) lastLogitIndex = idx;
+                }
+
+                DecodeResult prefillResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                if (prefillResult != DecodeResult.Ok)
+                    throw new InvalidOperationException($"The local tutor KV prefill failed ({prefillResult}).");
+
+                for (int i = 0; i < count; i++)
+                    _cachedConversationTokens.Add(incomingIds[offset + i]);
+            }
+
+            sampler.Reset();
+            int repeatStart = Math.Max(0, promptTokens.Length - 64);
+            for (int i = repeatStart; i < promptTokens.Length; i++)
+                sampler.Accept(promptTokens[i]);
+
+            var decoder = new StreamingTokenDecoder(context);
+            var filter = new ThinkBlockStreamFilter();
+            var safeStream = partialText != null ? new K12ContentGuard.SafeStreamBuffer() : null;
+            var output = new System.Text.StringBuilder();
+            int contextLimit = (int)context.ContextSize;
+
+            for (int step = 0; step < maxTokens; step++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                LLamaToken next = sampler.Sample(context.NativeHandle, lastLogitIndex);
+                sampler.Accept(next);
+
+                if (next.IsEndOfGeneration(_model.Vocab))
+                    break;
+
+                decoder.Add(next);
+                string piece = decoder.Read();
+                if (!string.IsNullOrEmpty(piece))
+                {
+                    string visible = filter.Push(piece);
+                    if (!string.IsNullOrEmpty(visible))
+                    {
+                        output.Append(visible);
+                        if (safeStream != null)
+                        {
+                            foreach (string safeSegment in safeStream.Push(visible))
+                                partialText.Report(safeSegment);
+                        }
+                    }
+                    if (filter.IsStopped)
+                        break;
+                }
+
+                if (step + 1 >= maxTokens || _cachedConversationTokens.Count >= contextLimit)
+                    break;
+
+                batch.Clear();
+                lastLogitIndex = batch.Add(next, _cachedConversationTokens.Count, LLamaSeqId.Zero, true);
+                DecodeResult stepResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                if (stepResult != DecodeResult.Ok)
+                    throw new InvalidOperationException($"The local tutor token decode failed ({stepResult}).");
+                _cachedConversationTokens.Add((int)next);
+            }
+
+            string remainingDecoded = decoder.Read();
+            if (!string.IsNullOrEmpty(remainingDecoded) && !filter.IsStopped)
+            {
+                string vis = filter.Push(remainingDecoded);
+                if (!string.IsNullOrEmpty(vis))
+                {
+                    output.Append(vis);
+                    if (safeStream != null)
+                    {
+                        foreach (string safeSegment in safeStream.Push(vis))
+                            partialText.Report(safeSegment);
+                    }
+                }
+            }
+
+            string tail = filter.Flush();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!string.IsNullOrEmpty(tail))
+            {
+                output.Append(tail);
+                if (safeStream != null)
+                {
+                    foreach (string safeSegment in safeStream.Push(tail))
+                        partialText.Report(safeSegment);
+                }
+            }
+
+            if (safeStream != null)
+            {
+                string safeTail = safeStream.Flush();
+                if (!string.IsNullOrEmpty(safeTail))
+                    partialText.Report(safeTail);
+            }
+
+            string result = StripThinkBlocks(output.ToString());
+            if (result.Length == 0)
+                throw new InvalidOperationException("The local tutor model returned an empty response.");
+            return result;
         }
 
         private async Task<string> GenerateSolidSketchJsonAsync(string featurePrompt, CancellationToken cancellationToken)
@@ -917,6 +1137,8 @@ namespace ClassroomAi.Llm
             private string _activeCloseTag = CloseTag;
             private bool _trimLeadingAfterThink;
             private bool _stopped;
+
+            public bool IsStopped => _stopped;
 
             public string Push(string chunk)
             {
@@ -1209,9 +1431,40 @@ namespace ClassroomAi.Llm
             return trimmed.Substring(trimmed.Length - bestLen).TrimStart();
         }
 
+        public static string FitPrefixToTokenBudget(string text, Func<string, int> measureTokens, int tokenBudget)
+        {
+            string trimmed = (text ?? string.Empty).Trim();
+            if (trimmed.Length == 0 || measureTokens == null || tokenBudget <= 0)
+                return string.Empty;
+            if (measureTokens(trimmed) <= tokenBudget)
+                return trimmed;
+
+            int low = 1;
+            int high = trimmed.Length;
+            int bestLen = 0;
+            while (low <= high)
+            {
+                int mid = low + ((high - low) / 2);
+                string prefix = trimmed.Substring(0, mid);
+                if (measureTokens(prefix) <= tokenBudget)
+                {
+                    bestLen = mid;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+
+            if (bestLen <= 0) return string.Empty;
+            return trimmed.Substring(0, bestLen).TrimEnd();
+        }
+
         private static string BuildTutorSystemPrompt(
-            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma", bool isDetailedRequest = false) =>
-            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest);
+            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma",
+            bool isDetailedRequest = false, bool hasReferenceContext = false) =>
+            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest, hasReferenceContext);
 
         private static DefaultSamplingPipeline CreateSampler(float? temperature = null, float? repeatPenalty = null)
         {
@@ -1478,6 +1731,7 @@ namespace ClassroomAi.Llm
             await _workQueue.WaitAsync().ConfigureAwait(false);
             try
             {
+                ResetConversationContext();
                 _model?.Dispose();
                 _model = null;
                 _modelParameters = null;

@@ -43,6 +43,8 @@ namespace Whiteboard.App
         public Action OpenTranslationWindow { get; }
         public Action OnMinimizedToOrb { get; }
         public Action<System.Windows.Window> OpenClassroomPreflight { get; }
+        public Func<string, bool, CoursewareContextResult> GetCoursewareContext { get; }
+        public Func<(int ActivePageNumber, int PageCount, string Title)> GetCoursewareStatus { get; }
 
         public TutorWindowServices(ITranslationService translation,
             ISpeechRecognitionService speechRecognition, ILocalConversationService conversation,
@@ -68,7 +70,9 @@ namespace Whiteboard.App
             Action onMinimizedToOrb = null,
             Action<System.Windows.Window> openClassroomPreflight = null,
             Action<WordFlashcardData> insertWordFlashcard = null,
-            Func<bool, System.Windows.Window, bool> setOnlineMode = null)
+            Func<bool, System.Windows.Window, bool> setOnlineMode = null,
+            Func<string, bool, CoursewareContextResult> getCoursewareContext = null,
+            Func<(int ActivePageNumber, int PageCount, string Title)> getCoursewareStatus = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -100,6 +104,8 @@ namespace Whiteboard.App
             OpenTranslationWindow = openTranslationWindow;
             OnMinimizedToOrb = onMinimizedToOrb;
             OpenClassroomPreflight = openClassroomPreflight;
+            GetCoursewareContext = getCoursewareContext;
+            GetCoursewareStatus = getCoursewareStatus;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));
             ModelDirectory = System.IO.Path.GetFullPath(modelDirectory);

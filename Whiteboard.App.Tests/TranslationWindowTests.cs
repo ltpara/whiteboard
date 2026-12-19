@@ -543,6 +543,101 @@ namespace Whiteboard.App.Tests
             Assert(lessonDoc.ImportedAsLessonMaterial && lessonDoc.Turns.Count >= 3 &&
                 lessonDoc.Turns.All(t => t.ParseClassroomRole() == ClassroomRole.Tutor),
                 "Plain English lesson import should produce interactive Tutor model cards.");
+
+            // 5. Dual-mode CoursewareContextBuilder (Online full-deck 120K vs Offline active slide + cross-page BM25)
+            BoardDocument deck = BoardDocument.CreateNew("Unit 4 Space Exploration");
+            deck.Pages.Clear();
+            for (int p = 1; p <= 40; p++)
+            {
+                BoardPage page = BoardPage.Create($"Slide {p}");
+                if (p == 12)
+                {
+                    page.Title = "Mars & Perseverance";
+                    page.Elements.Add(new BoardElement
+                    {
+                        Id = $"el-p{p}",
+                        Type = BoardElementType.Text,
+                        Content = "NASA Perseverance rover landed in Jezero Crater to search for ancient microbial life."
+                    });
+                }
+                else if (p == 18)
+                {
+                    page.Title = "Comparing Earth and Mars";
+                    page.Elements.Add(new BoardElement
+                    {
+                        Id = $"el-p{p}",
+                        Type = BoardElementType.Text,
+                        Content = "Mars has two moons named Phobos and Deimos, and its diameter is 6,779 km."
+                    });
+                }
+                else if (p == 29)
+                {
+                    page.Title = "Future Missions";
+                    page.Elements.Add(new BoardElement
+                    {
+                        Id = $"el-p{p}",
+                        Type = BoardElementType.Text,
+                        Content = "Astronauts test MOXIE to produce oxygen directly from Martian carbon dioxide."
+                    });
+                }
+                else
+                {
+                    page.Elements.Add(new BoardElement
+                    {
+                        Id = $"el-p{p}",
+                        Type = BoardElementType.Text,
+                        Content = $"General astronomy notes for slide {p} about stars and orbits."
+                    });
+                }
+                deck.Pages.Add(page);
+            }
+            // Add a sensitive line on page 12 to confirm K12 guard strips it from courseware context
+            deck.Pages[11].Elements.Add(new BoardElement
+            {
+                Id = "el-unsafe",
+                Type = BoardElementType.Text,
+                Content = "Do not mention cocaine in class."
+            });
+
+            CoursewareSnapshot cwSnap = CoursewareContextBuilder.ExtractSnapshot(deck, activePageIndex: 11);
+            Assert(cwSnap.Pages.Count == 40 && cwSnap.ActivePageNumber == 12,
+                "CoursewareContextBuilder must preserve all 40 pages and active page index.");
+            Assert(!cwSnap.Pages[11].Text.Contains("cocaine"),
+                "CoursewareContextBuilder must strip sensitive lines via K12ContentGuard.");
+
+            // Online mode: full 40-page deck sent directly without page-count cap
+            CoursewareContextResult onlineCw = CoursewareContextBuilder.BuildContext(
+                cwSnap, "What are the key ideas across this whole deck?", isOnlineModel: true);
+            Assert(onlineCw.IsOnlineFullDeck && onlineCw.IncludedPageNumbers.Count == 40 &&
+                   onlineCw.ContextText.Contains("Jezero Crater") &&
+                   onlineCw.ContextText.Contains("Phobos and Deimos") &&
+                   onlineCw.ContextText.Contains("MOXIE"),
+                "Online courseware mode must send the entire 40-page deck verbatim without truncation.");
+
+            // Offline mode (active-slide question): ONLY active page, no outline -> fast ~8s TTFT
+            CoursewareContextResult offlineActive = CoursewareContextBuilder.BuildContext(
+                cwSnap, "Why did Perseverance land in Jezero Crater?", isOnlineModel: false);
+            Assert(!offlineActive.IsOnlineFullDeck && !offlineActive.IncludedOutline &&
+                   offlineActive.IncludedPageNumbers.Count == 1 && offlineActive.IncludedPageNumbers[0] == 12,
+                $"Offline active-page query should include only Page 12 for fast TTFT, got pages: {string.Join(",", offlineActive.IncludedPageNumbers)}");
+
+            // Offline mode (explicit page reference): active page 12 + explicit page 18
+            CoursewareContextResult offlineExplicit = CoursewareContextBuilder.BuildContext(
+                cwSnap, "Can you explain page 18?", isOnlineModel: false);
+            Assert(offlineExplicit.IncludedPageNumbers.Contains(12) && offlineExplicit.IncludedPageNumbers.Contains(18),
+                "Offline explicit page query must retrieve Page 18 alongside active Page 12.");
+
+            // Offline mode (cross-page BM25 keyword search): active page 12 + Page 29 ("MOXIE")
+            CoursewareContextResult offlineBm25 = CoursewareContextBuilder.BuildContext(
+                cwSnap, "What does MOXIE produce for astronauts?", isOnlineModel: false);
+            Assert(offlineBm25.IncludedPageNumbers.Contains(12) && offlineBm25.IncludedPageNumbers.Contains(29),
+                "Offline BM25 retrieval must locate Page 29 for MOXIE without explicit page number.");
+
+            // Offline mode (overview query): includes compact outline
+            CoursewareContextResult offlineOverview = CoursewareContextBuilder.BuildContext(
+                cwSnap, "这份课件一共讲了什么目录？", isOnlineModel: false);
+            Assert(offlineOverview.IncludedOutline && offlineOverview.ContextText.Contains("[Courseware Outline (40 pages)]"),
+                "Offline overview query must include the compact multi-page courseware outline.");
         }
 
         private static void TutorSummaryInsertUndoAndPreparationModeAccess()

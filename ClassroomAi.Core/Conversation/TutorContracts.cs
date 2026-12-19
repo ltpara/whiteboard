@@ -46,11 +46,13 @@ namespace ClassroomAi.Core.Conversation
         public Guid TurnId { get; }
         public TutorDifficultyLevel Difficulty { get; }
         public string TutorName { get; }
+        public string ReferenceContext { get; }
 
         public TutorRequest(string studentText, string classroomTopic, IEnumerable<ConversationMessage> history,
             Guid sessionId = default(Guid), Guid turnId = default(Guid),
             TutorDifficultyLevel difficulty = TutorDifficultyLevel.Intermediate,
-            string tutorName = "Emma")
+            string tutorName = "Emma",
+            string referenceContext = null)
         {
             StudentText = studentText ?? string.Empty;
             ClassroomTopic = classroomTopic ?? string.Empty;
@@ -59,6 +61,7 @@ namespace ClassroomAi.Core.Conversation
             TurnId = turnId == Guid.Empty ? Guid.NewGuid() : turnId;
             Difficulty = difficulty;
             TutorName = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
+            ReferenceContext = (referenceContext ?? string.Empty).Trim();
         }
     }
 

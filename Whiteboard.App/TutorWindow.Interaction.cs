@@ -23,10 +23,12 @@ namespace Whiteboard.App
         private double _continuousVoicePeakThreshold = 0.045;
         private CancellationTokenSource _continuousAutoListenCts;
         private bool _stageSubtitleMode;
+        private bool _coursewareContextEnabled;
 
         internal CompanionDockMode DockMode => _dockMode;
         internal bool IsContinuousDialogueEnabled => _continuousDialogueMode;
         internal bool IsStageSubtitleMode => _stageSubtitleMode;
+        internal bool IsCoursewareContextEnabled => _coursewareContextEnabled;
 
         private void InitializeClassroomInteractionControls()
         {
@@ -42,6 +44,51 @@ namespace Whiteboard.App
                 BottomPinToBoardButton.Visibility = _services.InsertSummaryToWhiteboard != null
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            if (CoursewareContextToggle != null)
+            {
+                CoursewareContextToggle.Visibility = _services.GetCoursewareContext != null
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                UpdateCoursewareContextToggleState();
+            }
+        }
+
+        private void CoursewareContextToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_closing) return;
+            _coursewareContextEnabled = CoursewareContextToggle != null && CoursewareContextToggle.IsChecked == true;
+            UpdateCoursewareContextToggleState();
+
+            if (!_coursewareContextEnabled)
+            {
+                SessionStatusText.Text = "已关闭课件关联，外教恢复纯自由对话模式（最快响应）。";
+                return;
+            }
+
+            bool isOnline = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+            string modeLabel = isOnline ? "在线全课件全文模式" : "离线当前页+跨页智能检索";
+            if (_services.GetCoursewareStatus != null)
+            {
+                var status = _services.GetCoursewareStatus();
+                if (status.PageCount > 0)
+                {
+                    SessionStatusText.Text =
+                        $"📖 已开启关联课件（第 {status.ActivePageNumber}/{status.PageCount} 页 · {modeLabel}，随白板翻页自动同步）。";
+                    return;
+                }
+            }
+            SessionStatusText.Text = $"📖 已开启关联课件（{modeLabel}）。";
+        }
+
+        private void UpdateCoursewareContextToggleState()
+        {
+            if (CoursewareContextToggle == null) return;
+            bool isOnline = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+            CoursewareContextToggle.ToolTip = _coursewareContextEnabled
+                ? (isOnline
+                    ? "已开启：当前使用在线大模型，自动附带整份白板课件全文与当前页标记（点击可随时关闭）"
+                    : "已开启：当前使用离线本地模型，自动读取白板当前页并按需跨页检索 Top 1-2 相关页（点击可随时关闭）")
+                : "默认关闭（不占用上下文）。开启后外教自动读取白板课件：在线大模型全课件直出，离线模式按当前页+跨页智能检索。";
         }
 
         // ==================== Three-State Docking & Cross-Tool Navigation ====================

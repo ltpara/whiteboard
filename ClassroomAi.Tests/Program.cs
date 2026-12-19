@@ -1292,6 +1292,36 @@ internal static class Program
         Equal("Study Tips\n1. Hit the books: Study hard.\n\n2. Keep going: Practice daily.", cleanedList,
             "CleanDisplayReply must preserve list newlines while stripping markdown headings and bold markers.");
 
+        string refPrompt = TutorPromptPolicy.BuildSystemPrompt(
+            "Space", TutorDifficultyLevel.Intermediate, "Emma", isDetailedRequest: false, hasReferenceContext: true);
+        True(refPrompt.Contains("Whiteboard Courseware"),
+            "System prompt must include courseware grounding guidance when ReferenceContext is supplied.");
+        var refReq = new TutorRequest("Tell me about page 12", "Space", Array.Empty<ConversationMessage>(),
+            referenceContext: "[Page 12] Mars Perseverance rover");
+        Equal("[Page 12] Mars Perseverance rover", refReq.ReferenceContext,
+            "TutorRequest must preserve ReferenceContext.");
+        string prefFit = LocalEnglishTutorService.FitPrefixToTokenBudget(
+            "Page 12 Mars Perseverance rover. " + new string('X', 3000),
+            text => LocalEnglishTutorService.EstimateTokenCount(text),
+            tokenBudget: 80);
+        True(prefFit.StartsWith("Page 12 Mars Perseverance rover.") &&
+             LocalEnglishTutorService.EstimateTokenCount(prefFit) <= 80,
+            "FitPrefixToTokenBudget must preserve leading courseware context within token budget.");
+
+        // KV prefix cache matching must reuse exact common prefix while always leaving >=1 token to decode
+        Equal(5, LocalEnglishTutorService.ComputeReusablePrefixLength(
+                new[] { 1, 2, 3, 4, 5 }, new[] { 1, 2, 3, 4, 5, 6, 7 }),
+            "Pure append continuation should reuse 100% of cached prefix tokens.");
+        Equal(4, LocalEnglishTutorService.ComputeReusablePrefixLength(
+                new[] { 1, 2, 3, 4, 5 }, new[] { 1, 2, 3, 4, 5 }),
+            "Identical prompt must still leave the final token to decode for fresh logits.");
+        Equal(3, LocalEnglishTutorService.ComputeReusablePrefixLength(
+                new[] { 1, 2, 3, 9, 10 }, new[] { 1, 2, 3, 4, 5 }),
+            "Edited history must truncate cleanly at the exact divergence token.");
+        Equal(0, LocalEnglishTutorService.ComputeReusablePrefixLength(
+                new[] { 1, 2, 3 }, new[] { 8, 9, 10 }),
+            "Completely changed prompt must return zero reusable prefix.");
+
         // Streamed sentence TTS sanitizer must drop unsafe sentences and strip stray Chinese/markdown
         Equal(string.Empty, K12ContentGuard.SanitizeStreamSentenceForSpeech("Don't talk about suicide."),
             "SanitizeStreamSentenceForSpeech must suppress unsafe sentences before TTS.");

@@ -156,7 +156,11 @@ internal sealed class TutorHost : IProgress<string>
                 string tutorName = input.TryGetProperty("TutorName", out var nameProp)
                     ? nameProp.GetString()
                     : "Emma";
-                var request = new TutorRequest(text.GetString(), topic, history, difficulty: difficulty, tutorName: tutorName);
+                string referenceContext = input.TryGetProperty("ReferenceContext", out var refProp)
+                    ? refProp.GetString()
+                    : null;
+                var request = new TutorRequest(text.GetString(), topic, history,
+                    difficulty: difficulty, tutorName: tutorName, referenceContext: referenceContext);
                 var reply = await service.ReplyAsync(request, progress, token);
                 Send(new { reply.Text });
             }

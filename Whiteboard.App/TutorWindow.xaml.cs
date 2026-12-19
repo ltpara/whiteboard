@@ -569,6 +569,7 @@ namespace Whiteboard.App
             if (DrawerTranslationBackendBanner != null)
                 DrawerTranslationBackendBanner.Visibility = hasOnlineTranslation ? Visibility.Visible : Visibility.Collapsed;
             SyncOnlineModeControls(hasOnlineTranslation);
+            UpdateCoursewareContextToggleState();
             UpdatePronunciationReadinessDisplay();
 
             var messages = new List<string>();
@@ -2098,7 +2099,31 @@ namespace Whiteboard.App
                         if (onlineApiActive)
                             TryStartGrammarReviewNow();
 
-                        var request = new TutorRequest(text, CurrentTopic, previousMessages, sessionId, card.TurnId, _difficulty, _activeTutorName);
+                        string coursewareReference = null;
+                        if (_coursewareContextEnabled && _services.GetCoursewareContext != null)
+                        {
+                            try
+                            {
+                                CoursewareContextResult cwResult = _services.GetCoursewareContext(text, onlineApiActive);
+                                if (cwResult != null && !string.IsNullOrWhiteSpace(cwResult.ContextText))
+                                {
+                                    coursewareReference = cwResult.ContextText;
+                                    string cwHint = cwResult.IsOnlineFullDeck
+                                        ? $"📖 已附带全课件 {cwResult.TotalPageCount} 页（当前第 {cwResult.ActivePageNumber} 页）"
+                                        : $"📖 已读取第 {string.Join("、", cwResult.IncludedPageNumbers)} 页" +
+                                          (cwResult.IncludedOutline ? " + 全目录" : string.Empty);
+                                    SessionStatusText.Text = $"{_activeTutorName} 正在结合课件思考回复…（{cwHint}）";
+                                }
+                            }
+                            catch (Exception cwError)
+                            {
+                                ApplicationLog.Error("Failed to extract live whiteboard courseware context.", cwError);
+                            }
+                        }
+
+                        var request = new TutorRequest(
+                            text, CurrentTopic, previousMessages, sessionId, card.TurnId,
+                            _difficulty, _activeTutorName, coursewareReference);
                         MessageCard tutorCard = AddMessageCard(ClassroomRole.Tutor, string.Empty, editable: false, rawTranscript: null, SpeechLanguage.English);
                         tutorCard.TurnId = card.TurnId;
                         tutorCard.IsGenerating = true;

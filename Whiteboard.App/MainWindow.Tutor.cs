@@ -170,7 +170,28 @@ namespace Whiteboard.App
                 onMinimizedToOrb: RefreshAiCompanionOrbState,
                 openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner),
                 insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
-                setOnlineMode: SetOnlineModeEnabled);
+                setOnlineMode: SetOnlineModeEnabled,
+                getCoursewareContext: BuildLiveCoursewareContextForTutor,
+                getCoursewareStatus: GetLiveCoursewareStatusForTutor);
+        }
+
+        private CoursewareContextResult BuildLiveCoursewareContextForTutor(string studentQuery, bool isOnlineModel)
+        {
+            if (_document == null || _document.Pages == null || _document.Pages.Count == 0)
+                return null;
+            int activeIndex = _document.Pages.FindIndex(p => p != null && p.Id == _activePageId);
+            if (activeIndex < 0) activeIndex = 0;
+            CoursewareSnapshot snapshot = CoursewareContextBuilder.ExtractSnapshot(_document, activeIndex, _imageOcrCache);
+            return CoursewareContextBuilder.BuildContext(snapshot, studentQuery, isOnlineModel);
+        }
+
+        private (int ActivePageNumber, int PageCount, string Title) GetLiveCoursewareStatusForTutor()
+        {
+            if (_document == null || _document.Pages == null || _document.Pages.Count == 0)
+                return (0, 0, string.Empty);
+            int activeIndex = _document.Pages.FindIndex(p => p != null && p.Id == _activePageId);
+            if (activeIndex < 0) activeIndex = 0;
+            return (activeIndex + 1, _document.Pages.Count, _document.Title ?? string.Empty);
         }
 
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()
