@@ -1243,6 +1243,21 @@ internal static class Program
         True(LocalEnglishTutorService.EstimateTokenCount(trimmedHuge) <= 500 && trimmedHuge.Length > 0,
             "FitTextToTokenBudget must bound oversized single student input within token budget.");
 
+        // TutorPromptPolicy detects material/list/detailed requests without triggering on short casual chat
+        True(TutorPromptPolicy.IsDetailedRequest("Please gather 5 facts about the solar system."),
+            "Expected English material request to activate detailed output mode.");
+        True(TutorPromptPolicy.IsDetailedRequest("请帮我整理一份关于光合作用的英文演讲资料"),
+            "Expected Chinese material request to activate detailed output mode.");
+        True(!TutorPromptPolicy.IsDetailedRequest("Hi Emma! My favorite fruit is banana."),
+            "Casual short chat must remain in concise conversational mode.");
+
+        string detailedPrompt = TutorPromptPolicy.BuildSystemPrompt("Science", TutorDifficultyLevel.Intermediate, "Emma", isDetailedRequest: true);
+        True(detailedPrompt.Contains("fulfills EVERY part of the request") && detailedPrompt.Contains("around 200 to 450 words"),
+            "Detailed system prompt must allow full structured answers.");
+        string cleanedList = TutorPromptPolicy.CleanDisplayReply("### Study Tips\r\n1. **Hit the books:** Study hard.\n\n\n2. **Keep going:** Practice daily.");
+        Equal("Study Tips\n1. Hit the books: Study hard.\n\n2. Keep going: Practice daily.", cleanedList,
+            "CleanDisplayReply must preserve list newlines while stripping markdown headings and bold markers.");
+
         // Streamed sentence TTS sanitizer must drop unsafe sentences and strip stray Chinese/markdown
         Equal(string.Empty, K12ContentGuard.SanitizeStreamSentenceForSpeech("Don't talk about suicide."),
             "SanitizeStreamSentenceForSpeech must suppress unsafe sentences before TTS.");

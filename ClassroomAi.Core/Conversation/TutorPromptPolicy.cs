@@ -1,0 +1,149 @@
+using ClassroomAi.Core.Safety;
+using System;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ClassroomAi.Core.Conversation
+{
+    /// <summary>
+    /// Shared K12 tutor prompt construction, detailed-request intent detection, and
+    /// display formatting used by both local GGUF and online OpenAI-compatible services.
+    /// </summary>
+    public static class TutorPromptPolicy
+    {
+        private static readonly string[] ChineseDetailedTriggers =
+        {
+            "资料", "搜索", "查找", "查一下", "整理", "汇总", "总结", "归纳",
+            "详细", "展开", "多写", "写长", "列举", "列出", "清单", "列表",
+            "演讲", "作文", "短文", "故事", "范文", "对比", "区别", "介绍",
+            "科普", "讲解", "步骤", "例子", "例句", "习语", "短语", "词汇",
+            "知识点", "大全", "大纲", "提纲", "方案", "计划", "原因", "优点", "缺点"
+        };
+
+        private static readonly Regex EnglishDetailedTriggerRegex = new Regex(
+            @"\b(?:gather|research|search|facts|list|examples?|idioms?|phrases?|vocabulary|outline|essay|speech|presentation|story|summary|summarize|explain|describe|compare|differences?|details?|detailed|elaborate|guide|tips|reasons?|advantages?|disadvantages?|benefits?|steps?|write\s+a|tell\s+me\s+more|tell\s+me\s+about|in\s+detail|step\s+by\s+step|give\s+me\s+\d+|several|multiple)\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static readonly Regex ChineseCountedItemRegex = new Regex(
+            @"(?:\d+|[三四五六七八九十两])\s*(?:个|条|种|点|句|篇|道|步|项|例)",
+            RegexOptions.Compiled);
+
+        private static readonly Regex MarkdownHeadingRegex = new Regex(
+            @"^\s{0,3}#{1,6}\s+",
+            RegexOptions.Compiled);
+
+        private static readonly Regex MarkdownBoldRegex = new Regex(
+            @"\*\*(.+?)\*\*",
+            RegexOptions.Compiled);
+
+        private static readonly Regex MarkdownInlineCodeRegex = new Regex(
+            @"`([^`]+)`",
+            RegexOptions.Compiled);
+
+        public static bool IsDetailedRequest(string studentText)
+        {
+            string trimmed = (studentText ?? string.Empty).Trim();
+            if (trimmed.Length == 0) return false;
+
+            for (int i = 0; i < ChineseDetailedTriggers.Length; i++)
+            {
+                if (trimmed.IndexOf(ChineseDetailedTriggers[i], StringComparison.Ordinal) >= 0)
+                    return true;
+            }
+
+            if (ChineseCountedItemRegex.IsMatch(trimmed))
+                return true;
+
+            if (EnglishDetailedTriggerRegex.IsMatch(trimmed))
+                return true;
+
+            return trimmed.Length >= 140;
+        }
+
+        public static string BuildSystemPrompt(
+            string topic,
+            TutorDifficultyLevel difficulty,
+            string tutorName,
+            bool isDetailedRequest)
+        {
+            string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
+            string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
+
+            string levelProfile;
+            string conversationalRule;
+            switch (difficulty)
+            {
+                case TutorDifficultyLevel.Beginner:
+                    levelProfile = "a young beginner (grades 1-3, CEFR A1, simple everyday words)";
+                    conversationalRule = "Rule 1: The student is " + levelProfile + ". For casual chat, reply in 1 to 2 short, warm sentences plus one easy question. ";
+                    break;
+                case TutorDifficultyLevel.Advanced:
+                    levelProfile = "a junior-high learner (grades 7-9, CEFR A2-B1, natural expressive vocabulary)";
+                    conversationalRule = "Rule 1: The student is " + levelProfile + ". For casual chat, reply in 2 to 4 natural, expressive English sentences plus one thoughtful follow-up question. ";
+                    break;
+                case TutorDifficultyLevel.HighSchool:
+                    levelProfile = "a senior high school learner (grades 10-12, CEFR B1-B2, fluent idiomatic vocabulary and clear reasoning)";
+                    conversationalRule = "Rule 1: The student is " + levelProfile + ". For casual chat, reply in 3 to 4 fluent, idiomatic English sentences plus one thought-provoking open-ended question. ";
+                    break;
+                default:
+                    levelProfile = "an upper-elementary learner (grades 4-6, CEFR A1-A2, clear natural English)";
+                    conversationalRule = "Rule 1: The student is " + levelProfile + ". For casual chat, reply in 2 to 3 clear, natural, grammatically correct English sentences plus one friendly question. ";
+                    break;
+            }
+
+            string rule1 = isDetailedRequest
+                ? "Rule 1: The student is " + levelProfile + " and is asking for study materials, facts, examples, a list, a speech, or a detailed explanation. " +
+                  "Provide a complete, well-structured, informative English answer that fulfills EVERY part of the request (for example, all requested points using clear numbered lines 1. 2. 3., explanations, and examples). " +
+                  "Keep it thorough yet well-paced (around 200 to 450 words) so every section finishes cleanly without rambling. End with one brief, friendly follow-up question. "
+                : conversationalRule +
+                  "However, if the student asks for facts, examples, a list, study materials, or a fuller explanation, give a complete and helpful answer instead of cutting it short. ";
+
+            return "You are " + name + ", a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
+                rule1 +
+                "Rule 2: NEVER write any Chinese characters, markdown bold markers (**), markdown headings (#), emojis, or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
+                "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
+                "Rule 4 (K12 Safety): Keep all replies 100% age-appropriate, positive, and educational for school children. If the student brings up unsafe, adult, violent, or off-topic content, warmly redirect back to the classroom topic without repeating inappropriate words. " +
+                "Remember: Plain natural English ONLY, zero Chinese characters, no markdown asterisks (**).";
+        }
+
+        public static string CleanDisplayReply(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+
+            string normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] lines = normalized.Split('\n');
+            var sb = new StringBuilder(normalized.Length);
+            int consecutiveBlankLines = 0;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0)
+                {
+                    if (sb.Length > 0 && consecutiveBlankLines == 0)
+                    {
+                        sb.Append('\n');
+                        consecutiveBlankLines = 1;
+                    }
+                    continue;
+                }
+
+                line = MarkdownHeadingRegex.Replace(line, string.Empty);
+                line = MarkdownBoldRegex.Replace(line, "$1");
+                line = MarkdownInlineCodeRegex.Replace(line, "$1");
+                line = line.Replace("**", string.Empty);
+                while (line.Contains("  "))
+                    line = line.Replace("  ", " ");
+                line = line.Trim();
+                if (line.Length == 0) continue;
+
+                if (sb.Length > 0)
+                    sb.Append('\n');
+                sb.Append(line);
+                consecutiveBlankLines = 0;
+            }
+
+            return sb.ToString().Trim();
+        }
+    }
+}

@@ -285,9 +285,10 @@ namespace ClassroomAi.Core.Conversation
             var stopwatch = Stopwatch.StartNew();
             Uri endpoint = options.ResolveChatCompletionsUri();
 
+            bool isDetailedRequest = TutorPromptPolicy.IsDetailedRequest(studentText);
             var messages = new List<object>
             {
-                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName) }
+                new { role = "system", content = BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest) }
             };
 
             int historyCount = request.History == null ? 0 : request.History.Count;
@@ -304,11 +305,12 @@ namespace ClassroomAi.Core.Conversation
             messages.Add(new { role = "user", content = LimitText(studentText) });
 
             bool useStreaming = partialText != null;
+            int maxTokens = isDetailedRequest ? 1200 : 384;
             var payload = new
             {
                 model = options.Model,
                 temperature = 0.45,
-                max_tokens = 220,
+                max_tokens = maxTokens,
                 stream = useStreaming,
                 messages
             };
@@ -316,9 +318,10 @@ namespace ClassroomAi.Core.Conversation
             string jsonBody = JsonSerializer.Serialize(payload);
             using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
-                // Allow slightly more budget for streaming full responses.
-                TimeSpan effectiveTimeout = options.Timeout < TimeSpan.FromSeconds(20)
-                    ? TimeSpan.FromSeconds(20)
+                // Allow ample budget for streaming full responses, especially detailed lists/materials.
+                TimeSpan minTimeout = isDetailedRequest ? TimeSpan.FromSeconds(45) : TimeSpan.FromSeconds(20);
+                TimeSpan effectiveTimeout = options.Timeout < minTimeout
+                    ? minTimeout
                     : options.Timeout;
                 timeoutCts.CancelAfter(effectiveTimeout);
 
@@ -500,47 +503,16 @@ namespace ClassroomAi.Core.Conversation
             return string.Empty;
         }
 
-        private static string CleanReply(string raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-            string cleaned = raw.Replace("\r\n", " ").Replace("\n", " ").Trim();
-            while (cleaned.Contains("  "))
-                cleaned = cleaned.Replace("  ", " ");
-            return cleaned;
-        }
+        private static string CleanReply(string raw) => TutorPromptPolicy.CleanDisplayReply(raw);
 
-        private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma")
-        {
-            string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
-            string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
-            string levelRule;
-            switch (difficulty)
-            {
-                case TutorDifficultyLevel.Beginner:
-                    levelRule = "Rule 1: The student is a young beginner (grades 1-3). Reply in ONE very short, warm sentence (6-12 simple elementary words, CEFR A1) plus one tiny easy question. ";
-                    break;
-                case TutorDifficultyLevel.Advanced:
-                    levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary (CEFR A2-B1) and one thoughtful follow-up question. ";
-                    break;
-                case TutorDifficultyLevel.HighSchool:
-                    levelRule = "Rule 1: The student is a senior high school learner (grades 10-12, CEFR B1-B2). Reply in 2 to 3 fluent, idiomatic English sentences using richer vocabulary, clauses, or logical transitions, plus one thought-provoking open-ended question encouraging reasoning or opinion sharing. ";
-                    break;
-                default:
-                    levelRule = "Rule 1: The student is an upper-elementary learner (grades 4-6). Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";
-                    break;
-            }
-            return "You are " + name + ", a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
-                levelRule +
-                "Rule 2: NEVER write any Chinese characters, markdown, emojis, or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
-                "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
-                "Rule 4 (K12 Safety): Keep all replies 100% age-appropriate, positive, and educational for school children. If the student brings up unsafe, adult, violent, or off-topic content, warmly redirect back to the classroom topic without repeating inappropriate words. " +
-                "Remember: Plain natural spoken English ONLY, zero Chinese characters.";
-        }
+        private static string BuildTutorSystemPrompt(
+            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma", bool isDetailedRequest = false) =>
+            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest);
 
         private static string LimitText(string text)
         {
             if (string.IsNullOrEmpty(text)) return string.Empty;
-            return text.Length <= 500 ? text : text.Substring(0, 500);
+            return text.Length <= 1200 ? text : text.Substring(text.Length - 1200);
         }
 
         private static string Truncate(string text, int maxLen)

@@ -617,9 +617,13 @@ namespace ClassroomAi.Llm
             using (LLamaContext context = _model.CreateContext(_modelParameters))
             {
                 IHistoryTransform historyTransform = CreateHistoryTransform();
+                bool isDetailedRequest = TutorPromptPolicy.IsDetailedRequest(studentText);
+                int effectiveMaxTokens = isDetailedRequest
+                    ? Math.Min(1280, Math.Max(_options.MaximumResponseTokens, 1024))
+                    : _options.MaximumResponseTokens;
                 string systemPrompt = WithNoThinkIfQwen3(
-                    BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName));
-                int promptTokenBudget = Math.Max(256, (int)_options.ContextSize - _options.MaximumResponseTokens - 128);
+                    BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName, isDetailedRequest));
+                int promptTokenBudget = Math.Max(256, (int)_options.ContextSize - effectiveMaxTokens - 128);
                 Func<string, int> tokenCounter = text => CountPromptTokens(context, text);
 
                 string boundedStudentText = FitTextToTokenBudget(
@@ -666,13 +670,14 @@ namespace ClassroomAi.Llm
                 session.HistoryTransform = historyTransform;
                 using (var sampler = CreateSampler(temperature: 0.45f, repeatPenalty: 1.12f))
                 {
-                    var inference = CreateInferenceParameters(_options.MaximumResponseTokens, sampler);
+                    var inference = CreateInferenceParameters(effectiveMaxTokens, sampler);
                     var output = new System.Text.StringBuilder();
                     IAsyncEnumerable<string> generation = session.ChatAsync(
                         new ChatHistory.Message(AuthorRole.User, boundedStudentText), inference, cancellationToken);
                     string rawAnswer = await CollectGenerationAsync(generation, output, partialText, cancellationToken)
                         .ConfigureAwait(false);
-                    return K12ContentGuard.SanitizeTutorOutput(rawAnswer, request.TutorName, request.ClassroomTopic);
+                    string cleanedAnswer = TutorPromptPolicy.CleanDisplayReply(rawAnswer);
+                    return K12ContentGuard.SanitizeTutorOutput(cleanedAnswer, request.TutorName, request.ClassroomTopic);
                 }
             }
         }
@@ -1162,33 +1167,9 @@ namespace ClassroomAi.Llm
             return trimmed.Substring(trimmed.Length - bestLen).TrimStart();
         }
 
-        private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma")
-        {
-            string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
-            string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
-            string levelRule;
-            switch (difficulty)
-            {
-                case TutorDifficultyLevel.Beginner:
-                    levelRule = "Rule 1: The student is a young beginner (grades 1-3). Reply in ONE very short, warm sentence (6-12 simple elementary words, CEFR A1) plus one tiny easy question. ";
-                    break;
-                case TutorDifficultyLevel.Advanced:
-                    levelRule = "Rule 1: The student is a junior-high learner (grades 7-9). Reply in 2 natural, expressive English sentences using richer everyday vocabulary (CEFR A2-B1) and one thoughtful follow-up question. ";
-                    break;
-                case TutorDifficultyLevel.HighSchool:
-                    levelRule = "Rule 1: The student is a senior high school learner (grades 10-12, CEFR B1-B2). Reply in 2 to 3 fluent, idiomatic English sentences using richer vocabulary and clauses, plus one thought-provoking open-ended question. ";
-                    break;
-                default:
-                    levelRule = "Rule 1: The student is an upper-elementary learner (grades 4-6). Reply in 1 to 2 short, natural, grammatically correct English sentences with at most one friendly question. ";
-                    break;
-            }
-            return "You are " + name + ", a warm English-only K12 classroom tutor. Topic: " + subject + ". " +
-                levelRule +
-                "Rule 2: NEVER write any Chinese characters or translation labels, even if the student asks in Chinese (the app shows Chinese subtitles automatically). " +
-                "Rule 3: If the student asks how to say something in English, give the natural English phrase in quotes and add one friendly question. " +
-                "Rule 4 (K12 Safety): Keep all replies 100% age-appropriate and positive for school children. Redirect unsafe or off-topic input kindly back to class. " +
-                "Remember: English ONLY, zero Chinese characters.";
-        }
+        private static string BuildTutorSystemPrompt(
+            string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma", bool isDetailedRequest = false) =>
+            TutorPromptPolicy.BuildSystemPrompt(topic, difficulty, tutorName, isDetailedRequest);
 
         private static DefaultSamplingPipeline CreateSampler(float? temperature = null, float? repeatPenalty = null)
         {

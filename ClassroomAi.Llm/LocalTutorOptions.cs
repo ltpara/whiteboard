@@ -12,8 +12,8 @@ namespace ClassroomAi.Llm
         public int MaximumHistoryMessages { get; }
         public int MaximumMessageCharacters { get; }
 
-        public LocalTutorOptions(string modelDirectory, int numberOfThreads = 4, uint contextSize = 3072,
-            int maximumResponseTokens = 160, int maximumHistoryMessages = 10,
+        public LocalTutorOptions(string modelDirectory, int numberOfThreads = 4, uint contextSize = 4096,
+            int maximumResponseTokens = 320, int maximumHistoryMessages = 10,
             int maximumMessageCharacters = 1200)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
