@@ -891,7 +891,11 @@ namespace Whiteboard.App
 
         private void RenderReplyHintChips(IReadOnlyList<string> hints)
         {
-            _latestHints = hints != null ? hints.Where(h => !string.IsNullOrWhiteSpace(h)).Take(3).ToArray() : Array.Empty<string>();
+            _latestHints = hints != null
+                ? hints.Where(h => !string.IsNullOrWhiteSpace(h) && !K12ContentGuard.ContainsSensitiveContent(h))
+                    .Take(3)
+                    .ToArray()
+                : Array.Empty<string>();
             HintChipsPanel.Children.Clear();
 
             foreach (string hint in _latestHints)
@@ -970,6 +974,13 @@ namespace Whiteboard.App
             if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
             {
                 StopTutorPlayback();
+                return;
+            }
+            K12SafetyDecision safety = K12ContentGuard.CheckStudentInput(text, fromAsr: false);
+            if (!safety.IsAllowed)
+            {
+                SessionStatusText.Text = safety.UserNotice;
+                TutorAvatar.SetState(TutorAvatarState.Encouraging);
                 return;
             }
             StartOperation(() => SpeakReplyAsync(text, _sessionId, _sessionCancellation.Token));
@@ -2093,8 +2104,9 @@ namespace Whiteboard.App
                         tutorCard.IsGenerating = true;
                         tutorCard.StatusText.Text = "正在生成回复…";
 
-                        var sentenceBuffer = new SpeechSentenceSplitter.IncrementalSentenceBuffer();
+                        var streamSafetyBuffer = new K12ContentGuard.SafeStreamBuffer();
                         bool streamedAnySentence = false;
+                        bool streamBlockedBySafety = false;
                         int postTasksTriggered = 0;
                         int tutorTranslationStarted = 0;
                         bool replyFinished = false;
@@ -2150,12 +2162,20 @@ namespace Whiteboard.App
                             {
                                 var progress = new Progress<string>(chunk =>
                                 {
-                                    if (!IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested) return;
-                                    tutorCard.SourceTextBox.AppendText(chunk);
-                                    ConversationScrollViewer.ScrollToEnd();
-                                    foreach (string readySentence in sentenceBuffer.Append(chunk))
+                                    if (!IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested || streamBlockedBySafety) return;
+                                    IReadOnlyList<string> safeSentences = streamSafetyBuffer.Push(chunk);
+                                    if (streamSafetyBuffer.IsBlocked)
                                     {
-                                        string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(readySentence);
+                                        streamBlockedBySafety = true;
+                                        tutorCard.SourceTextBox.Text = K12ContentGuard.BuildSafeRedirect(CurrentTopic);
+                                        ConversationScrollViewer.ScrollToEnd();
+                                        return;
+                                    }
+                                    foreach (string safeSegment in safeSentences)
+                                    {
+                                        tutorCard.SourceTextBox.AppendText(safeSegment);
+                                        ConversationScrollViewer.ScrollToEnd();
+                                        string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeSegment);
                                         if (!string.IsNullOrEmpty(safeSpeech))
                                         {
                                             streamedAnySentence = true;
@@ -2210,13 +2230,24 @@ namespace Whiteboard.App
                                 UpdateReplyHintChips(reply.Text, text, deferDynamicHint: deferOfflineHints);
                                 AwardEnergyStars(1, null);
 
-                                if (streamedAnySentence)
+                                if (string.Equals(reply.Text, K12ContentGuard.BuildSafeRedirect(CurrentTopic), StringComparison.Ordinal))
+                                    streamBlockedBySafety = true;
+
+                                if (streamedAnySentence && !streamBlockedBySafety)
                                 {
-                                    string tail = K12ContentGuard.SanitizeStreamSentenceForSpeech(sentenceBuffer.Flush());
-                                    if (!string.IsNullOrEmpty(tail))
-                                        speechStream.EnqueueSentence(tail);
+                                    string safeTailSegment = streamSafetyBuffer.Flush();
+                                    if (streamSafetyBuffer.IsBlocked)
+                                    {
+                                        streamBlockedBySafety = true;
+                                    }
+                                    else
+                                    {
+                                        string tail = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeTailSegment);
+                                        if (!string.IsNullOrEmpty(tail))
+                                            speechStream.EnqueueSentence(tail);
+                                    }
                                 }
-                                else
+                                if (!streamedAnySentence || streamBlockedBySafety)
                                 {
                                     foreach (string sentence in SpeechSentenceSplitter.SplitIntoSentences(reply.Text))
                                     {

@@ -616,25 +616,60 @@ namespace ClassroomAi.Llm
             EnsureModelLoaded();
             using (LLamaContext context = _model.CreateContext(_modelParameters))
             {
+                IHistoryTransform historyTransform = CreateHistoryTransform();
+                string systemPrompt = WithNoThinkIfQwen3(
+                    BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName));
+                int promptTokenBudget = Math.Max(256, (int)_options.ContextSize - _options.MaximumResponseTokens - 128);
+                Func<string, int> tokenCounter = text => CountPromptTokens(context, text);
+
+                string boundedStudentText = FitTextToTokenBudget(
+                    studentText,
+                    candidate =>
+                    {
+                        var probe = new ChatHistory();
+                        probe.AddMessage(AuthorRole.System, systemPrompt);
+                        probe.AddMessage(AuthorRole.User, candidate);
+                        return tokenCounter(historyTransform.HistoryToText(probe));
+                    },
+                    promptTokenBudget);
+
+                IReadOnlyList<ConversationMessage> recentHistory = SelectRecentHistoryWithinBudget(
+                    request.History,
+                    _options.MaximumHistoryMessages,
+                    _options.MaximumMessageCharacters,
+                    promptTokenBudget,
+                    candidateMessages =>
+                    {
+                        var probe = new ChatHistory();
+                        probe.AddMessage(AuthorRole.System, systemPrompt);
+                        foreach (ConversationMessage msg in candidateMessages)
+                        {
+                            AuthorRole role = msg.Role == ClassroomRole.Tutor ? AuthorRole.Assistant : AuthorRole.User;
+                            string prefix = msg.Role == ClassroomRole.Teacher ? "Teacher: " : string.Empty;
+                            probe.AddMessage(role, prefix + LimitText(msg.Text, _options.MaximumMessageCharacters));
+                        }
+                        probe.AddMessage(AuthorRole.User, boundedStudentText);
+                        return tokenCounter(historyTransform.HistoryToText(probe));
+                    });
+
                 var history = new ChatHistory();
-                history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
-                    BuildTutorSystemPrompt(request.ClassroomTopic, request.Difficulty, request.TutorName)));
-                foreach (ConversationMessage message in SelectRecentHistory(request.History))
+                history.AddMessage(AuthorRole.System, systemPrompt);
+                foreach (ConversationMessage message in recentHistory)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     AuthorRole role = message.Role == ClassroomRole.Tutor ? AuthorRole.Assistant : AuthorRole.User;
                     string prefix = message.Role == ClassroomRole.Teacher ? "Teacher: " : string.Empty;
-                    history.AddMessage(role, prefix + LimitText(message.Text));
+                    history.AddMessage(role, prefix + LimitText(message.Text, _options.MaximumMessageCharacters));
                 }
 
                 var session = new ChatSession(new InteractiveExecutor(context), history);
-                session.HistoryTransform = CreateHistoryTransform();
+                session.HistoryTransform = historyTransform;
                 using (var sampler = CreateSampler(temperature: 0.45f, repeatPenalty: 1.12f))
                 {
                     var inference = CreateInferenceParameters(_options.MaximumResponseTokens, sampler);
                     var output = new System.Text.StringBuilder();
                     IAsyncEnumerable<string> generation = session.ChatAsync(
-                        new ChatHistory.Message(AuthorRole.User, studentText), inference, cancellationToken);
+                        new ChatHistory.Message(AuthorRole.User, boundedStudentText), inference, cancellationToken);
                     string rawAnswer = await CollectGenerationAsync(generation, output, partialText, cancellationToken)
                         .ConfigureAwait(false);
                     return K12ContentGuard.SanitizeTutorOutput(rawAnswer, request.TutorName, request.ClassroomTopic);
@@ -733,8 +768,8 @@ namespace ClassroomAi.Llm
 
                 var prompt = new System.Text.StringBuilder();
                 if (!string.IsNullOrWhiteSpace(request.LastStudentText))
-                    prompt.AppendLine("Student previously said: " + LimitText(request.LastStudentText));
-                prompt.AppendLine("Tutor just asked: " + LimitText(tutorReply));
+                    prompt.AppendLine("Student previously said: " + LimitText(request.LastStudentText, 300));
+                prompt.AppendLine("Tutor just asked: " + LimitText(tutorReply, 300));
                 prompt.Append("Write 3 different first-person student ANSWERS (not questions) in JSON:");
 
                 var session = new ChatSession(new InteractiveExecutor(context), history);
@@ -760,7 +795,9 @@ namespace ClassroomAi.Llm
                 var history = new ChatHistory();
                 history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
                     "你是严谨的 K12 英语语法老师。请检查英文句子中真实的拼写、时态、介词、主谓一致、单复数、冠词、语序错误。只返回严格 JSON：{\"corrections\":[{\"original\":\"原句错误片段\",\"suggestion\":\"修改后片段\",\"category\":\"拼写|时态|介词|主谓一致|单复数|冠词|语序|语法\",\"explanation\":\"25字以内准确简体中文解释\"}]}。要求：1) original 必须逐字取自原句，尽量只圈出出错的 1-3 个词；2) 如果原句语法正确（含正确的宾语从句如 where the library is），必须返回 {\"corrections\":[]}；3) 严禁胡编与修改无关的语法解释。"));
-                string prompt = "Context: " + conversationContext + "\nOriginal sentence: " + source +
+                string boundedContext = LimitText(conversationContext, 280);
+                string boundedSource = LimitText(source, 400);
+                string prompt = "Context: " + boundedContext + "\nOriginal sentence: " + boundedSource +
                     "\nReturn JSON only. Example:\n" +
                     "{\"corrections\":[{\"original\":\"three book\",\"suggestion\":\"three books\",\"category\":\"单复数\",\"explanation\":\"数字 three 后面的可数名词 book 需用复数 books。\"},{\"original\":\"what is happen\",\"suggestion\":\"what is happening\",\"category\":\"时态\",\"explanation\":\"be 动词 is 后不能接动词原形 happen，应改为进行时 happening。\"},{\"original\":\"go\",\"suggestion\":\"went\",\"category\":\"时态\",\"explanation\":\"yesterday 表示过去时间，动词 go 需用过去式 went。\"},{\"original\":\"good in English\",\"suggestion\":\"good at English\",\"category\":\"介词\",\"explanation\":\"表示擅长某事固定搭配为 good at。\"}]}";
                 var session = new ChatSession(new InteractiveExecutor(context), history);
@@ -814,6 +851,7 @@ namespace ClassroomAi.Llm
             System.Text.StringBuilder output, IProgress<string> partialText, CancellationToken cancellationToken)
         {
             var filter = new ThinkBlockStreamFilter();
+            var safeStream = partialText != null ? new K12ContentGuard.SafeStreamBuffer() : null;
             await foreach (string chunk in generation)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -822,7 +860,11 @@ namespace ClassroomAi.Llm
                 if (!string.IsNullOrEmpty(visible))
                 {
                     output.Append(visible);
-                    partialText?.Report(visible);
+                    if (safeStream != null)
+                    {
+                        foreach (string safeSegment in safeStream.Push(visible))
+                            partialText.Report(safeSegment);
+                    }
                 }
             }
 
@@ -831,7 +873,18 @@ namespace ClassroomAi.Llm
             if (!string.IsNullOrEmpty(tail))
             {
                 output.Append(tail);
-                partialText?.Report(tail);
+                if (safeStream != null)
+                {
+                    foreach (string safeSegment in safeStream.Push(tail))
+                        partialText.Report(safeSegment);
+                }
+            }
+
+            if (safeStream != null)
+            {
+                string safeTail = safeStream.Flush();
+                if (!string.IsNullOrEmpty(safeTail))
+                    partialText.Report(safeTail);
             }
 
             string result = StripThinkBlocks(output.ToString());
@@ -989,20 +1042,130 @@ namespace ClassroomAi.Llm
             }
         }
 
-        private IEnumerable<ConversationMessage> SelectRecentHistory(IReadOnlyList<ConversationMessage> history)
+        private static int CountPromptTokens(LLamaContext context, string text)
         {
-            if (history == null || history.Count == 0) return Array.Empty<ConversationMessage>();
-            int start = Math.Max(0, history.Count - _options.MaximumHistoryMessages);
-            var selected = new List<ConversationMessage>(history.Count - start);
-            for (int index = start; index < history.Count; index++)
-                selected.Add(history[index]);
-            return selected;
+            if (string.IsNullOrEmpty(text)) return 0;
+            if (context != null)
+            {
+                try
+                {
+                    return context.Tokenize(text, addBos: true, special: true).Length;
+                }
+                catch
+                {
+                }
+            }
+            return EstimateTokenCount(text);
+        }
+
+        public static int EstimateTokenCount(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            int tokens = 4;
+            int asciiRun = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (ch <= 0x7F)
+                {
+                    asciiRun++;
+                }
+                else
+                {
+                    if (asciiRun > 0)
+                    {
+                        tokens += (asciiRun + 2) / 3;
+                        asciiRun = 0;
+                    }
+                    // Conservative upper bound for CJK / non-ASCII scripts so prompts never overflow context.
+                    tokens += 2;
+                }
+            }
+            if (asciiRun > 0)
+                tokens += (asciiRun + 2) / 3;
+            return tokens;
+        }
+
+        public static IReadOnlyList<ConversationMessage> SelectRecentHistoryWithinBudget(
+            IReadOnlyList<ConversationMessage> history,
+            int maximumHistoryMessages,
+            int maximumMessageCharacters,
+            int promptTokenBudget,
+            Func<IReadOnlyList<ConversationMessage>, int> measurePromptTokens)
+        {
+            if (history == null || history.Count == 0 || maximumHistoryMessages <= 0 || promptTokenBudget <= 0)
+                return Array.Empty<ConversationMessage>();
+
+            int earliestIndex = Math.Max(0, history.Count - maximumHistoryMessages);
+            var selectedReversed = new List<ConversationMessage>(history.Count - earliestIndex);
+            var candidate = new List<ConversationMessage>(history.Count - earliestIndex);
+
+            for (int index = history.Count - 1; index >= earliestIndex; index--)
+            {
+                ConversationMessage item = history[index];
+                if (item == null || string.IsNullOrWhiteSpace(item.Text))
+                    continue;
+
+                candidate.Clear();
+                candidate.Add(item);
+                for (int j = selectedReversed.Count - 1; j >= 0; j--)
+                    candidate.Add(selectedReversed[j]);
+
+                int tokenCount = measurePromptTokens != null
+                    ? measurePromptTokens(candidate)
+                    : EstimateHistoryTokens(candidate, maximumMessageCharacters);
+                if (tokenCount > promptTokenBudget)
+                    break;
+
+                selectedReversed.Add(item);
+            }
+
+            selectedReversed.Reverse();
+            return selectedReversed;
+        }
+
+        private static int EstimateHistoryTokens(IReadOnlyList<ConversationMessage> messages, int maxChars)
+        {
+            int total = 0;
+            for (int i = 0; i < messages.Count; i++)
+                total += 12 + EstimateTokenCount(LimitText(messages[i].Text, maxChars));
+            return total;
+        }
+
+        public static string FitTextToTokenBudget(string text, Func<string, int> measurePromptTokens, int promptTokenBudget)
+        {
+            string trimmed = (text ?? string.Empty).Trim();
+            if (trimmed.Length == 0 || measurePromptTokens == null || promptTokenBudget <= 0)
+                return trimmed;
+            if (measurePromptTokens(trimmed) <= promptTokenBudget)
+                return trimmed;
+
+            // Keep the newest tail of the student's message that fits inside the context budget.
+            int low = 1;
+            int high = trimmed.Length;
+            int bestLen = 1;
+            while (low <= high)
+            {
+                int mid = low + ((high - low) / 2);
+                string tail = trimmed.Substring(trimmed.Length - mid);
+                if (measurePromptTokens(tail) <= promptTokenBudget)
+                {
+                    bestLen = mid;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+
+            return trimmed.Substring(trimmed.Length - bestLen).TrimStart();
         }
 
         private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma")
         {
             string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
-            string subject = string.IsNullOrWhiteSpace(topic) ? "everyday English conversation" : topic.Trim();
+            string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
             string levelRule;
             switch (difficulty)
             {
@@ -1230,11 +1393,13 @@ namespace ClassroomAi.Llm
             return dp[a.Length, b.Length];
         }
 
-        private string LimitText(string value)
+        private string LimitText(string value) => LimitText(value, _options.MaximumMessageCharacters);
+
+        private static string LimitText(string value, int maxCharacters)
         {
             string text = value ?? string.Empty;
-            if (text.Length <= _options.MaximumMessageCharacters) return text;
-            return text.Substring(text.Length - _options.MaximumMessageCharacters);
+            if (maxCharacters <= 0 || text.Length <= maxCharacters) return text;
+            return text.Substring(text.Length - maxCharacters);
         }
 
         private static bool TryGetInt(JsonElement element, string name, out int value)

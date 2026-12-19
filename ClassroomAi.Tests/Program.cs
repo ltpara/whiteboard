@@ -1157,13 +1157,13 @@ internal static class Program
         True(failingTutor.CallCount == 1 && localStubTutor.CallCount == 1 && reply.Text == "Hello! How are you?",
             "Expected conversation fallback to recover from primary failure.");
 
-        // ReplyHint parser cleans markdown, numbering, quotes, and rejects Chinese hints
-        string rawHintJson = "```json\n{\"hints\":[\"1. I think Mars is super cool!\",\"- I love Saturn's rings.\",\"中文应该被过滤\",\"I want to see Jupiter!\"]}\n```";
+        // ReplyHint parser cleans markdown, numbering, quotes, rejects Chinese hints, and blocks sensitive hints
+        string rawHintJson = "```json\n{\"hints\":[\"1. I think Mars is super cool!\",\"I want to learn about cocaine.\",\"- I love Saturn's rings.\",\"中文应该被过滤\",\"I want to see Jupiter!\"]}\n```";
         IReadOnlyList<string> parsedHints = OpenAiCompatibleConversationService.ParseReplyHints(rawHintJson);
-        Equal(3, parsedHints.Count, "Expected 3 clean English reply hints");
+        Equal(3, parsedHints.Count, "Expected 3 clean safe English reply hints");
         Equal("I think Mars is super cool!", parsedHints[0], "Expected leading numbering stripped from hint");
         Equal("I love Saturn's rings.", parsedHints[1], "Expected leading bullet stripped from hint");
-        Equal("I want to see Jupiter!", parsedHints[2], "Expected Chinese hint filtered out");
+        Equal("I want to see Jupiter!", parsedHints[2], "Expected Chinese and sensitive hints filtered out");
     }
 
     private static void RunK12SafetyGuardTests()
@@ -1190,10 +1190,58 @@ internal static class Program
         Equal(K12SafetyStatus.RejectedNoise, K12ContentGuard.CheckStudentInput("aaaaaaa", fromAsr: true).Status,
             "Repeated char ASR garbage must be rejected.");
 
-        // Output sanitizer redirects unsafe LLM replies cleanly
+        // Output sanitizer redirects unsafe LLM replies cleanly and never re-injects sensitive topics
         string sanitized = K12ContentGuard.SanitizeTutorOutput("Let's talk about suicide.", "Michael", "school life");
         True(!sanitized.Contains("suicide") && sanitized.Contains("school life"),
             "SanitizeTutorOutput must redirect unsafe replies to classroom topic.");
+        string sanitizedSensitiveTopic = K12ContentGuard.SanitizeTutorOutput("Let's talk about suicide.", "Emma", "sexual health");
+        True(!sanitizedSensitiveTopic.Contains("sexual") && sanitizedSensitiveTopic.Contains("our English class"),
+            "SanitizeTutorOutput must fall back to a safe topic when the document title/topic itself is sensitive.");
+
+        // SafeStreamBuffer must never leak split-token sensitive content before blocking
+        var unsafeStream = new K12ContentGuard.SafeStreamBuffer();
+        var emittedUnsafe = new List<string>();
+        emittedUnsafe.AddRange(unsafeStream.Push("I want to learn about coc"));
+        emittedUnsafe.AddRange(unsafeStream.Push("aine."));
+        string unsafeTail = unsafeStream.Flush();
+        if (!string.IsNullOrEmpty(unsafeTail)) emittedUnsafe.Add(unsafeTail);
+        True(unsafeStream.IsBlocked && emittedUnsafe.Count == 0,
+            "SafeStreamBuffer must suppress split-token sensitive words before displaying on screen.");
+
+        var safeStream = new K12ContentGuard.SafeStreamBuffer();
+        var emittedSafe = new List<string>();
+        emittedSafe.AddRange(safeStream.Push("Great job! "));
+        emittedSafe.AddRange(safeStream.Push("What is your favorite fruit?"));
+        string safeTail = safeStream.Flush();
+        if (!string.IsNullOrEmpty(safeTail)) emittedSafe.Add(safeTail);
+        True(!safeStream.IsBlocked && string.Concat(emittedSafe) == "Great job! What is your favorite fruit?",
+            "SafeStreamBuffer must stream normal classroom sentences cleanly.");
+
+        // Token-budget history pruning prevents context-window overflow on long CJK histories
+        var longHistory = new List<ConversationMessage>();
+        string longCjkTurn = new string('学', 1120);
+        for (int i = 0; i < 10; i++)
+            longHistory.Add(new ConversationMessage(i % 2 == 0 ? ClassroomRole.Student : ClassroomRole.Tutor, $"Turn{i}:" + longCjkTurn, DateTimeOffset.UtcNow));
+        IReadOnlyList<ConversationMessage> pruned = LocalEnglishTutorService.SelectRecentHistoryWithinBudget(
+            longHistory, maximumHistoryMessages: 10, maximumMessageCharacters: 1200, promptTokenBudget: 2784,
+            candidate =>
+            {
+                int sum = 150; // system + current turn overhead
+                foreach (ConversationMessage m in candidate)
+                    sum += 12 + LocalEnglishTutorService.EstimateTokenCount(m.Text);
+                return sum;
+            });
+        True(pruned.Count > 0 && pruned.Count < longHistory.Count,
+            $"Expected long CJK history to be pruned within token budget, got {pruned.Count} messages.");
+        True(pruned[pruned.Count - 1].Text.StartsWith("Turn9:"),
+            "Token-budget pruning must keep the most recent history turns.");
+
+        string trimmedHuge = LocalEnglishTutorService.FitTextToTokenBudget(
+            new string('汉', 2000),
+            text => LocalEnglishTutorService.EstimateTokenCount(text),
+            promptTokenBudget: 500);
+        True(LocalEnglishTutorService.EstimateTokenCount(trimmedHuge) <= 500 && trimmedHuge.Length > 0,
+            "FitTextToTokenBudget must bound oversized single student input within token budget.");
 
         // Streamed sentence TTS sanitizer must drop unsafe sentences and strip stray Chinese/markdown
         Equal(string.Empty, K12ContentGuard.SanitizeStreamSentenceForSpeech("Don't talk about suicide."),

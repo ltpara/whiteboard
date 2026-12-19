@@ -1,6 +1,8 @@
+using ClassroomAi.Core.Speech;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ClassroomAi.Core.Safety
@@ -110,18 +112,95 @@ namespace ClassroomAi.Core.Safety
             @"[*_`#<>~]+",
             RegexOptions.Compiled);
 
+        public static string SanitizeSafeTopic(string topic, string fallback = "our English class")
+        {
+            string trimmed = (topic ?? string.Empty).Trim();
+            if (trimmed.Length == 0 || ContainsSensitiveContent(trimmed))
+                return fallback;
+            return trimmed;
+        }
+
+        public static string BuildSafeRedirect(string topic = "")
+        {
+            string safeTopic = SanitizeSafeTopic(topic, "our English class");
+            return $"Let's keep our classroom friendly and talk about {safeTopic}! What would you like to practice next?";
+        }
+
         public static string SanitizeTutorOutput(string reply, string tutorName = "Emma", string topic = "")
         {
             string trimmed = (reply ?? string.Empty).Trim();
             if (trimmed.Length == 0) return string.Empty;
 
             if (ContainsSensitiveContent(trimmed))
-            {
-                string safeTopic = string.IsNullOrWhiteSpace(topic) ? "our English class" : topic.Trim();
-                return $"Let's keep our classroom friendly and talk about {safeTopic}! What would you like to practice next?";
-            }
+                return BuildSafeRedirect(topic);
 
             return trimmed;
+        }
+
+        /// <summary>
+        /// Sentence-buffered K12 safety filter for streamed tutor output. Buffers incoming model
+        /// chunks until a complete sentence is formed and verifies both the sentence and the
+        /// accumulated stream against <see cref="ContainsSensitiveContent"/> before emitting text
+        /// to classroom displays or downstream progress callbacks.
+        /// </summary>
+        public sealed class SafeStreamBuffer
+        {
+            private readonly SpeechSentenceSplitter.IncrementalSentenceBuffer _sentenceBuffer =
+                new SpeechSentenceSplitter.IncrementalSentenceBuffer();
+            private readonly StringBuilder _accumulated = new StringBuilder();
+            private bool _emittedAny;
+
+            public bool IsBlocked { get; private set; }
+
+            public IReadOnlyList<string> Push(string chunk)
+            {
+                if (IsBlocked || string.IsNullOrEmpty(chunk))
+                    return Array.Empty<string>();
+
+                _accumulated.Append(chunk);
+                if (ContainsSensitiveContent(_accumulated.ToString()))
+                {
+                    IsBlocked = true;
+                    return Array.Empty<string>();
+                }
+
+                IReadOnlyList<string> ready = _sentenceBuffer.Append(chunk);
+                if (ready.Count == 0)
+                    return Array.Empty<string>();
+
+                var safeSegments = new List<string>(ready.Count);
+                for (int i = 0; i < ready.Count; i++)
+                {
+                    string sentence = (ready[i] ?? string.Empty).Trim();
+                    if (sentence.Length == 0) continue;
+                    if (ContainsSensitiveContent(sentence))
+                    {
+                        IsBlocked = true;
+                        return safeSegments;
+                    }
+
+                    safeSegments.Add(_emittedAny ? " " + sentence : sentence);
+                    _emittedAny = true;
+                }
+
+                return safeSegments;
+            }
+
+            public string Flush()
+            {
+                if (IsBlocked) return string.Empty;
+                string tail = (_sentenceBuffer.Flush() ?? string.Empty).Trim();
+                if (tail.Length == 0) return string.Empty;
+                if (ContainsSensitiveContent(_accumulated.ToString()) || ContainsSensitiveContent(tail))
+                {
+                    IsBlocked = true;
+                    return string.Empty;
+                }
+
+                string segment = _emittedAny ? " " + tail : tail;
+                _emittedAny = true;
+                return segment;
+            }
         }
 
         /// <summary>

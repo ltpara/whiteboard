@@ -256,6 +256,7 @@ namespace ClassroomAi.Core.Conversation
                     hasAsciiLetter = true;
             }
             if (!hasAsciiLetter) return;
+            if (K12ContentGuard.ContainsSensitiveContent(cleaned)) return;
 
             for (int i = 0; i < list.Count; i++)
             {
@@ -384,6 +385,7 @@ namespace ClassroomAi.Core.Conversation
             HttpResponseMessage response, IProgress<string> partialText, CancellationToken token)
         {
             var sb = new StringBuilder();
+            var safeStream = partialText != null ? new K12ContentGuard.SafeStreamBuffer() : null;
             using (Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
             using (token.Register(() => { try { stream.Dispose(); } catch { } }))
             using (var reader = new StreamReader(stream, Encoding.UTF8))
@@ -402,7 +404,11 @@ namespace ClassroomAi.Core.Conversation
                         if (!string.IsNullOrEmpty(single))
                         {
                             sb.Append(single);
-                            partialText?.Report(single);
+                            if (safeStream != null)
+                            {
+                                foreach (string safeSegment in safeStream.Push(single))
+                                    partialText.Report(safeSegment);
+                            }
                         }
                         break;
                     }
@@ -418,9 +424,20 @@ namespace ClassroomAi.Core.Conversation
                     if (!string.IsNullOrEmpty(delta))
                     {
                         sb.Append(delta);
-                        partialText?.Report(delta);
+                        if (safeStream != null)
+                        {
+                            foreach (string safeSegment in safeStream.Push(delta))
+                                partialText.Report(safeSegment);
+                        }
                     }
                 }
+            }
+
+            if (safeStream != null)
+            {
+                string tail = safeStream.Flush();
+                if (!string.IsNullOrEmpty(tail))
+                    partialText.Report(tail);
             }
 
             return sb.ToString();
@@ -495,7 +512,7 @@ namespace ClassroomAi.Core.Conversation
         private static string BuildTutorSystemPrompt(string topic, TutorDifficultyLevel difficulty, string tutorName = "Emma")
         {
             string name = string.IsNullOrWhiteSpace(tutorName) ? "Emma" : tutorName.Trim();
-            string subject = string.IsNullOrWhiteSpace(topic) ? "everyday English conversation" : topic.Trim();
+            string subject = K12ContentGuard.SanitizeSafeTopic(topic, "everyday English conversation");
             string levelRule;
             switch (difficulty)
             {
