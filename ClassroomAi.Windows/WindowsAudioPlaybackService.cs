@@ -2,6 +2,7 @@ using ClassroomAi.Core.Speech;
 using NAudio.Wave;
 using System;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -45,36 +46,60 @@ namespace ClassroomAi.Windows
             while (true)
             {
                 Task<Exception> pendingStop = null;
+                WaveOutEvent pendingOutput = null;
+                WaveOutEvent failedOutput = null;
+                WaveFileReader failedReader = null;
+                MemoryStream failedStream = null;
+                TaskCompletionSource<Exception> failedStopped = null;
+                Exception initError = null;
                 lock (_gate)
                 {
                     ThrowIfDisposed();
                     if (_output == null)
                     {
-                        _sourceStream = new MemoryStream(clip.CopyWaveData(), writable: false);
-                        _reader = new WaveFileReader(_sourceStream);
-                        _output = new WaveOutEvent();
-                        _playbackStopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
-                        _output.PlaybackStopped += Output_PlaybackStopped;
+                        var sourceStream = new MemoryStream(clip.CopyWaveData(), writable: false);
+                        WaveFileReader reader = null;
+                        WaveOutEvent newOutput = null;
+                        var stoppedTcs = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
                         try
                         {
-                            _output.Init(_reader);
+                            reader = new WaveFileReader(sourceStream);
+                            newOutput = new WaveOutEvent();
+                            newOutput.PlaybackStopped += Output_PlaybackStopped;
+                            newOutput.Init(reader);
+                            _sourceStream = sourceStream;
+                            _reader = reader;
+                            _output = newOutput;
+                            _playbackStopped = stoppedTcs;
+                            _started = false;
+                            _stopRequested = false;
+                            output = newOutput;
+                            stopped = stoppedTcs.Task;
+                            break;
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            CleanupPlayback(_output, null);
-                            throw;
+                            initError = ex;
+                            failedOutput = newOutput;
+                            failedReader = reader;
+                            failedStream = sourceStream;
+                            failedStopped = stoppedTcs;
                         }
-                        _started = false;
-                        _stopRequested = false;
-                        output = _output;
-                        stopped = _playbackStopped.Task;
-                        break;
                     }
+                    else
+                    {
+                        if (!_stopRequested || _playbackStopped == null)
+                            throw new InvalidOperationException("Audio playback is already active.");
 
-                    if (!_stopRequested || _playbackStopped == null)
-                        throw new InvalidOperationException("Audio playback is already active.");
+                        pendingStop = _playbackStopped.Task;
+                        pendingOutput = _output;
+                    }
+                }
 
-                    pendingStop = _playbackStopped.Task;
+                if (initError != null)
+                {
+                    DisposeDetachedPlayback(failedOutput, failedReader, failedStream, failedStopped, null);
+                    ExceptionDispatchInfo.Capture(initError).Throw();
                 }
 
                 using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -85,7 +110,7 @@ namespace ClassroomAi.Windows
                     if (finished != pendingStop)
                     {
                         // Defensive fallback if the audio driver never raised PlaybackStopped.
-                        CleanupPlayback(null, null);
+                        CleanupPlayback(pendingOutput, null);
                     }
                 }
             }
@@ -93,8 +118,15 @@ namespace ClassroomAi.Windows
             using (cancellationToken.Register(() => Stop()))
             {
                 bool startPlayback;
+                bool wasDisposed;
+                Exception playError = null;
+                WaveOutEvent failedOutput = null;
+                WaveFileReader failedReader = null;
+                MemoryStream failedStream = null;
+                TaskCompletionSource<Exception> failedStopped = null;
                 lock (_gate)
                 {
+                    wasDisposed = _disposed;
                     startPlayback = ReferenceEquals(_output, output) && !_stopRequested && !_disposed;
                     if (startPlayback)
                     {
@@ -103,21 +135,27 @@ namespace ClassroomAi.Windows
                         {
                             output.Play();
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            _started = false;
-                            _stopRequested = true;
-                            CleanupPlayback(output, null);
-                            throw;
+                            playError = ex;
+                            DetachPlaybackLocked(output, out failedOutput, out failedReader, out failedStream, out failedStopped);
                         }
                     }
+                }
+
+                if (playError != null)
+                {
+                    DisposeDetachedPlayback(failedOutput, failedReader, failedStream, failedStopped, null);
+                    ExceptionDispatchInfo.Capture(playError).Throw();
                 }
 
                 if (!startPlayback)
                 {
                     CleanupPlayback(output, null);
                     cancellationToken.ThrowIfCancellationRequested();
-                    throw new ObjectDisposedException(nameof(WindowsAudioPlaybackService));
+                    if (wasDisposed)
+                        throw new ObjectDisposedException(nameof(WindowsAudioPlaybackService));
+                    return;
                 }
 
                 Exception playbackError = await stopped.ConfigureAwait(false);
@@ -170,23 +208,56 @@ namespace ClassroomAi.Windows
             TaskCompletionSource<Exception> stopped;
             lock (_gate)
             {
-                if (_output == null || (expectedOutput != null && !ReferenceEquals(_output, expectedOutput))) return;
-                output = _output;
-                reader = _reader;
-                sourceStream = _sourceStream;
-                stopped = _playbackStopped;
-                _output = null;
-                _reader = null;
-                _sourceStream = null;
-                _playbackStopped = null;
-                _started = false;
-                _stopRequested = false;
+                if (!DetachPlaybackLocked(expectedOutput, out output, out reader, out sourceStream, out stopped))
+                    return;
             }
 
-            output.PlaybackStopped -= Output_PlaybackStopped;
-            output.Dispose();
-            reader?.Dispose();
-            sourceStream?.Dispose();
+            DisposeDetachedPlayback(output, reader, sourceStream, stopped, error);
+        }
+
+        private bool DetachPlaybackLocked(
+            WaveOutEvent expectedOutput,
+            out WaveOutEvent output,
+            out WaveFileReader reader,
+            out MemoryStream sourceStream,
+            out TaskCompletionSource<Exception> stopped)
+        {
+            if (_output == null || (expectedOutput != null && !ReferenceEquals(_output, expectedOutput)))
+            {
+                output = null;
+                reader = null;
+                sourceStream = null;
+                stopped = null;
+                return false;
+            }
+
+            output = _output;
+            reader = _reader;
+            sourceStream = _sourceStream;
+            stopped = _playbackStopped;
+            _output = null;
+            _reader = null;
+            _sourceStream = null;
+            _playbackStopped = null;
+            _started = false;
+            _stopRequested = false;
+            return true;
+        }
+
+        private void DisposeDetachedPlayback(
+            WaveOutEvent output,
+            WaveFileReader reader,
+            MemoryStream sourceStream,
+            TaskCompletionSource<Exception> stopped,
+            Exception error)
+        {
+            if (output != null)
+            {
+                output.PlaybackStopped -= Output_PlaybackStopped;
+                try { output.Dispose(); } catch { }
+            }
+            try { reader?.Dispose(); } catch { }
+            try { sourceStream?.Dispose(); } catch { }
             stopped?.TrySetResult(error);
         }
 

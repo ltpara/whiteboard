@@ -99,6 +99,7 @@ namespace SolidGeometry.Wpf
         private readonly DispatcherTimer _zoomBadgeTimer;
         private bool _suppressZoomHandle;
         private readonly Dictionary<int, Point> _activeTouches = new Dictionary<int, Point>();
+        private readonly Dictionary<int, TouchDevice> _activeTouchDevices = new Dictionary<int, TouchDevice>();
         private bool _isPinchZooming;
         private double _pinchStartDistance;
         private double _pinchStartZoom = 1.0;
@@ -177,6 +178,7 @@ namespace SolidGeometry.Wpf
             _animatingUnfold = false;
             _animatingView = false;
             _activeTouches.Clear();
+            _activeTouchDevices.Clear();
             _isPinchZooming = false;
             _pinchStartState = null;
             if (_showZoomBadge)
@@ -787,6 +789,7 @@ namespace SolidGeometry.Wpf
             }
 
             _activeTouches[e.TouchDevice.Id] = e.GetTouchPoint(this).Position;
+            _activeTouchDevices[e.TouchDevice.Id] = e.TouchDevice;
             if (_activeTouches.Count == 2)
             {
                 // Transition smoothly into two-finger pinch-to-zoom on classroom touchscreens
@@ -812,7 +815,8 @@ namespace SolidGeometry.Wpf
                     _showZoomBadge = true;
                     _zoomBadgeTimer.Stop();
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_pinchStartState, _state, "双指缩放立体"));
-                    e.TouchDevice.Capture(this);
+                    foreach (TouchDevice device in _activeTouchDevices.Values)
+                        device?.Capture(this);
                     e.Handled = true;
                     return;
                 }
@@ -852,7 +856,31 @@ namespace SolidGeometry.Wpf
 
         protected override void OnTouchUp(TouchEventArgs e)
         {
-            _activeTouches.Remove(e.TouchDevice.Id);
+            if (RemoveTouch(e.TouchDevice.Id))
+            {
+                e.Handled = true;
+                return;
+            }
+            base.OnTouchUp(e);
+        }
+
+        protected override void OnTouchLeave(TouchEventArgs e)
+        {
+            if (!ReferenceEquals(e.TouchDevice.Captured, this))
+                RemoveTouch(e.TouchDevice.Id);
+            base.OnTouchLeave(e);
+        }
+
+        protected override void OnLostTouchCapture(TouchEventArgs e)
+        {
+            RemoveTouch(e.TouchDevice.Id);
+            base.OnLostTouchCapture(e);
+        }
+
+        private bool RemoveTouch(int touchId)
+        {
+            _activeTouches.Remove(touchId);
+            _activeTouchDevices.Remove(touchId);
             if (_isPinchZooming && _activeTouches.Count < 2)
             {
                 _isPinchZooming = false;
@@ -862,10 +890,9 @@ namespace SolidGeometry.Wpf
                 ShowTransientZoomBadge();
                 if (prev != null && !StatesEquivalent(prev, _state))
                     StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(prev, _state, "双指缩放立体"));
-                e.Handled = true;
-                return;
+                return true;
             }
-            base.OnTouchUp(e);
+            return false;
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)

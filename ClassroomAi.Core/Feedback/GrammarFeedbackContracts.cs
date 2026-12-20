@@ -429,7 +429,9 @@ namespace ClassroomAi.Core.Feedback
             string clause = source.Substring(clauseStart, clauseEnd - clauseStart);
             string changedClause = clause.Remove(resolvedStart - clauseStart, exactOriginal.Length)
                 .Insert(resolvedStart - clauseStart, suggestion);
-            if (NegationRegex.IsMatch(clause) != NegationRegex.IsMatch(changedClause)) return true;
+            bool originalHasNegation = NegationRegex.IsMatch(clause) || MisspelledNegationRegex.IsMatch(clause);
+            bool changedHasNegation = NegationRegex.IsMatch(changedClause) || MisspelledNegationRegex.IsMatch(changedClause);
+            if (originalHasNegation != changedHasNegation) return true;
             MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
             MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
             if (originalQuantities.Count != suggestedQuantities.Count) return true;
@@ -508,6 +510,10 @@ namespace ClassroomAi.Core.Feedback
 
         private static readonly Regex NegationRegex = new Regex(
             @"\b(?:not|no|never|neither|nothing|nobody|nowhere|without|cannot|dunno|dont|doesnt|didnt|cant|wont|isnt|arent|wasnt|werent|hasnt|havent|hadnt|shouldnt|wouldnt|couldnt|mustnt|aint)\b|\b[a-z]+n['’]t\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex MisspelledNegationRegex = new Regex(
+            @"\b(?:(?:ca|do|does|did|is|are|was|were|has|have|had|will|would|could|should|must)n?ot|dosent|dosn['’]?t|doesen['’]?t|doesent|doens['’]?t|doenst|doen['’]?t|doent|didin['’]?t|didint|din['’]t|cann['’]?t|cna['’]?t|cnat|woudn['’]?t|woudnt|coudn['’]?t|coudnt|shoudn['’]?t|shoudnt|wasent|isent|hasent|hadent|mustent|wonnt|donnt|noone|nevr|nevver|nver|nothng|nothig|notihng|nobdy|noboby|nowhre|wihtout|wihout|withot|neiter|niether)\b|\b[a-z]+(?:['’]nt|ns['’]t)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex QuantityRegex = new Regex(

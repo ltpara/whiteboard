@@ -1,10 +1,11 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$CacheDirectory = "",
     [string]$ModelDirectory = "",
     [string]$PackageDirectory = "",
     [string]$Proxy = "",
     [switch]$Download,
+    [switch]$TutorOnly,
     [switch]$VerifyOnly
 )
 
@@ -27,11 +28,13 @@ $packageOutputNames = @(
     "ClassroomAi-Alignment-Model.zip"
 )
 
+$tutorRevision = "0314792d7f1f7e229411f620751375812bb9faf2"
+$tutorModelId = "gemma-4-E2B-it-Q4_K_M"
 $assets = @(
     [pscustomobject]@{ Name="vosk-model-small-en-us-0.15.zip"; Url="https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"; Size=41205931L; Sha256="30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498" },
     [pscustomobject]@{ Name="vosk-model-small-cn-0.22.zip"; Url="https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip"; Size=43898754L; Sha256="3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba" },
     [pscustomobject]@{ Name="english-mfa-v3.1.0.tar.bz2"; Url="https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/english-mfa-v3.1.0.tar.bz2"; Size=47559669L; Sha256="945eb4c4a7e620c10ec26d85976b8c9a4221c5d739e01260893acecc0fa81f1f" },
-    [pscustomobject]@{ Name="qwen2.5-1.5b-instruct-q4_k_m.gguf"; Url="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf"; Size=1117320736L; Sha256="6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e" }
+    [pscustomobject]@{ Name="$tutorModelId.gguf"; Url="https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/$tutorRevision/$tutorModelId.gguf"; Size=3106738272L; Sha256="740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8" }
 )
 
 function Get-VerifiedAsset($Asset) {
@@ -167,6 +170,27 @@ function Write-Package([string]$SourceRoot, [string]$OutputPath, [string[]]$Pref
     }
 }
 
+if ($TutorOnly) {
+    $tutorDirectory = Join-Path $ModelDirectory "Tutor"
+    if (-not $VerifyOnly) {
+        $model = Get-VerifiedAsset $assets[3]
+        New-Item -ItemType Directory -Path $tutorDirectory -Force | Out-Null
+        $destination = Join-Path $tutorDirectory $assets[3].Name
+        if ((Get-ChildItem -LiteralPath $tutorDirectory -Force | Where-Object { $_.Name -notin @($assets[3].Name, 'manifest.json') })) {
+            throw "请指定单独的模型测试目录，以免影响已安装的外教模型。"
+        }
+        if ($model -ne $destination) { Copy-Item -LiteralPath $model -Destination $destination }
+        New-Manifest $tutorDirectory $tutorModelId $tutorRevision $assets[3].Url $tutorRevision "Apache-2.0"
+    }
+    Test-Manifest $tutorDirectory
+    $manifest = Get-Content -LiteralPath (Join-Path $tutorDirectory 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.files.Count -ne 1 -or $manifest.files[0].path -ne $assets[3].Name -or $manifest.files[0].sha256 -ne $assets[3].Sha256) {
+        throw "Unexpected Gemma model in $tutorDirectory"
+    }
+    Write-Output "Verified $tutorDirectory"
+    return
+}
+
 if ($VerifyOnly) {
     Test-Manifest (Join-Path $ModelDirectory "ASR\en")
     Test-Manifest (Join-Path $ModelDirectory "ASR\zh")
@@ -195,7 +219,7 @@ $backedUpPackagePaths = [System.Collections.Generic.List[string]]::new()
 
 try {
     $enZip = Get-VerifiedAsset $assets[0]; $zhZip = Get-VerifiedAsset $assets[1]
-    $mfaArchive = Get-VerifiedAsset $assets[2]; $qwenModel = Get-VerifiedAsset $assets[3]
+    $mfaArchive = Get-VerifiedAsset $assets[2]; $tutorModel = Get-VerifiedAsset $assets[3]
     Expand-VoskZip $enZip "vosk-model-small-en-us-0.15" $enDirectory
     Expand-VoskZip $zhZip "vosk-model-small-cn-0.22" $zhDirectory
     $tar = Get-Command tar.exe -ErrorAction Stop
@@ -208,7 +232,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "无法解压 MFA 模型归档。" }
     $mfaDirectory = Join-Path $extractDirectory "english-mfa-v3.1.0"
     Get-ChildItem -LiteralPath $mfaDirectory -File | Where-Object { $_.Name -ne "en.wav" } | Copy-Item -Destination $alignmentDirectory
-    Copy-Item -LiteralPath $qwenModel -Destination (Join-Path $tutorDirectory $assets[3].Name)
+    Copy-Item -LiteralPath $tutorModel -Destination (Join-Path $tutorDirectory $assets[3].Name)
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\Apache-2.0.txt") -Destination $licenseDirectory
     Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\CC-BY-4.0.txt") -Destination $licenseDirectory
     @'
@@ -221,9 +245,9 @@ Source: https://alphacephei.com/vosk/models
     @'
 # Local tutor model notice
 
-Qwen2.5-1.5B-Instruct-GGUF at the pinned repository revision is licensed under Apache-2.0. The selected Q4_K_M GGUF file is 1,117,320,736 bytes.
+Google Gemma 4 E2B IT, quantized by Unsloth, is licensed under Apache-2.0. The selected Q4_K_M GGUF file is 3,106,738,272 bytes.
 
-Source: https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9
+Source: https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/tree/0314792d7f1f7e229411f620751375812bb9faf2
 '@ | Set-Content -LiteralPath (Join-Path $licenseDirectory "TUTOR-NOTICE.md") -Encoding UTF8
     @'
 # English forced-alignment model notice
@@ -238,7 +262,7 @@ Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/englis
     New-Manifest $enDirectory "vosk-model-small-en-us" "0.15" $assets[0].Url "0.15" "Apache-2.0"
     New-Manifest $zhDirectory "vosk-model-small-cn" "0.22" $assets[1].Url "0.22" "Apache-2.0"
     New-Manifest $alignmentDirectory "english-mfa" "3.1.0" $assets[2].Url "fa-models" "CC-BY-4.0"
-    New-Manifest $tutorDirectory "Qwen2.5-1.5B-Instruct-Q4_K_M" "91cad51170dc346986eccefdc2dd33a9da36ead9" $assets[3].Url "91cad51170dc346986eccefdc2dd33a9da36ead9" "Apache-2.0"
+    New-Manifest $tutorDirectory $tutorModelId $tutorRevision $assets[3].Url $tutorRevision "Apache-2.0"
     Test-Manifest $enDirectory; Test-Manifest $zhDirectory; Test-Manifest $alignmentDirectory; Test-Manifest $tutorDirectory
 
     New-Item -ItemType Directory -Path $packageWorkspace -Force | Out-Null

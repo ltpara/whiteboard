@@ -24,9 +24,18 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 4 && args[0] == "--tutor-eval")
+                return await EvaluateTutorAsync(args[1], args[2], args[3]);
             if (args.Contains("--k12-stage2-probe"))
             {
                 await RunK12Stage2DirectProbeAsync(null);
+                return 0;
+            }
+            if (args.Contains("--grammar-audit"))
+            {
+                if (args.Length != 3 || args[0] != "--grammar-audit")
+                    throw new ArgumentException("Expected --grammar-audit <Tutor directory> <report.csv>.");
+                await RunGrammarAuditAsync(args[1], args[2]);
                 return 0;
             }
             int k12AuditIndex = Array.IndexOf(args, "--k12-model-audit");
@@ -57,6 +66,7 @@ internal static partial class Program
                 await RunOnlineProtocolTests();
                 return 0;
             }
+            await RunTutorPipelineTests();
             if (args.Contains("--grammar-only"))
             {
                 int reportIndex = Array.IndexOf(args, "--grammar-report");
@@ -77,6 +87,7 @@ internal static partial class Program
             await RunSpeechSynthesisFallbackTest();
             await RunCancellationTest();
             await RunMissingModelTest();
+            RunTutorModelSelectionTests();
             await RunLlmBindingAndMissingModelTest();
             RunHunyuanTranslatorUnitTests();
             RunTranslationAndErrorSentenceRegressionTests();
@@ -485,6 +496,13 @@ internal static partial class Program
                 Equal(expectedLocalCounts[i], localParsed.Count,
                     "Local grammar parser must filter explicit style tags while keeping real errors.");
             }
+            const string source = "I have finished my homework yesterday.";
+            const string truncated = "{\"corrections\":[{\"original\":\"have finished\",\"suggestion\":\"finished\",\"startIndex\":\"2\"}," +
+                "{\"original\":\"yesterday\",\"suggestion\":\"today\",\"explanation\":\"Incomplete}]}";
+            var recovered = (IReadOnlyList<GrammarCorrection>)localParser.Invoke(localGrammarService, new object[] { source, truncated });
+            Equal(1, recovered.Count, "Only complete validated entries should survive a malformed response tail.");
+            Equal("I finished my homework yesterday.", GrammarCorrectionValidator.Apply(source, recovered),
+                "A broken second entry must not discard the valid past-tense correction.");
         }
         finally
         {
@@ -515,6 +533,28 @@ internal static partial class Program
         GrammarCorrection cleanOrder = LocalEnglishTutorService.SanitizeSmallModelCorrection(badOrder);
         Equal("语序", cleanOrder.Category, "Sanitizer should reclassify mislabeled word-order swap to 语序.");
         True(!cleanOrder.Explanation.Contains("现在进行时"), "Sanitizer should replace hallucinated tense explanation.");
+
+        var validContextExplanation = new GrammarCorrection(2, 2, "go", "went", "时态", "yesterday 表示过去时间，动词 go 需用过去式 went。");
+        GrammarCorrection preservedCtx = LocalEnglishTutorService.SanitizeSmallModelCorrection(
+            validContextExplanation, "I go to school yesterday.");
+        Equal("yesterday 表示过去时间，动词 go 需用过去式 went。", preservedCtx.Explanation,
+            "Sanitizer must preserve valid explanations citing context words from the source sentence.");
+
+        // 6b. Misspelled negation fixes must not be dropped as polarity flips, while true polarity flips stay blocked
+        True(GrammarCorrectionValidator.LocateAndNormalize("I canot swim.", -1, 0, "canot", "cannot", "拼写", "拼写错误") != null,
+            "Validator should accept spelling fix canot -> cannot.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("They didnot come.", -1, 0, "didnot", "did not", "拼写", "拼写错误") != null,
+            "Validator should accept spacing fix didnot -> did not.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("He doesnot know.", -1, 0, "doesnot", "does not", "拼写", "拼写错误") != null,
+            "Validator should accept spacing fix doesnot -> does not.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("She dosent like tea.", -1, 0, "dosent", "doesn't", "拼写", "拼写错误") != null,
+            "Validator should accept spelling fix dosent -> doesn't.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("She doens't like tea.", -1, 0, "doens't", "doesn't", "拼写", "拼写错误") != null,
+            "Validator should accept spelling fix doens't -> doesn't.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("I can swim.", -1, 0, "can", "cannot", "语法", "否定") == null,
+            "Validator must still reject true polarity flip can -> cannot.");
+        True(GrammarCorrectionValidator.LocateAndNormalize("I can swim.", -1, 0, "can", "can't", "语法", "否定") == null,
+            "Validator must still reject true polarity flip can -> can't.");
 
         // 7. Qwen3 <think>...</think> stripping (both static and streaming across split chunks)
         Equal("Great job! What color do you like?",
@@ -883,6 +923,31 @@ internal static partial class Program
         }
 
         True(unavailable, "Missing translation model status");
+    }
+
+    private static void RunTutorModelSelectionTests()
+    {
+        string directory = CreateTemporaryDirectory();
+        string AddCandidate(string name)
+        {
+            string path = Path.Combine(directory, name);
+            using var file = File.Create(path);
+            file.SetLength(100L * 1024 * 1024 + 1);
+            return path;
+        }
+
+        try
+        {
+            AddCandidate("qwen2.5-1.5b-instruct-q4_k_m.gguf");
+            AddCandidate("mmproj-gemma-4-E4B-it.gguf");
+            AddCandidate("gemma-4-E4B-it-mmproj.gguf");
+            True(LocalEnglishTutorService.FindModelFile(directory) == null,
+                "Retired models and vision projectors must not enable the local tutor.");
+            string gemma = AddCandidate(TutorModelLocator.DefaultModelFile);
+            Equal(gemma, LocalEnglishTutorService.FindModelFile(directory), "Select the Gemma text model.");
+            Equal(gemma, TutorModelLocator.FindModelFile(directory), "The UI and the worker must agree on the model.");
+        }
+        finally { Directory.Delete(directory, true); }
     }
 
     private static async Task RunLlmBindingAndMissingModelTest()

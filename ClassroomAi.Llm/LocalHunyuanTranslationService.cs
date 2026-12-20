@@ -52,7 +52,7 @@ namespace ClassroomAi.Llm
             ("醉翁亭记", "Notes of the Old Drunkard's Pavilion"),
             ("小石潭记", "Notes of the Little Stone Pond"),
             ("朝花夕拾", "Dawn Blossoms Plucked at Dusk"),
-            ("背影", "The Sight of Father's Back"),
+            ("《背影》", "The Sight of Father's Back"),
             ("春望", "Spring View"),
             ("静夜思", "Quiet Night Thought"),
             ("水调歌头", "Prelude to Water Melody"),
@@ -61,7 +61,12 @@ namespace ClassroomAi.Llm
             ("三角函数", "trigonometric function"),
             ("立体几何", "solid geometry"),
             ("三视图", "three-view orthographic projection"),
-            ("展开图", "net diagram")
+            ("展开图", "net diagram"),
+            ("斜率", "slope"), ("平方根", "square root"), ("分母", "denominator"),
+            ("加速度", "acceleration"), ("电流", "electric current"), ("电压", "voltage"),
+            ("光合作用", "photosynthesis"), ("细胞核", "cell nucleus"),
+            ("催化剂", "catalyst"), ("反应速率", "reaction rate"), ("化学方程式", "chemical equation"),
+            ("赤道", "equator"), ("经度", "longitude"), ("纬度", "latitude")
         };
 
         private readonly string _modelDirectory;

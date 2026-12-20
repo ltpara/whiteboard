@@ -1,5 +1,6 @@
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Resources;
 using ClassroomAi.Core.Translation;
 using System;
 using System.Collections.Generic;
@@ -31,6 +32,7 @@ namespace Whiteboard.App
             public int Priority { get; }
             public TaskCompletionSource<bool> Tcs { get; }
             public CancellationTokenRegistration Registration { get; set; }
+            public bool Dequeued { get; set; }
 
             public Waiter(int priority)
             {
@@ -88,14 +90,37 @@ namespace Whiteboard.App
 
             if (token.CanBeCanceled)
             {
-                waiter.Registration = token.Register(() =>
+                CancellationTokenRegistration reg = token.Register(() =>
                 {
                     bool removed;
                     lock (_gate)
+                    {
                         removed = _waiters.Remove(waiter);
+                        if (removed)
+                        {
+                            waiter.Dequeued = true;
+                            waiter.Registration = default;
+                        }
+                    }
                     if (removed)
                         waiter.Tcs.TrySetCanceled(token);
                 });
+
+                bool shouldDisposeReg;
+                lock (_gate)
+                {
+                    if (waiter.Dequeued)
+                    {
+                        shouldDisposeReg = true;
+                    }
+                    else
+                    {
+                        waiter.Registration = reg;
+                        shouldDisposeReg = false;
+                    }
+                }
+                if (shouldDisposeReg)
+                    reg.Dispose();
             }
 
             return waiter.Tcs.Task;
@@ -104,6 +129,8 @@ namespace Whiteboard.App
         public void Release()
         {
             Waiter next = null;
+            CancellationTokenRegistration regToDispose = default;
+            List<CancellationTokenRegistration> staleRegs = null;
             lock (_gate)
             {
                 if (!_held) return;
@@ -111,19 +138,31 @@ namespace Whiteboard.App
                 {
                     Waiter candidate = _waiters[0];
                     _waiters.RemoveAt(0);
+                    candidate.Dequeued = true;
+                    CancellationTokenRegistration candidateReg = candidate.Registration;
+                    candidate.Registration = default;
                     if (!candidate.Tcs.Task.IsCompleted)
                     {
                         next = candidate;
+                        regToDispose = candidateReg;
                         break;
                     }
+                    if (staleRegs == null) staleRegs = new List<CancellationTokenRegistration>();
+                    staleRegs.Add(candidateReg);
                 }
                 if (next == null)
                     _held = false;
             }
 
+            if (staleRegs != null)
+            {
+                foreach (CancellationTokenRegistration stale in staleRegs)
+                    stale.Dispose();
+            }
+
             if (next != null)
             {
-                next.Registration.Dispose();
+                regToDispose.Dispose();
                 if (!next.Tcs.TrySetResult(true))
                 {
                     // Raced with cancellation right after dequeue: pass the permit on to the next waiter.
@@ -191,37 +230,7 @@ namespace Whiteboard.App
 
         internal static bool HasTutorModelFile(string directory) => !string.IsNullOrWhiteSpace(FindTutorModelFile(directory));
 
-        internal static string FindTutorModelFile(string directory)
-        {
-            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
-                return null;
-            try
-            {
-                string best = null;
-                int bestPriority = int.MaxValue;
-                foreach (string path in Directory.GetFiles(directory, "*.gguf"))
-                {
-                    if (new FileInfo(path).Length <= 100L * 1024L * 1024L)
-                        continue;
-                    string lower = (Path.GetFileName(path) ?? string.Empty).ToLowerInvariant();
-                    int priority = (lower.Contains("gemma-4") || lower.Contains("gemma4")) ? (lower.Contains("e4b") || lower.Contains("4b") ? 2 : 3)
-                        : ((lower.Contains("qwen3.5") || lower.Contains("qwen35")) ? (lower.Contains("4b") ? 5 : 6)
-                        : (lower.Contains("qwen3") ? (lower.Contains("4b") ? 10 : 11)
-                        : (lower.Contains("gemma") ? 15
-                        : (lower.Contains("qwen2.5") ? (lower.Contains("3b") ? 20 : 25) : 50))));
-                    if (priority < bestPriority)
-                    {
-                        bestPriority = priority;
-                        best = path;
-                    }
-                }
-                return best;
-            }
-            catch
-            {
-                return null;
-            }
-        }
+        internal static string FindTutorModelFile(string directory) => TutorModelLocator.FindModelFile(directory);
 
         public bool IsDedicatedTranslatorAvailable
         {
@@ -417,7 +426,7 @@ namespace Whiteboard.App
             string translated = response.GetProperty("TranslatedText").GetString();
             TranslationDirection direction = (TranslationDirection)response.GetProperty("Direction").GetInt32();
             TranslationStatus status = (TranslationStatus)response.GetProperty("Status").GetInt32();
-            string provider = response.TryGetProperty("ProviderName", out JsonElement p) ? p.GetString() : "本地 Qwen";
+            string provider = response.TryGetProperty("ProviderName", out JsonElement p) ? p.GetString() : "本地外教";
             return new TranslationResult(request, translated, direction, status, clock.Elapsed, provider);
         }
 
@@ -477,7 +486,7 @@ namespace Whiteboard.App
             }
             catch (Exception error)
             {
-                ApplicationLog.Error("Local Qwen grammar review failed; falling back to K12 rule engine.", error);
+                ApplicationLog.Error("Local tutor grammar review failed. Using the K12 rule engine.", error);
                 return await _fallback.ReviewAsync(request, token).ConfigureAwait(false);
             }
         }

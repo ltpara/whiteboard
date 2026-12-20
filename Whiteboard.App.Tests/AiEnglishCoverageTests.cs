@@ -100,6 +100,8 @@ namespace Whiteboard.App.Tests
                         "Wrong grammar hint for " + sample.Item1 + " -> " + Get<string>(window, "_suggestedCorrectedSource"));
                 }
                 foreach (string sentence in new[] { "Can you tell me where the library is?", "I have two book reviews.",
+                    "There are a hundred children in our school.", "There are a dozen eggs in the box.",
+                    "I need dance lessons.", "I need study time.",
                     "There is a lot of progress.", "I saw you very happy at the party.", "I see that she went yesterday.",
                     "I don't like apples.", "My speaking English helps her learn.", "I like to play piano music." })
                 {
@@ -394,6 +396,13 @@ namespace Whiteboard.App.Tests
             Array.Copy(BitConverter.GetBytes(extendedFmt.Length - 8), 0, extendedFmt, 4, 4);
             clip = WavAudioClipLoader.LoadFromBytes(extendedFmt);
             Assert(clip.Duration == TimeSpan.FromSeconds(1), "Extended PCM format chunk was rejected.");
+            // Odd-length trailing metadata chunk where chunkStart + chunkSize == riffEnd (no extra pad byte counted in riffSize)
+            bytes = original.ToList();
+            bytes.AddRange(new byte[] { (byte)'I', (byte)'N', (byte)'F', (byte)'O', 3, 0, 0, 0, (byte)'a', (byte)'b', (byte)'c' });
+            byte[] oddTrailing = bytes.ToArray();
+            Array.Copy(BitConverter.GetBytes(oddTrailing.Length - 8), 0, oddTrailing, 4, 4);
+            clip = WavAudioClipLoader.LoadFromBytes(oddTrailing);
+            Assert(clip.Duration == TimeSpan.FromSeconds(1), "Odd-length final WAV chunk without trailing pad byte was rejected.");
         }
 
         private sealed class CoverageCapture : IAudioCaptureService

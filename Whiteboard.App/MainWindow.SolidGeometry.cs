@@ -73,9 +73,12 @@ namespace Whiteboard.App
 
         internal void CloseSolidBoxRecognizeMode()
         {
-            try { _boxRecognizeCts?.Cancel(); } catch { }
-            _boxRecognizeCts?.Dispose();
+            CancellationTokenSource cts = _boxRecognizeCts;
             _boxRecognizeCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
             SolidBoxRecognizeOverlay.Reset();
             SolidBoxRecognizeOverlay.Visibility = Visibility.Collapsed;
         }
@@ -102,8 +105,17 @@ namespace Whiteboard.App
         private async void SolidBoxRecognizeOverlay_BoxSelected(object sender, Rect overlayRect)
         {
             if (ActivePage == null) return;
-            Rect canvasRect = MapControlRectToCanvas(SolidBoxRecognizeOverlay, overlayRect);
-            await RecognizeBoxedStrokesOnCanvasAsync(canvasRect, useLocalAi: true, offloadToBackground: true);
+            try
+            {
+                Rect canvasRect = MapControlRectToCanvas(SolidBoxRecognizeOverlay, overlayRect);
+                await RecognizeBoxedStrokesOnCanvasAsync(canvasRect, useLocalAi: true, offloadToBackground: true);
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Box sketch recognition failed unexpectedly.", ex);
+                SolidBoxRecognizeOverlay.SetBusy(false);
+                SolidBoxRecognizeOverlay.SetStatus("图形识别出现异常，请重新框选重试", isWarning: true);
+            }
         }
 
         private void SolidBoxRecognizeOverlay_ExitRequested(object sender, EventArgs e)
@@ -114,9 +126,10 @@ namespace Whiteboard.App
         internal async Task<SolidRecognitionResult> RecognizeBoxedStrokesOnCanvasAsync(
             Rect canvasRect, bool useLocalAi = true, bool offloadToBackground = false)
         {
-            if (ActivePage == null) return new SolidRecognitionResult { IsRecognized = false };
+            BoardPage sourcePage = ActivePage;
+            if (sourcePage == null) return new SolidRecognitionResult { IsRecognized = false };
 
-            List<BoardStroke> matchedStrokes = FindBoardStrokesInRect(ActivePage.Strokes, canvasRect, margin: 6.0);
+            List<BoardStroke> matchedStrokes = FindBoardStrokesInRect(sourcePage.Strokes, canvasRect, margin: 6.0);
             if (matchedStrokes.Count == 0)
             {
                 SolidBoxRecognizeOverlay.SetBusy(false);
@@ -136,23 +149,66 @@ namespace Whiteboard.App
                 return new SolidRecognitionResult { IsRecognized = false };
             }
 
-            try { _boxRecognizeCts?.Cancel(); } catch { }
-            _boxRecognizeCts?.Dispose();
-            _boxRecognizeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            CancellationToken recognizeToken = _boxRecognizeCts.Token;
+            CancellationTokenSource previousCts = _boxRecognizeCts;
+            var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            _boxRecognizeCts = cts;
+            if (previousCts != null)
+            {
+                try { previousCts.Cancel(); } catch { }
+            }
+            CancellationToken recognizeToken = cts.Token;
 
             SolidBoxRecognizeOverlay.SetBusy(true, $"正在识别框选的 {matchedStrokes.Count} 条笔迹...");
 
-            // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, pre-warmed in background when opening box mode)
-            OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
-            UnifiedSketchRecognitionResult unified = offloadToBackground
-                ? await Task.Run(() => classifier.Classify(sketchStrokes))
-                : classifier.Classify(sketchStrokes);
+            UnifiedSketchRecognitionResult unified;
+            bool isStillActive = false;
+            try
+            {
+                // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, pre-warmed in background when opening box mode)
+                OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
+                unified = offloadToBackground
+                    ? await Task.Run(() => classifier.Classify(sketchStrokes))
+                    : classifier.Classify(sketchStrokes);
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Box sketch ONNX classification failed.", ex);
+                if (ReferenceEquals(_boxRecognizeCts, cts))
+                {
+                    SolidBoxRecognizeOverlay.SetBusy(false);
+                    SolidBoxRecognizeOverlay.SetStatus("图形识别出现异常，请重新框选重试", isWarning: true);
+                }
+                return new SolidRecognitionResult { IsRecognized = false };
+            }
+            finally
+            {
+                isStillActive = ReferenceEquals(_boxRecognizeCts, cts);
+                if (isStillActive)
+                    _boxRecognizeCts = null;
+                try { cts.Dispose(); } catch { }
+            }
 
             if (recognizeToken.IsCancellationRequested)
+            {
+                if (isStillActive)
+                {
+                    SolidBoxRecognizeOverlay.SetBusy(false);
+                    SolidBoxRecognizeOverlay.SetStatus("识别超时，请重新框选重试", isWarning: true);
+                }
+                return new SolidRecognitionResult { IsRecognized = false };
+            }
+
+            if (!isStillActive)
                 return new SolidRecognitionResult { IsRecognized = false };
 
             SolidBoxRecognizeOverlay.SetBusy(false);
+
+            if (!ReferenceEquals(ActivePage, sourcePage))
+            {
+                CloseSolidBoxRecognizeMode();
+                return new SolidRecognitionResult { IsRecognized = false };
+            }
+
             if (unified == null || !unified.IsRecognized || unified.Best == null)
             {
                 SolidBoxRecognizeOverlay.SetStatus("未能识别为标准平面或立体图形，可补画几笔或扩大框选区域重试", isWarning: true);
@@ -169,7 +225,7 @@ namespace Whiteboard.App
             CloseSolidBoxRecognizeMode();
             SetActiveTool(BoardTool.Select);
 
-            BoardPage page = ActivePage;
+            BoardPage page = sourcePage;
             List<BoardStroke> removedStrokes = matchedStrokes.ToList();
             _history.Execute(new UndoableCommand($"AI 框选识别{unified.Best.DisplayName}",
                 () =>

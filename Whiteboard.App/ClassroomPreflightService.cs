@@ -213,7 +213,7 @@ namespace Whiteboard.App
         {
             string tutorDir = Path.Combine(modelRoot, "Tutor");
             string tutorGgufPath = TutorProcessService.FindTutorModelFile(tutorDir);
-            bool hasQwen = !string.IsNullOrEmpty(tutorGgufPath);
+            bool hasLocalTutor = !string.IsNullOrEmpty(tutorGgufPath);
             string translatorDir = Path.Combine(modelRoot, "Translator");
             bool hasHunyuan = Directory.Exists(translatorDir) &&
                               Directory.GetFiles(translatorDir, "*.gguf")
@@ -242,12 +242,12 @@ namespace Whiteboard.App
                 }
             }
 
-            if ((hasOnline && onlineReachable) || hasQwen || hasHunyuan)
+            if ((hasOnline && onlineReachable) || hasLocalTutor || hasHunyuan)
             {
                 var parts = new List<string>();
                 if (hasOnline) parts.Add(onlineStatus);
-                bool hunyuanActive = hasHunyuan && (useDedicatedHunyuanTranslator || !hasQwen);
-                if (hasQwen)
+                bool hunyuanActive = hasHunyuan && (useDedicatedHunyuanTranslator || !hasLocalTutor);
+                if (hasLocalTutor)
                 {
                     string tutorModelName = Path.GetFileNameWithoutExtension(tutorGgufPath);
                     parts.Add(hunyuanActive
@@ -258,8 +258,8 @@ namespace Whiteboard.App
                     parts.Add("独立混元 HY-MT1.5 翻译已启用");
                 else if (hasHunyuan)
                     parts.Add("混元 HY-MT1.5 已安装（默认未启用，可在设置开启）");
-                if (hasMarian && !hunyuanActive && !hasQwen) parts.Add("离线 Marian 翻译就绪");
-                PreflightSeverity sev = (hasOnline && !onlineReachable && !hasQwen && !hasHunyuan)
+                if (hasMarian && !hunyuanActive && !hasLocalTutor) parts.Add("离线 Marian 翻译就绪");
+                PreflightSeverity sev = (hasOnline && !onlineReachable && !hasLocalTutor && !hasHunyuan)
                     ? PreflightSeverity.Degraded
                     : PreflightSeverity.Ready;
                 return new PreflightCheckItem("外教对话与中英翻译引擎", sev, string.Join(" · ", parts));
@@ -269,18 +269,18 @@ namespace Whiteboard.App
             {
                 return new PreflightCheckItem("外教对话与中英翻译引擎", PreflightSeverity.Degraded,
                     onlineStatus + (hasMarian ? "；离线 Marian 翻译可用" : string.Empty),
-                    "请检查教室网络连接，或安装本地 Qwen2.5-1.5B 模型包作为断网兜底。");
+                    "请检查教室网络连接，或安装本地 Gemma 4 E2B 模型包作为断网兜底。");
             }
 
             if (hasMarian)
             {
                 return new PreflightCheckItem("外教对话与中英翻译引擎", PreflightSeverity.Degraded,
-                    "离线 Marian 翻译可用，但未检测到本地 Qwen 外教模型且未配置在线 API",
-                    "请在设置中配置 DeepSeek/OpenAI API，或安装本地 Qwen 模型包以开启自由对话。");
+                    "离线 Marian 翻译可用，但未检测到本地 外教模型且未配置在线 API",
+                    "请在设置中配置 DeepSeek/OpenAI API，或安装本地 Gemma 模型包以开启自由对话。");
             }
 
             return new PreflightCheckItem("外教对话与中英翻译引擎", PreflightSeverity.Missing,
-                "未配置在线 API 且未安装本地 Qwen / Marian 模型",
+                "未配置在线 API 且未安装本地 Gemma / Marian 模型",
                 "点击「翻译引擎设置」配置在线 API，或运行模型脚本安装本地离线模型。");
         }
 

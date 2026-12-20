@@ -98,7 +98,7 @@ namespace Whiteboard.App
                 onlineConversation,
                 localTutor,
                 canUsePrimary: () => onlineConversation.IsAvailable,
-                onPrimaryFailure: error => ApplicationLog.Error("Online tutor API failed; falling back to local Qwen.", error),
+                onPrimaryFailure: error => ApplicationLog.Error("Online tutor API failed. Using the local tutor.", error),
                 ownsPrimary: true,
                 ownsFallback: false);
 
@@ -107,7 +107,7 @@ namespace Whiteboard.App
                 onlineGrammar,
                 localTutor,
                 canUsePrimary: () => onlineGrammar.IsAvailable,
-                onPrimaryFailure: error => ApplicationLog.Error("Online grammar API failed; falling back to local Qwen + rules.", error),
+                onPrimaryFailure: error => ApplicationLog.Error("Online grammar API failed. Using the local tutor and grammar rules.", error),
                 ownsPrimary: true,
                 ownsFallback: false);
 

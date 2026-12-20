@@ -1,0 +1,30 @@
+{"Id":"G1","Group":"小学","Source":"My aunt drives a taxi.","Answers":["My aunt drives a taxi."]}
+{"Id":"G2","Group":"小学","Source":"My aunt drive a taxi.","Answers":["My aunt drives a taxi."]}
+{"Id":"G3","Group":"小学","Source":"We saw three white mice.","Answers":["We saw three white mice."]}
+{"Id":"G4","Group":"小学","Source":"I lost two library card.","Answers":["I lost two library cards."]}
+{"Id":"G5","Group":"小学","Source":"Sam didn’t broke the cup.","Answers":["Sam didn’t break the cup."]}
+{"Id":"G6","Group":"小学","Source":"Our music teacher is very kind.","Answers":["Our music teacher is very kind."]}
+{"Id":"G7","Group":"初中","Source":"Do you remember where they live?","Answers":["Do you remember where they live?"]}
+{"Id":"G8","Group":"初中","Source":"Do you remember where do they live?","Answers":["Do you remember where they live?"]}
+{"Id":"G9","Group":"初中","Source":"Could you tell me when the shop opens?","Answers":["Could you tell me when the shop opens?"]}
+{"Id":"G10","Group":"初中","Source":"Could you tell me when does the shop open?","Answers":["Could you tell me when the shop opens?"]}
+{"Id":"G11","Group":"初中","Source":"We arrived at the station on time.","Answers":["We arrived at the station on time."]}
+{"Id":"G12","Group":"初中","Source":"They were tired but he were excited.","Answers":["They were tired but he was excited."]}
+{"Id":"G13","Group":"高中","Source":"Hardly had we sat down when the bell rang.","Answers":["Hardly had we sat down when the bell rang."]}
+{"Id":"G14","Group":"高中","Source":"Rarely she has felt so confident.","Answers":["Rarely has she felt so confident."]}
+{"Id":"G15","Group":"高中","Source":"The equipment in these rooms is expensive.","Answers":["The equipment in these rooms is expensive."]}
+{"Id":"G16","Group":"高中","Source":"The equipment in these rooms are expensive.","Answers":["The equipment in these rooms is expensive."]}
+{"Id":"G17","Group":"高中","Source":"I would rather stay here than go out.","Answers":["I would rather stay here than go out."]}
+{"Id":"G18","Group":"高中","Source":"The essay was wrote by a teenager.","Answers":["The essay was written by a teenager."]}
+{"Id":"T1","Group":"小学数学","Source":"1. Draw a line 4.5 cm long.\n2. Do not use a pen.","Direction":"EnglishToChinese","Answers":["1.","2.","4.5","厘米|cm","不要|不得|别|不能|请勿","笔"]}
+{"Id":"T2","Group":"小学科学","Source":"Plants need light and water to grow.","Direction":"EnglishToChinese","Answers":["光","水","生长|长大"]}
+{"Id":"T3","Group":"小学英语","Source":"我还没有吃早饭。","Direction":"ChineseToEnglish","Answers":["breakfast","not|n’t|n't","yet|still"]}
+{"Id":"T4","Group":"小学数学","Source":"每个盒子里有12支铅笔。","Direction":"ChineseToEnglish","Answers":["each|every","box","12|twelve","pencil"]}
+{"Id":"T5","Group":"初中物理","Source":"The speed increases from 6 m/s to 9 m/s.","Direction":"EnglishToChinese","Answers":["速度|速率","6","9","米/秒|m/s|米每秒"]}
+{"Id":"T6","Group":"初中化学","Source":"Do not mix these liquids.\r\n\r\n- Wear gloves.","Direction":"EnglishToChinese","Answers":["不要|请勿|不得|不能|禁止|别","混","- ","手套"]}
+{"Id":"T7","Group":"初中生物","Source":"光合作用需要阳光。","Direction":"ChineseToEnglish","Answers":["photosynthesis","sunlight|sun"]}
+{"Id":"T8","Group":"初中地理","Source":"长江流入东海。","Direction":"ChineseToEnglish","Answers":["Yangtze|Chang Jiang","East China Sea"]}
+{"Id":"T9","Group":"高中数学","Source":"For y = 3x + 2, find the slope.","Direction":"EnglishToChinese","Answers":["y = 3x + 2","斜率"]}
+{"Id":"T10","Group":"高中英语","Source":"Not all of the experiments failed.","Direction":"EnglishToChinese","Answers":["并非所有|并不是所有|没有全部|不全|不都","实验","失败"],"Forbidden":["所有实验都失败了。"]}
+{"Id":"T11","Group":"高中物理","Source":"电流为 0.25 A，电压为 6 V。","Direction":"ChineseToEnglish","Answers":["current","0.25 A","voltage","6 V"]}
+{"Id":"T12","Group":"高中化学","Source":"催化剂可以加快反应速率。","Direction":"ChineseToEnglish","Answers":["catalyst","rate|speed","reaction"]}

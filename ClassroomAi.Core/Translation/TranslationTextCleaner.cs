@@ -65,12 +65,8 @@ namespace ClassroomAi.Core.Translation
         public static string NormalizeSourceForDirection(string text, TranslationDirection direction)
         {
             string safe = SanitizeSurrogates(text ?? string.Empty);
-            if (direction != TranslationDirection.ChineseToEnglish) return safe.Trim();
-
-            string[] lines = safe.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            for (int l = 0; l < lines.Length; l++)
-                lines[l] = CollapseCjkSpaces(lines[l]);
-            return string.Join("\n", lines).Trim();
+            if (safe.IndexOfAny(new[] { '\r', '\n' }) < 0) safe = safe.Trim();
+            return direction == TranslationDirection.ChineseToEnglish ? CollapseCjkSpaces(safe) : safe;
         }
 
         /// <summary>
@@ -304,16 +300,27 @@ namespace ClassroomAi.Core.Translation
         public static string CollapseCjkSpaces(string line)
         {
             if (string.IsNullOrWhiteSpace(line)) return string.Empty;
-            string trimmed = line.Trim();
+            string trimmed = line;
             var builder = new StringBuilder(trimmed.Length);
             for (int i = 0; i < trimmed.Length; i++)
             {
                 char current = trimmed[i];
-                if (char.IsWhiteSpace(current))
+                if (current == '\r' || current == '\n')
+                {
+                    builder.Append(current);
+                }
+                else if (char.IsWhiteSpace(current))
                 {
                     int next = i + 1;
-                    while (next < trimmed.Length && char.IsWhiteSpace(trimmed[next]))
+                    while (next < trimmed.Length && char.IsWhiteSpace(trimmed[next]) && trimmed[next] != '\r' && trimmed[next] != '\n')
                         next++;
+                    if (i == 0 || trimmed[i - 1] == '\r' || trimmed[i - 1] == '\n' || next == trimmed.Length ||
+                        trimmed[next] == '\r' || trimmed[next] == '\n')
+                    {
+                        builder.Append(trimmed, i, next - i);
+                        i = next - 1;
+                        continue;
+                    }
                     if (builder.Length > 0 && next < trimmed.Length)
                     {
                         char prev = builder[builder.Length - 1];
@@ -332,7 +339,7 @@ namespace ClassroomAi.Core.Translation
                     builder.Append(current);
                 }
             }
-            return builder.ToString().Trim();
+            return builder.ToString();
         }
 
         private static bool IsCjk(char c)

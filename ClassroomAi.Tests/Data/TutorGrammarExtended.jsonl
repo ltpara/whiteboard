@@ -1,0 +1,80 @@
+{"Id":"EG01","Kind":"grammar","Group":"过去进行时-主谓一致","Source":"When I arrived, they was watching TV.","Answers":["When I arrived, they were watching TV."]}
+{"Id":"EG02","Kind":"grammar","Group":"间接引语-过去将来时","Source":"She said she will come the next day.","Answers":["She said she would come the next day."]}
+{"Id":"EG03","Kind":"grammar","Group":"现在完成进行时","Source":"I have been wait for you for an hour.","Answers":["I have been waiting for you for an hour."]}
+{"Id":"EG04","Kind":"grammar","Group":"情态动词被动","Source":"The homework must finish before Friday.","Answers":["The homework must be finished before Friday."]}
+{"Id":"EG05","Kind":"grammar","Group":"不及物动词误被动-happen","Source":"A serious accident was happened yesterday.","Answers":["A serious accident happened yesterday."]}
+{"Id":"EG06","Kind":"grammar","Group":"不及物动词误被动-takePlace","Source":"Great changes have been taken place in our city.","Answers":["Great changes have taken place in our city."]}
+{"Id":"EG07","Kind":"grammar","Group":"不及物动词误被动-belong","Source":"This bicycle is belonged to my brother.","Answers":["This bicycle belongs to my brother."]}
+{"Id":"EG08","Kind":"grammar","Group":"动名词-mind","Source":"Do you mind to open the window?","Answers":["Do you mind opening the window?"]}
+{"Id":"EG09","Kind":"grammar","Group":"动名词-suggest","Source":"He suggested to go to the museum by subway.","Answers":["He suggested going to the museum by subway."]}
+{"Id":"EG10","Kind":"grammar","Group":"宾补不定式-encourage","Source":"Our teacher encourages us speak English in class.","Answers":["Our teacher encourages us to speak English in class."]}
+{"Id":"EG11","Kind":"grammar","Group":"使役被动-haveSthDone","Source":"I need to have my bicycle repair tomorrow.","Answers":["I need to have my bicycle repaired tomorrow."]}
+{"Id":"EG12","Kind":"grammar","Group":"语序-enough","Source":"He is enough old to go to school alone.","Answers":["He is old enough to go to school alone."]}
+{"Id":"EG13","Kind":"grammar","Group":"不定式否定语序","Source":"In order to not miss the bus, he ran very fast.","Answers":["In order not to miss the bus, he ran very fast."]}
+{"Id":"EG14","Kind":"grammar","Group":"非谓语过去分词-Given","Source":"Giving more time, we could do the work better.","Answers":["Given more time, we could do the work better."]}
+{"Id":"EG15","Kind":"grammar","Group":"非谓语过去分词-Lost","Source":"Losing in thought, he almost ran into a tree.","Answers":["Lost in thought, he almost ran into a tree."]}
+{"Id":"EG16","Kind":"grammar","Group":"With复合结构","Source":"With the problem solving, we all felt relieved.","Answers":["With the problem solved, we all felt relieved."]}
+{"Id":"EG17","Kind":"grammar","Group":"定语从句-theWay冗余how","Source":"I don't like the way how he talks to his parents.","Answers":["I don't like the way he talks to his parents.","I don't like the way that he talks to his parents.","I don't like the way in which he talks to his parents."]}
+{"Id":"EG18","Kind":"grammar","Group":"定语从句-最高级误用what","Source":"This is the best movie what I have ever seen.","Answers":["This is the best movie that I have ever seen.","This is the best movie I have ever seen."]}
+{"Id":"EG19","Kind":"grammar","Group":"定语从句-关系副词when","Source":"I still remember the day which we first met.","Answers":["I still remember the day when we first met.","I still remember the day on which we first met.","I still remember the day that we first met."]}
+{"Id":"EG20","Kind":"grammar","Group":"定语从句-reasonWhy","Source":"That is the reason because he was late for class.","Answers":["That is the reason why he was late for class.","That is the reason that he was late for class."]}
+{"Id":"EG21","Kind":"grammar","Group":"定语从句-介词加that","Source":"This is the small town in that I grew up.","Answers":["This is the small town in which I grew up.","This is the small town where I grew up."]}
+{"Id":"EG22","Kind":"grammar","Group":"名词性从句-介词后whether","Source":"It depends on if it will rain tomorrow.","Answers":["It depends on whether it will rain tomorrow."]}
+{"Id":"EG23","Kind":"grammar","Group":"名词性从句-句首whether","Source":"If he will come or not is still unknown.","Answers":["Whether he will come or not is still unknown."]}
+{"Id":"EG24","Kind":"grammar","Group":"主语从句-what误用that","Source":"That we need most right now is patience.","Answers":["What we need most right now is patience."]}
+{"Id":"EG25","Kind":"grammar","Group":"同位语从句-that误用which","Source":"The news which our team won the match made us proud.","Answers":["The news that our team won the match made us proud."]}
+{"Id":"EG26","Kind":"grammar","Group":"形式宾语-findItAdj","Source":"I find that very difficult to learn French well.","Answers":["I find it very difficult to learn French well."]}
+{"Id":"EG27","Kind":"grammar","Group":"固定句型-noUseDoing","Source":"It is no use to cry over spilled milk.","Answers":["It is no use crying over spilled milk."]}
+{"Id":"EG28","Kind":"grammar","Group":"状语从句-suchA","Source":"It was so a hot day that nobody went outside.","Answers":["It was such a hot day that nobody went outside.","It was so hot a day that nobody went outside."]}
+{"Id":"EG29","Kind":"grammar","Group":"状语从句-soMany","Source":"There are such many people in the museum today.","Answers":["There are so many people in the museum today."]}
+{"Id":"EG30","Kind":"grammar","Group":"主将从现-asSoonAs","Source":"I will call you as soon as I will arrive in Beijing.","Answers":["I will call you as soon as I arrive in Beijing."]}
+{"Id":"EG31","Kind":"grammar","Group":"介词冗余-despiteOf","Source":"Despite of the heavy snow, they reached the village on time.","Answers":["Despite the heavy snow, they reached the village on time.","In spite of the heavy snow, they reached the village on time."]}
+{"Id":"EG32","Kind":"grammar","Group":"虚拟语气-wish","Source":"I wish I can fly across the ocean like a bird.","Answers":["I wish I could fly across the ocean like a bird."]}
+{"Id":"EG33","Kind":"grammar","Group":"虚拟语气-wouldRather","Source":"I would rather you come to the meeting tomorrow.","Answers":["I would rather you came to the meeting tomorrow."]}
+{"Id":"EG34","Kind":"grammar","Group":"情态动词完成式","Source":"He must have forget his keys on the desk.","Answers":["He must have forgotten his keys on the desk."]}
+{"Id":"EG35","Kind":"grammar","Group":"情态短语-hadBetter","Source":"You had better to stay at home today.","Answers":["You had better stay at home today."]}
+{"Id":"EG36","Kind":"grammar","Group":"情态短语-hadBetterNot","Source":"You had better not to go out alone at night.","Answers":["You had better not go out alone at night."]}
+{"Id":"EG37","Kind":"grammar","Group":"倒装-soDoI","Source":"She likes classical music, and so I do.","Answers":["She likes classical music, and so do I."]}
+{"Id":"EG38","Kind":"grammar","Group":"倒装-Little句首","Source":"Little he knew about the danger ahead.","Answers":["Little did he know about the danger ahead."]}
+{"Id":"EG39","Kind":"grammar","Group":"强调句-when误用","Source":"It was yesterday when I met him at the station.","Answers":["It was yesterday that I met him at the station."]}
+{"Id":"EG40","Kind":"grammar","Group":"比较级冗余-moreHeavier","Source":"This wooden box is more heavier than that one.","Answers":["This wooden box is heavier than that one.","This wooden box is much heavier than that one."]}
+{"Id":"EG41","Kind":"grammar","Group":"最高级缺the","Source":"Mount Qomolangma is highest mountain in the world.","Answers":["Mount Qomolangma is the highest mountain in the world."]}
+{"Id":"EG42","Kind":"grammar","Group":"同级比较-asAdjAs","Source":"He runs as faster as his elder brother.","Answers":["He runs as fast as his elder brother."]}
+{"Id":"EG43","Kind":"grammar","Group":"主谓一致-asWellAs就远","Source":"The teacher as well as the students were excited about the show.","Answers":["The teacher as well as the students was excited about the show."]}
+{"Id":"EG44","Kind":"grammar","Group":"主谓一致-notOnly就近","Source":"Not only you but also he are responsible for this task.","Answers":["Not only you but also he is responsible for this task."]}
+{"Id":"EG45","Kind":"grammar","Group":"主谓一致-时间作整体","Source":"Three years are a long time to wait for a letter.","Answers":["Three years is a long time to wait for a letter."]}
+{"Id":"EG46","Kind":"grammar","Group":"主谓一致-分数复数","Source":"Two thirds of the students is from nearby towns.","Answers":["Two thirds of the students are from nearby towns."]}
+{"Id":"EG47","Kind":"grammar","Group":"主谓一致-everyAndEvery","Source":"Every boy and every girl in our class like reading.","Answers":["Every boy and every girl in our class likes reading."]}
+{"Id":"EG48","Kind":"grammar","Group":"主谓一致-aNumberOf","Source":"A number of books has been donated to our school.","Answers":["A number of books have been donated to our school."]}
+{"Id":"EG49","Kind":"grammar","Group":"冠词-乐器加the","Source":"She plays piano very well.","Answers":["She plays the piano very well."]}
+{"Id":"EG50","Kind":"grammar","Group":"冠词-球类去the","Source":"He likes playing the basketball after school.","Answers":["He likes playing basketball after school."]}
+{"Id":"EG51","Kind":"grammar","Group":"中式冗余-marryWith","Source":"She married with a doctor last year.","Answers":["She married a doctor last year."]}
+{"Id":"EG52","Kind":"grammar","Group":"中式冗余-returnBack","Source":"Please return back the library book on time.","Answers":["Please return the library book on time."]}
+{"Id":"EG53","Kind":"grammar","Group":"中式冗余-enterInto","Source":"He entered into the classroom quietly.","Answers":["He entered the classroom quietly."]}
+{"Id":"EG54","Kind":"grammar","Group":"中式冗余-reachTo","Source":"We reached to the top of the mountain before noon.","Answers":["We reached the top of the mountain before noon."]}
+{"Id":"EG55","Kind":"grammar","Group":"搭配-famousFor","Source":"Hangzhou is famous with the West Lake.","Answers":["Hangzhou is famous for the West Lake."]}
+{"Id":"EG56","Kind":"grammar","Group":"不定代词-theOther","Source":"I have two pens. One is blue and another is red.","Answers":["I have two pens. One is blue and the other is red."]}
+{"Id":"EG57","Kind":"grammar","Group":"副词修饰比较级","Source":"She is very taller than her younger sister.","Answers":["She is much taller than her younger sister.","She is far taller than her younger sister."]}
+{"Id":"EG58","Kind":"grammar","Group":"原因介词-becauseOf","Source":"The flight was delayed because the heavy snow.","Answers":["The flight was delayed because of the heavy snow."]}
+{"Id":"EG59","Kind":"grammar","Group":"易混动词-borrowLend","Source":"Can you borrow me your English dictionary?","Answers":["Can you lend me your English dictionary?"]}
+{"Id":"EG60","Kind":"grammar","Group":"易混动词-listenTo","Source":"Please listen the music carefully.","Answers":["Please listen to the music carefully."]}
+{"Id":"EC01","Kind":"grammar","Group":"正确守卫-过去进行时","Source":"While he was sleeping, the phone rang.","Answers":["While he was sleeping, the phone rang."]}
+{"Id":"EC02","Kind":"grammar","Group":"正确守卫-现在完成进行时","Source":"It has been raining since early morning.","Answers":["It has been raining since early morning."]}
+{"Id":"EC03","Kind":"grammar","Group":"正确守卫-主动表被动","Source":"This kind of cotton cloth washes easily.","Answers":["This kind of cotton cloth washes easily."]}
+{"Id":"EC04","Kind":"grammar","Group":"正确守卫-haveSthDone","Source":"I had my hair cut yesterday afternoon.","Answers":["I had my hair cut yesterday afternoon."]}
+{"Id":"EC05","Kind":"grammar","Group":"正确守卫-现在分词状语","Source":"Hearing the good news, she jumped with joy.","Answers":["Hearing the good news, she jumped with joy."]}
+{"Id":"EC06","Kind":"grammar","Group":"正确守卫-With不定式","Source":"With so much homework to do, I cannot go out tonight.","Answers":["With so much homework to do, I cannot go out tonight."]}
+{"Id":"EC07","Kind":"grammar","Group":"正确守卫-As非限制定语","Source":"As is known to all, the Earth moves around the Sun.","Answers":["As is known to all, the Earth moves around the Sun."]}
+{"Id":"EC08","Kind":"grammar","Group":"正确守卫-NoMatterHow","Source":"No matter how hard it is, we will never give up.","Answers":["No matter how hard it is, we will never give up."]}
+{"Id":"EC09","Kind":"grammar","Group":"正确守卫-asIf虚拟","Source":"He talks as if he knew everything about history.","Answers":["He talks as if he knew everything about history."]}
+{"Id":"EC10","Kind":"grammar","Group":"正确守卫-shouldHaveDone","Source":"You should have told me about the change earlier.","Answers":["You should have told me about the change earlier."]}
+{"Id":"EC11","Kind":"grammar","Group":"正确守卫-neitherCanI","Source":"He cannot swim, and neither can I.","Answers":["He cannot swim, and neither can I."]}
+{"Id":"EC12","Kind":"grammar","Group":"正确守卫-NoSoonerThan","Source":"No sooner had we arrived than it began to rain.","Answers":["No sooner had we arrived than it began to rain."]}
+{"Id":"EC13","Kind":"grammar","Group":"正确守卫-全部倒装","Source":"On the wall hangs a large map of China.","Answers":["On the wall hangs a large map of China."]}
+{"Id":"EC14","Kind":"grammar","Group":"正确守卫-TheMoreTheMore","Source":"The harder you work, the more progress you will make.","Answers":["The harder you work, the more progress you will make."]}
+{"Id":"EC15","Kind":"grammar","Group":"正确守卫-togetherWith","Source":"Tom, together with his friends, is playing football.","Answers":["Tom, together with his friends, is playing football."]}
+{"Id":"EC16","Kind":"grammar","Group":"正确守卫-乐器与球类","Source":"She plays the violin and basketball very well.","Answers":["She plays the violin and basketball very well."]}
+{"Id":"EC17","Kind":"grammar","Group":"正确守卫-OneTheOther","Source":"I have two notebooks. One is red and the other is blue.","Answers":["I have two notebooks. One is red and the other is blue."]}
+{"Id":"EC18","Kind":"grammar","Group":"正确守卫-NoUseDoing","Source":"It is no use crying over spilled milk.","Answers":["It is no use crying over spilled milk."]}
+{"Id":"EC19","Kind":"grammar","Group":"正确守卫-despite","Source":"Despite the heavy rain, they arrived on schedule.","Answers":["Despite the heavy rain, they arrived on schedule."]}
+{"Id":"EC20","Kind":"grammar","Group":"正确守卫-同位语从句","Source":"The news that our team won the match made us proud.","Answers":["The news that our team won the match made us proud."]}

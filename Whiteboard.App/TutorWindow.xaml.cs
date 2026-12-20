@@ -2563,7 +2563,7 @@ namespace Whiteboard.App
                 ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(source, quickCombined);
             }
 
-            var request = new GrammarFeedbackRequest(source, BuildContextString(), sessionId, card.TurnId);
+            var request = new GrammarFeedbackRequest(source, BuildContextString(card.TurnId), sessionId, card.TurnId);
             GrammarFeedbackResult result;
             try
             {
@@ -2587,11 +2587,9 @@ namespace Whiteboard.App
 
             IReadOnlyList<GrammarCorrection> modelValid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, result.Corrections);
-            bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+            // The completed review may contain interdependent edits. A preview must not replace half of them.
             IReadOnlyList<GrammarCorrection> merged = ruleValid.Count > 0
-                ? (onlineApiActive
-                    ? GrammarCorrectionValidator.Merge(source, modelValid, ruleValid)
-                    : GrammarCorrectionValidator.Merge(source, ruleValid, modelValid))
+                ? GrammarCorrectionValidator.Merge(source, modelValid, ruleValid)
                 : modelValid;
 
             // Avoid unnecessary UI redraw / flicker if the instant rule preview already displayed identical results
@@ -4372,9 +4370,11 @@ namespace Whiteboard.App
             return _history.Select(entry => new ConversationMessage(entry.Role, entry.Text, entry.Timestamp)).ToArray();
         }
 
-        private string BuildContextString()
+        private string BuildContextString(Guid turnId)
         {
-            return string.Join("\n", _history.Skip(Math.Max(0, _history.Count - 6))
+            int end = _history.FindIndex(entry => entry.TurnId == turnId);
+            if (end < 0) end = _history.Count;
+            return string.Join("\n", _history.Take(end).Skip(Math.Max(0, end - 6))
                 .Select(entry => RoleLabel(entry.Role) + ": " + entry.Text));
         }
 

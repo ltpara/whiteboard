@@ -56,9 +56,12 @@ namespace Whiteboard.App
                 int chunkSize = waveData[offset + 4] | (waveData[offset + 5] << 8) |
                                 (waveData[offset + 6] << 16) | (waveData[offset + 7] << 24);
                 int chunkStart = offset + 8;
-                long nextOffset = chunkStart + (long)chunkSize + (chunkSize & 1);
-                if (chunkSize < 0 || nextOffset > riffEnd)
+                long chunkEnd = chunkStart + (long)chunkSize;
+                if (chunkSize < 0 || chunkEnd > riffEnd)
                     throw new InvalidDataException("WAV 数据块长度无效或音频数据不完整。");
+                long nextOffset = chunkEnd + (chunkSize & 1);
+                if (nextOffset > riffEnd)
+                    nextOffset = riffEnd;
 
                 if (isFmt)
                 {

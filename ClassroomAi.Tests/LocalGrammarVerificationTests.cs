@@ -12,10 +12,7 @@ namespace ClassroomAi.Tests;
 
 internal static partial class Program
 {
-    private static async Task RunLocalGrammarVerificationTests(string modelDirectory, string reportPath)
-    {
-        True(Directory.Exists(modelDirectory), "Local grammar model directory must exist");
-        var samples = new[] {
+    private static (string, string)[] LocalGrammarSamples() => new[] {
             ("He are happy.", "He is happy."),
             ("She don't likes apples.", "She doesn't like apples."),
             ("I have two apple.", "I have two apples."),
@@ -39,6 +36,10 @@ internal static partial class Program
             ("I don't like apples.", "I don't like apples."),
             ("I have two apples.", "I have two apples.")
         };
+    private static async Task RunLocalGrammarVerificationTests(string modelDirectory, string reportPath)
+    {
+        True(Directory.Exists(modelDirectory), "Local grammar model directory must exist");
+        var samples = LocalGrammarSamples();
         var failures = new List<string>();
         var rows = new List<string> { "Source,Expected,Actual,CorrectionCount,StrictRuleCovered,ElapsedMilliseconds,Result" };
         var strictRuleOnly = new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
@@ -47,6 +48,7 @@ internal static partial class Program
         int strictRuleCoveredErrors = 0;
         int modelOnlyErrors = 0;
         using var tutor = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory, numberOfThreads: 4, contextSize: 2048));
+        await tutor.WarmUpAsync(CancellationToken.None);
         foreach (var sample in samples)
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(3));

@@ -6,4 +6,4 @@ Pass an explicit directory to `LocalTutorOptions`. It must contain the GGUF name
 
 Conversation replies are short English tutor prompts. Grammar feedback is returned as source ranges and is validated against the exact input string. The model can still produce incorrect suggestions, so the UI leaves the transcript intact and marks corrections for teacher review.
 
-The optional Qwen2.5-1.5B-Instruct GGUF model is separate from this assembly and is licensed under Apache-2.0. The LLamaSharp libraries use MIT. The standalone model package carries its own pinned version, file hash and notices.
+The optional Gemma 4 E2B IT Q4_K_M GGUF model is separate from this assembly and is licensed under Apache-2.0. The LLamaSharp libraries use MIT. The standalone model package carries its own pinned version, file hash and notices.

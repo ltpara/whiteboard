@@ -27,10 +27,11 @@ internal static partial class Program
             ("country", "countries"), ("bus", "buses"), ("dress", "dresses"), ("story", "stories"),
             ("hobby", "hobbies"), ("tomato", "tomatoes"), ("potato", "potatoes"),
             ("sandwich", "sandwiches"), ("teacher", "teachers"), ("pencil", "pencils"),
-            ("watch", "watches"), ("friend", "friends"), ("question", "questions") };
+            ("watch", "watches"), ("friend", "friends"), ("question", "questions"),
+            ("notebook", "notebooks"), ("workbook", "workbooks"), ("textbook", "textbooks") };
         foreach (var noun in nouns)
         {
-            yield return new("单复数", "I have two " + noun.Item1 + ".", "I have two " + noun.Item2 + ".");
+            yield return new("单复数", "I have two " + noun.Item1 + ".", "I have two " + noun.Item2 + ".", true);
             yield return new("数量疑问", "How many " + noun.Item1 + " do you have?", "How many " + noun.Item2 + " do you have?");
         }
         foreach (var verb in new[] { ("go", "goes", "to school"), ("have", "has", "a lesson"), ("like", "likes", "music"),
@@ -109,6 +110,14 @@ internal static partial class Program
             yield return new(sample.Item1, sample.Item2, sample.Item3, sample.Item1 != "时间介词");
         foreach (var sample in new[] {
             ("助动词原形", "Do they likes apples?", "Do they like apples?"),
+            ("存在句", "There are an old book on the desk.", "There is an old book on the desk."),
+            ("不定式", "We want play games.", "We want to play games."),
+            ("不定式", "I want play music.", "I want to play music."),
+            ("建议从句", "We recommend that she calls her doctor immediately.", "We recommend that she call her doctor immediately."),
+            ("建议从句", "I suggest that he goes home at once.", "I suggest that he go home at once."),
+            ("不定式", "They need read books.", "They need to read books."),
+            ("不定式", "I need study English.", "I need to study English."),
+            ("不定式", "She wants dance with us.", "She wants to dance with us."),
             ("助动词原形", "Did he plays football?", "Did he play football?"),
             ("助动词原形", "Does she went home?", "Does she go home?"),
             ("助动词原形", "She does not went home.", "She does not go home."),
@@ -134,13 +143,18 @@ internal static partial class Program
             ("强调句", "It was in the library where I met him yesterday.", "It was in the library that I met him yesterday."),
             ("过去完成时", "By the time we arrived, the train already left.", "By the time we arrived, the train had already left.") })
             yield return new(sample.Item1, sample.Item2, sample.Item3, true);
+        yield return new("时间介词", "We meet on July.", "We meet in July.", true);
+        yield return new("单复数", "I bought three notebook yesterday.", "I bought three notebooks yesterday.", true);
+        yield return new("单复数", "She purchased four workbook last week.", "She purchased four workbooks last week.", true);
+        yield return new("时间介词", "They arrived on April.", "They arrived in April.", true);
         yield return new("过去时", "She goes home yesterday.", "She went home yesterday.");
+        yield return new("地点定语从句", "That is the college which she studied last year.", "That is the college where she studied last year.");
+        yield return new("原因介词", "They left early because the thick fog.", "They left early because of the thick fog.");
         foreach (var sample in new[] {
             ("过去时", "Yesterday, I go to school.", "Yesterday, I went to school."),
             ("过去时", "She eat an apple last week.", "She ate an apple last week."),
             ("缺少 be", "I very happy today.", "I am very happy today."),
             ("进行时", "I am go home.", "I am going home."),
-            ("时间介词", "We meet on July.", "We meet in July."),
             ("时间介词", "I read at the morning.", "I read in the morning."),
             ("多处错误", "She don't likes an book.", "She doesn't like a book."),
             ("多处错误", "I have two childs and three box.", "I have two children and three boxes.") })
@@ -160,6 +174,14 @@ internal static partial class Program
         "How many apple orchards are there?", "We met both day and night.", "There is some water.",
         "There is a lot of progress.", "There is some glass on the table.", "There is some mathematics in the course.",
         "There is some news.", "There are a lot of people.", "There are a few apples.",
+        "There are a hundred children in our school.", "There are a thousand people here.",
+        "There are a couple of books here.", "There are a dozen eggs in the box.",
+        "There are a large number of students.", "There are a million reasons to stay.",
+        "This is the university which I studied at.", "The school which we studied was unusual.",
+        "This is the school which I visited last year.", "We stayed home because the rain was heavy.",
+        "The match was canceled because of the rain.", "They left because the weather changed.",
+        "I need study time.", "I need dance lessons.", "We want swim goggles.",
+        "She needs study materials.", "They wanted dance music.", "He needed a break.",
         "The news is good.", "Physics is interesting.", "Mathematics is useful.", "I have a book.",
         "He is an honest boy.", "She is an NBA player.", "I bought an MP3 player.", "He is a university student.",
         "I wear a uniform.", "It is a useful tool.", "I have an umbrella.", "She has a one-year-old dog.",
@@ -191,6 +213,12 @@ internal static partial class Program
         "If I were you, I would take the advice.",
         "I wish I had studied harder last term.",
         "I suggest that he go to the library right away.",
+        "The evidence suggests that he lives here.", "I suggest that he should go at once.",
+        "The results suggest that she needs help immediately.", "We recommend that she leave immediately.",
+        "We meet on July 4th.", "They met on May Day.", "We meet on June the first.",
+        "We meet on July 10.", "We leave on March 3rd.", "They have two notebook covers.",
+        "I bought three workbook sets yesterday.", "I have three notebooks.",
+        "We left on summer vacation.", "My birthday is on October 10.",
         "The teacher insisted that she finish the report on time.",
         "It is high time we started preparing for the exam.",
         "Never have I seen such a breathtaking view.",
@@ -245,6 +273,8 @@ internal static partial class Program
         "There will be a sports meeting next Monday.",
         "Please turn off the lights when you leave the room.",
         "A knife is used to cut bread.",
+        "They are used to make paper.",
+        "They were used to carry water.",
         "It was the library where I met him.",
         "There have been many changes in our city.",
         "I live here since it is cheap.",
@@ -319,6 +349,13 @@ internal static partial class Program
             ("I dunno what to do.", "I know what to do."),
             ("I dont like apples.", "I like apples."),
             ("I have two book reviews.", "I have two books reviews."),
+            ("There are a hundred children in our school.", "There is a hundred children in our school."),
+            ("I need study time.", "I need to study time."),
+            ("I need dance lessons.", "I need to dance lessons."),
+            ("We meet on July 10.", "We are meeting on July 10."),
+            ("They leave on May 1st.", "They will leave on May 1st."),
+            ("I arrive on March 2.", "I am arriving on March 2."),
+            ("I bought two notebook covers.", "I bought two notebooks covers."),
             ("How many apple orchards are there?", "How many apples orchards are there?"),
             ("I appreciate his speaking English.", "I appreciate his spoken English."),
             ("My speaking English helps her learn.", "My spoken English helps her learn."),
@@ -333,6 +370,10 @@ internal static partial class Program
             ("I am not agree with you.", "I do not agree with you."),
             ("I don't have no money.", "I don't have any money."),
             ("I have three book.", "I have three books."),
+            ("She needs buy a book.", "She needs to buy a book."),
+            ("We meet on July.", "We meet in July."),
+            ("She meet on July 10.", "She meets on July 10."),
+            ("There are a pencil here.", "There is a pencil here."),
             ("I dunno what to do.", "I don't know what to do."),
             ("I dont like apples.", "I don't like apples."),
             ("I want to improve my speaking English this year.", "I want to improve my spoken English this year."),

@@ -1,0 +1,48 @@
+﻿{"Id":"N01","Group":"主谓一致","Source":"The keys to this cabinet are missing.","Context":"","Answers":["The keys to this cabinet are missing."]}
+{"Id":"N02","Group":"不定冠词","Source":"Leo wants to be an university teacher.","Context":"","Answers":["Leo wants to be a university teacher."]}
+{"Id":"N03","Group":"拼写","Source":"I received your message this morning.","Context":"","Answers":["I received your message this morning."]}
+{"Id":"N04","Group":"主谓一致","Source":"The keys to this cabinet is missing.","Context":"","Answers":["The keys to this cabinet are missing."]}
+{"Id":"N05","Group":"否定与时态","Source":"I didn\u0027t forget your birthday.","Context":"","Answers":["I didn\u0027t forget your birthday."]}
+{"Id":"N06","Group":"拼写","Source":"I recieved your message this morning.","Context":"","Answers":["I received your message this morning."]}
+{"Id":"N07","Group":"不可数名词","Source":"Could you give me some advice?","Context":"","Answers":["Could you give me some advice?"]}
+{"Id":"N08","Group":"否定与时态","Source":"I didn\u0027t forgot your birthday.","Context":"","Answers":["I didn\u0027t forget your birthday."]}
+{"Id":"N09","Group":"语境时态","Source":"I visited my grandparents.","Context":"What did you do last weekend?","Answers":["I visited my grandparents."]}
+{"Id":"N10","Group":"不可数名词","Source":"Could you give me some advices?","Context":"","Answers":["Could you give me some advice?"]}
+{"Id":"N11","Group":"搭配","Source":"We discussed the plan after lunch.","Context":"","Answers":["We discussed the plan after lunch."]}
+{"Id":"N12","Group":"语境时态","Source":"I visit my grandparents.","Context":"What did you do last weekend?","Answers":["I visited my grandparents."]}
+{"Id":"N13","Group":"动词搭配","Source":"Mia avoids eating after midnight.","Context":"","Answers":["Mia avoids eating after midnight."]}
+{"Id":"N14","Group":"搭配","Source":"We discussed about the plan after lunch.","Context":"","Answers":["We discussed the plan after lunch."]}
+{"Id":"N15","Group":"语境时态","Source":"I visit my grandparents.","Context":"What do you usually do on Sundays now?","Answers":["I visit my grandparents."]}
+{"Id":"N16","Group":"动词搭配","Source":"Mia avoids to eat after midnight.","Context":"","Answers":["Mia avoids eating after midnight."]}
+{"Id":"N17","Group":"倒装","Source":"Rarely have I heard such a clear explanation.","Context":"","Answers":["Rarely have I heard such a clear explanation."]}
+{"Id":"N18","Group":"语境时态","Source":"I visited my grandparents.","Context":"What do you usually do on Sundays now?","Answers":["I visit my grandparents."]}
+{"Id":"N19","Group":"宾语从句","Source":"Do you know when the train leaves?","Context":"","Answers":["Do you know when the train leaves?"]}
+{"Id":"N20","Group":"倒装","Source":"Rarely I have heard such a clear explanation.","Context":"","Answers":["Rarely have I heard such a clear explanation."]}
+{"Id":"N21","Group":"过去分词","Source":"Has your sister written back yet?","Context":"","Answers":["Has your sister written back yet?"]}
+{"Id":"N22","Group":"宾语从句","Source":"Do you know when does the train leave?","Context":"","Answers":["Do you know when the train leaves?"]}
+{"Id":"N23","Group":"条件句","Source":"If I had known, I would have called you.","Context":"","Answers":["If I had known, I would have called you."]}
+{"Id":"N24","Group":"过去分词","Source":"Has your sister wrote back yet?","Context":"","Answers":["Has your sister written back yet?"]}
+{"Id":"N25","Group":"时间介词","Source":"Our coach arrived at noon.","Context":"","Answers":["Our coach arrived at noon."]}
+{"Id":"N26","Group":"条件句","Source":"If I had knew, I would have called you.","Context":"","Answers":["If I had known, I would have called you."]}
+{"Id":"N27","Group":"复合名词","Source":"We need three bus tickets.","Context":"","Answers":["We need three bus tickets."]}
+{"Id":"N28","Group":"时间介词","Source":"Our coach arrived in noon.","Context":"","Answers":["Our coach arrived at noon."]}
+{"Id":"N29","Group":"多处错误","Source":"She bought two tickets and took the train yesterday.","Context":"","Answers":["She bought two tickets and took the train yesterday."]}
+{"Id":"N30","Group":"复合名词","Source":"We need three bus ticket.","Context":"","Answers":["We need three bus tickets."]}
+{"Id":"N31","Group":"不定冠词","Source":"Leo wants to be a university teacher.","Context":"","Answers":["Leo wants to be a university teacher."]}
+{"Id":"N32","Group":"多处错误","Source":"She buyed two ticket and took the train yesterday.","Context":"","Answers":["She bought two tickets and took the train yesterday."]}
+{"Id":"S01","Group":null,"Source":"Seldom have we seen such heavy snow.","Context":"","Answers":["Seldom have we seen such heavy snow."]}
+{"Id":"S02","Group":null,"Source":"Seldom we have seen such heavy snow.","Context":"","Answers":["Seldom have we seen such heavy snow."]}
+{"Id":"S03","Group":null,"Source":"Can you tell me where the bus stops?","Context":"","Answers":["Can you tell me where the bus stops?"]}
+{"Id":"S04","Group":null,"Source":"Can you tell me where does the bus stop?","Context":"","Answers":["Can you tell me where the bus stops?"]}
+{"Id":"S05","Group":null,"Source":"I have two science books.","Context":"","Answers":["I have two science books."]}
+{"Id":"S06","Group":null,"Source":"I have two science book.","Context":"","Answers":["I have two science books."]}
+{"Id":"S07","Group":null,"Source":"We played chess.","Context":"What do you and your sister usually do after school these days?","Answers":["We play chess."]}
+{"Id":"S08","Group":null,"Source":"We played chess.","Context":"What did you and your sister do after school yesterday?","Answers":["We played chess."]}
+{"Id":"S09","Group":null,"Source":"I usually work on Saturdays.","Context":"","Answers":["I usually work on Saturdays."]}
+{"Id":"S10","Group":null,"Source":"My brother didn’t brought his lunch.","Context":"","Answers":["My brother didn’t bring his lunch."]}
+{"Id":"S11","Group":null,"Source":"I need reading glasses.","Context":"","Answers":["I need reading glasses."]}
+{"Id":"S12","Group":null,"Source":"She go to school by bus and her friends walks.","Context":"","Answers":["She goes to school by bus and her friends walk."]}
+{"Id":"S13","Group":null,"Source":"Two of my friends live in Chengdu.","Context":"","Answers":["Two of my friends live in Chengdu."]}
+{"Id":"S14","Group":null,"Source":"I have two cousins who lives in Nanjing.","Context":"","Answers":["I have two cousins who live in Nanjing."]}
+{"Id":"S15","Group":null,"Source":"When does the train leave?","Context":"","Answers":["When does the train leave?"]}
+{"Id":"S16","Group":null,"Source":"Could you tell me how much does it cost?","Context":"","Answers":["Could you tell me how much it costs?"]}

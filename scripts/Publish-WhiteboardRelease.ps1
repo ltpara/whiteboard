@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Configuration = "Release",
     [string]$OutputDirectory = "",
@@ -46,7 +46,7 @@ $scriptFiles = @(
     "Get-KokoroTtsModel.ps1",
     "Get-SenseVoiceAsrModel.ps1",
     "Get-VoskAsrModel.ps1",
-    "Get-QwenTutorModel.ps1"
+    "Get-ClassroomAiOptionalModels.ps1"
 )
 foreach ($sf in $scriptFiles) {
     $srcScript = Join-Path $PSScriptRoot $sf
@@ -69,11 +69,12 @@ $readmeContent = @"
 %LOCALAPPDATA%\ltpara\Whiteboard\Models\ClassroomAi\
   ├── ASR\sensevoice\      （中英语音识别）
   ├── TTS\en\ 与 TTS\zh\   （Kokoro 24kHz 自然语音）
-  ├── Tutor\               （Qwen2.5-1.5B 本地外教）
+  ├── Tutor\               （Gemma 4 E2B IT 本地外教）
   └── Pronunciation\       （Wav2Vec2-GOP 离线发音打分）
 
-可运行 ModelScripts 目录下的 PowerShell 脚本一键拉取并校验 SHA-256，
-或在软件内配置 DeepSeek / OpenAI 兼容 API（及可选 Azure Speech 发音评测）。
+在部署包目录打开 PowerShell，运行以下命令下载并校验本地外教模型。
+.\ModelScripts\Get-ClassroomAiOptionalModels.ps1 -TutorOnly -Download -ModelDirectory "`$env:LOCALAPPDATA\ltpara\Whiteboard\Models\ClassroomAi"
+也可在软件内配置 DeepSeek / OpenAI 兼容 API（及可选 Azure Speech 发音评测）。
 
 三、核心校验文件检查
 - Whiteboard.App.exe

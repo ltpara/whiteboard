@@ -218,7 +218,6 @@ namespace Whiteboard.App
             if (cts != null)
             {
                 try { cts.Cancel(); } catch { }
-                try { cts.Dispose(); } catch { }
             }
             try { _audioPlayback?.Stop(); } catch { }
         }
@@ -241,20 +240,23 @@ namespace Whiteboard.App
         {
             CancelActiveSharedSpeech();
             var cts = new CancellationTokenSource();
+            CancellationToken token = cts.Token;
             _speakCts = cts;
             try
             {
-                SpeechSynthesisResult result = await _sharedSpeechSynthesis.SynthesizeAsync(word, cts.Token);
-                if (_closing || cts.IsCancellationRequested || result?.Audio == null) return;
-                await _audioPlayback.PlayAsync(result.Audio, cts.Token);
+                SpeechSynthesisResult result = await _sharedSpeechSynthesis.SynthesizeAsync(word, token);
+                if (_closing || token.IsCancellationRequested || result?.Audio == null) return;
+                await _audioPlayback.PlayAsync(result.Audio, token);
             }
             catch (OperationCanceledException)
             {
             }
             catch (Exception ex)
             {
+                if (_closing || token.IsCancellationRequested || !ReferenceEquals(_speakCts, cts))
+                    return;
                 ApplicationLog.Error("Offline neural TTS failed in EnglishWordPracticeWindow; falling back to SAPI.", ex);
-                if (!_closing && _englishVoice != null)
+                if (_englishVoice != null)
                 {
                     _speech.SpeakAsyncCancelAll();
                     _speech.SelectVoice(_englishVoice.Name);

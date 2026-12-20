@@ -152,11 +152,7 @@ internal static partial class Program
         }
     }
 
-    private static async Task AuditK12GrammarWithRealModelAsync(LocalEnglishTutorService tutor, Action<string> log)
-    {
-        var strictRules = new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
-
-        var cases = new[]
+    private static K12GrammarAuditCase[] K12GrammarCases() => new[]
         {
             // ===== 小学 (Primary, 8 model-only errors) =====
             new K12GrammarAuditCase("小学", "名词复数", "I have three tomato in my basket.", new[] { "tomatoes" }, true),
@@ -229,6 +225,10 @@ internal static partial class Program
             new K12GrammarAuditCase("高中", "正确-The number of", "The number of students in our club is increasing rapidly.", Array.Empty<string>(), false),
         };
 
+    private static async Task AuditK12GrammarWithRealModelAsync(LocalEnglishTutorService tutor, Action<string> log)
+    {
+        var strictRules = new RuleBasedGrammarFeedbackService(GrammarRuleMode.StrictHighPrecision);
+        var cases = K12GrammarCases();
         log("\n--- MODULE 1: REAL GEMMA-4-E2B K12 GRAMMAR AUDIT (60 CASES) ---");
         int errTotal = 0, errHit = 0, errDetectedAny = 0, errRuleCovered = 0;
         int okTotal = 0, okClean = 0;
