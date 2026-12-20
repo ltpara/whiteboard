@@ -1,0 +1,60 @@
+{"Id":"GG01","Kind":"grammar","Group":"小学-不规则名词所有格","Source":"These are the childrens' toys.","Answers":["These are the children's toys."]}
+{"Id":"GG02","Kind":"grammar","Group":"初中-双重所有格","Source":"He is a good friend of my.","Answers":["He is a good friend of mine."]}
+{"Id":"GG03","Kind":"grammar","Group":"初中-反身代词Enjoy","Source":"We enjoyed us at the birthday party.","Answers":["We enjoyed ourselves at the birthday party."]}
+{"Id":"GG04","Kind":"grammar","Group":"初中-反身代词Help","Source":"Help you to some fresh fruit, please.","Answers":["Help yourself to some fresh fruit, please.","Help yourselves to some fresh fruit, please."]}
+{"Id":"GG05","Kind":"grammar","Group":"小学-序数词","Source":"Our classroom is on the two floor.","Answers":["Our classroom is on the second floor."]}
+{"Id":"GG06","Kind":"grammar","Group":"初中-大数词单复数","Source":"There are two thousands students in our school.","Answers":["There are two thousand students in our school."]}
+{"Id":"GG07","Kind":"grammar","Group":"初中-概数词复数","Source":"Hundred of birds flew across the lake.","Answers":["Hundreds of birds flew across the lake."]}
+{"Id":"GG08","Kind":"grammar","Group":"初中-双宾语介词BuyFor","Source":"My father bought a new watch to my mother.","Answers":["My father bought a new watch for my mother."]}
+{"Id":"GG09","Kind":"grammar","Group":"小学-否定祈使句","Source":"No be late for the morning class.","Answers":["Don't be late for the morning class.","Do not be late for the morning class."]}
+{"Id":"GG10","Kind":"grammar","Group":"初中-并列祈使句Or","Source":"Hurry up, and you will miss the early bus.","Answers":["Hurry up, or you will miss the early bus."]}
+{"Id":"GG11","Kind":"grammar","Group":"初中-反意疑问Hardly","Source":"He hardly eats fast food, doesn't he?","Answers":["He hardly eats fast food, does he?"]}
+{"Id":"GG12","Kind":"grammar","Group":"初中-反意疑问Lets","Source":"Let's go for a walk after dinner, will you?","Answers":["Let's go for a walk after dinner, shall we?"]}
+{"Id":"GG13","Kind":"grammar","Group":"初中-一般将来时被动","Source":"A new library will build in our town next year.","Answers":["A new library will be built in our town next year."]}
+{"Id":"GG14","Kind":"grammar","Group":"高中-现在进行时被动","Source":"The old bridge is repairing by the workers now.","Answers":["The old bridge is being repaired by the workers now."]}
+{"Id":"GG15","Kind":"grammar","Group":"高中-现在完成时被动","Source":"All the classrooms have cleaned already.","Answers":["All the classrooms have been cleaned already."]}
+{"Id":"GG16","Kind":"grammar","Group":"高中-过去完成时被动","Source":"The report had finished before the manager arrived.","Answers":["The report had been finished before the manager arrived."]}
+{"Id":"GG17","Kind":"grammar","Group":"高中-不定式被动定语","Source":"The meeting to hold tomorrow is very important.","Answers":["The meeting to be held tomorrow is very important."]}
+{"Id":"GG18","Kind":"grammar","Group":"高中-分词完成式状语","Source":"Finished his homework, Tom went out to play basketball.","Answers":["Having finished his homework, Tom went out to play basketball.","After finishing his homework, Tom went out to play basketball."]}
+{"Id":"GG19","Kind":"grammar","Group":"高中-使役被动还原To","Source":"The workers were made work twelve hours a day.","Answers":["The workers were made to work twelve hours a day."]}
+{"Id":"GG20","Kind":"grammar","Group":"高中-感官被动还原To","Source":"He was seen enter the science lab just now.","Answers":["He was seen to enter the science lab just now.","He was seen entering the science lab just now."]}
+{"Id":"GG21","Kind":"grammar","Group":"高中-BeWorthDoing","Source":"This science book is well worth to read.","Answers":["This science book is well worth reading."]}
+{"Id":"GG22","Kind":"grammar","Group":"高中-主动表被动EasyToDo","Source":"This math problem is easy to be solved.","Answers":["This math problem is easy to solve."]}
+{"Id":"GG23","Kind":"grammar","Group":"高中-不定式意外结果","Source":"He hurried to the station, only finding the train had left.","Answers":["He hurried to the station, only to find the train had left."]}
+{"Id":"GG24","Kind":"grammar","Group":"高中-独立主格主动分词","Source":"Time permitted, we will visit the Great Wall tomorrow.","Answers":["Time permitting, we will visit the Great Wall tomorrow."]}
+{"Id":"GG25","Kind":"grammar","Group":"高中-独立主格被动分词","Source":"All the work finishing, the students went home happily.","Answers":["All the work finished, the students went home happily."]}
+{"Id":"GG26","Kind":"grammar","Group":"高中-状语从句省略被动","Source":"When asking about his plan, he remained silent.","Answers":["When asked about his plan, he remained silent."]}
+{"Id":"GG27","Kind":"grammar","Group":"高中-As让步倒装去冠词","Source":"A child as he is, he knows a lot about astronomy.","Answers":["Child as he is, he knows a lot about astronomy."]}
+{"Id":"GG28","Kind":"grammar","Group":"高中-HardlyWhen错配","Source":"Hardly had we reached the top of the hill than it began to rain.","Answers":["Hardly had we reached the top of the hill when it began to rain."]}
+{"Id":"GG29","Kind":"grammar","Group":"高中-NoSooner缺倒装","Source":"No sooner we had sat down than the bell rang.","Answers":["No sooner had we sat down than the bell rang."]}
+{"Id":"GG30","Kind":"grammar","Group":"高中-NotUntil缺倒装","Source":"Not until midnight the noise stopped.","Answers":["Not until midnight did the noise stop."]}
+{"Id":"GG31","Kind":"grammar","Group":"高中-全部倒装主谓一致","Source":"On the wall hangs two large maps of China.","Answers":["On the wall hang two large maps of China."]}
+{"Id":"GG32","Kind":"grammar","Group":"高中-SoThat倒装","Source":"So fast he ran that nobody could catch up with him.","Answers":["So fast did he run that nobody could catch up with him."]}
+{"Id":"GG33","Kind":"grammar","Group":"高中-含蓄虚拟语气","Source":"Without your timely help, I wouldn't pass the exam yesterday.","Answers":["Without your timely help, I wouldn't have passed the exam yesterday.","Without your timely help, I would not have passed the exam yesterday."]}
+{"Id":"GG34","Kind":"grammar","Group":"高中-省略If虚拟错用If","Source":"If had I known the truth, I would have told you earlier.","Answers":["Had I known the truth, I would have told you earlier.","If I had known the truth, I would have told you earlier."]}
+{"Id":"GG35","Kind":"grammar","Group":"高中-AsIf虚拟语气","Source":"She treats the stray dog as if it is her own child.","Answers":["She treats the stray dog as if it were her own child.","She treats the stray dog as if it was her own child."]}
+{"Id":"GG36","Kind":"grammar","Group":"高中-Whoever主语从句","Source":"No matter who breaks the school rules will be punished.","Answers":["Whoever breaks the school rules will be punished.","Anyone who breaks the school rules will be punished."]}
+{"Id":"GG37","Kind":"grammar","Group":"高中-句首As非限定定从","Source":"Which is known to all, the Earth revolves around the Sun.","Answers":["As is known to all, the Earth revolves around the Sun."]}
+{"Id":"GG38","Kind":"grammar","Group":"高中-抽象地点定从Where","Source":"We have reached a stage which we must make a decision.","Answers":["We have reached a stage where we must make a decision.","We have reached a stage in which we must make a decision.","We have reached a stage at which we must make a decision."]}
+{"Id":"GG39","Kind":"grammar","Group":"高中-表语从句That误用What","Source":"The main problem is what we don't have enough time.","Answers":["The main problem is that we don't have enough time."]}
+{"Id":"GG40","Kind":"grammar","Group":"高中-形式主语OfSb","Source":"It is very kind for you to help me with my luggage.","Answers":["It is very kind of you to help me with my luggage."]}
+{"Id":"GG41","Kind":"grammar","Group":"高中-ItWas时间Before","Source":"It was three years when he finally returned to his hometown.","Answers":["It was three years before he finally returned to his hometown."]}
+{"Id":"GG42","Kind":"grammar","Group":"初中-SpendCost混用","Source":"This English dictionary spent me fifty yuan.","Answers":["This English dictionary cost me fifty yuan."]}
+{"Id":"GG43","Kind":"grammar","Group":"初中-PreferAToB","Source":"I prefer tea than coffee in the morning.","Answers":["I prefer tea to coffee in the morning."]}
+{"Id":"GG44","Kind":"grammar","Group":"高中-CannotHelpDoing","Source":"She couldn't help to laugh when she heard the joke.","Answers":["She couldn't help laughing when she heard the joke."]}
+{"Id":"GG45","Kind":"grammar","Group":"综合-逗号拼接句RunOn","Source":"He was very tired, he went to bed early.","Answers":["He was very tired, so he went to bed early.","He was very tired; he went to bed early.","He was very tired. He went to bed early.","Because he was very tired, he went to bed early."]}
+{"Id":"GC01","Kind":"grammar","Group":"正确守卫-双重所有格","Source":"He is a close friend of mine.","Answers":["He is a close friend of mine."]}
+{"Id":"GC02","Kind":"grammar","Group":"正确守卫-反身代词","Source":"Please help yourself to some fresh fruit.","Answers":["Please help yourself to some fresh fruit."]}
+{"Id":"GC03","Kind":"grammar","Group":"正确守卫-概数词复数","Source":"Hundreds of students gathered on the playground.","Answers":["Hundreds of students gathered on the playground."]}
+{"Id":"GC04","Kind":"grammar","Group":"正确守卫-现在进行时被动","Source":"A new science building is being built on campus.","Answers":["A new science building is being built on campus."]}
+{"Id":"GC05","Kind":"grammar","Group":"正确守卫-不定式被动定语","Source":"The sports meeting to be held next Friday is exciting.","Answers":["The sports meeting to be held next Friday is exciting."]}
+{"Id":"GC06","Kind":"grammar","Group":"正确守卫-使役被动还原To","Source":"We were made to copy the new words five times.","Answers":["We were made to copy the new words five times."]}
+{"Id":"GC07","Kind":"grammar","Group":"正确守卫-主动表被动","Source":"This novel is well worth reading again.","Answers":["This novel is well worth reading again."]}
+{"Id":"GC08","Kind":"grammar","Group":"正确守卫-状语从句省略","Source":"When asked about his dream, he smiled confidently.","Answers":["When asked about his dream, he smiled confidently."]}
+{"Id":"GC09","Kind":"grammar","Group":"正确守卫-As让步倒装","Source":"Child as he is, he speaks English fluently.","Answers":["Child as he is, he speaks English fluently."]}
+{"Id":"GC10","Kind":"grammar","Group":"正确守卫-SoThat倒装","Source":"So fast did he run that nobody caught up with him.","Answers":["So fast did he run that nobody caught up with him."]}
+{"Id":"GC11","Kind":"grammar","Group":"正确守卫-全部倒装复数","Source":"On the wall hang two colorful paintings.","Answers":["On the wall hang two colorful paintings."]}
+{"Id":"GC12","Kind":"grammar","Group":"正确守卫-含蓄虚拟语气","Source":"Without your help, I would not have finished the project on time.","Answers":["Without your help, I would not have finished the project on time."]}
+{"Id":"GC13","Kind":"grammar","Group":"正确守卫-抽象地点定从","Source":"We reached a point where we had to change our plan.","Answers":["We reached a point where we had to change our plan."]}
+{"Id":"GC14","Kind":"grammar","Group":"正确守卫-形式主语OfSb","Source":"It is very thoughtful of you to remember my birthday.","Answers":["It is very thoughtful of you to remember my birthday."]}
+{"Id":"GC15","Kind":"grammar","Group":"正确守卫-PreferAToB","Source":"She prefers reading books to watching television.","Answers":["She prefers reading books to watching television."]}
