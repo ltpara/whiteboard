@@ -21,7 +21,7 @@ namespace ClassroomAi.Core.Feedback
         // pronouns, determiners, particles, common grammatical adverbs) that grammar fixes may freely insert, delete, or adjust.
         private static readonly Regex ClosedClassWord = new Regex(
             @"^(?:a|an|the|to|in|on|at|by|of|for|from|with|about|as|into|onto|over|under|through|between|among|during|until|till|before|after|across|along|around|against|without|within|behind|beside|besides|near|off|out|up|down|away|back|again|" +
-            @"some|any|no|not|none|neither|either|both|all|every|each|other|another|others|else|much|many|few|little|more|most|less|least|enough|too|very|so|such|quite|rather|almost|already|yet|still|just|ever|never|always|often|sometimes|seldom|rarely|hardly|barely|scarcely|also|only|even|here|there|ago|soon|long|once|twice|" +
+            @"some|any|no|not|none|neither|either|both|all|every|each|other|another|others|else|much|many|few|little|more|most|less|least|enough|too|very|so|such|quite|rather|almost|already|yet|still|just|ever|never|always|often|sometimes|seldom|rarely|hardly|barely|scarcely|also|only|even|here|there|ago|soon|long|once|twice|several|various|certain|own|" +
             @"do|did|does|don't|doesn't|didn't|be|is|are|was|were|am|been|being|isn't|aren't|wasn't|weren't|have|has|had|having|haven't|hasn't|hadn't|" +
             @"will|would|shall|should|can|could|may|might|must|won't|wouldn't|shan't|shouldn't|can't|cannot|couldn't|mightn't|mustn't|needn't|ought|" +
             @"that|which|who|whom|whose|where|when|how|what|why|whether|if|unless|although|though|because|since|while|whereas|and|or|but|nor|than|however|therefore|otherwise|instead|" +
@@ -79,7 +79,13 @@ namespace ClassroomAi.Core.Feedback
             ("quiet", "quite"), ("quite", "quiet"), ("worth", "worthy"), ("learn", "study"),
             ("suggest", "advise"), ("remember", "remind"), ("remind", "remember"),
             ("discover", "invent"), ("invent", "discover"), ("realize", "recognize"),
-            ("refuse", "reject"), ("protect", "prevent"), ("prevent", "protect")
+            ("refuse", "reject"), ("protect", "prevent"), ("prevent", "protect"),
+            ("take", "regain"), ("took", "regained"), ("moment", "time"), ("moments", "times"),
+            ("arrive", "get"), ("arrived", "got"), ("manner", "way"), ("issue", "subject"),
+            ("give", "offer"), ("gave", "offered"), ("put", "place"), ("get", "become"), ("got", "became"),
+            ("large", "big"), ("big", "large"), ("little", "small"), ("small", "little"),
+            ("do", "take"), ("did", "took"), ("make", "build"), ("have", "take"), ("had", "took"),
+            ("sit", "seat"), ("sat", "seated"), ("cost", "pay"), ("pay", "cost"), ("paid", "cost")
         };
         private static string Key(string value) => value.Replace('’', '\'').ToLowerInvariant();
 
@@ -128,11 +134,18 @@ namespace ClassroomAi.Core.Feedback
 
             // 3. Protect pronoun person/gender identity while allowing:
             //    - same-person case/possessive/reflexive fixes (we->us, Her->She, it->its, them->themselves),
+            //    - 3rd-person singular-neuter <-> plural number agreement ("school...their"->"its", "Facebook and Twitter...it"->"them"),
             //    - polite coordination reorder ("I and my sister" -> "My sister and I"),
             //    - dummy/expletive/redundant "it" insertion or deletion ("too heavy to carry it", "find that"->"find it", "It is known").
             string[] s = PronounSignature(source);
             string[] p = PronounSignature(proposal);
             if (s.SequenceEqual(p)) return true;
+
+            // Allow 3rd-person number agreement between neuter singular (P3N: it/its) and plural (P3P: they/them/their),
+            // while still strictly blocking person/gender swaps (I<->he, he<->she, we<->they).
+            string[] sNumNorm = s.Select(t => t == "P3N" ? "P3NP" : (t == "P3P" ? "P3NP" : t)).ToArray();
+            string[] pNumNorm = p.Select(t => t == "P3N" ? "P3NP" : (t == "P3P" ? "P3NP" : t)).ToArray();
+            if (sNumNorm.SequenceEqual(pNumNorm)) return true;
 
             // Allow pronoun order swap when multiset is identical (e.g. "I and my sister" -> "My sister and I").
             if (s.Length == p.Length && s.OrderBy(t => t).SequenceEqual(p.OrderBy(t => t)))
@@ -161,6 +174,15 @@ namespace ClassroomAi.Core.Feedback
             proposal = proposal.Trim();
             if (proposal.Length > 1 && proposal[0] == '"' && proposal.EndsWith("\"") && !source.TrimStart().StartsWith("\""))
                 proposal = proposal.Substring(1, proposal.Length - 2);
+            // Spoken ASR transcripts often lack terminal punctuation; ignore a purely appended trailing period.
+            string trimmedSource = source.TrimEnd();
+            if (trimmedSource.Length > 0 &&
+                ".?!\"'”’);:".IndexOf(trimmedSource[trimmedSource.Length - 1]) < 0 &&
+                proposal.EndsWith(".", StringComparison.Ordinal) &&
+                !proposal.EndsWith("..", StringComparison.Ordinal))
+            {
+                proposal = proposal.Substring(0, proposal.Length - 1).TrimEnd();
+            }
             if (!SignaturesCompatible(source, proposal) ||
                 Key(Frame.Match(source.Trim()).Value) != Key(Frame.Match(proposal).Value)) return none;
             var a = Tokens.Matches(source).Cast<Match>().ToArray();
@@ -196,15 +218,25 @@ namespace ClassroomAi.Core.Feedback
                     i++;
                     j++;
                 }
-                if (i - start > 7 || j - target > 7 ||
-                    !Plausible(a, start, i - start, b, target, j - target, x.Skip(start).Take(i - start).ToArray(), y.Skip(target).Take(j - target).ToArray()))
+                string[] spanBefore = x.Skip(start).Take(i - start).ToArray();
+                string[] spanAfter = y.Skip(target).Take(j - target).ToArray();
+                // Hard safety checks (antonym inversion or proper noun swap like Tom->Bob) still reject the whole proposal.
+                if (HasHardUnsafeSpanChange(a, start, i - start, b, target, j - target, spanBefore, spanAfter))
                     return none;
+                // Non-safety span issues (overlong paraphrase or non-plausible single span) skip ONLY this span
+                // instead of discarding other valid grammatical edits in the same sentence.
+                if (i - start > 7 || j - target > 7 ||
+                    !Plausible(a, start, i - start, b, target, j - target, spanBefore, spanAfter))
+                {
+                    lastSourceEnd = i;
+                    continue;
+                }
                 // The UI requires nonempty source and replacement spans. Anchor gaps to an unchanged word without overlapping the prior edit.
                 if (start == i || target == j)
                 {
                     if (start > lastSourceEnd && target > 0 && x[start - 1] == y[target - 1]) { start--; target--; }
                     else if (i < n && j < m) { i++; j++; }
-                    else return none;
+                    else { lastSourceEnd = i; continue; }
                 }
                 lastSourceEnd = i;
                 int offset = a[start].Index;
@@ -224,19 +256,96 @@ namespace ClassroomAi.Core.Feedback
                 }
                 var (category, reason) = Explain(original, replacement);
                 var edit = GrammarCorrectionValidator.LocateAndNormalize(source, offset, original.Length, original, replacement, category, reason);
-                if (edit == null) return none;
+                if (edit == null) continue;
                 edits.Add(edit);
             }
-            string applied = GrammarCorrectionValidator.Apply(source, edits);
-            if (!Tokens.Matches(applied).Cast<Match>().Select(t => Key(t.Value)).SequenceEqual(y)) return none;
+            if (edits.Count == 0) return none;
+
+            // Drop purely stylistic optional edits (optional comma toggles, optional "to" after "help",
+            // optional "that" insertion after reporting verbs, quote-spacing micro-tweaks, or ':' -> ';')
+            // while keeping all genuine grammatical edits in the same sentence.
+            var filtered = edits.Where(e => !IsPurelyStylisticEdit(source, e)).ToList();
+            if (filtered.Count == 0) return none;
+            string filteredApplied = GrammarCorrectionValidator.Apply(source, filtered);
             foreach (var question in RuleBasedGrammarFeedbackService.EmbeddedQuestionEdits(source))
-                if (applied.IndexOf(question.SuggestedFragment, StringComparison.OrdinalIgnoreCase) < 0) return none;
-            return edits.AsReadOnly();
+                if (filteredApplied.IndexOf(question.SuggestedFragment, StringComparison.OrdinalIgnoreCase) < 0) return none;
+            return filtered.AsReadOnly();
         }
 
-        private static bool Plausible(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
+        /// <summary>
+        /// Returns true when <paramref name="proposal"/> only differs from <paramref name="source"/>
+        /// by an appended trailing period on unpunctuated ASR input or by optional comma toggles.
+        /// </summary>
+        public static bool IsTrivialStylisticDifference(string source, string proposal)
         {
-            // Block replacing a mid-sentence proper noun with a different capitalized proper noun (e.g. "Tom" -> "Bob").
+            if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(proposal))
+                return false;
+            string s = source.Trim();
+            string p = proposal.Trim();
+            if (p.Length > 1 && p[0] == '"' && p.EndsWith("\"") && !s.StartsWith("\""))
+                p = p.Substring(1, p.Length - 2).Trim();
+            if (".?!\"'”’);:".IndexOf(s[s.Length - 1]) < 0 &&
+                p.EndsWith(".", StringComparison.Ordinal) &&
+                !p.EndsWith("..", StringComparison.Ordinal))
+            {
+                p = p.Substring(0, p.Length - 1).TrimEnd();
+            }
+            if (string.Equals(s, p, StringComparison.Ordinal))
+                return true;
+            string sNoComma = Regex.Replace(s, @"\s*,\s*", " ").Trim();
+            string pNoComma = Regex.Replace(p, @"\s*,\s*", " ").Trim();
+            return string.Equals(sNoComma, pNoComma, StringComparison.Ordinal);
+        }
+
+        private static readonly Regex OptionalThatVerbs = new Regex(
+            @"^(?:think|thinks|thought|believe|believes|believed|hope|hopes|hoped|know|knows|knew|say|says|said|feel|feels|felt|doubt|doubts|doubted|suppose|supposes|supposed|guess|guesses|guessed|wish|wishes|wished|agree|agrees|agreed|realize|realizes|realized|notice|notices|noticed|hear|hears|heard)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static bool IsPurelyStylisticEdit(string source, GrammarCorrection edit)
+        {
+            string orig = (edit.OriginalFragment ?? string.Empty).Trim();
+            string repl = (edit.SuggestedFragment ?? string.Empty).Trim();
+            if (string.Equals(orig, repl, StringComparison.Ordinal))
+                return true;
+
+            // 1. Pure optional comma insertion or deletion (e.g. "work" -> "work,", "rather," -> "rather", "Please," -> "Please").
+            string origNoComma = Regex.Replace(orig, @"\s*,\s*", " ").Trim();
+            string replNoComma = Regex.Replace(repl, @"\s*,\s*", " ").Trim();
+            if (string.Equals(origNoComma, replNoComma, StringComparison.Ordinal))
+                return true;
+
+            // 2. Pure ':' <-> ';' stylistic punctuation swap.
+            if ((orig == ":" && repl == ";") || (orig == ";" && repl == ":"))
+                return true;
+
+            // 3. Pure quote/apostrophe spacing micro-tweak (e.g. "Candide '" -> "Candide'").
+            if ((orig.Contains("'") || orig.Contains("\"")) &&
+                string.Equals(orig.Replace(" ", ""), repl.Replace(" ", ""), StringComparison.Ordinal))
+                return true;
+
+            // 4. Optional "to" deletion in "help <obj> to <verb>" (e.g. "helps us to understand" -> "helps us understand").
+            if (orig.EndsWith(" to", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(orig.Substring(0, orig.Length - 3).TrimEnd(), repl, StringComparison.OrdinalIgnoreCase))
+            {
+                string prefix = source.Substring(0, Math.Max(0, edit.StartIndex));
+                if (Regex.IsMatch(prefix, @"\bhelp(?:s|ed|ing)?\s+$", RegexOptions.IgnoreCase))
+                    return true;
+            }
+
+            // 5. Optional "that" insertion after common reporting/mental verbs (e.g. "doubt" -> "doubt that").
+            if (repl.EndsWith(" that", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(repl.Substring(0, repl.Length - 5).TrimEnd(), orig, StringComparison.OrdinalIgnoreCase) &&
+                OptionalThatVerbs.IsMatch(orig))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasHardUnsafeSpanChange(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
+        {
+            // Hard block replacing a mid-sentence proper noun with a different capitalized proper noun (e.g. "Tom" -> "Bob").
             if (srcLen == 1 && dstLen == 1 && srcStart > 0 && dstStart > 0)
             {
                 string rawBefore = srcMatches[srcStart].Value;
@@ -248,9 +357,31 @@ namespace ClassroomAi.Core.Feedback
                 {
                     int propDist = EditDistance(before[0], after[0]);
                     if (propDist > 1 || Math.Min(before[0].Length, after[0].Length) < 5)
-                        return false;
+                        return true;
                 }
             }
+
+            // Hard block direct antonym flips (e.g. "like" -> "hate").
+            var left = before.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
+            var right = after.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
+            if (left.Length == right.Length)
+            {
+                for (int i = 0; i < left.Length; i++)
+                    if (AntonymBlockPairs.Contains((left[i], right[i])))
+                        return true;
+            }
+            return false;
+        }
+
+        private static readonly HashSet<string> RedundantDeletableWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "order", "doubt", "fact", "way", "thing", "things", "case", "reason"
+        };
+
+        private static bool Plausible(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
+        {
+            if (HasHardUnsafeSpanChange(srcMatches, srcStart, srcLen, dstMatches, dstStart, dstLen, before, after))
+                return false;
 
             // Allow pure reorder (e.g. "I and my sister" -> "my sister and I", inversion, adverb placement).
             if (before.Length == after.Length && before.Length >= 2 &&
@@ -262,6 +393,10 @@ namespace ClassroomAi.Core.Feedback
             var right = after.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
             if (left.Length == 0 && right.Length == 0) return true;
 
+            // Allow deleting redundant learner filler words (e.g. "in order to" -> "to", "not doubt it is" -> "it is").
+            if (left.Length == 1 && right.Length == 0 && RedundantDeletableWords.Contains(left[0]))
+                return true;
+
             // Allow inserting/deleting at most 1 open-class word only when it's a split/merge spelling fix (e.g. "alot"->"a lot", "everyday"->"every day")
             // or a common grammatical auxiliary/verb-phrase completion, while blocking wholesale clause rewriting.
             if (left.Length != right.Length)
@@ -272,7 +407,12 @@ namespace ClassroomAi.Core.Feedback
                 if (right.Length == 1 && left.Length == 0 &&
                     (before.Length > 0 && (right[0].StartsWith(before[0], StringComparison.Ordinal) || right[0].EndsWith(before[before.Length - 1], StringComparison.Ordinal))))
                     return true;
-                // Allow single-word open-class insertion/deletion if joined string matches (e.g. "every day" <-> "everyday", "any way" <-> "anyway").
+                // Allow single-word open-class split/merge (e.g. "NewZealand" -> "New Zealand", "every day" <-> "everyday")
+                // even when adjacent to closed-class edits (e.g. "NewZealand have a" -> "New Zealand has").
+                string leftOpenJoined = string.Concat(left);
+                string rightOpenJoined = string.Concat(right);
+                if (leftOpenJoined.Length > 0 && rightOpenJoined.Length > 0 && EditDistance(leftOpenJoined, rightOpenJoined) <= 2)
+                    return true;
                 string leftJoined = string.Concat(before.Where(w => !PunctuationOnly.IsMatch(w)));
                 string rightJoined = string.Concat(after.Where(w => !PunctuationOnly.IsMatch(w)));
                 if (EditDistance(leftJoined, rightJoined) <= 2)

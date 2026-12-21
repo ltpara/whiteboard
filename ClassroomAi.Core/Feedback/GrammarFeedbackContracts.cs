@@ -130,7 +130,7 @@ namespace ClassroomAi.Core.Feedback
             string suggestion = (suggestedFragment ?? string.Empty).Trim();
             if (source.Length == 0 || original.Length == 0 || suggestion.Length == 0)
                 return null;
-            if (string.Equals(original, suggestion, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(original, suggestion, StringComparison.Ordinal))
                 return null;
 
             int resolvedStart = -1;
@@ -433,19 +433,36 @@ namespace ClassroomAi.Core.Feedback
                 .Insert(resolvedStart - clauseStart, suggestion);
             bool isQuestionTagClause = clauseStart > 0 && source[clauseStart - 1] == ',' &&
                 (QuestionTagClauseRegex.IsMatch(clause) || QuestionTagClauseRegex.IsMatch(changedClause));
-            if (!isQuestionTagClause)
+            // Exempt K12 superlative/experience "have never -> have ever" fixes (e.g. "the gentlest man I have never known")
+            // and low-degree comparative fixes ("little -> less", "few -> fewer").
+            bool isSuperlativeNeverToEver =
+                exactOriginal.Equals("never", StringComparison.OrdinalIgnoreCase) &&
+                suggestion.Equals("ever", StringComparison.OrdinalIgnoreCase) &&
+                Regex.IsMatch(clause, @"\b(?:most|best|worst|first|only|[a-z]{3,}est)\b", RegexOptions.IgnoreCase) &&
+                Regex.IsMatch(clause, @"\b(?:have|has|had|['’]ve|['’]d)\b", RegexOptions.IgnoreCase);
+            bool isDegreeComparativeFix =
+                (exactOriginal.Equals("little", StringComparison.OrdinalIgnoreCase) && suggestion.Equals("less", StringComparison.OrdinalIgnoreCase)) ||
+                (exactOriginal.Equals("few", StringComparison.OrdinalIgnoreCase) && suggestion.Equals("fewer", StringComparison.OrdinalIgnoreCase));
+            if (!isQuestionTagClause && !isSuperlativeNeverToEver && !isDegreeComparativeFix)
             {
                 bool originalHasNegation = NegationRegex.IsMatch(clause) || MisspelledNegationRegex.IsMatch(clause) || SemiNegationRegex.IsMatch(clause);
                 bool changedHasNegation = NegationRegex.IsMatch(changedClause) || MisspelledNegationRegex.IsMatch(changedClause) || SemiNegationRegex.IsMatch(changedClause);
                 if (originalHasNegation != changedHasNegation) return true;
             }
-            MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
-            MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
-            if (originalQuantities.Count != suggestedQuantities.Count) return true;
-            for (int index = 0; index < originalQuantities.Count; index++)
-                if (!NormalizeQuantityToken(originalQuantities[index].Value)
-                        .Equals(NormalizeQuantityToken(suggestedQuantities[index].Value), StringComparison.OrdinalIgnoreCase))
-                    return true;
+            bool isOnceUponATimeTypo =
+                exactOriginal.Equals("one", StringComparison.OrdinalIgnoreCase) &&
+                suggestion.Equals("once", StringComparison.OrdinalIgnoreCase) &&
+                source.IndexOf("upon a time", resolvedStart, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!isOnceUponATimeTypo)
+            {
+                MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
+                MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
+                if (originalQuantities.Count != suggestedQuantities.Count) return true;
+                for (int index = 0; index < originalQuantities.Count; index++)
+                    if (!NormalizeQuantityToken(originalQuantities[index].Value)
+                            .Equals(NormalizeQuantityToken(suggestedQuantities[index].Value), StringComparison.OrdinalIgnoreCase))
+                        return true;
+            }
 
             // 1. Reject invalid "Because ..., so ..." -> "Because ..., therefore ..." substitution
             if (exactOriginal.Equals("so", StringComparison.OrdinalIgnoreCase) &&

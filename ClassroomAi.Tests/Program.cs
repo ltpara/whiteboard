@@ -26,6 +26,10 @@ internal static partial class Program
         {
             if (args.Length == 4 && args[0] == "--tutor-eval")
                 return await EvaluateTutorAsync(args[1], args[2], args[3]);
+            if (args.Length == 4 && args[0] == "--translator-eval")
+                return await EvaluateTranslatorAsync(args[1], args[2], args[3], useMarian: false);
+            if (args.Length == 4 && args[0] == "--marian-eval")
+                return await EvaluateTranslatorAsync(args[1], args[2], args[3], useMarian: true);
             int gpuBenchIdx = Array.IndexOf(args, "--gpu-benchmark");
             if (gpuBenchIdx >= 0)
             {
@@ -168,6 +172,74 @@ internal static partial class Program
             TranslationDirection.EnglishToChinese);
         Equal("第一句。第二句。\n第二段。", joinedZh,
             "Same-paragraph Chinese chunks should join directly without inserting newline.");
+
+        // 3c. Short multi-line input preserves each explicit newline paragraph as its own chunk
+        var twoLineChunks = LocalHunyuanTranslationService.SplitIntoParagraphChunks(
+            "第一句很短。\n第二句也很短。", maxCharsPerChunk: 240);
+        True(twoLineChunks.Count == 2 && twoLineChunks[0].StartsNewParagraph && twoLineChunks[1].StartsNewParagraph,
+            "Short newline-delimited paragraphs must remain separate chunks so HY-MT preserves line breaks.");
+
+        // 3d. GrammarSentenceEdits guards: filter optional comma/help-to/ASR-period, allow compound split + adjacent edit
+        True(GrammarSentenceEdits.Align(
+            "I agree that computers are helpful but people should not live through them.",
+            "I agree that computers are helpful, but people should not live through them.").Count == 0,
+            "Optional comma before 'but' must be filtered as stylistic.");
+        True(GrammarSentenceEdits.Align(
+            "It helps us to understand our personal relationships better.",
+            "It helps us understand our personal relationships better.").Count == 0,
+            "Optional 'to' deletion after 'help' must be filtered as stylistic.");
+        True(GrammarSentenceEdits.Align(
+            "I went to the park yesterday",
+            "I went to the park yesterday.").Count == 0,
+            "Appending trailing period to unpunctuated ASR transcript must be ignored.");
+        var splitEdits = GrammarSentenceEdits.Align(
+            "By the way, NewZealand have a cool weather.",
+            "By the way, New Zealand has cool weather.");
+        True(splitEdits.Count > 0 && GrammarCorrectionValidator.Apply("By the way, NewZealand have a cool weather.", splitEdits) ==
+            "By the way, New Zealand has cool weather.",
+            "Compound proper noun split adjacent to verb/article fix must align cleanly.");
+
+        // 3e. Gate false-reject regressions (valid Gemma rewrites previously killed by overly rigid gates)
+        foreach (var (src, prop, expected) in new[] {
+            ("However, he was the gentlest man I have never known.",
+             "However, he was the gentlest man I have ever known.",
+             "However, he was the gentlest man I have ever known."),
+            ("I learned early in life that I had to be more patient and little aggressive.",
+             "I learned early in life that I had to be more patient and less aggressive.",
+             "I learned early in life that I had to be more patient and less aggressive."),
+            ("My school has a unique reputation for their friendliness and the quality of education",
+             "My school has a unique reputation for its friendliness and the quality of education",
+             "My school has a unique reputation for its friendliness and the quality of education"),
+            ("I think that any type of trip is exciting but also have their frustrating moments.",
+             "I think that any type of trip is exciting but also has its frustrating moments.",
+             "I think that any type of trip is exciting but also has its frustrating moments."),
+            ("However, despite the useful of these implications, people should pay attention that Facebook and Twitter could affect their social life by avoid using it most of the time",
+             "However, despite the usefulness of these implications, people should pay attention that Facebook and Twitter could affect their social life by avoiding using them most of the time.",
+             "However, despite the usefulness of these implications, people should pay attention that Facebook and Twitter could affect their social life by avoiding using them most of the time"),
+            ("In conclusion, holidays are very suitable for people in order to heal their problems and stressful life conditions",
+             "In conclusion, holidays are very suitable for people to heal their problems and stressful life conditions.",
+             "In conclusion, holidays are very suitable for people to heal their problems and stressful life conditions"),
+            ("Nothing is impossible in life but not doubt it is not easy to find sincere friends.",
+             "Nothing is impossible in life but it is not easy to find sincere friends.",
+             "Nothing is impossible in life but it is not easy to find sincere friends."),
+            ("In spite of this, summer is a very good moment to enjoy little things life gives us.",
+             "In spite of this, summer is a very good time to enjoy little things life gives us.",
+             "In spite of this, summer is a very good time to enjoy little things life gives us."),
+            ("She started to take consciousness although she couldn't remember.",
+             "She started to regain consciousness although she couldn't remember.",
+             "She started to regain consciousness although she couldn't remember."),
+            ("Different experts had talked about this question and there are so several opinions",
+             "Different experts had talked about this question and there are so many opinions.",
+             "Different experts had talked about this question and there are so many opinions"),
+            ("One upon a time there was a tiger who lives in a forest.",
+             "Once upon a time there was a tiger who lived in a forest.",
+             "Once upon a time there was a tiger who lived in a forest.")
+        })
+        {
+            var gEdits = GrammarSentenceEdits.Align(src, prop);
+            True(gEdits.Count > 0, "Gate must not false-reject valid Gemma rewrite: " + src);
+            Equal(expected, GrammarCorrectionValidator.Apply(src, gEdits), "Gate reconstruction mismatch: " + src);
+        }
 
         // 4. Missing directory returns null cleanly
         True(LocalHunyuanTranslationService.FindModelFile(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))) == null,

@@ -485,11 +485,15 @@ namespace ClassroomAi.Llm
                 // or post-check veto: small models calibrate poorly on single-token OK/ERROR classification,
                 // which previously short-circuited obvious K12 errors and vetoed valid rewrites.
                 string sentence = await GenerateCorrectedSentenceAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(context) &&
-                    sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal))
+                bool stage2Changed = !sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal) &&
+                                     !GrammarSentenceEdits.IsTrivialStylisticDifference(strict.CorrectedText, sentence);
+                if (string.IsNullOrWhiteSpace(context) && !stage2Changed)
+                {
+                    Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=False outcome=strict_only", strict.Corrections.Count);
                     return strict.Corrections;
+                }
 
-                if (!sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal))
+                if (stage2Changed)
                 {
                     // Guard against Stage-2 rewriting an already-correct sentence only by minor style tweaks
                     // (e.g. optional "that" omission, "in summer" -> "in the summer", "that" -> "who" in cleft).
@@ -500,20 +504,25 @@ namespace ClassroomAi.Llm
                         {
                             var remapped = RemapCorrectionsAfterStrict(source, strict.Corrections, deltaEdits);
                             if (remapped.Count > strict.Corrections.Count)
+                            {
+                                Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_delta final={1}", strict.Corrections.Count, remapped.Count);
                                 return remapped;
+                            }
                         }
                     }
 
                     var edits = GrammarSentenceEdits.Align(source, sentence);
                     if (edits.Count > 0)
-                        return PreferStrictExplanations(edits, strict.Corrections);
+                    {
+                        var merged = PreferStrictExplanations(edits, strict.Corrections);
+                        Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_direct final={1}", strict.Corrections.Count, merged.Count);
+                        return merged;
+                    }
                 }
 
-                // Fallback to Stage-3 structured JSON only when:
-                // 1) conversation context is present (pragmatic tense alignment), or
-                // 2) Stage-2 proposed a change that could not be aligned AND strict already flagged nothing
-                //    (skip Stage-3 when Stage-2 tried to rewrite an already-clean sentence into an unaligned paraphrase).
-                bool stage2Changed = !sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal);
+                // Fallback to Stage-3 structured JSON ONLY when conversation context is present (pragmatic tense alignment).
+                // When context is empty, do NOT run Stage-3 recovery on rejected Stage-2 outputs: empirical audits showed
+                // Stage-3 frequently introduces typos or corrupted proper nouns (e.g. "gentleest", "Valencia") and doubles latency.
                 if (!string.IsNullOrWhiteSpace(context))
                 {
                     var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
@@ -521,20 +530,15 @@ namespace ClassroomAi.Llm
                     var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
                     string proposed = GrammarCorrectionValidator.Apply(source, combined);
                     if (proposed != strict.CorrectedText && GrammarSentenceEdits.Align(source, proposed).Count > 0)
+                    {
+                        Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed={1} outcome=stage3_context final={2}", strict.Corrections.Count, stage2Changed, combined.Count);
                         return combined;
-                }
-                else if (stage2Changed && strict.Corrections.Count == 0 && sentence.Length <= source.Length + 40)
-                {
-                    // Stage-2 saw an error we could not align cleanly; let Stage-3 extract pinpoint edits,
-                    // but still reject any single-verb SVA flip on passive "by + plural" subjects.
-                    var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
-                    var legacy = ParseGrammarCorrections(source, response);
-                    var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
-                    string proposed = GrammarCorrectionValidator.Apply(source, combined);
-                    if (proposed != strict.CorrectedText && GrammarSentenceEdits.Align(source, proposed).Count > 0)
-                        return combined;
+                    }
                 }
 
+                Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed={1} outcome={2} final={0} stage2Raw={3}",
+                    strict.Corrections.Count, stage2Changed, stage2Changed ? "stage2_align_rejected" : "strict_only",
+                    stage2Changed ? sentence.Replace("\r", " ").Replace("\n", " ") : "");
                 return strict.Corrections;
             }
             catch (Exception ex) when (!(ex is OperationCanceledException) && !(ex is ObjectDisposedException))
@@ -615,11 +619,11 @@ namespace ClassroomAi.Llm
                 history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
                     "Correct the student's English sentence with the FEWEST necessary edits to fix real K12 exam grammar, spelling, punctuation, collocation, or verb tense errors.\n" +
                     "Strict rules:\n" +
-                    "1. Keep every correct word and standard contraction intact (NEVER expand didn't/don't/can't/won't, NEVER delete optional 'that'/'to all'/'the next', NEVER add 'the' before seasons like 'in summer', NEVER change cleft 'that' to 'who', and NEVER drop 'will' in 'the more ..., the more you will ...').\n" +
-                    "2. Fix real exam errors minimally: 'too much + adj' -> 'much too + adj', 'have gone to' -> 'have been to' (with times/ever), semi-negative/imperative tag questions, 'too ... to do' (drop redundant trailing 'it'), 'so + adj + be + S' inversion, and past-counterfactual 'would/could have done'.\n" +
+                    "1. Keep every correct word, digit, and standard contraction intact (NEVER expand didn't/don't/can't/won't, NEVER spell out digits like '3' -> 'three', NEVER insert or remove optional commas before 'and'/'but' or introductory phrases, NEVER delete optional 'to' in 'help sb to do', NEVER insert or delete optional 'that'/'to all'/'the next', NEVER add 'the' before seasons like 'in summer', NEVER change cleft 'that' to 'who', and NEVER drop 'will' in 'the more ..., the more you will ...').\n" +
+                    "2. Fix real exam errors minimally without paraphrasing valid words: compound word splits ('NewZealand' -> 'New Zealand'), cross-clause verb tense consistency ('there was a tiger who lives' -> 'lived'), 'too much + adj' -> 'much too + adj', 'have gone to' -> 'have been to' (with times/ever), semi-negative/imperative tag questions, 'too ... to do' (drop redundant trailing 'it'), 'so + adj + be + S' inversion, and past-counterfactual 'would/could have done'.\n" +
                     "3. For subject-verb agreement, change the verb rather than the subject. With 'not only A but also B', the verb agrees with B.\n" +
                     "4. If Context is provided, match the verb tense to the time frame of Context without adding extra words.\n" +
-                    "5. If the sentence is already grammatically acceptable, copy it verbatim. Output ONLY the corrected sentence.\n" +
+                    "5. If the student input has no ending punctuation (spoken ASR transcript), do NOT add a trailing period; only fix actual grammar or word errors. If the sentence is already grammatically acceptable, copy it verbatim. Output ONLY the corrected sentence.\n" +
                     "Examples:\n" +
                     "Student: I didn't forget your birthday.\nI didn't forget your birthday.\n" +
                     "Student: It was his teacher that encouraged him.\nIt was his teacher that encouraged him.\n" +

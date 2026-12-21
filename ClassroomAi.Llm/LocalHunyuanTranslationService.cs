@@ -456,16 +456,15 @@ namespace ClassroomAi.Llm
                 string para = rawPara.Trim();
                 if (para.Length == 0) continue;
 
+                // Keep every explicit newline-delimited paragraph as its own translation chunk so
+                // HY-MT1.5 cannot silently collapse multi-line layouts into a single line.
+                FlushCurrent();
                 if (para.Length <= maxCharsPerChunk)
                 {
-                    if (current.Length > 0 && current.Length + 1 + para.Length > maxCharsPerChunk)
-                        FlushCurrent();
-                    if (current.Length > 0) current.Append('\n');
-                    current.Append(para);
+                    result.Add((para, true));
                 }
                 else
                 {
-                    FlushCurrent();
                     // Split overly long single paragraph cleanly on sentence boundaries while marking
                     // continuation slices so joining does not inject hard line breaks mid-paragraph.
                     int start = 0;
@@ -574,7 +573,16 @@ namespace ClassroomAi.Llm
                 .Replace("<｜hy_User｜>", string.Empty)
                 .Replace("<｜hy_begin▁of▁sentence｜>", string.Empty)
                 .Trim();
-            return TranslationTextCleaner.CleanModelOutput(source, cleaned, direction);
+            cleaned = TranslationTextCleaner.CleanModelOutput(source, cleaned, direction);
+            // Single-line chunks must not introduce stray internal newlines.
+            if (source.IndexOf('\n') < 0 && (cleaned.IndexOf('\n') >= 0 || cleaned.IndexOf('\r') >= 0))
+            {
+                string joiner = direction == TranslationDirection.ChineseToEnglish ? " " : string.Empty;
+                cleaned = string.Join(joiner, cleaned.Replace("\r\n", "\n").Replace('\r', '\n')
+                    .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim()));
+            }
+            return cleaned;
         }
 
         private static DefaultSamplingPipeline CreateSampler(float temperature, int topK, float topP, float repeatPenalty)

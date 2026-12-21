@@ -101,33 +101,38 @@ huggingface-cli download --repo-type dataset ehovy/race --local-dir .\.build\ext
 - **快速外部摸底集（v1，合计 440 题）**：日常调优 Prompt / 后处理后 15–25 分钟内可跑完。
 - **全量外部基准集（v2，合计 1,500+ 题）**：用于版本发布前封板验收与跨模型横向对比。
 
-### 4.1 英文翻译评测方案（`ExternalK12Translation.jsonl`，首期建议 200 题）
+### 4.1 英文翻译评测方案（`ExternalK12Translation.jsonl`，首期 200 题，同集对比 Gemma 4 vs HY-MT1.5）
 
 | 分层维度 | 题数 | 语料来源 | 翻译方向 | 核心考察点 |
 | :--- | ---: | :--- | :--- | :--- |
 | **小学～初中基础句** | 60 | `Tatoeba`（按 `ECDICT` `zk` 词表过滤、词长 6–18 词） | 英译汉 30 + 汉译英 30 | 基础时态、常见固定句型、无漏译/错译、口语自然度 |
-| **高中 / 高考句型翻译** | 80 | `AnkiChi_English`（汉译英 50）+ `RACE (middle/high)` 精选单句与短段（英译汉 30） | 汉译英 50 + 英译汉 30 | 从句拆分合并、倒装/强调/非谓语、长难句语序重组 |
-| **跨学科公式与理化术语** | 40 | `MME-SCI`（25）+ `GAOKAO-Math24`（15） | 英译汉 20 + 汉译英 20 | LaTeX/公式符号、物理单位、化学式与数字原样保留，不篡改数值 |
-| **K12 教材与段落排版** | 20 | `overseas-chinese-education-data` / `K12textbook` | 英译汉 10 + 汉译英 10 | 多行结构保真（`LAYOUT`）、无多余解释性前缀/废话泄漏 |
+| **高中 / 高考平行句** | 80 | `AnkiChi_English`（汉译英 50 + 反向英译汉 30，均带权威平行参考译文） | 汉译英 50 + 英译汉 30 | 从句拆分合并、倒装/强调/非谓语、长难句语序重组 |
+| **课堂段落与 K12 教材** | 40 | `overseas-chinese-education-data` / `AnkiChi` 复合长句（均带平行参考译文） | 英译汉 20 + 汉译英 20 | 多句上下文连贯、多行排版保真（`LAYOUT`）、无多余解释性前缀 |
+| **跨学科公式与理化术语** | 20 | `MME-SCI`（12）+ `GAOKAO-Math24`（8） | 英译汉 10 + 汉译英 10 | 公式符号、物理单位、化学式与数字原样保留，不篡改数值 |
+
+> **说明**：
+> - `RACE` 不含中文参考译文，不放入自动计算 `chrF++`/`sacreBLEU` 的主集，可按需作为无参考长难句 LLM-Judge 补充集。
+> - 同一份 `ExternalK12Translation.jsonl` 将通过 `--tutor-eval`（Gemma 4 E2B）、`--translator-eval`（混元 HY-MT1.5-1.8B-Q6_K）及 `--marian-eval`（Marian ONNX）三引擎同集对比。
 
 **清洗与去重规则：**
 1. 与现有 `ClassroomAi.Tests/Data/*.jsonl` 做文本归一化去重，确保 100% 为未见样本（Unseen）。
 2. 剔除含乱码、超长（> 600 字符，避免超出单次课堂短文本场景）或明显机器烂译的脏样本。
-3. 保留完整参考译文（用于 `sacreBLEU` / `chrF++` / LLM-Judge）以及可选的关键采分点 `Answers`（用于 `--tutor-eval` 快速回归）。
+3. 保留完整参考译文（写入 `Reference` 字段并随 `--tutor-eval` 结果落盘，用于 `sacreBLEU` / `chrF++` / 要素保真核对）。
 
-### 4.2 英文语法纠错评测方案（`ExternalK12Grammar.jsonl`，首期建议 240 题）
+### 4.2 英文语法纠错评测方案（`ExternalK12Grammar.jsonl`，首期 240 题）
 
 | 分层维度 | 题数 | 语料来源 | 正/错比例 | 核心考察点 |
 | :--- | ---: | :--- | :--- | :--- |
-| **小学～初中基础纠错（CEFR A）** | 60 | `W&I+LOCNESS`（CEFR-A 子集，过滤含 1–3 处 edits 的句子） | 60 错 | 基础主谓一致、be 动词、单复数、冠词、基础介词、拼写 |
-| **高中进阶纠错（CEFR B）** | 60 | `W&I+LOCNESS`（CEFR-B 子集，含复合句/非谓语/语态错误） | 60 错 | 时态呼应、从句引导词、非谓语、搭配错误、一句多错 |
-| **高考短文改错（段落/多句级）** | 40 | `GAOKAO-Bench` / `AI-Gaokao`（`writing-grammar` 拆句 + 10 篇整段） | 40 错 | 跨句时态一致性、代词指代一致、多处错误不漏改且不破坏原意 |
-| **无错句守门集（防过纠）** | 60 | `LOCNESS`（母语者无错句 30）+ `W&I` 无编辑原句（30） | 60 正 | **严测误报率（False Positive / Over-Correction）**，确保学生写对时不乱改 |
-| **流利度与中式表达改写** | 20 | `JFLEG`（4 参考改写） | 20 错 | 单独统计：评估模型在非严格语法错但表达生硬时的处理倾向（是否过度改写或刚好自然） |
+| **小学～初中基础纠错（CEFR A）** | 50 | `W&I+LOCNESS` **dev 集**（CEFR-A 子集，经 detokenize 还原，含 1–3 处 edits） | 50 错 | 基础主谓一致、be 动词、单复数、冠词、基础介词、拼写 |
+| **高中进阶纠错（CEFR B）** | 50 | `W&I+LOCNESS` **dev 集**（CEFR-B 子集，经 detokenize 还原） | 50 错 | 时态呼应、从句引导词、非谓语、搭配错误、一句多错 |
+| **高考短文改错（拆句 + Context）** | 40 | `GAOKAO-Bench` / `AI-Gaokao` 拆分为单句（其中 15 题保留前句作为 `Context`） | 40 错 | 单句与跨句时态呼应、固定搭配、避免撞上 `Align()` 512 字符/16 编辑上限 |
+| **中国学生高频错句与口语 ASR 场景** | 40 | 高考/中考真实错句提取 + 去标点/小写 ASR 风格变体（其中含反污染微扰样本） | 40 错 | 中式英语典型错误（`although...but`、`very like`、无主句等）及口语无标点鲁棒性 |
+| **无错句守门集（防过纠）** | 60 | `LOCNESS`（母语者无错句 30）+ `W&I dev` 无编辑原句（30，均 detokenize） | 60 正 | **严测误报率（False Positive / Over-Correction）**，确保学生写对时不乱改 |
 
 **特别约束（针对 `LocalEnglishTutorService` 业务特性）：**
-- 重点检查 `GrammarCorrectionValidator.KeepMatchingRanges` 与 `Apply` 一致性（避免出现 `RANGES_OR_ID` 定位错位）。
-- 重点统计 `Local grammar fallback` 触发比例（区分是 Gemma 本体纠对，还是触发了离线规则兜底）。
+- **数据预处理硬要求**：BEA-2019 仅从 `dev` / `train` 抽取（官方 `test` 无参考答案），且必须先做 **detokenize** 还原标点空格，避免原生 M2 空格分词触发大量标点误报。
+- **规则层与模型层拆解**：通过 `LocalEnglishTutorService` 输出的 `GrammarTrace:` 诊断日志，拆分统计 `strict` 规则命中率、Stage-2 采纳率、Stage-3 恢复率以及 **Stage-2 被 `GrammarSentenceEdits.Align` 静默拒收率（`stage2_align_rejected`）**。
+- **`JFLEG` 定位**：与本引擎“最小必要编辑”目标相反，不纳入主评分集，仅按需作为独立流利度观测项。
 
 ---
 
@@ -135,35 +140,36 @@ huggingface-cli download --repo-type dataset ehovy/race --local-dir .\.build\ext
 
 由于外部真实语料的翻译与纠错通常存在**多解性**（例如同一中文句子有多种地道英文译法，同一病句也有不止一种合理修法），不能只依赖精确字符串匹配，需采用 **“项目内自动化回归 + 外部标准 NLP 评分” 双轨制**：
 
-### 5.1 轨道 A：直接复用 `ClassroomAi.Tests --tutor-eval`（工程可用性与快速回归）
+### 5.1 轨道 A：直接复用 `ClassroomAi.Tests`（工程可用性与快速回归）
 
-对应 [ClassroomAi.Tests/TutorEvaluation.cs](file:///d:/whiteboard/ClassroomAi.Tests/TutorEvaluation.cs) 的现有输出字段与错误分类：
+对应 [ClassroomAi.Tests/TutorEvaluation.cs](file:///d:/whiteboard/ClassroomAi.Tests/TutorEvaluation.cs) 的输出字段与错误分类（外部语料准确度以轨道 B 为主，轨道 A 聚焦工程红线，不拿单参考精确匹配率当最终准确度）：
 
 | 维度 | 关注指标 | 计算方式 | 建议参考门槛（E2B-Q4_K_M） |
 | :--- | :--- | :--- | :--- |
 | **工程稳定性** | `RANGES_OR_ID` / 异常率 | 定位错误与超时异常占比 | **0%**（红线） |
-| **规则回退率** | `FALLBACK` 占比 | 触发 `Local grammar fallback:` 的样本占比 | **≤ 5%**（过高说明模型输出格式不稳定） |
+| **异常规则回退率** | `FALLBACK` 占比 | 触发 `Local grammar fallback:` 的样本占比 | **≤ 2%** |
+| **静默对齐拒收率** | `stage2_align_rejected` 占比 | `GrammarTrace:` 中 Stage-2 被 `Align()` 静默拒收的占比 | **≤ 8%**（用于拆分规则层 vs 模型本体贡献） |
 | **格式/语种洁净度** | `LAYOUT` + `CHINESE_LEAK` / 输出校验失败率 | `ValidateTranslationOutput` + 换行符序列一致率 | **≥ 98%** |
 | **过纠守门率** | `FALSE_POSITIVE` 率（仅无错句守门集） | 无错句被误改的比例 | **≤ 8%**（理想目标 ≤ 5%） |
-| **推理延迟** | 单句中位数 / P95 耗时 | `elapsedMs` 统计 | 记录基线，监控不劣化 |
+| **推理延迟** | 单句中位数 / P95 耗时 | `elapsedMs` 统计（标明 Vulkan GPU 或 CPU 线程数） | 记录基线，监控不劣化（Vulkan GPU 约 5–15 分钟，纯 CPU 约 35–60 分钟） |
 
 ### 5.2 轨道 B：外部标准 NLP 离线评分脚本（客观准确度摸底）
 
-对 `--tutor-eval` 输出的 JSONL 结果文件（含 `Source`、`actual`、`edits`、`Reference`），用 Python 脚本计算客观指标：
+对输出 JSONL 结果文件（已包含 `Source`、`actual`、`edits`、`Reference`、`diagnostics`），用 Python 脚本计算客观指标：
 
 #### 1. 英文纠错（GEC）客观指标
-- **ERRANT Span-level Precision / Recall / $F_{0.5}$**（核心主指标）：
+- **ERRANT Span-level Precision / Recall / $F_{0.5}$**（核心主指标，参考区间：2B 量化模型在未见外部集目标 $F_{0.5} \ge 0.50$、Precision $\ge 0.60$）：
   - GEC 场景强调“宁缺毋滥、不要把学生对的改错”，因此使用 $F_{0.5}$：
     $$F_{0.5} = \frac{(1 + 0.5^2) \cdot P \cdot R}{0.5^2 \cdot P + R}$$
   - **错误类型分桶报告**：利用 ERRANT 的 25 类标签（如 `R:VERB:TENSE`、`R:VERB:SVA`、`M:DET`、`R:PREP`、`R:SPELL`、`R:WO` 等），直接定位 Gemma 在哪几类 K12 语法点上召回最低或误改最多。
-- **GLEU（仅 JFLEG 子集）**：多参考流利度评测标准指标。
-- **无错句保持率（True Negative Rate）**：在 60 题无错句中 `actual == Source` 的比例。
+- **无错句保持率（True Negative Rate）**：在 60 题无错句中 `actual == Source` 的比例（目标 $\ge 92\%$）。
+- **规则层 vs 模型层归因**：根据 `GrammarTrace:` 分别统计 `strict_only`、`stage2_delta`、`stage2_direct`、`stage3_*`、`stage2_align_rejected` 占比。
 
-#### 2. 英文翻译（MT）客观指标
+#### 2. 英文翻译（MT）客观指标（Gemma 4 vs HY-MT1.5 vs Marian 同集对比）
 - **chrF++ 与 sacreBLEU**（双向分别统计 En→Zh / Zh→En）：
-  - En→Zh 使用 `sacrebleu --tokenize zh`，Zh→En 使用标准 `13a` 分词，同时汇报 `chrF++`（对形态变化和短句更稳健）。
+  - En→Zh 使用 `sacrebleu --tokenize zh`，Zh→En 使用标准 `13a` 分词，同时汇报 `chrF++`（对形态变化和短句更稳健；参考基线：K12 平行句 `chrF++ ≥ 55`）。
 - **学科要素保真率（Rule-based Check）**：针对 `MME-SCI` / `GAOKAO-Math24`，自动抽取数字、化学式、单位、公式变量，核对译文保留率（目标 ≥ 99%）。
-- **LLM-as-a-Judge 抽检或全量打分（1–5 分制）**：使用高能力模型按统一 rubric 对每条译文打出 4 项子分（语义忠实度、目标语流畅度、K12 词汇/句型适切度、无幻觉/无多余说明），输出低分错题本（≤ 3 分）供人工复盘。
+- **低分错题本**：自动输出各引擎 `chrF++` 最低的 Top-20 样例供人工或强模型复盘。
 
 ---
 
@@ -202,18 +208,29 @@ huggingface-cli download --repo-type dataset ehovy/race --local-dir .\.build\ext
 2. **Step 2 — 清洗与分层抽样**：编写转换脚本（建议放 `scripts/build_external_k12_eval.py`），完成去重、难度分桶，生成：
    - `ClassroomAi.Tests\Data\ExternalK12Translation.jsonl`（200 题）
    - `ClassroomAi.Tests\Data\ExternalK12Grammar.jsonl`（240 题）
-3. **Step 3 — 跑 Gemma 端到端推理**：
+3. **Step 3 — 跑 Gemma 4 与混元 HY-MT1.5 端到端推理**：
    ```powershell
-   # 1. 跑外部 K12 英文翻译评测
+   # 1. 跑外部 K12 英文翻译评测（Gemma 4 E2B）
    .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
-     --tutor-eval D:\Models\ClassroomAi\Tutor `
-     .\ClassroomAi.Tests\Data\ExternalK12Translation.jsonl `
-     .\.build\eval-external-translation.jsonl
+     --tutor-eval D:\models\ClassroomAi\Tutor `
+     .\ClassroomAi.Tests\Data\External\ExternalK12Translation.jsonl `
+     .\.build\eval-external-translation-gemma.jsonl
 
-   # 2. 跑外部 K12 英文纠错评测
+   # 2. 同集对比混元 HY-MT1.5-1.8B-Q6_K 与离线 Marian
    .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
-     --tutor-eval D:\Models\ClassroomAi\Tutor `
-     .\ClassroomAi.Tests\Data\ExternalK12Grammar.jsonl `
-     .\.build\eval-external-grammar.jsonl
+     --translator-eval D:\models\ClassroomAi\Translator `
+     .\ClassroomAi.Tests\Data\External\ExternalK12Translation.jsonl `
+     .\.build\eval-external-translation-hymt.jsonl
+
+   .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
+     --marian-eval D:\models\Translation `
+     .\ClassroomAi.Tests\Data\External\ExternalK12Translation.jsonl `
+     .\.build\eval-external-translation-marian.jsonl
+
+   # 3. 跑外部 K12 英文纠错评测（Gemma 4 E2B）
+   .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
+     --tutor-eval D:\models\ClassroomAi\Tutor `
+     .\ClassroomAi.Tests\Data\External\ExternalK12Grammar.jsonl `
+     .\.build\eval-external-grammar-gemma.jsonl
    ```
 4. **Step 4 — 双轨汇总与错因分析**：运行离线评分脚本（ERRANT + sacreBLEU/chrF++ + 过纠率/回退率统计），输出按学段与错误类型拆分的摸底报告，指导后续 Prompt 优化、规则补丁或模型选型。
