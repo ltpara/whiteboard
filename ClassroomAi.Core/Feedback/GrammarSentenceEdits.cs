@@ -211,6 +211,17 @@ namespace ClassroomAi.Core.Feedback
                 string original = source.Substring(offset, a[i - 1].Index + a[i - 1].Length - offset);
                 string replacement = proposal.Substring(b[target].Index, b[j - 1].Index + b[j - 1].Length - b[target].Index);
                 if (source.Contains("’") && !source.Contains("'")) replacement = replacement.Replace('\'', '’');
+                // Guard against adding a stray space before punctuation when anchoring a pure insertion
+                // (e.g. "dancing and to swim" -> "dancing , and swimming").
+                if (replacement.Length > 0 && (replacement[0] == ',' || replacement[0] == '.' || replacement[0] == ';' || replacement[0] == ':' || replacement[0] == '?' || replacement[0] == '!') &&
+                    offset > 0 && char.IsWhiteSpace(source[offset - 1]))
+                {
+                    int prevStart = offset - 1;
+                    while (prevStart > 0 && char.IsWhiteSpace(source[prevStart - 1])) prevStart--;
+                    int extend = offset - prevStart;
+                    offset = prevStart;
+                    original = source.Substring(offset, original.Length + extend);
+                }
                 var (category, reason) = Explain(original, replacement);
                 var edit = GrammarCorrectionValidator.LocateAndNormalize(source, offset, original.Length, original, replacement, category, reason);
                 if (edit == null) return none;

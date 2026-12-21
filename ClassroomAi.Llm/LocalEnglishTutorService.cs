@@ -491,22 +491,22 @@ namespace ClassroomAi.Llm
 
                 if (!sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal))
                 {
-                    var edits = GrammarSentenceEdits.Align(source, sentence);
-                    if (edits.Count > 0)
-                        return PreferStrictExplanations(edits, strict.Corrections);
-
-                    // If Stage-2 delta is valid relative to strict.CorrectedText (e.g. slight boundary
-                    // shift against source), try aligning on strict.CorrectedText when strict had no edits.
+                    // Guard against Stage-2 rewriting an already-correct sentence only by minor style tweaks
+                    // (e.g. optional "that" omission, "in summer" -> "in the summer", "that" -> "who" in cleft).
                     if (strict.Corrections.Count > 0)
                     {
                         var deltaEdits = GrammarSentenceEdits.Align(strict.CorrectedText, sentence);
                         if (deltaEdits.Count > 0)
                         {
                             var remapped = RemapCorrectionsAfterStrict(source, strict.Corrections, deltaEdits);
-                            if (remapped.Count > 0)
+                            if (remapped.Count > strict.Corrections.Count)
                                 return remapped;
                         }
                     }
+
+                    var edits = GrammarSentenceEdits.Align(source, sentence);
+                    if (edits.Count > 0)
+                        return PreferStrictExplanations(edits, strict.Corrections);
                 }
 
                 // Fallback to Stage-3 structured JSON when:
