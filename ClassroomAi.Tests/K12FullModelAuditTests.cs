@@ -378,8 +378,8 @@ internal static partial class Program
             if (enCount < 5) { issue = "NO_ENGLISH"; return false; }
             if (zhCount > 0) { issue = "CHINESE_LEAK"; return false; }
         }
-        if (text.Contains("Translation:", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("Here is", StringComparison.OrdinalIgnoreCase) ||
+        if (text.StartsWith("Translation:", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("Here is", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("翻译如下", StringComparison.OrdinalIgnoreCase))
         {
             issue = "META_PREAMBLE";

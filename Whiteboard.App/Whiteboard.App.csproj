@@ -75,6 +75,9 @@
       <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.cpu/0.30.0/LLamaSharpRuntimes/win-x64/native/**/*.dll">
         <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
       </ClassroomAiLlmNativeDependency>
+      <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.vulkan.windows/0.30.0/LLamaSharpRuntimes/win-x64/native/**/*.dll">
+        <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </ClassroomAiLlmNativeDependency>
     </ItemGroup>
     <Copy SourceFiles="@(ClassroomAiNativeDependency)" DestinationFolder="$(TargetDir)"
           SkipUnchangedFiles="true" />

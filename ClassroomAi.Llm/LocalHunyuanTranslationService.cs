@@ -72,21 +72,35 @@ namespace ClassroomAi.Llm
         private readonly string _modelDirectory;
         private readonly int _threads;
         private readonly uint _contextSize;
+        private readonly LlamaAcceleratorMode _acceleratorMode;
+        private readonly int? _gpuLayerCount;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private readonly object _disposeLock = new object();
         private LLamaWeights _model;
         private ModelParams _modelParameters;
+        private LlamaModelExecutionInfo _executionInfo;
         private Task _disposeTask;
         private int _disposeRequested;
 
-        public LocalHunyuanTranslationService(string modelDirectory, int numberOfThreads = 6, uint contextSize = 1024)
+        public LlamaModelExecutionInfo ActiveExecutionInfo => _executionInfo;
+
+        public LocalHunyuanTranslationService(
+            string modelDirectory,
+            int numberOfThreads = 6,
+            uint contextSize = 1024,
+            LlamaAcceleratorMode acceleratorMode = LlamaAcceleratorMode.Auto,
+            int? gpuLayerCount = null)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("Translator model directory is required.", nameof(modelDirectory));
+            if (gpuLayerCount.HasValue && (gpuLayerCount.Value < 0 || gpuLayerCount.Value > 1000))
+                throw new ArgumentOutOfRangeException(nameof(gpuLayerCount));
             _modelDirectory = Path.GetFullPath(modelDirectory);
             _threads = Math.Max(1, Math.Min(16, numberOfThreads));
             _contextSize = Math.Max(512u, Math.Min(4096u, contextSize));
+            _acceleratorMode = acceleratorMode;
+            _gpuLayerCount = gpuLayerCount;
         }
 
         /// <summary>
@@ -573,14 +587,18 @@ namespace ClassroomAi.Llm
             if (string.IsNullOrWhiteSpace(modelPath))
                 throw new TranslationResourceException("未找到本地 HY-MT1.5 翻译模型文件：" + _modelDirectory);
 
-            _modelParameters = new ModelParams(modelPath)
-            {
-                ContextSize = _contextSize,
-                GpuLayerCount = 0,
-                Threads = _threads,
-                BatchThreads = _threads
-            };
-            _model = LLamaWeights.LoadFromFile(_modelParameters);
+            _model = LlamaBackendRuntime.LoadModelWithFallback(
+                modelPath,
+                _contextSize,
+                _threads,
+                _acceleratorMode,
+                _gpuLayerCount,
+                retainInitialContext: false,
+                out ModelParams parameters,
+                out _,
+                out LlamaModelExecutionInfo executionInfo);
+            _modelParameters = parameters;
+            _executionInfo = executionInfo;
         }
 
         private void ThrowIfDisposed()

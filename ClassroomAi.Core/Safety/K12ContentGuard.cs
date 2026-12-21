@@ -38,9 +38,10 @@ namespace ClassroomAi.Core.Safety
     /// </summary>
     public static class K12ContentGuard
     {
-        // Word-boundary English unsafe / profane / age-inappropriate terms (avoids substring false positives like "class", "assistant", "hello")
+        // Word-boundary English unsafe / profane / age-inappropriate terms (avoids substring false positives
+        // like "class", "assistant", "hello", and academic K12 terms like "weed", "naked eye", "murder mystery")
         private static readonly Regex EnglishSensitiveRegex = new Regex(
-            @"\b(?:fuck(?:ing|ed|er|s)?|shit(?:ty|ting|s)?|bitch(?:es|ing)?|bastard|asshole|dick(?:head)?|pussy|cunt|slut|whore|porn(?:ography)?|hentai|nude|naked|sex(?:ual|y)?|rape|molest|cocaine|heroin|methamphetamine|marijuana|weed|gambling|casino|suicide|kill\s+myself|kill\s+yourself|murder|terrorist|bomb\s+making)\b",
+            @"\b(?:fuck(?:ing|ed|er|s)?|shit(?:ty|ting|s)?|bitch(?:es|ing)?|bastard|asshole|dick(?:head)?|pussy|cunt|slut|whore|porn(?:ography)?|hentai|nude|sex(?:ual|y)?|rape|molest|cocaine|heroin|methamphetamine|marijuana|gambling|casino|suicide|kill\s+myself|kill\s+yourself|terrorist|bomb\s+making)\b",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         // Explicit Chinese profanity / violence / adult / gambling / self-harm phrases unsuitable for K12 classroom screens
@@ -57,7 +58,7 @@ namespace ClassroomAi.Core.Safety
 
         private static readonly HashSet<string> ValidShortAsrTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "i", "a", "hi", "no", "ok", "oh", "go", "do", "we", "he", "me", "my", "up", "in", "on", "to", "so", "am", "is",
+            "i", "a", "b", "c", "d", "hi", "no", "ok", "oh", "go", "do", "we", "he", "me", "my", "up", "in", "on", "to", "so", "am", "is",
             "好", "是", "不", "对", "嗯", "行", "看", "听", "说", "读", "写", "走", "来", "去", "吃", "喝", "玩"
         };
 

@@ -421,7 +421,9 @@ namespace ClassroomAi.Core.Feedback
             if (RuleBasedGrammarFeedbackService.IsProtectedModelCorrection(source, resolvedStart, exactOriginal.Length, suggestion))
                 return true;
             // Compare within the affected clause so correcting a double negative
-            // can retain the clause's remaining negation.
+            // can retain the clause's remaining negation. Exempt question-tag tails
+            // (e.g. "He hardly goes out, doesn't he?" -> "does he?") and semi-negative
+            // double-negation fixes (e.g. "Unless you don't hurry" -> "Unless you hurry").
             int clauseStart = resolvedStart;
             while (clauseStart > 0 && ".!?;,\r\n".IndexOf(source[clauseStart - 1]) < 0) clauseStart--;
             int clauseEnd = resolvedStart + exactOriginal.Length;
@@ -429,14 +431,20 @@ namespace ClassroomAi.Core.Feedback
             string clause = source.Substring(clauseStart, clauseEnd - clauseStart);
             string changedClause = clause.Remove(resolvedStart - clauseStart, exactOriginal.Length)
                 .Insert(resolvedStart - clauseStart, suggestion);
-            bool originalHasNegation = NegationRegex.IsMatch(clause) || MisspelledNegationRegex.IsMatch(clause);
-            bool changedHasNegation = NegationRegex.IsMatch(changedClause) || MisspelledNegationRegex.IsMatch(changedClause);
-            if (originalHasNegation != changedHasNegation) return true;
+            bool isQuestionTagClause = clauseStart > 0 && source[clauseStart - 1] == ',' &&
+                (QuestionTagClauseRegex.IsMatch(clause) || QuestionTagClauseRegex.IsMatch(changedClause));
+            if (!isQuestionTagClause)
+            {
+                bool originalHasNegation = NegationRegex.IsMatch(clause) || MisspelledNegationRegex.IsMatch(clause) || SemiNegationRegex.IsMatch(clause);
+                bool changedHasNegation = NegationRegex.IsMatch(changedClause) || MisspelledNegationRegex.IsMatch(changedClause) || SemiNegationRegex.IsMatch(changedClause);
+                if (originalHasNegation != changedHasNegation) return true;
+            }
             MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
             MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
             if (originalQuantities.Count != suggestedQuantities.Count) return true;
             for (int index = 0; index < originalQuantities.Count; index++)
-                if (!originalQuantities[index].Value.Equals(suggestedQuantities[index].Value, StringComparison.OrdinalIgnoreCase))
+                if (!NormalizeQuantityToken(originalQuantities[index].Value)
+                        .Equals(NormalizeQuantityToken(suggestedQuantities[index].Value), StringComparison.OrdinalIgnoreCase))
                     return true;
 
             // 1. Reject invalid "Because ..., so ..." -> "Because ..., therefore ..." substitution
@@ -512,13 +520,39 @@ namespace ClassroomAi.Core.Feedback
             @"\b(?:not|no|never|neither|nothing|nobody|nowhere|without|cannot|dunno|dont|doesnt|didnt|cant|wont|isnt|arent|wasnt|werent|hasnt|havent|hadnt|shouldnt|wouldnt|couldnt|mustnt|aint)\b|\b[a-z]+n['’]t\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex SemiNegationRegex = new Regex(
+            @"\b(?:unless|hardly|seldom|rarely|scarcely|barely|little|few)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex QuestionTagClauseRegex = new Regex(
+            @"^\s*(?:is|isn['’]t|are|aren['’]t|was|wasn['’]t|were|weren['’]t|do|don['’]t|does|doesn['’]t|did|didn['’]t|have|haven['’]t|has|hasn['’]t|had|hadn['’]t|will|won['’]t|would|wouldn['’]t|can|can['’]t|could|couldn['’]t|shall|shan['’]t|should|shouldn['’]t|must|mustn['’]t)\s+(?:i|you|he|she|it|we|they|there)\s*\??\s*$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex MisspelledNegationRegex = new Regex(
             @"\b(?:(?:ca|do|does|did|is|are|was|were|has|have|had|will|would|could|should|must)n?ot|dosent|dosn['’]?t|doesen['’]?t|doesent|doens['’]?t|doenst|doen['’]?t|doent|didin['’]?t|didint|din['’]t|cann['’]?t|cna['’]?t|cnat|woudn['’]?t|woudnt|coudn['’]?t|coudnt|shoudn['’]?t|shoudnt|wasent|isent|hasent|hadent|mustent|wonnt|donnt|noone|nevr|nevver|nver|nothng|nothig|notihng|nobdy|noboby|nowhre|wihtout|wihout|withot|neiter|niether)\b|\b[a-z]+(?:['’]nt|ns['’]t)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex QuantityRegex = new Regex(
-            @"\b(?:\d+(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b",
+            @"\b(?:\d+(?:\.\d+)?|zero|one|first|two|second|three|third|four|fourth|five|fifth|six|sixth|seven|seventh|eight|eighth|nine|ninth|ten|tenth|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static string NormalizeQuantityToken(string value)
+        {
+            switch ((value ?? string.Empty).ToLowerInvariant())
+            {
+                case "one": case "first": return "1";
+                case "two": case "second": return "2";
+                case "three": case "third": return "3";
+                case "four": case "fourth": return "4";
+                case "five": case "fifth": return "5";
+                case "six": case "sixth": return "6";
+                case "seven": case "seventh": return "7";
+                case "eight": case "eighth": return "8";
+                case "nine": case "ninth": return "9";
+                case "ten": case "tenth": return "10";
+                default: return value ?? string.Empty;
+            }
+        }
 
         private static readonly string[] EllipticalCopulaPrefixes =
         {

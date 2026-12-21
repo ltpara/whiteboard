@@ -16,6 +16,7 @@ internal sealed class TutorHost : IProgress<string>
     public static async Task<int> RunAsync(string modelDirectory, bool loadDedicatedTranslator = true)
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        LlamaBackendRuntime.EnsureBackendConfigured(LlamaAcceleratorMode.Auto);
         using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
         service.WarmUpInBackground();
         string parentDir = Path.GetDirectoryName(Path.GetFullPath(modelDirectory));
@@ -44,6 +45,7 @@ internal sealed class TutorHost : IProgress<string>
     public static async Task<int> RunTranslatorOnlyAsync(string translatorDirectory)
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        LlamaBackendRuntime.EnsureBackendConfigured(LlamaAcceleratorMode.Auto);
         using var dedicatedTranslator = new LocalHunyuanTranslationService(translatorDirectory);
         dedicatedTranslator.WarmUpInBackground();
         string line;
@@ -114,7 +116,15 @@ internal sealed class TutorHost : IProgress<string>
             if (input.TryGetProperty("WarmUp", out _))
             {
                 await service.WarmUpAsync(token);
-                Send(new { Ready = true });
+                var exec = service.ActiveExecutionInfo;
+                if (exec != null)
+                    Console.Error.WriteLine("[TutorHost] Local tutor backend: " + exec.Summary);
+                Send(new
+                {
+                    Ready = true,
+                    IsGpu = exec?.IsUsingGpu ?? false,
+                    Device = exec?.Summary ?? "CPU"
+                });
             }
             else if (input.TryGetProperty("ProbeGrammarLogit", out var probeText))
             {

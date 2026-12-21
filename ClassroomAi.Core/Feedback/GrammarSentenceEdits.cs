@@ -5,84 +5,151 @@ using System.Text.RegularExpressions;
 
 namespace ClassroomAi.Core.Feedback
 {
-    /// <summary>Aligns a minimally corrected sentence to immutable learner text. Rejects the entire proposal on unsafe edits.</summary>
+    /// <summary>Aligns a minimally corrected sentence to immutable learner text. Rejects the entire proposal only on unsafe semantic/numeric mutations.</summary>
     public static class GrammarSentenceEdits
     {
-        private static readonly Regex Tokens = new Regex(@"[A-Za-z]+(?:['’][A-Za-z]+)*|\d+(?:[.,]\d+)*|[^\s]", RegexOptions.Compiled);
-        private static readonly Regex Protected = new Regex(
-            @"\d+(?:[.,]\d+)*|\b(?:I|we|you|he|she|it|they|never|rarely|seldom|always|only|all|none|every|each|must|can|could|would|should|may|might|and|or|but|because|if|unless|before|after|more|less|kg|km|cm|mm|ml)\b|[^a-zA-Z\d\s'’]", RegexOptions.IgnoreCase);
-        private static readonly Regex Frame = new Regex(@"^(?:can|could|would|will) you (?:please )?(?:tell|show) me\b|^do you (?:know|remember)\b|^I (?:wonder|know)\b", RegexOptions.IgnoreCase);
-        private static readonly Regex FunctionWord = new Regex(@"^(?:a|an|the|to|in|on|at|by|of|for|from|with|about|as|some|any|do|did|does|be|is|are|was|were|am|been|being|have|has|had|that|which|who|whom|whose|where|when|how|what|why|my|mine|your|yours|his|her|hers|their|theirs|our|ours|so|such|than|whether|if|it)$", RegexOptions.IgnoreCase);
+        private static readonly Regex Tokens = new Regex(@"[A-Za-z]+(?:['’][A-Za-z]*)*|\d+(?:[.,]\d+)*|[^\s]", RegexOptions.Compiled);
+        // Protect only invariants that grammar correction must never silently corrupt:
+        // numbers, physical measurement units, and pronoun person/gender identity.
+        private static readonly Regex ProtectedNumberOrUnit = new Regex(
+            @"\d+(?:[.,]\d+)*|\b(?:kg|km|cm|mm|ml|mg|km/h|m/s)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex ProtectedPronoun = new Regex(
+            @"\b(?:I|me|my|mine|myself|we|us|our|ours|ourselves|you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|they|them|their|theirs|themselves)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex Frame = new Regex(@"^(?:can|could|would|will) you (?:please )?(?:tell|show) me\b|^do you (?:know|remember)\b|^I (?:wonder|know)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // Closed-class grammatical words (articles, prepositions, auxiliaries, modals, conjunctions,
+        // pronouns, determiners, particles, common grammatical adverbs) that grammar fixes may freely insert, delete, or adjust.
+        private static readonly Regex ClosedClassWord = new Regex(
+            @"^(?:a|an|the|to|in|on|at|by|of|for|from|with|about|as|into|onto|over|under|through|between|among|during|until|till|before|after|across|along|around|against|without|within|behind|beside|besides|near|off|out|up|down|away|back|again|" +
+            @"some|any|no|not|none|neither|either|both|all|every|each|other|another|others|else|much|many|few|little|more|most|less|least|enough|too|very|so|such|quite|rather|almost|already|yet|still|just|ever|never|always|often|sometimes|seldom|rarely|hardly|barely|scarcely|also|only|even|here|there|ago|soon|long|once|twice|" +
+            @"do|did|does|don't|doesn't|didn't|be|is|are|was|were|am|been|being|isn't|aren't|wasn't|weren't|have|has|had|having|haven't|hasn't|hadn't|" +
+            @"will|would|shall|should|can|could|may|might|must|won't|wouldn't|shan't|shouldn't|can't|cannot|couldn't|mightn't|mustn't|needn't|ought|" +
+            @"that|which|who|whom|whose|where|when|how|what|why|whether|if|unless|although|though|because|since|while|whereas|and|or|but|nor|than|however|therefore|otherwise|instead|" +
+            @"i|me|my|mine|myself|we|us|our|ours|ourselves|you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|they|them|their|theirs|themselves|this|that|these|those|one|ones|lot|lots|able|better|forward)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PunctuationOnly = new Regex(@"^[^a-zA-Z\d]+$", RegexOptions.Compiled);
+        private static readonly HashSet<(string, string)> AntonymBlockPairs = new HashSet<(string, string)>
+        {
+            ("like", "hate"), ("hate", "like"), ("love", "hate"), ("hate", "love"),
+            ("yes", "no"), ("no", "yes"), ("true", "false"), ("false", "true"),
+            ("buy", "sell"), ("sell", "buy"), ("bought", "sold"), ("sold", "bought"),
+            ("open", "close"), ("close", "open"), ("opened", "closed"), ("closed", "opened"),
+            ("start", "stop"), ("stop", "start"), ("begin", "end"), ("end", "begin"),
+            ("happy", "sad"), ("sad", "happy"), ("hot", "cold"), ("cold", "hot"),
+            ("big", "small"), ("small", "big"), ("fast", "slow"), ("slow", "fast"),
+            ("old", "young"), ("young", "old"), ("new", "old"), ("rich", "poor"), ("poor", "rich"),
+            ("right", "wrong"), ("wrong", "right"), ("win", "lose"), ("lose", "win"),
+            ("pass", "fail"), ("fail", "pass"), ("agree", "disagree"), ("disagree", "agree")
+        };
         private static readonly HashSet<(string, string)> ConfusableWordPairs = new HashSet<(string, string)>
         {
-            ("borrow", "lend"), ("borrowed", "lent"), ("say", "tell"), ("said", "told"),
+            ("borrow", "lend"), ("borrowed", "lent"), ("lend", "borrow"), ("lent", "borrowed"),
+            ("say", "tell"), ("said", "told"), ("speak", "talk"), ("talk", "speak"),
+            ("tell", "say"), ("told", "said"), ("speak", "say"), ("talk", "tell"),
             ("very", "much"), ("very", "far"), ("if", "whether"), ("because", "why"),
             ("will", "would"), ("can", "could"), ("may", "might"), ("shall", "should"),
-            ("another", "other"), ("other", "another"), ("hear", "listen"), ("look", "see")
+            ("another", "other"), ("other", "another"), ("hear", "listen"), ("look", "see"),
+            ("see", "watch"), ("watch", "see"), ("see", "read"), ("look", "read"),
+            ("eat", "take"), ("ate", "took"), ("open", "turn"), ("close", "turn"),
+            ("big", "heavy"), ("high", "expensive"), ("high", "tall"), ("tall", "high"),
+            ("make", "take"), ("made", "took"), ("make", "do"), ("do", "make"),
+            ("bring", "take"), ("take", "bring"), ("brought", "took"), ("took", "brought"),
+            ("win", "beat"), ("won", "beat"), ("beat", "win"),
+            ("rob", "steal"), ("robbed", "stole"), ("wear", "put"), ("dress", "wear"),
+            ("accept", "except"), ("except", "accept"), ("affect", "effect"), ("effect", "affect"),
+            ("alone", "lonely"), ("lonely", "alone"), ("alive", "living"), ("living", "alive"),
+            ("arrive", "reach"), ("reach", "arrive"), ("fit", "suit"), ("hope", "wish"),
+            ("job", "work"), ("home", "house"), ("problem", "question"), ("voice", "sound"),
+            ("trip", "travel"), ("journey", "trip"), ("price", "cost"),
+            ("spend", "cost"), ("spends", "costs"), ("spent", "cost"),
+            ("spend", "take"), ("spends", "takes"), ("spent", "took"),
+            ("good", "well"), ("well", "good"), ("good", "best"), ("good", "better"),
+            ("bad", "worst"), ("bad", "worse"), ("bad", "badly"),
+            ("whether", "weather"), ("weather", "whether"),
+            ("since", "for"), ("for", "since"), ("ago", "before"), ("before", "ago"),
+            ("one", "first"), ("two", "second"), ("three", "third"), ("four", "fourth"),
+            ("five", "fifth"), ("six", "sixth"), ("seven", "seventh"), ("eight", "eighth"),
+            ("nine", "ninth"), ("ten", "tenth"),
+            ("been", "gone"), ("gone", "been"),
+            ("long", "soon"), ("so", "such"), ("such", "so"),
+            ("lied", "lay"), ("lay", "laid"), ("laid", "lay"), ("lie", "lay"), ("lay", "lie"),
+            ("raise", "rise"), ("raises", "rises"), ("raised", "rose"), ("rise", "raise"),
+            ("died", "dead"), ("dead", "died"), ("bought", "had"), ("bought", "owned"), ("borrowed", "kept"),
+            ("join", "attend"), ("attend", "join"), ("find", "found"), ("hang", "hung"),
+            ("quiet", "quite"), ("quite", "quiet"), ("worth", "worthy"), ("learn", "study"),
+            ("suggest", "advise"), ("remember", "remind"), ("remind", "remember"),
+            ("discover", "invent"), ("invent", "discover"), ("realize", "recognize"),
+            ("refuse", "reject"), ("protect", "prevent"), ("prevent", "protect")
         };
         private static string Key(string value) => value.Replace('’', '\'').ToLowerInvariant();
-        private static string[] Signature(string text) => Protected.Matches(text).Cast<Match>().Select(m => Key(m.Value)).ToArray();
 
-        private static bool IsAllowedSignatureSubstitution(string from, string to) =>
-            (from == "can" && to == "could") || (from == "could" && to == "can") ||
-            (from == "may" && to == "might") || (from == "should" && to == "would");
+        private static string NormalizePronounGroup(string token)
+        {
+            switch (token)
+            {
+                case "i": case "me": case "my": case "mine": case "myself": return "P1S";
+                case "we": case "us": case "our": case "ours": case "ourselves": return "P1P";
+                case "you": case "your": case "yours": case "yourself": case "yourselves": return "P2";
+                case "he": case "him": case "his": case "himself": return "P3M";
+                case "she": case "her": case "hers": case "herself": return "P3F";
+                case "it": case "its": case "itself": return "P3N";
+                case "they": case "them": case "their": case "theirs": case "themselves": return "P3P";
+                default: return token;
+            }
+        }
+
+        private static string[] NumberUnitSignature(string text) =>
+            ProtectedNumberOrUnit.Matches(text).Cast<Match>().Select(m => Key(m.Value)).ToArray();
+
+        private static string[] PronounSignature(string text) =>
+            ProtectedPronoun.Matches(text).Cast<Match>().Select(m => NormalizePronounGroup(Key(m.Value))).ToArray();
 
         private static bool SignaturesCompatible(string source, string proposal)
         {
-            string[] s = Signature(source), p = Signature(proposal);
+            // 1. Never silently mutate numbers or physical measurement units.
+            if (!NumberUnitSignature(source).SequenceEqual(NumberUnitSignature(proposal)))
+                return false;
+
+            // 2. Reject bare deletion of meaning-bearing "more"/"less" unless it's a grammatical comparative fix
+            // (e.g. allow "more big" -> "bigger" and "not as more difficult as", block "I want more water" -> "I want water").
+            int srcMore = Regex.Matches(source, @"\bmore\b", RegexOptions.IgnoreCase).Count;
+            int propMore = Regex.Matches(proposal, @"\bmore\b", RegexOptions.IgnoreCase).Count;
+            if (propMore < srcMore &&
+                !Regex.IsMatch(source, @"\bas\s+more\s+[a-z]+\s+as\b", RegexOptions.IgnoreCase))
+            {
+                var srcWords = new HashSet<string>(Tokens.Matches(source).Cast<Match>().Select(m => Key(m.Value)));
+                bool introducedComparative = Tokens.Matches(proposal).Cast<Match>()
+                    .Select(m => Key(m.Value))
+                    .Any(w => !srcWords.Contains(w) &&
+                              Regex.IsMatch(w, @"^(?:[a-z]{3,}er|better|worse|farther|further)$", RegexOptions.IgnoreCase));
+                if (!introducedComparative)
+                    return false;
+            }
+
+            // 3. Protect pronoun person/gender identity while allowing:
+            //    - same-person case/possessive/reflexive fixes (we->us, Her->She, it->its, them->themselves),
+            //    - polite coordination reorder ("I and my sister" -> "My sister and I"),
+            //    - dummy/expletive/redundant "it" insertion or deletion ("too heavy to carry it", "find that"->"find it", "It is known").
+            string[] s = PronounSignature(source);
+            string[] p = PronounSignature(proposal);
             if (s.SequenceEqual(p)) return true;
-            // Allow single modal backshift (can->could, may->might) with identical remaining signature.
-            if (s.Length == p.Length)
-            {
-                int diffs = 0;
-                for (int k = 0; k < s.Length; k++)
-                {
-                    if (s[k] == p[k]) continue;
-                    if (++diffs > 1 || !IsAllowedSignatureSubstitution(s[k], p[k])) return false;
-                }
-                return diffs == 1;
-            }
-            // Allow single protected-token drop for specific grammar fixes:
-            // "more big" -> "bigger", "if ... or not" -> "whether", "reason because" -> "reason why".
-            if (s.Length == p.Length + 1)
-            {
-                int i = 0, j = 0;
-                string skipped = null;
-                while (i < s.Length && j < p.Length)
-                {
-                    if (s[i] == p[j]) { i++; j++; }
-                    else if (skipped == null) { skipped = s[i++]; }
-                    else return false;
-                }
-                if (skipped == null && i == s.Length - 1) skipped = s[i];
-                if (skipped == "more")
-                    return Regex.IsMatch(proposal, @"\b(?:[a-z]{3,}er|better|worse|farther|further)\b", RegexOptions.IgnoreCase);
-                if (skipped == "if")
-                    return Regex.IsMatch(proposal, @"\bwhether\b", RegexOptions.IgnoreCase);
-                if (skipped == "because")
-                    return Regex.IsMatch(source, @"\breason\s+because\b", RegexOptions.IgnoreCase) &&
-                           Regex.IsMatch(proposal, @"\breason\s+(?:why|that)\b", RegexOptions.IgnoreCase);
-                return false;
-            }
-            // Allow single protected-token insertion for:
-            // indirect-speech backshift (will -> would) and dummy object ("find that adj to" -> "find it adj to").
-            if (p.Length == s.Length + 1)
-            {
-                int i = 0, j = 0;
-                string inserted = null;
-                while (i < s.Length && j < p.Length)
-                {
-                    if (s[i] == p[j]) { i++; j++; }
-                    else if (inserted == null) { inserted = p[j++]; }
-                    else return false;
-                }
-                if (inserted == null && j == p.Length - 1) inserted = p[j];
-                if (inserted == "would")
-                    return Regex.IsMatch(source, @"\bwill\b", RegexOptions.IgnoreCase);
-                if (inserted == "it")
-                    return Regex.IsMatch(source, @"\b(?:find|found|make|made|think|thought|feel|felt|consider|considered)\s+that\b", RegexOptions.IgnoreCase);
-                return false;
-            }
+
+            // Allow pronoun order swap when multiset is identical (e.g. "I and my sister" -> "My sister and I").
+            if (s.Length == p.Length && s.OrderBy(t => t).SequenceEqual(p.OrderBy(t => t)))
+                return true;
+
+            // Allow inserting/deleting dummy "it" (P3N) or reflexive/tag pronouns without changing other person groups.
+            var sNoIt = s.Where(t => t != "P3N").ToArray();
+            var pNoIt = p.Where(t => t != "P3N").ToArray();
+            if (sNoIt.SequenceEqual(pNoIt))
+                return true;
+
+            // Allow adding a tag-question pronoun at sentence end or adding a missing reflexive pronoun of an existing subject.
+            if (p.Length == s.Length + 1 && p.All(t => s.Contains(t) || t == "P3N"))
+                return true;
+            if (s.Length == p.Length + 1 && s.All(t => p.Contains(t) || t == "P3N"))
+                return true;
+
             return false;
         }
 
@@ -108,7 +175,8 @@ namespace ClassroomAi.Core.Feedback
                 for (int j = m; j >= 0; --j)
                     cost[i, j] = i == n ? m - j : j == m ? n - i : x[i] == y[j] ? cost[i + 1, j + 1] :
                         1 + Math.Min(cost[i + 1, j + 1], Math.Min(cost[i + 1, j], cost[i, j + 1]));
-            if (cost[0, 0] == 0 || cost[0, 0] > Math.Min(12, Math.Max(2, n / 2))) return none;
+            int maxEdits = Math.Min(16, Math.Max(3, (int)Math.Ceiling(n * 0.6)));
+            if (cost[0, 0] == 0 || cost[0, 0] > maxEdits) return none;
             var edits = new List<GrammarCorrection>();
             int lastSourceEnd = 0;
             for (int i = 0, j = 0; i < n || j < m;)
@@ -121,7 +189,15 @@ namespace ClassroomAi.Core.Feedback
                     else if (i < n && cost[i, j] == 1 + cost[i + 1, j]) i++;
                     else j++;
                 }
-                if (i - start > 3 || j - target > 3 || !Plausible(x.Skip(start).Take(i - start).ToArray(), y.Skip(target).Take(j - target).ToArray()))
+                // Include a following word whose capitalization changed after a sentence-boundary punctuation fix (e.g. ", we" -> ". We").
+                if (i < n && j < m && j > target && x[i] == y[j] && a[i].Value != b[j].Value &&
+                    (b[j - 1].Value == "." || b[j - 1].Value == "?" || b[j - 1].Value == "!"))
+                {
+                    i++;
+                    j++;
+                }
+                if (i - start > 7 || j - target > 7 ||
+                    !Plausible(a, start, i - start, b, target, j - target, x.Skip(start).Take(i - start).ToArray(), y.Skip(target).Take(j - target).ToArray()))
                     return none;
                 // The UI requires nonempty source and replacement spans. Anchor gaps to an unchanged word without overlapping the prior edit.
                 if (start == i || target == j)
@@ -147,34 +223,91 @@ namespace ClassroomAi.Core.Feedback
             return edits.AsReadOnly();
         }
 
-        private static bool Plausible(string[] before, string[] after)
+        private static bool Plausible(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
         {
-            if (before.Length == 1 && after.Length == 1 && ConfusableWordPairs.Contains((before[0], after[0])))
+            // Block replacing a mid-sentence proper noun with a different capitalized proper noun (e.g. "Tom" -> "Bob").
+            if (srcLen == 1 && dstLen == 1 && srcStart > 0 && dstStart > 0)
+            {
+                string rawBefore = srcMatches[srcStart].Value;
+                string rawAfter = dstMatches[dstStart].Value;
+                bool beforeProp = rawBefore.Length >= 2 && char.IsUpper(rawBefore[0]) && rawBefore.Skip(1).All(char.IsLower);
+                bool afterProp = rawAfter.Length >= 2 && char.IsUpper(rawAfter[0]) && rawAfter.Skip(1).All(char.IsLower);
+                if (beforeProp && afterProp &&
+                    !ClosedClassWord.IsMatch(before[0]) && !ClosedClassWord.IsMatch(after[0]))
+                {
+                    int propDist = EditDistance(before[0], after[0]);
+                    if (propDist > 1 || Math.Min(before[0].Length, after[0].Length) < 5)
+                        return false;
+                }
+            }
+
+            // Allow pure reorder (e.g. "I and my sister" -> "my sister and I", inversion, adverb placement).
+            if (before.Length == after.Length && before.Length >= 2 &&
+                before.OrderBy(w => w).SequenceEqual(after.OrderBy(w => w)))
                 return true;
-            var left = before.Where(w => !FunctionWord.IsMatch(w)).ToArray();
-            var right = after.Where(w => !FunctionWord.IsMatch(w)).ToArray();
-            if (left.Length == right.Length + 1 && left[0] == "will")
-                left = left.Skip(1).ToArray();
-            else if (right.Length == left.Length + 1 && right[0] == "will")
-                right = right.Skip(1).ToArray();
-            else if (left.Length == right.Length + 1 && left[0] == "more" && right.Length >= 1 &&
-                     (right[0].EndsWith("er", StringComparison.Ordinal) || RuleBasedGrammarFeedbackService.AreIrregularWordForms(left[1], right[0])))
-                left = left.Skip(1).ToArray();
-            else if (left.Length == 1 && right.Length == 0 && left[0] == "back")
-                return true;
-            if (left.Length != right.Length) return false;
+
+            // Strip closed-class words and punctuation; if no open-class content word changed, always allow.
+            var left = before.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
+            var right = after.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
+            if (left.Length == 0 && right.Length == 0) return true;
+
+            // Allow inserting/deleting at most 1 open-class word only when it's a split/merge spelling fix (e.g. "alot"->"a lot", "everyday"->"every day")
+            // or a common grammatical auxiliary/verb-phrase completion, while blocking wholesale clause rewriting.
+            if (left.Length != right.Length)
+            {
+                if (left.Length == 1 && right.Length == 0 &&
+                    (after.Length > 0 && (left[0].StartsWith(after[0], StringComparison.Ordinal) || left[0].EndsWith(after[after.Length - 1], StringComparison.Ordinal))))
+                    return true;
+                if (right.Length == 1 && left.Length == 0 &&
+                    (before.Length > 0 && (right[0].StartsWith(before[0], StringComparison.Ordinal) || right[0].EndsWith(before[before.Length - 1], StringComparison.Ordinal))))
+                    return true;
+                // Allow single-word open-class insertion/deletion if joined string matches (e.g. "every day" <-> "everyday", "any way" <-> "anyway").
+                string leftJoined = string.Concat(before.Where(w => !PunctuationOnly.IsMatch(w)));
+                string rightJoined = string.Concat(after.Where(w => !PunctuationOnly.IsMatch(w)));
+                if (EditDistance(leftJoined, rightJoined) <= 2)
+                    return true;
+                return Math.Abs(left.Length - right.Length) <= 1 && Math.Max(left.Length, right.Length) <= 2 &&
+                       (left.Length == 0 || right.Length == 0 ? false : left.Intersect(right).Any());
+            }
+
+            // Allow swapping two open-class words (e.g. word order fix).
             if (left.Length == 2 && left[0] == right[1] && left[1] == right[0]) return true;
+
             for (int i = 0; i < left.Length; i++)
             {
                 string a = left[i], b = right[i];
-                if (a == b || ConfusableWordPairs.Contains((a, b)) ||
-                    RuleBasedGrammarFeedbackService.AreVerbForms(a, b) || RuleBasedGrammarFeedbackService.AreIrregularWordForms(a, b)) continue;
-                if (a.Length < 2 || b.Length < 2) return false;
-                if (a.Substring(0, 2) == b.Substring(0, 2) && Math.Abs(a.Length - b.Length) <= 4) continue;
-                if (a.Length == b.Length && a.Length >= 4 && (a.Zip(b, (u, v) => u != v).Count(v => v) == 1 || IsSingleTransposition(a, b))) continue;
+                if (a == b) continue;
+                if (AntonymBlockPairs.Contains((a, b))) return false;
+                if (ConfusableWordPairs.Contains((a, b)) ||
+                    a.Replace("'", "") == b.Replace("'", "") ||
+                    RuleBasedGrammarFeedbackService.AreVerbForms(a, b) ||
+                    RuleBasedGrammarFeedbackService.AreIrregularWordForms(a, b))
+                    continue;
+                // Allow morphological/derivational changes sharing a 3+ char stem (e.g. happy/happily, delicious/deliciously, interest/interesting).
+                int commonPrefix = 0;
+                int minLen = Math.Min(a.Length, b.Length);
+                while (commonPrefix < minLen && a[commonPrefix] == b[commonPrefix]) commonPrefix++;
+                if (commonPrefix >= 3 && Math.Abs(a.Length - b.Length) <= 6) continue;
+                if (commonPrefix >= 2 && Math.Abs(a.Length - b.Length) <= 4) continue;
+                // Allow spelling fixes: 1-char edit or adjacent transposition for len >= 3, or 2-char edit for len >= 5.
+                int dist = EditDistance(a, b);
+                if (minLen >= 3 && (dist <= 1 || IsSingleTransposition(a, b) || (minLen >= 5 && dist <= 2))) continue;
                 return false;
             }
             return true;
+        }
+
+        private static int EditDistance(string a, string b)
+        {
+            int[,] dp = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) dp[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) dp[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    dp[i, j] = Math.Min(
+                        Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1),
+                        dp[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            return dp[a.Length, b.Length];
         }
 
         private static bool IsSingleTransposition(string a, string b)
@@ -201,7 +334,7 @@ namespace ClassroomAi.Core.Feedback
                 return ("语序", "间接问句用陈述语序，去掉疑问助动词，注意谓语的时态和人称。");
             if (a.Split(' ').OrderBy(w => w).SequenceEqual(b.Split(' ').OrderBy(w => w)))
                 return ("语序", $"调整主语和助动词的位置，改为「{replacement}」。");
-            if (Regex.IsMatch(a, @"^(?:at|on|in|by|for|with|to|from)$") && FunctionWord.IsMatch(b))
+            if (Regex.IsMatch(a, @"^(?:at|on|in|by|for|with|to|from)$") && ClosedClassWord.IsMatch(b))
                 return ("介词", $"这里的搭配需要介词「{replacement}」。");
             if (Regex.IsMatch(a, @"^more\s+[a-z]+$") && !b.Contains(" "))
                 return ("比较级", $"该形容词/副词的比较级应直接使用「{replacement}」，不用「{original}」。");

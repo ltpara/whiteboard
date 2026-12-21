@@ -11,10 +11,14 @@ namespace ClassroomAi.Llm
         public int MaximumResponseTokens { get; }
         public int MaximumHistoryMessages { get; }
         public int MaximumMessageCharacters { get; }
+        public LlamaAcceleratorMode AcceleratorMode { get; }
+        public int? GpuLayerCount { get; }
 
         public LocalTutorOptions(string modelDirectory, int numberOfThreads = 4, uint contextSize = 8192,
             int maximumResponseTokens = 320, int maximumHistoryMessages = 16,
-            int maximumMessageCharacters = 3000)
+            int maximumMessageCharacters = 3000,
+            LlamaAcceleratorMode acceleratorMode = LlamaAcceleratorMode.Auto,
+            int? gpuLayerCount = null)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit local tutor model directory is required.", nameof(modelDirectory));
@@ -28,6 +32,8 @@ namespace ClassroomAi.Llm
                 throw new ArgumentOutOfRangeException(nameof(maximumHistoryMessages));
             if (maximumMessageCharacters < 1 || maximumMessageCharacters > 8192)
                 throw new ArgumentOutOfRangeException(nameof(maximumMessageCharacters));
+            if (gpuLayerCount.HasValue && (gpuLayerCount.Value < 0 || gpuLayerCount.Value > 1000))
+                throw new ArgumentOutOfRangeException(nameof(gpuLayerCount));
 
             ModelDirectory = Path.GetFullPath(modelDirectory);
             NumberOfThreads = numberOfThreads;
@@ -35,6 +41,8 @@ namespace ClassroomAi.Llm
             MaximumResponseTokens = maximumResponseTokens;
             MaximumHistoryMessages = maximumHistoryMessages;
             MaximumMessageCharacters = maximumMessageCharacters;
+            AcceleratorMode = acceleratorMode;
+            GpuLayerCount = gpuLayerCount;
         }
     }
 }

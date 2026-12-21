@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
     <RootNamespace>ClassroomAi.Llm</RootNamespace>
     <AssemblyName>ClassroomAi.Llm</AssemblyName>
     <Version>0.1.0</Version>
@@ -15,10 +15,12 @@
     <RepositoryUrl>https://github.com/ltpara/whiteboard</RepositoryUrl>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ClassroomAi.Tests" />
     <ProjectReference Include="../ClassroomAi.Core/ClassroomAi.Core.csproj" />
     <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Vulkan.Windows" Version="0.30.0" />
   </ItemGroup>
   <ItemGroup>
     <None Update="README.md" Pack="true" PackagePath="README.md" />

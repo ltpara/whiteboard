@@ -12,6 +12,9 @@
       <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.cpu/$(ClassroomAiLlamaBackendVersion)/LLamaSharpRuntimes/win-x64/native/**/*.dll">
         <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
       </ClassroomAiLlmNativeDependency>
+      <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.vulkan.windows/$(ClassroomAiLlamaBackendVersion)/LLamaSharpRuntimes/win-x64/native/**/*.dll">
+        <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </ClassroomAiLlmNativeDependency>
     </ItemGroup>
     <Error Condition="'@(ClassroomAiLlmNativeDependency)' == ''"
            Text="ClassroomAi.Llm CPU backend assets were not restored for Windows x64. Restore NuGet packages and rebuild." />

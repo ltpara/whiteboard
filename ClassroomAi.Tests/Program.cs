@@ -26,6 +26,15 @@ internal static partial class Program
         {
             if (args.Length == 4 && args[0] == "--tutor-eval")
                 return await EvaluateTutorAsync(args[1], args[2], args[3]);
+            int gpuBenchIdx = Array.IndexOf(args, "--gpu-benchmark");
+            if (gpuBenchIdx >= 0)
+            {
+                string benchRoot = (gpuBenchIdx + 1 < args.Length && !args[gpuBenchIdx + 1].StartsWith("--", StringComparison.Ordinal))
+                    ? args[gpuBenchIdx + 1]
+                    : null;
+                await RunGpuVsCpuBenchmarkAsync(benchRoot);
+                return 0;
+            }
             if (args.Contains("--k12-stage2-probe"))
             {
                 await RunK12Stage2DirectProbeAsync(null);
@@ -88,6 +97,7 @@ internal static partial class Program
             await RunCancellationTest();
             await RunMissingModelTest();
             RunTutorModelSelectionTests();
+            RunLlamaAcceleratorUnitTests();
             await RunLlmBindingAndMissingModelTest();
             RunHunyuanTranslatorUnitTests();
             RunTranslationAndErrorSentenceRegressionTests();

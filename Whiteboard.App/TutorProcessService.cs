@@ -379,10 +379,23 @@ namespace Whiteboard.App
             _tutorChannel.StartWorkerInBackground(() => _disposed);
         }
 
+        public string ActiveExecutionDevice { get; private set; }
+        public bool IsUsingGpu { get; private set; }
+
         public async Task WarmUpTutorAsync(CancellationToken token)
         {
             if (_disposed || !IsModelAvailable) return;
-            await ExchangeTutorAsync(new { WarmUp = true }, null, token, TutorWorkPriority.Normal).ConfigureAwait(false);
+            JsonElement response = await ExchangeTutorAsync(new { WarmUp = true }, null, token, TutorWorkPriority.Normal).ConfigureAwait(false);
+            if (response.ValueKind == JsonValueKind.Object)
+            {
+                if (response.TryGetProperty("Device", out JsonElement dev) && dev.ValueKind == JsonValueKind.String)
+                    ActiveExecutionDevice = dev.GetString();
+                if (response.TryGetProperty("IsGpu", out JsonElement isGpu) &&
+                    (isGpu.ValueKind == JsonValueKind.True || isGpu.ValueKind == JsonValueKind.False))
+                    IsUsingGpu = isGpu.GetBoolean();
+                if (!string.IsNullOrWhiteSpace(ActiveExecutionDevice))
+                    ApplicationLog.Info("Local tutor worker ready on " + ActiveExecutionDevice + ".");
+            }
         }
 
         public async Task<(string Kind, double Confidence)> ClassifySolidSketchAsync(

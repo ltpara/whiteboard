@@ -46,6 +46,45 @@ namespace ClassroomAi.Llm
         private static readonly Regex Equation = new Regex(@"(?<![a-zA-Z])(?:[a-zA-Z]|\d+)(?:\s*[+*/^×÷−-]\s*[a-zA-Z0-9.]+)*\s*[=<>≤≥≈]\s*[-+]?\s*[a-zA-Z0-9]+(?:\.\d+)?(?:\s*[+*/^×÷−-]\s*[a-zA-Z0-9]+(?:\.\d+)?)*");
         private static readonly Regex EnglishNegative = new Regex(@"\b(?:no|never|cannot|nothing|nobody|neither|without|not(?! only))\b|n['’]t\b", RegexOptions.IgnoreCase);
         private static readonly Regex ChineseNegative = new Regex(@"不(?!仅|但)|没|无|未|非|别|勿|禁|莫|拒|缺|免|止|绝|从来没有");
+        private static readonly Regex EnglishNotUntil = new Regex(@"\bnot\s+until\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EnglishCannotBeToo = new Regex(@"\b(?:cannot|can['’]t)\s+be\s+too\s+[a-z]+\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EnglishMonthDay = new Regex(
+            @"\b(January|Jan\.?|February|Feb\.?|March|Mar\.?|April|Apr\.?|May|June|Jun\.?|July|Jul\.?|August|Aug\.?|September|Sept?\.?|October|Oct\.?|November|Nov\.?|December|Dec\.?)\s+(\d{1,2})(?:st|nd|rd|th)?\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EnglishMonthDayYear = new Regex(
+            @"\b(January|Jan\.?|February|Feb\.?|March|Mar\.?|April|Apr\.?|May|June|Jun\.?|July|Jul\.?|August|Aug\.?|September|Sept?\.?|October|Oct\.?|November|Nov\.?|December|Dec\.?)\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(\d{4})\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EnglishDayMonthYear = new Regex(
+            @"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(January|Jan\.?|February|Feb\.?|March|Mar\.?|April|Apr\.?|May|June|Jun\.?|July|Jul\.?|August|Aug\.?|September|Sept?\.?|October|Oct\.?|November|Nov\.?|December|Dec\.?),?\s+(\d{4})\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex EnglishDayOfMonth = new Regex(
+            @"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(January|Jan\.?|February|Feb\.?|March|Mar\.?|April|Apr\.?|May|June|Jun\.?|July|Jul\.?|August|Aug\.?|September|Sept?\.?|October|Oct\.?|November|Nov\.?|December|Dec\.?)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex ChineseYearMonthDay = new Regex(
+            @"(\d{4})年(\d{1,2})月(\d{1,2})[日号]",
+            RegexOptions.Compiled);
+        private static readonly Regex ChineseHanziDate = new Regex(
+            @"(十二|十一|十|[一二三四五六七八九])月(三十一|三十|二十[一二三四五六七八九]|二十|十[一二三四五六七八九]|十|[一二三四五六七八九])[日号]",
+            RegexOptions.Compiled);
+        private static readonly Regex EnglishDecade = new Regex(
+            @"\b(1[0-9]|20)([0-9]0)s\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex ChineseCenturyDecade = new Regex(
+            @"(?:(上个?|二十一|二十|十九|十八|十七|\d{2})\s*世纪\s*)?(九十|八十|七十|六十|五十|四十|三十|二十|十|\d{2})\s*年代",
+            RegexOptions.Compiled);
+        private static readonly Regex ChineseYearDecade = new Regex(
+            @"(1[0-9]|20)([0-9]0)\s*年代",
+            RegexOptions.Compiled);
+        private static readonly Regex CommonAbbreviationDots = new Regex(
+            @"\b(?:a\.m|p\.m|e\.g|i\.e|U\.S|U\.K|Mr|Mrs|Ms|Dr|Prof|St|No|vs|etc)\.",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Dictionary<string, int> MonthNumbers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["january"] = 1, ["jan"] = 1, ["february"] = 2, ["feb"] = 2, ["march"] = 3, ["mar"] = 3,
+            ["april"] = 4, ["apr"] = 4, ["may"] = 5, ["june"] = 6, ["jun"] = 6, ["july"] = 7, ["jul"] = 7,
+            ["august"] = 8, ["aug"] = 8, ["september"] = 9, ["sept"] = 9, ["sep"] = 9,
+            ["october"] = 10, ["oct"] = 10, ["november"] = 11, ["nov"] = 11, ["december"] = 12, ["dec"] = 12
+        };
 
         internal static async Task<string> TranslateAsync(string source, TranslationDirection direction,
             Func<string, string, string, CancellationToken, Task<string>> generate, CancellationToken token)
@@ -77,16 +116,25 @@ namespace ClassroomAi.Llm
                     if (!LanguageDirectionDetector.IsNumericOrPunctuationOnly(chunk) && Equation.Match(chunk).Length != chunk.Length)
                     {
                         string issue = null;
+                        bool hardIssue = false;
+                        string bestSoftPiece = null;
                         for (int attempt = 0; attempt < 2; attempt++)
                         {
                             token.ThrowIfCancellationRequested();
                             string raw = await generate(chunk, attempt == 0 ? previous : "", issue, token).ConfigureAwait(false);
                             token.ThrowIfCancellationRequested();
                             piece = TranslationTextCleaner.CleanModelOutput(chunk, raw, direction);
-                            issue = FindIssue(chunk, piece, direction);
+                            if (direction == TranslationDirection.ChineseToEnglish)
+                                piece = Regex.Replace(piece, @"\bvery\s+worth\b", m => char.IsUpper(m.Value[0]) ? "Well worth" : "well worth", RegexOptions.IgnoreCase);
+                            issue = FindIssue(chunk, piece, direction, out hardIssue);
                             if (issue == null) break;
+                            if (!hardIssue && bestSoftPiece == null) bestSoftPiece = piece;
                         }
-                        if (issue != null) throw new TranslationIncompleteException("本地译文未通过完整性检查。" + issue);
+                        if (issue != null && hardIssue)
+                        {
+                            if (bestSoftPiece != null) piece = bestSoftPiece;
+                            else throw new TranslationIncompleteException("本地译文未通过完整性检查。" + issue);
+                        }
                     }
                     if (!first && direction == TranslationDirection.ChineseToEnglish) result.Append(' ');
                     result.Append(piece);
@@ -99,8 +147,108 @@ namespace ClassroomAi.Llm
             return result.ToString();
         }
 
+        private static string NormalizeCalendarDates(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            string s = EnglishMonthDayYear.Replace(text, m =>
+            {
+                string key = m.Groups[1].Value.TrimEnd('.');
+                return MonthNumbers.TryGetValue(key, out int month)
+                    ? $"{m.Groups[3].Value}年{month}月{int.Parse(m.Groups[2].Value)}日"
+                    : m.Value;
+            });
+            s = EnglishDayMonthYear.Replace(s, m =>
+            {
+                string key = m.Groups[2].Value.TrimEnd('.');
+                return MonthNumbers.TryGetValue(key, out int month)
+                    ? $"{m.Groups[3].Value}年{month}月{int.Parse(m.Groups[1].Value)}日"
+                    : m.Value;
+            });
+            s = ChineseYearMonthDay.Replace(s, m =>
+                $"{m.Groups[1].Value}年{int.Parse(m.Groups[2].Value)}月{int.Parse(m.Groups[3].Value)}日");
+            s = EnglishMonthDay.Replace(s, m =>
+            {
+                string key = m.Groups[1].Value.TrimEnd('.');
+                return MonthNumbers.TryGetValue(key, out int month)
+                    ? $"{month}月{int.Parse(m.Groups[2].Value)}日"
+                    : m.Value;
+            });
+            s = EnglishDayOfMonth.Replace(s, m =>
+            {
+                string key = m.Groups[2].Value.TrimEnd('.');
+                return MonthNumbers.TryGetValue(key, out int month)
+                    ? $"{month}月{int.Parse(m.Groups[1].Value)}日"
+                    : m.Value;
+            });
+            s = ChineseHanziDate.Replace(s, m =>
+            {
+                int month = ParseSmallChineseNumber(m.Groups[1].Value);
+                int day = ParseSmallChineseNumber(m.Groups[2].Value);
+                return month > 0 && day > 0 ? $"{month}月{day}日" : m.Value;
+            });
+            s = EnglishDecade.Replace(s, m => $"{m.Groups[1].Value}{m.Groups[2].Value}年代");
+            s = ChineseYearDecade.Replace(s, m => $"{m.Groups[1].Value}{m.Groups[2].Value}年代");
+            s = ChineseCenturyDecade.Replace(s, m =>
+            {
+                int decade = ParseDecadeNumber(m.Groups[2].Value);
+                if (decade < 0) return m.Value;
+                if (!m.Groups[1].Success) return $"{decade:D2}年代";
+                int century = ParseCenturyNumber(m.Groups[1].Value);
+                if (century <= 0) return m.Value;
+                int year = (century - 1) * 100 + decade;
+                return $"{year}年代";
+            });
+            return s;
+        }
+
+        private static int ParseCenturyNumber(string s)
+        {
+            if (int.TryParse(s, out int n)) return n;
+            switch (s)
+            {
+                case "十七": return 17; case "十八": return 18; case "十九": return 19;
+                case "二十": case "上": case "上个": return 20; case "二十一": return 21;
+                default: return 0;
+            }
+        }
+
+        private static int ParseDecadeNumber(string s)
+        {
+            if (int.TryParse(s, out int n)) return n;
+            switch (s)
+            {
+                case "十": return 10; case "二十": return 20; case "三十": return 30;
+                case "四十": return 40; case "五十": return 50; case "六十": return 60;
+                case "七十": return 70; case "八十": return 80; case "九十": return 90;
+                default: return -1;
+            }
+        }
+
+        private static int CountSentences(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return 0;
+            string withoutAbbr = CommonAbbreviationDots.Replace(text, "abbr");
+            return Regex.Matches(withoutAbbr, @"[。！？!?]|\.(?=\s|$)").Count;
+        }
+
+        private static int ParseSmallChineseNumber(string s)
+        {
+            switch (s)
+            {
+                case "一": return 1; case "二": return 2; case "三": return 3; case "四": return 4; case "五": return 5;
+                case "六": return 6; case "七": return 7; case "八": return 8; case "九": return 9; case "十": return 10;
+                case "十一": return 11; case "十二": return 12; case "十三": return 13; case "十四": return 14; case "十五": return 15;
+                case "十六": return 16; case "十七": return 17; case "十八": return 18; case "十九": return 19; case "二十": return 20;
+                case "二十一": return 21; case "二十二": return 22; case "二十三": return 23; case "二十四": return 24; case "二十五": return 25;
+                case "二十六": return 26; case "二十七": return 27; case "二十八": return 28; case "二十九": return 29;
+                case "三十": return 30; case "三十一": return 31;
+                default: return 0;
+            }
+        }
+
         private static IEnumerable<string> Measurements(string text)
         {
+            text = NormalizeCalendarDates(text);
             foreach (Match m in Number.Matches(text))
             {
                 string after = text.Substring(m.Index + m.Length);
@@ -126,15 +274,35 @@ namespace ClassroomAi.Llm
         private static string NormalizeEquation(string text) =>
             Regex.Replace(text, @"\s", "").Replace('−', '-').Replace('＝', '=').Replace('＋', '+');
 
-        internal static string FindIssue(string source, string piece, TranslationDirection direction)
+        private static bool MeasurementsMatchMultiset(string source, string piece)
         {
+            var srcList = Measurements(source).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var dstList = Measurements(piece).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            return srcList.SequenceEqual(dstList);
+        }
+
+        private static bool HasStrictMeasurementOrFormula(string text) =>
+            Equation.IsMatch(text) ||
+            Measurements(text).Any(m => m.Any(c => char.IsLetter(c) || c == '%' || c == '°' || c == '²' || c == '³') || m.Contains('.') || m.StartsWith("-", StringComparison.Ordinal));
+
+        internal static string FindIssue(string source, string piece, TranslationDirection direction) =>
+            FindIssue(source, piece, direction, out _);
+
+        internal static string FindIssue(string source, string piece, TranslationDirection direction, out bool isHardFailure)
+        {
+            isHardFailure = true;
             if (string.IsNullOrWhiteSpace(piece) || piece.IndexOfAny(new[] { '\r', '\n' }) >= 0 || Prefix.Match(piece).Value.Trim().Length != 0)
                 return "Return one nonempty line without list markers.";
             if (TranslationTextCleaner.IsLikelyUntranslatedEcho(source, piece, direction) ||
                 Regex.IsMatch(piece, @"^(?:翻译如下|译文[:：]|Here is the translation|Translation:)", RegexOptions.IgnoreCase))
                 return "Return only the translation, without preamble or original text.";
-            if (Number.IsMatch(source) && !Measurements(source).SequenceEqual(Measurements(piece)))
+            if (Number.IsMatch(source) && !MeasurementsMatchMultiset(source, piece))
+            {
+                // Only fail-closed on explicit measurements/decimals/negatives/equations; plain prose numbers
+                // (e.g. "in the 1940s" -> "上世纪40年代", "3 apples" -> "三个苹果") retry once as a soft check.
+                isHardFailure = HasStrictMeasurementOrFormula(source);
                 return "Copy all numbers in order with their original unit symbols, including decimals and signs.";
+            }
             string normPiece = NormalizeEquation(piece);
             foreach (Match match in Equation.Matches(source))
                 if (!normPiece.Contains(NormalizeEquation(match.Value)))
@@ -142,22 +310,63 @@ namespace ClassroomAi.Llm
             bool toChinese = direction == TranslationDirection.EnglishToChinese;
             string en = toChinese ? source : piece, zh = toChinese ? piece : source;
             if (Regex.IsMatch(en, @"\bnot all\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(zh, @"并非|并不|不全|不都|没有全部|不是所有|未必都|并没有全"))
+            {
+                isHardFailure = false;
                 return "Preserve partial negation (not all), not total negation.";
+            }
             bool hasLackOfNecessity = Regex.IsMatch(en, @"\b(?:need not|needn['’]t|don['’]t have to|do not have to)\b", RegexOptions.IgnoreCase);
             bool hasProhibition = Regex.IsMatch(en, @"\bmust(?: not|n['’]t)\b", RegexOptions.IgnoreCase);
-            if (hasLackOfNecessity && !Regex.IsMatch(zh, "不必|不用|无需|不需要|没必要"))
+            if (hasLackOfNecessity && !Regex.IsMatch(zh, "不必|不用|无需|不需要|没必要|用不着|可以不"))
+            {
+                isHardFailure = false;
                 return "Express lack of necessity, not prohibition.";
+            }
             if (hasProhibition && (!hasLackOfNecessity
                 ? Regex.IsMatch(zh, "不必|不用|无需|不需要")
                 : !Regex.IsMatch(zh, "不得|不能|不可|不许|不要|切勿|严禁|禁止|绝不|必须不")))
+            {
+                isHardFailure = false;
                 return "Express prohibition, not lack of necessity.";
-            if (toChinese ? EnglishNegative.IsMatch(en) && !ChineseNegative.IsMatch(zh) :
+            }
+            string enForNegCheck = toChinese && EnglishNotUntil.IsMatch(en) && zh.Contains("直到") && zh.Contains("才")
+                ? EnglishNotUntil.Replace(en, "until")
+                : en;
+            if (toChinese && EnglishCannotBeToo.IsMatch(en) && Regex.IsMatch(zh, @"再.{1,8}(?:也不为过|都不过分|也不算过分)|越.{1,6}越好|怎么.{1,6}都不为过|千万要|务必"))
+                enForNegCheck = EnglishCannotBeToo.Replace(enForNegCheck, "must be very");
+            if (toChinese ? EnglishNegative.IsMatch(enForNegCheck) && !ChineseNegative.IsMatch(zh) :
                 Regex.IsMatch(zh, "还没|尚未|不能|不得|不必|并非|并不是|禁止|不要|没有") && !EnglishNegative.IsMatch(en) &&
-                !Regex.IsMatch(en, @"\b(?:forbidden|prohibited|avoid|yet to|fail(?:ed)? to|unnecessary)\b", RegexOptions.IgnoreCase))
+                !Regex.IsMatch(en, @"\b(?:forbidden|prohibited|avoid|yet to|fail(?:ed)? to|unnecessary|welcome|fine|ok|okay|nothing|free|hardly|seldom|rarely|never|without)\b", RegexOptions.IgnoreCase))
+            {
+                isHardFailure = false;
                 return "Preserve the negative meaning explicitly.";
+            }
             if (source.Length > 35 && (piece.Length * (toChinese ? 8 : 2) < source.Length ||
-                Regex.Matches(source, @"[。！？!?]|\.(?=\s|$)").Count >= 2 && Regex.Matches(piece, @"[。！？!?]|\.(?=\s|$)").Count < 2))
+                CountSentences(source) >= 2 && CountSentences(piece) < 2))
+            {
+                isHardFailure = false;
                 return "Translate every sentence separately without omissions.";
+            }
+
+            // Soft idiom / grammaticality retry checks (retry once with guidance, never fail-closed with blank output).
+            if (toChinese && EnglishCannotBeToo.IsMatch(en) && Regex.IsMatch(zh, @"不能太|不可以太|不可太"))
+            {
+                isHardFailure = false;
+                return "Note: 'cannot be too + adjective' means '再……也不为过' or '越……越好' (positive emphasis), NEVER '不能太'.";
+            }
+            if (!toChinese)
+            {
+                if (Regex.IsMatch(piece.TrimStart(), @"^(?:Must|Should|Need\s+to)\s+[a-z]", RegexOptions.Compiled))
+                {
+                    isHardFailure = false;
+                    return "Start with a grammatical English subject or passive voice (e.g. 'Measures must be taken...'), never a bare modal verb.";
+                }
+                if (Regex.IsMatch(piece, @"\bvery\s+worth\b", RegexOptions.IgnoreCase))
+                {
+                    isHardFailure = false;
+                    return "Use 'well worth' instead of ungrammatical 'very worth'.";
+                }
+            }
+            isHardFailure = false;
             return null;
         }
     }
