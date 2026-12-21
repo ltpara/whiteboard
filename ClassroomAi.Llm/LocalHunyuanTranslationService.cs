@@ -66,7 +66,15 @@ namespace ClassroomAi.Llm
             ("加速度", "acceleration"), ("电流", "electric current"), ("电压", "voltage"),
             ("光合作用", "photosynthesis"), ("细胞核", "cell nucleus"),
             ("催化剂", "catalyst"), ("反应速率", "reaction rate"), ("化学方程式", "chemical equation"),
-            ("赤道", "equator"), ("经度", "longitude"), ("纬度", "latitude")
+            ("赤道", "equator"), ("经度", "longitude"), ("纬度", "latitude"),
+            // High-frequency K12 English idioms / phrasal traps where small 2B models often mistranslate literally
+            ("熟能生巧", "practice makes perfect"),
+            ("一分耕耘，一分收获（没有付出就没有收获）", "No pains, no gains"),
+            ("俗话说", "As the saying goes"),
+            ("推迟", "put off"),
+            ("已经结束", "has been over"),
+            ("再小心也不为过", "cannot be too careful"),
+            ("运动会", "sports meeting")
         };
 
         private readonly string _modelDirectory;

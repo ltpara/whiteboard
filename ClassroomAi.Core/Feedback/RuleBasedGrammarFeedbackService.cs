@@ -1120,6 +1120,39 @@ namespace ClassroomAi.Core.Feedback
             @"\b(It\s+(?:is|was)\s+(?:in|on|at|from|by|with)\s+(?:the|my|your|his|her|our|their|a|an|this|that)\s+[a-zA-Z]+(?:\s+[a-zA-Z]+)?)\s+(where|when)\s+(I|you|he|she|it|we|they)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // High-precision K12 exam patterns (zero-false-positive structural rules).
+        private static readonly Regex ThereIsNoDoubtWhetherRegex = new Regex(
+            @"\bThere\s+(?:is|was)\s+no\s+doubt\s+(whether|if)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex AllOfTheTwoRegex = new Regex(
+            @"\b(All)\s+of\s+the\s+(?:two|2)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex TooAdjToVerbRedundantItRegex = new Regex(
+            @"\btoo\s+[a-z]+\s+(?:for\s+(?:me|you|him|her|us|them|[a-z]+)\s+)?to\s+(?:carry|lift|move|solve|understand|read|eat|drink|wear|hold|reach|answer|believe|remember|use|fix|repair|finish|open|close)(\s+it)(?=[.!?,;\r\n]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SoAdjSubjBeThatRegex = new Regex(
+            @"(?:^|[.!?]\s+)So\s+([a-z]+)\s+(he|she|it|I|you|we|they)\s+(was|were|is|are)\b(?=[^.!?\r\n]{0,45}\bthat\b)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex NotOnlyButAlsoSingularAreRegex = new Regex(
+            @"\bNot\s+only\s+[^.!?\r\n]{2,40}\bbut\s+(?:also\s+)?(?:the|their|his|her|my|our|your|a|an|this|that)\s+(?:teacher|student|boy|girl|man|woman|mother|father|sister|brother|friend|leader|doctor|driver|coach|manager|boss|headmaster|principal)\s+(are|were)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HaveGoneToTimesRegex = new Regex(
+            @"\b(?:has|have)\s+(gone)\s+to\s+[^.!?\r\n]{2,35}\b(?:twice|three\s+times|four\s+times|five\s+times|many\s+times|several\s+times|before)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ImperativeNegativeTagDoYouRegex = new Regex(
+            @"\bDon['’]t\s+[a-z]+[^.!?\r\n]{1,50},\s*(do\s+you)\?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ThereIsLittleTagIsntThereRegex = new Regex(
+            @"\bThere\s+(?:is|was)\s+(?:little|few)\s+[^.!?\r\n]{1,40},\s*(isn['’]t|wasn['’]t)\s+there\?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex ByTheTimePastSimpleRegex = new Regex(
             @"\bBy\s+the\s+time\s+[^,.\r\n]{3,55},\s+(?:the\s+[a-zA-Z]+|I|you|he|she|it|we|they)\s+(already\s+)?(left|went|ate|saw|wrote|arrived|finished|started|began|ended|closed|died|stopped|passed)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -2176,6 +2209,81 @@ namespace ClassroomAi.Core.Feedback
                 corrections.Add(new GrammarCorrection(
                     tag.Index, tag.Length, tag.Value, PreserveCase(tag.Value, "shall we"),
                     "反意疑问句", "Let's 开头的祈使句，反意疑问部分固定用 shall we?。"));
+            }
+
+            foreach (Match m in ThereIsNoDoubtWhetherRegex.Matches(text))
+            {
+                Group g = m.Groups[1];
+                corrections.Add(new GrammarCorrection(
+                    g.Index, g.Length, g.Value, PreserveCase(g.Value, "that"),
+                    "同位语从句", "There is no doubt 后接同位语从句表示肯定无疑时，固定用 that，不用 whether/if。"));
+            }
+
+            foreach (Match m in AllOfTheTwoRegex.Matches(text))
+            {
+                Group g = m.Groups[1];
+                corrections.Add(new GrammarCorrection(
+                    g.Index, g.Length, g.Value, PreserveInitialCase(g.Value, "Both"),
+                    "代词", "表示两者“都”应用 Both，all 用于三者及以上。"));
+            }
+
+            foreach (Match m in TooAdjToVerbRedundantItRegex.Matches(text))
+            {
+                Group itGroup = m.Groups[1];
+                // Anchor to preceding verb token so original/suggested fragments are non-empty.
+                int verbEnd = itGroup.Index;
+                int verbStart = verbEnd - 1;
+                while (verbStart > 0 && char.IsLetter(text[verbStart - 1])) verbStart--;
+                string verb = text.Substring(verbStart, verbEnd - verbStart);
+                string orig = text.Substring(verbStart, (itGroup.Index + itGroup.Length) - verbStart);
+                corrections.Add(new GrammarCorrection(
+                    verbStart, orig.Length, orig, verb,
+                    "固定句型", "too ... to do 结构中，主语已充当不定式的逻辑宾语，句末不再重复加 it。"));
+            }
+
+            foreach (Match m in SoAdjSubjBeThatRegex.Matches(text))
+            {
+                Group subj = m.Groups[2], be = m.Groups[3];
+                int start = subj.Index;
+                int len = (be.Index + be.Length) - start;
+                string sug = $"{be.Value} {subj.Value}";
+                corrections.Add(new GrammarCorrection(
+                    start, len, text.Substring(start, len), sug,
+                    "倒装句", $"「So + 形容词/副词」位于句首时，主句须部分倒装，改为「{sug}」。"));
+            }
+
+            foreach (Match m in NotOnlyButAlsoSingularAreRegex.Matches(text))
+            {
+                Group be = m.Groups[1];
+                string expected = be.Value.Equals("were", StringComparison.OrdinalIgnoreCase) ? "was" : "is";
+                corrections.Add(new GrammarCorrection(
+                    be.Index, be.Length, be.Value, PreserveCase(be.Value, expected),
+                    "主谓一致", $"not only ... but also ... 连接主语时遵循就近原则，此处与单数主语保持一致应用 {expected}。"));
+            }
+
+            foreach (Match m in HaveGoneToTimesRegex.Matches(text))
+            {
+                Group g = m.Groups[1];
+                corrections.Add(new GrammarCorrection(
+                    g.Index, g.Length, g.Value, PreserveCase(g.Value, "been"),
+                    "现在完成时", "表示“曾去过某地（几次）”应用 have/has been to，have/has gone to 表示去了未归。"));
+            }
+
+            foreach (Match m in ImperativeNegativeTagDoYouRegex.Matches(text))
+            {
+                Group g = m.Groups[1];
+                corrections.Add(new GrammarCorrection(
+                    g.Index, g.Length, g.Value, PreserveCase(g.Value, "will you"),
+                    "反意疑问句", "否定祈使句 Don't ... 的反意疑问部分固定使用 will you?。"));
+            }
+
+            foreach (Match m in ThereIsLittleTagIsntThereRegex.Matches(text))
+            {
+                Group g = m.Groups[1];
+                string pos = g.Value.StartsWith("was", StringComparison.OrdinalIgnoreCase) ? "was" : "is";
+                corrections.Add(new GrammarCorrection(
+                    g.Index, g.Length, g.Value, PreserveCase(g.Value, pos),
+                    "反意疑问句", $"前句含半否定词 little/few，反意疑问部分须“前否后肯”，改为 {pos} there?。"));
             }
 
             foreach (Match m in InanimatePastPerfectActiveRegex.Matches(text))

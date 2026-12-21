@@ -509,12 +509,24 @@ namespace ClassroomAi.Llm
                         return PreferStrictExplanations(edits, strict.Corrections);
                 }
 
-                // Fallback to Stage-3 structured JSON when:
-                // 1) conversation context is present and Stage-2 returned unchanged (pragmatic tense alignment), or
-                // 2) Stage-2 proposed a change that could not be cleanly aligned.
-                if (!string.IsNullOrWhiteSpace(context) ||
-                    !sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal))
+                // Fallback to Stage-3 structured JSON only when:
+                // 1) conversation context is present (pragmatic tense alignment), or
+                // 2) Stage-2 proposed a change that could not be aligned AND strict already flagged nothing
+                //    (skip Stage-3 when Stage-2 tried to rewrite an already-clean sentence into an unaligned paraphrase).
+                bool stage2Changed = !sentence.Trim().Equals(strict.CorrectedText.Trim(), StringComparison.Ordinal);
+                if (!string.IsNullOrWhiteSpace(context))
                 {
+                    var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
+                    var legacy = ParseGrammarCorrections(source, response);
+                    var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
+                    string proposed = GrammarCorrectionValidator.Apply(source, combined);
+                    if (proposed != strict.CorrectedText && GrammarSentenceEdits.Align(source, proposed).Count > 0)
+                        return combined;
+                }
+                else if (stage2Changed && strict.Corrections.Count == 0 && sentence.Length <= source.Length + 40)
+                {
+                    // Stage-2 saw an error we could not align cleanly; let Stage-3 extract pinpoint edits,
+                    // but still reject any single-verb SVA flip on passive "by + plural" subjects.
                     var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
                     var legacy = ParseGrammarCorrections(source, response);
                     var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
@@ -601,12 +613,18 @@ namespace ClassroomAi.Llm
             {
                 var history = new ChatHistory();
                 history.AddMessage(AuthorRole.System, WithNoThinkIfQwen3(
-                    "Correct the student's English sentence with the fewest necessary edits to fix real grammar, spelling, punctuation, collocation, or verb tense errors. " +
-                    "If Context is provided, make sure the verb tense matches the time frame of the Context without adding extra words. " +
-                    "For subject-verb agreement, change the verb rather than changing the subject's singular/plural meaning. " +
-                    "Do not make stylistic rewrites or synonym swaps; keep the original meaning and wording. " +
-                    "If the sentence is already grammatically acceptable, copy it verbatim. " +
-                    "Output only the complete corrected sentence without explanation."));
+                    "Correct the student's English sentence with the FEWEST necessary edits to fix real K12 exam grammar, spelling, punctuation, collocation, or verb tense errors.\n" +
+                    "Strict rules:\n" +
+                    "1. Keep every correct word and standard contraction intact (NEVER expand didn't/don't/can't/won't, NEVER delete optional 'that'/'to all'/'the next', NEVER add 'the' before seasons like 'in summer', NEVER change cleft 'that' to 'who', and NEVER drop 'will' in 'the more ..., the more you will ...').\n" +
+                    "2. Fix real exam errors minimally: 'too much + adj' -> 'much too + adj', 'have gone to' -> 'have been to' (with times/ever), semi-negative/imperative tag questions, 'too ... to do' (drop redundant trailing 'it'), 'so + adj + be + S' inversion, and past-counterfactual 'would/could have done'.\n" +
+                    "3. For subject-verb agreement, change the verb rather than the subject. With 'not only A but also B', the verb agrees with B.\n" +
+                    "4. If Context is provided, match the verb tense to the time frame of Context without adding extra words.\n" +
+                    "5. If the sentence is already grammatically acceptable, copy it verbatim. Output ONLY the corrected sentence.\n" +
+                    "Examples:\n" +
+                    "Student: I didn't forget your birthday.\nI didn't forget your birthday.\n" +
+                    "Student: It was his teacher that encouraged him.\nIt was his teacher that encouraged him.\n" +
+                    "Student: This is the first time that I have been here.\nThis is the first time that I have been here.\n" +
+                    "Context: What do you usually do on Sundays?\nStudent: I played football.\nI play football."));
                 history.AddMessage(AuthorRole.User, (string.IsNullOrWhiteSpace(conversationContext) ? "" :
                     "Context: " + conversationContext + "\n") + "Student: " + source);
                 return await GenerateOneShotCancellableAsync(context, history, Math.Max(96, source.Length + 24), sampler, token)
