@@ -1,0 +1,110 @@
+{"Id": "SG001", "Kind": "grammar", "Group": "高中-非谓语-不定式完成式", "Source": "He is said to finish the novel last month.", "Answers": ["He is said to have finished the novel last month."]}
+{"Id": "SG002", "Kind": "grammar", "Group": "高中-非谓语-不定式被动定语", "Source": "The problem to discuss at the meeting is very important.", "Answers": ["The problem to be discussed at the meeting is very important."]}
+{"Id": "SG003", "Kind": "grammar", "Group": "高中-非谓语-不定式进行式", "Source": "The children seem to play happily in the garden now.", "Answers": ["The children seem to be playing happily in the garden now."]}
+{"Id": "SG004", "Kind": "grammar", "Group": "高中-非谓语-动名词被动", "Source": "The little boy hates being laugh at by others.", "Answers": ["The little boy hates being laughed at by others."]}
+{"Id": "SG005", "Kind": "grammar", "Group": "高中-非谓语-动名词完成式", "Source": "I regret not take your advice.", "Answers": ["I regret not having taken your advice.", "I regret not taking your advice."]}
+{"Id": "SG006", "Kind": "grammar", "Group": "高中-非谓语-分词完成式状语", "Source": "Finishing his homework, he went out to play.", "Answers": ["Having finished his homework, he went out to play."]}
+{"Id": "SG007", "Kind": "grammar", "Group": "高中-非谓语-现在分词状语", "Source": "Walk along the street, you will find the shop.", "Answers": ["Walking along the street, you will find the shop."]}
+{"Id": "SG008", "Kind": "grammar", "Group": "高中-非谓语-过去分词状语", "Source": "Comparing with his brother, he is taller.", "Answers": ["Compared with his brother, he is taller."]}
+{"Id": "SG009", "Kind": "grammar", "Group": "高中-独立主格-主动", "Source": "Weather permits, we will go for a picnic tomorrow.", "Answers": ["Weather permitting, we will go for a picnic tomorrow."]}
+{"Id": "SG010", "Kind": "grammar", "Group": "高中-独立主格-被动", "Source": "The work doing, they went home.", "Answers": ["The work done, they went home."]}
+{"Id": "SG011", "Kind": "grammar", "Group": "高中-非谓语-不定式结果", "Source": "She rushed to the airport, only finding the plane had taken off.", "Answers": ["She rushed to the airport, only to find the plane had taken off."]}
+{"Id": "SG012", "Kind": "grammar", "Group": "高中-非谓语-感官使役被动", "Source": "He was made work for twelve hours a day.", "Answers": ["He was made to work for twelve hours a day."]}
+{"Id": "SG013", "Kind": "grammar", "Group": "高中-非谓语-be worth doing", "Source": "The film is worth to see.", "Answers": ["The film is worth seeing."]}
+{"Id": "SG014", "Kind": "grammar", "Group": "高中-非谓语-主动表被动", "Source": "The question is difficult to be answered.", "Answers": ["The question is difficult to answer."]}
+{"Id": "SG015", "Kind": "grammar", "Group": "高中-虚拟-if过去", "Source": "If I have studied harder, I would have passed the exam.", "Answers": ["If I had studied harder, I would have passed the exam."]}
+{"Id": "SG016", "Kind": "grammar", "Group": "高中-虚拟-if现在were", "Source": "If I was you, I would accept the invitation.", "Answers": ["If I were you, I would accept the invitation."]}
+{"Id": "SG017", "Kind": "grammar", "Group": "高中-虚拟-wish", "Source": "I wish I can go to the moon one day.", "Answers": ["I wish I could go to the moon one day."]}
+{"Id": "SG018", "Kind": "grammar", "Group": "高中-虚拟-would rather", "Source": "I would rather you don't tell him the truth.", "Answers": ["I would rather you didn't tell him the truth."]}
+{"Id": "SG019", "Kind": "grammar", "Group": "高中-虚拟-high time", "Source": "It is high time that we go home.", "Answers": ["It is high time that we went home.", "It is high time that we should go home."]}
+{"Id": "SG020", "Kind": "grammar", "Group": "高中-虚拟-含蓄without", "Source": "Without your help, I couldn't finish the work yesterday.", "Answers": ["Without your help, I couldn't have finished the work yesterday."]}
+{"Id": "SG021", "Kind": "grammar", "Group": "高中-虚拟-otherwise", "Source": "I was busy yesterday; otherwise I would visit you.", "Answers": ["I was busy yesterday; otherwise I would have visited you."]}
+{"Id": "SG022", "Kind": "grammar", "Group": "高中-虚拟-suggest", "Source": "The doctor suggested that he stops smoking.", "Answers": ["The doctor suggested that he stop smoking.", "The doctor suggested that he should stop smoking."]}
+{"Id": "SG023", "Kind": "grammar", "Group": "高中-虚拟-as if", "Source": "He behaved as if nothing happens.", "Answers": ["He behaved as if nothing had happened.", "He behaved as if nothing happened."]}
+{"Id": "SG024", "Kind": "grammar", "Group": "高中-虚拟-省略if倒装", "Source": "If had I known the truth, I would have told you.", "Answers": ["Had I known the truth, I would have told you.", "If I had known the truth, I would have told you."]}
+{"Id": "SG025", "Kind": "grammar", "Group": "高中-倒装-never句首", "Source": "Never I have seen such a beautiful sunset.", "Answers": ["Never have I seen such a beautiful sunset."]}
+{"Id": "SG026", "Kind": "grammar", "Group": "高中-倒装-not only句首", "Source": "Not only he can sing, but he can also dance.", "Answers": ["Not only can he sing, but he can also dance."]}
+{"Id": "SG027", "Kind": "grammar", "Group": "高中-倒装-only句首", "Source": "Only in this way we can solve the problem.", "Answers": ["Only in this way can we solve the problem."]}
+{"Id": "SG028", "Kind": "grammar", "Group": "高中-倒装-hardly when", "Source": "Hardly had she sat down than the phone rang.", "Answers": ["Hardly had she sat down when the phone rang."]}
+{"Id": "SG029", "Kind": "grammar", "Group": "高中-倒装-no sooner", "Source": "No sooner she had left home than it began to rain.", "Answers": ["No sooner had she left home than it began to rain."]}
+{"Id": "SG030", "Kind": "grammar", "Group": "高中-倒装-not until句首", "Source": "Not until midnight he came back.", "Answers": ["Not until midnight did he come back."]}
+{"Id": "SG031", "Kind": "grammar", "Group": "高中-倒装-so that", "Source": "So loudly he spoke that everyone in the room could hear him.", "Answers": ["So loudly did he speak that everyone in the room could hear him."]}
+{"Id": "SG032", "Kind": "grammar", "Group": "高中-倒装-as让步", "Source": "A child as he is, he knows a lot.", "Answers": ["Child as he is, he knows a lot.", "Child though he is, he knows a lot."]}
+{"Id": "SG033", "Kind": "grammar", "Group": "高中-倒装-全部倒装", "Source": "Here come the bus!", "Answers": ["Here comes the bus!"]}
+{"Id": "SG034", "Kind": "grammar", "Group": "高中-倒装-such句首", "Source": "Such his anger was that he couldn't say a word.", "Answers": ["Such was his anger that he couldn't say a word."]}
+{"Id": "SG035", "Kind": "grammar", "Group": "高中-强调句-it was that", "Source": "It was in the park where I met him yesterday.", "Answers": ["It was in the park that I met him yesterday."]}
+{"Id": "SG036", "Kind": "grammar", "Group": "高中-强调句-not until", "Source": "It was not until he took off his glasses when I recognized him.", "Answers": ["It was not until he took off his glasses that I recognized him."]}
+{"Id": "SG037", "Kind": "grammar", "Group": "高中-强调句-特殊疑问", "Source": "Where was it did you find the keys?", "Answers": ["Where was it that you found the keys?"]}
+{"Id": "SG038", "Kind": "grammar", "Group": "高中-强调句-does", "Source": "He does likes playing basketball.", "Answers": ["He does like playing basketball.", "He likes playing basketball."]}
+{"Id": "SG039", "Kind": "grammar", "Group": "高中-主语从句-what", "Source": "That he said at the meeting surprised everyone.", "Answers": ["What he said at the meeting surprised everyone."]}
+{"Id": "SG040", "Kind": "grammar", "Group": "高中-主语从句-it形式主语", "Source": "That is known to all that the earth moves around the sun.", "Answers": ["It is known to all that the earth moves around the sun."]}
+{"Id": "SG041", "Kind": "grammar", "Group": "高中-表语从句-that", "Source": "The problem is what we have run out of time.", "Answers": ["The problem is that we have run out of time."]}
+{"Id": "SG042", "Kind": "grammar", "Group": "高中-同位语从句-that", "Source": "The news which our team had won excited us all.", "Answers": ["The news that our team had won excited us all."]}
+{"Id": "SG043", "Kind": "grammar", "Group": "高中-同位语从句-no doubt", "Source": "There is no doubt whether he will succeed.", "Answers": ["There is no doubt that he will succeed."]}
+{"Id": "SG044", "Kind": "grammar", "Group": "高中-主语从句-whether", "Source": "If we will go camping depends on the weather.", "Answers": ["Whether we will go camping depends on the weather."]}
+{"Id": "SG045", "Kind": "grammar", "Group": "高中-主语从句-whoever", "Source": "No matter who breaks the rule will be punished.", "Answers": ["Whoever breaks the rule will be punished."]}
+{"Id": "SG046", "Kind": "grammar", "Group": "高中-主语从句-whatever", "Source": "No matter what you like is fine with me.", "Answers": ["Whatever you like is fine with me."]}
+{"Id": "SG047", "Kind": "grammar", "Group": "高中-定语从句-介词加which", "Source": "This is the house in that Lu Xun once lived.", "Answers": ["This is the house in which Lu Xun once lived."]}
+{"Id": "SG048", "Kind": "grammar", "Group": "高中-定语从句-抽象地点", "Source": "We have reached a point which a change is needed.", "Answers": ["We have reached a point where a change is needed."]}
+{"Id": "SG049", "Kind": "grammar", "Group": "高中-定语从句-the way", "Source": "The way how he spoke to his mother surprised us.", "Answers": ["The way he spoke to his mother surprised us.", "The way that he spoke to his mother surprised us."]}
+{"Id": "SG050", "Kind": "grammar", "Group": "高中-非限定定语从句-which", "Source": "He didn't pass the exam, that made his parents sad.", "Answers": ["He didn't pass the exam, which made his parents sad."]}
+{"Id": "SG051", "Kind": "grammar", "Group": "高中-非限定定语从句-As", "Source": "Which is known to all, the earth is round.", "Answers": ["As is known to all, the earth is round."]}
+{"Id": "SG052", "Kind": "grammar", "Group": "高中-定语从句-最高级that", "Source": "This is the best film which I have ever seen.", "Answers": ["This is the best film that I have ever seen.", "This is the best film I have ever seen."]}
+{"Id": "SG053", "Kind": "grammar", "Group": "高中-主谓一致-the only one of", "Source": "He is the only one of the students who have been invited to the party.", "Answers": ["He is the only one of the students who has been invited to the party."]}
+{"Id": "SG054", "Kind": "grammar", "Group": "高中-主谓一致-the number of", "Source": "The number of the students in our class are fifty.", "Answers": ["The number of the students in our class is fifty.", "The number of students in our class is fifty."]}
+{"Id": "SG055", "Kind": "grammar", "Group": "高中-主谓一致-many a", "Source": "Many a student have failed the test.", "Answers": ["Many a student has failed the test.", "Many students have failed the test."]}
+{"Id": "SG056", "Kind": "grammar", "Group": "高中-主谓一致-more than one", "Source": "More than one boy like playing football.", "Answers": ["More than one boy likes playing football."]}
+{"Id": "SG057", "Kind": "grammar", "Group": "高中-主谓一致-距离", "Source": "Five kilometers are a long distance for the old man.", "Answers": ["Five kilometers is a long distance for the old man."]}
+{"Id": "SG058", "Kind": "grammar", "Group": "高中-主谓一致-not only but also", "Source": "Not only the students but also their teacher are going to visit the museum.", "Answers": ["Not only the students but also their teacher is going to visit the museum."]}
+{"Id": "SG059", "Kind": "grammar", "Group": "高中-情态-should have done", "Source": "You should finished your homework yesterday.", "Answers": ["You should have finished your homework yesterday."]}
+{"Id": "SG060", "Kind": "grammar", "Group": "高中-情态-needn't have done", "Source": "We needn't bought the tickets in advance; there were plenty of seats.", "Answers": ["We needn't have bought the tickets in advance; there were plenty of seats."]}
+{"Id": "SG061", "Kind": "grammar", "Group": "高中-情态-must have done", "Source": "He must be at home last night, because the light was on.", "Answers": ["He must have been at home last night, because the light was on."]}
+{"Id": "SG062", "Kind": "grammar", "Group": "高中-情态-can't have done", "Source": "He can't see the film last night because he was ill.", "Answers": ["He can't have seen the film last night because he was ill."]}
+{"Id": "SG063", "Kind": "grammar", "Group": "高中-情态-may have done", "Source": "She may finished the work already.", "Answers": ["She may have finished the work already."]}
+{"Id": "SG064", "Kind": "grammar", "Group": "高中-倍数-as large as", "Source": "This room is three times as larger as that one.", "Answers": ["This room is three times as large as that one."]}
+{"Id": "SG065", "Kind": "grammar", "Group": "高中-比较级-no taller", "Source": "He is no more taller than his brother.", "Answers": ["He is no taller than his brother."]}
+{"Id": "SG066", "Kind": "grammar", "Group": "高中-固定句型-before", "Source": "It will be three years when we meet again.", "Answers": ["It will be three years before we meet again."]}
+{"Id": "SG067", "Kind": "grammar", "Group": "高中-固定句型-since", "Source": "It is five years since he has joined the army.", "Answers": ["It is five years since he joined the army."]}
+{"Id": "SG068", "Kind": "grammar", "Group": "高中-固定句型-no use", "Source": "It is no use to argue with him.", "Answers": ["It is no use arguing with him."]}
+{"Id": "SG069", "Kind": "grammar", "Group": "高中-固定句型-It is reported", "Source": "It reported that the traffic accident killed three people.", "Answers": ["It is reported that the traffic accident killed three people."]}
+{"Id": "SG070", "Kind": "grammar", "Group": "高中-主语从句-What matters", "Source": "That matters is not what you say but what you do.", "Answers": ["What matters is not what you say but what you do."]}
+{"Id": "SG071", "Kind": "grammar", "Group": "高中-固定句型-It is adj of sb", "Source": "It was impolite for him to interrupt others.", "Answers": ["It was impolite of him to interrupt others."]}
+{"Id": "SG072", "Kind": "grammar", "Group": "高中-状语从句-in case", "Source": "Take an umbrella in case it will rain.", "Answers": ["Take an umbrella in case it rains."]}
+{"Id": "SG073", "Kind": "grammar", "Group": "高中-固定句型-This is the first time", "Source": "This is the first time that I visit the Great Wall.", "Answers": ["This is the first time that I have visited the Great Wall."]}
+{"Id": "SG074", "Kind": "grammar", "Group": "高中-词性-important", "Source": "This matter is of great important to us.", "Answers": ["This matter is of great importance to us."]}
+{"Id": "SG075", "Kind": "grammar", "Group": "高中-词性-proud", "Source": "His parents are very pride of him.", "Answers": ["His parents are very proud of him."]}
+{"Id": "SG076", "Kind": "grammar", "Group": "高中-易混词-weather", "Source": "The whether in Kunming is very comfortable.", "Answers": ["The weather in Kunming is very comfortable."]}
+{"Id": "SG077", "Kind": "grammar", "Group": "高中-易混词-affect/effect", "Source": "The noise greatly effected his sleep.", "Answers": ["The noise greatly affected his sleep."]}
+{"Id": "SG078", "Kind": "grammar", "Group": "高中-易混词-adapt/adopt", "Source": "He adopted himself to the new environment quickly.", "Answers": ["He adapted himself to the new environment quickly.", "He adapted to the new environment quickly."]}
+{"Id": "SG079", "Kind": "grammar", "Group": "高中-并列结构-平行一致", "Source": "She likes singing, dancing and to swim.", "Answers": ["She likes singing, dancing and swimming."]}
+{"Id": "SG080", "Kind": "grammar", "Group": "高中-冠词-抽象名词零冠词", "Source": "Reading is a way to gain the knowledge.", "Answers": ["Reading is a way to gain knowledge."]}
+{"Id": "SG081", "Kind": "grammar", "Group": "高中-句子结构-run-on", "Source": "The price of the house is too high, we can't afford it.", "Answers": ["The price of the house is too high, so we can't afford it.", "The price of the house is too high; we can't afford it."]}
+{"Id": "SG082", "Kind": "grammar", "Group": "高中-主谓一致-动名词作主语", "Source": "Playing computer games too much are bad for our eyes.", "Answers": ["Playing computer games too much is bad for our eyes."]}
+{"Id": "SG083", "Kind": "grammar", "Group": "高中-非谓语-devote to doing", "Source": "He devoted his life to help the poor.", "Answers": ["He devoted his life to helping the poor."]}
+{"Id": "SG084", "Kind": "grammar", "Group": "高中-倒装-so...that", "Source": "So absorbed he was in his book that he didn't hear the bell.", "Answers": ["So absorbed was he in his book that he didn't hear the bell."]}
+{"Id": "SG085", "Kind": "grammar", "Group": "高中-虚拟-if it were not for", "Source": "If it were not for your help, I would fail the exam yesterday.", "Answers": ["If it had not been for your help, I would have failed the exam yesterday.", "Had it not been for your help, I would have failed the exam yesterday."]}
+{"Id": "SG086", "Kind": "grammar", "Group": "高中-守门-非谓语完成式", "Source": "Having lived here for years, he knows the city very well.", "Answers": ["Having lived here for years, he knows the city very well."]}
+{"Id": "SG087", "Kind": "grammar", "Group": "高中-守门-非谓语过去分词定语", "Source": "The problem discussed at the meeting yesterday was very important.", "Answers": ["The problem discussed at the meeting yesterday was very important."]}
+{"Id": "SG088", "Kind": "grammar", "Group": "高中-守门-独立主格", "Source": "Time permitting, we will visit the science museum tomorrow.", "Answers": ["Time permitting, we will visit the science museum tomorrow."]}
+{"Id": "SG089", "Kind": "grammar", "Group": "高中-守门-虚拟wish", "Source": "I wish I had taken your advice last year.", "Answers": ["I wish I had taken your advice last year."]}
+{"Id": "SG090", "Kind": "grammar", "Group": "高中-守门-虚拟if", "Source": "If I had more time, I would learn another foreign language.", "Answers": ["If I had more time, I would learn another foreign language."]}
+{"Id": "SG091", "Kind": "grammar", "Group": "高中-守门-倒装never", "Source": "Never before have I heard such an inspiring story.", "Answers": ["Never before have I heard such an inspiring story."]}
+{"Id": "SG092", "Kind": "grammar", "Group": "高中-守门-倒装hardly", "Source": "Hardly had the bell rung when the students ran out of the classroom.", "Answers": ["Hardly had the bell rung when the students ran out of the classroom."]}
+{"Id": "SG093", "Kind": "grammar", "Group": "高中-守门-倒装only", "Source": "Only when you lose your health do you realize how precious it is.", "Answers": ["Only when you lose your health do you realize how precious it is."]}
+{"Id": "SG094", "Kind": "grammar", "Group": "高中-守门-全部倒装", "Source": "At the foot of the mountain lies a small village.", "Answers": ["At the foot of the mountain lies a small village."]}
+{"Id": "SG095", "Kind": "grammar", "Group": "高中-守门-强调句", "Source": "It was his teacher that encouraged him to take part in the competition.", "Answers": ["It was his teacher that encouraged him to take part in the competition."]}
+{"Id": "SG096", "Kind": "grammar", "Group": "高中-守门-主语从句", "Source": "What we need most is a good plan.", "Answers": ["What we need most is a good plan."]}
+{"Id": "SG097", "Kind": "grammar", "Group": "高中-守门-主语从句whether", "Source": "Whether the plan will work remains to be seen.", "Answers": ["Whether the plan will work remains to be seen."]}
+{"Id": "SG098", "Kind": "grammar", "Group": "高中-守门-同位语从句", "Source": "The fact that he passed the driving test surprised us all.", "Answers": ["The fact that he passed the driving test surprised us all."]}
+{"Id": "SG099", "Kind": "grammar", "Group": "高中-守门-定语从句介词which", "Source": "The book in which he found the story was borrowed from the library.", "Answers": ["The book in which he found the story was borrowed from the library."]}
+{"Id": "SG100", "Kind": "grammar", "Group": "高中-守门-定语从句where", "Source": "We visited a factory where cars are produced.", "Answers": ["We visited a factory where cars are produced."]}
+{"Id": "SG101", "Kind": "grammar", "Group": "高中-守门-非限定which", "Source": "He passed the driving test, which made his family very happy.", "Answers": ["He passed the driving test, which made his family very happy."]}
+{"Id": "SG102", "Kind": "grammar", "Group": "高中-守门-主谓一致并列主语", "Source": "The famous writer and teacher is coming to give us a talk.", "Answers": ["The famous writer and teacher is coming to give us a talk."]}
+{"Id": "SG103", "Kind": "grammar", "Group": "高中-守门-主谓一致each", "Source": "Each of the students has a chance to take part in the activity.", "Answers": ["Each of the students has a chance to take part in the activity."]}
+{"Id": "SG104", "Kind": "grammar", "Group": "高中-守门-情态完成式", "Source": "You should have apologized to her yesterday.", "Answers": ["You should have apologized to her yesterday."]}
+{"Id": "SG105", "Kind": "grammar", "Group": "高中-守门-情态推测", "Source": "The ground is wet; it must have rained last night.", "Answers": ["The ground is wet; it must have rained last night."]}
+{"Id": "SG106", "Kind": "grammar", "Group": "高中-守门-比较级the more", "Source": "The more you read, the more you will learn.", "Answers": ["The more you read, the more you will learn."]}
+{"Id": "SG107", "Kind": "grammar", "Group": "高中-守门-no use doing", "Source": "It is no use worrying about things you can't change.", "Answers": ["It is no use worrying about things you can't change."]}
+{"Id": "SG108", "Kind": "grammar", "Group": "高中-守门-before", "Source": "It was three years before we met again.", "Answers": ["It was three years before we met again."]}
+{"Id": "SG109", "Kind": "grammar", "Group": "高中-守门-worth doing", "Source": "The museum is well worth visiting.", "Answers": ["The museum is well worth visiting."]}
+{"Id": "SG110", "Kind": "grammar", "Group": "高中-守门-This is the first time", "Source": "This is the first time that I have been to the Science Museum.", "Answers": ["This is the first time that I have been to the Science Museum."]}

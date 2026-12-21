@@ -1,0 +1,219 @@
+# Gemma 模型 K12 英文翻译与英文纠错外部语料评测方案
+
+> 创建日期：2026-12-21  
+> 目标模型与管线：`gemma-4-E2B-it-Q4_K_M.gguf` + `LocalEnglishTutorService` + `ClassroomAi.Tests --tutor-eval`  
+> 适用范围：K12（小学 / 初中 / 高中及中高考）场景下的**英文中英互译（Translation）**与**英文语法纠错（English GEC）**准确度摸底与回归验证
+
+---
+
+## 一、背景与现有评测基线盘点
+
+项目在 `ClassroomAi.Tests/Data/` 下已建设 13 份自编评测集（合计 **1,008 条**用例），覆盖小学/初中/高中核心句型、缺口补齐与对抗样例：
+
+| 文件 | 条数 | 说明 |
+| :--- | ---: | :--- |
+| `TutorK12PrimaryGrammar.jsonl` / `TutorK12PrimaryTranslation.jsonl` | 112 / 70 | 小学段语法与翻译 |
+| `TutorK12JuniorGrammar.jsonl` / `TutorK12JuniorTranslation.jsonl` | 100 / 90 | 初中段语法与翻译 |
+| `TutorK12SeniorGrammar.jsonl` / `TutorK12SeniorTranslation.jsonl` | 110 / 90 | 高中段语法与翻译 |
+| `TutorGrammarExtended.jsonl` / `TutorGrammarGaps.jsonl` | 80 / 60 | 扩展句型与课标缺口补齐 |
+| `TutorTranslationPatterns.jsonl` | 70 | K12 核心句型与表达陷阱翻译 |
+| `TutorK12Adversarial.jsonl` / `TutorK12Stress.jsonl` | 66 / 82 | 易错对抗、长文与跨学科压力 |
+| `TutorRegression.jsonl` / `TutorIndependent.jsonl` | 48 / 30 | 回归集与独立基线 |
+
+**引入外部公开 K12 语料的必要性：**
+1. **避免自编题过拟合**：检验 Prompt、规则后处理与模型在真实考题、真实学生作文上的泛化能力。
+2. **还原真实错误分布**：真实 K12 学生文本存在“一句多错”、标点/大小写混乱、中式直译、逗号拼接等长尾现象。
+3. **建立客观横向基准**：借助公开数据集与标准指标（ERRANT $F_{0.5}$、chrF++/BLEU、COMET/LLM-Judge），便于对比不同量化版本、Prompt 或后续换模（如 Gemma 新版本/不同参数量）的真实收益。
+
+---
+
+## 二、外部语料清单与下载地址
+
+> **网络连通性实测说明（Windows 本地环境）**：实测 `github.com`、`hf-mirror.com`、`www.cl.cam.ac.uk`、`corpus.bfsu.edu.cn` 均可直连返回 **HTTP 200**；`huggingface.co` 直连易超时，建议统一通过下表提供的 **`hf-mirror.com` 镜像地址**下载。
+
+### 2.1 英文翻译（中英互译）语料
+
+| 优先级 | 数据集名称 | 学段与覆盖场景 | 官方地址 | 国内可直连地址 / 镜像 | 协议 / 获取方式 |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| **P0** | **AnkiChi_English** | 高中 / 上海高考中译英真题、模拟题、考纲例句 | https://github.com/iskyzh/AnkiChi_English | 同左（GitHub 直连） | CC-BY-4.0，`git clone` 直接获取 |
+| **P0** | **MME-SCI** | 高考数理化生真题（1,019+ 题）专业中英平行对照，专测公式/单位/学科术语 | https://huggingface.co/datasets/JCruan/MME-SCI | https://hf-mirror.com/datasets/JCruan/MME-SCI | 公开数据集，HF 镜像拉取 |
+| **P0** | **GAOKAO-Math24** | 2024 高考数学真题及英文对照翻译，专测数学表达式保真 | https://github.com/zhengaq/GAOKAO-Math24 | 同左（GitHub 直连） | 公开仓库，`git clone` |
+| **P0** | **RACE** | 中国**中考（middle）**与**高考（high）**英语阅读理解真题短文（~2.8 万篇），适合英译汉长短句/段落抽样 | https://huggingface.co/datasets/ehovy/race | https://hf-mirror.com/datasets/ehovy/race | 学术公开，HF 镜像拉取 |
+| **P1** | **Tatoeba MT (`zho-eng`)** | 大规模基础日常中英平行句对，配合中考/高考词表过滤后非常适合小学～初中短句互译 | https://huggingface.co/datasets/Helsinki-NLP/tatoeba_mt | https://hf-mirror.com/datasets/Helsinki-NLP/tatoeba_mt | CC-BY-2.0，HF 镜像拉取 |
+| **P1** | **ECDICT / HK-SHAO 词库** | 含 `zk`（中考）/ `gk`（高考）标签的词表与双语例句，用于按学段分级筛选语料 | https://github.com/skywind3000/ECDICT | https://github.com/HK-SHAO/English-Dictionary | MIT，`git clone` |
+| **P1** | **Overseas Chinese Edu Data** | K12 阶段中英双语教育参考资料（含来源标注） | https://huggingface.co/datasets/huayiguide/overseas-chinese-education-data | https://hf-mirror.com/datasets/huayiguide/overseas-chinese-education-data <br> https://github.com/Birong-byte/overseas-chinese-edu-data | CC-BY-4.0 |
+| **P1** | **K12textbook / cn-k12** | 国内小学、初中、高中课本提取文本及 K12 考题英译语料 | https://huggingface.co/datasets/opendatalab/K12textbook | https://hf-mirror.com/datasets/opendatalab/K12textbook <br> https://hf-mirror.com/datasets/aslawliet/cn-k12 | 公开数据集（需抽样清洗去噪） |
+| **P2** | **UM-Corpus（Education 子域）** | 200 万+ 句英汉平行语料中的教育领域子集 | 见开源索引仓 | https://github.com/quincyliang/nlp-public-dataset <br> https://github.com/lilanpei/NMT | 学术研究用途，按索引网盘/链接下载 |
+
+### 2.2 英文语法纠错（English GEC）语料与评测工具
+
+| 优先级 | 数据集 / 工具名称 | 学段与覆盖场景 | 官方地址 | 国内可直连地址 / 镜像 | 特点与用途 |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| **P0** | **BEA-2019 (`W&I+LOCNESS`)** | 按 **CEFR A / B / C** 与母语 **N** 分级的真实学生写作（~4.5 万句），含标准编辑标注 | https://www.cl.cam.ac.uk/research/nl/bea2019st/ | https://hf-mirror.com/datasets/martinsr/wi_locness <br> https://hf-mirror.com/datasets/lzc03211/wi_locness | **核心分级纠错集**：A 档≈小学/初中，B 档≈高中，N 档（母语无错句）专门测**过纠率（FPR）** |
+| **P0** | **GAOKAO-Bench** | 2010–2023+ 全国卷高考真题，含英语短文改错与语法填空 | https://github.com/OpenLMLab/GAOKAO-Bench | 同左（GitHub）<br> https://hf-mirror.com/datasets/RUCAIBox/gaokao-bench | **国内高考考纲真题**：测段落级多错点纠错、时态一致与固定搭配 |
+| **P0** | **AI-Gaokao** | 高考英语专项数据集，包含结构化的 `writing-grammar`（短文改错）子集 | https://github.com/ExpressAI/AI-Gaokao | 同左（GitHub 直连） | 便于抽取历年全国卷短文改错原文与标准答案 |
+| **P1** | **JFLEG** | 面向流利度（Fluency）的多参考英文纠错集（每句 4 个参考改写） | https://huggingface.co/datasets/jhu-clsp/jfleg | https://hf-mirror.com/datasets/jhu-clsp/jfleg | 区分“最小语法纠错”与“地道润色”，评估中式表达自然度 |
+| **P1** | **CoEdIT（`gec` 子集）** | Grammarly 开源的指令式英文编辑与语法纠错语料 | https://huggingface.co/datasets/grammarly/coedit | https://hf-mirror.com/datasets/grammarly/coedit | 抽取其中 `gec` 任务句对，补充多样化的拼写、标点与从句错误 |
+| **P1** | **TECCL V1.1** | 北外中国学习者英语作文库（~180 万词，覆盖中国**小学 / 初中 / 高中**真实作文） | https://corpus.bfsu.edu.cn/ | 同左（官网可直连，学术免费申请） | **最贴近中国学生真实中式英语分布**（原库为纯文本/词性标注，可抽样人工或强模型核验基准） |
+| **P1** | **Chinese Middle School English Exams** | 10 万+ 条中国初中（7–9 年级）英语考题（单选、完形、补全句子等） | https://huggingface.co/datasets/dry-melon/Chinese-middle-school-English-exam-questions | https://hf-mirror.com/datasets/dry-melon/Chinese-middle-school-English-exam-questions | 可从中提取初中语法高频易错干扰项构造真实错题 |
+| **工具** | **ERRANT** | 英文 GEC 国际标准评测与错误分类工具（输出 M2 对齐、$P/R/F_{0.5}$ 与 25 类错误分桶） | https://github.com/chrisjbryant/errant | 同左（GitHub 直连，`pip install errant`） | **必装评测工具**：解决同一错句有多种合理改法时的精确匹配漏判问题 |
+
+---
+
+## 三、国内环境下载与本地存储规范
+
+建议将外部语料统一拉取至 `.\.build\external_corpora\`（已被 `.gitignore` 忽略，避免大文件污染代码仓库），清洗抽样后的评测集再放入 `ClassroomAi.Tests\Data\External\`。
+
+### 3.1 PowerShell 环境变量与依赖准备
+```powershell
+# 1. 配置 Hugging Face 国内镜像
+$env:HF_ENDPOINT = "https://hf-mirror.com"
+
+# 2. 创建本地语料目录
+New-Item -ItemType Directory -Force -Path .\.build\external_corpora | Out-Null
+
+# 3. 安装 Python 数据下载与评测依赖（建议使用独立 venv）
+pip install -U huggingface_hub datasets errant sacrebleu
+python -m spacy download en_core_web_sm
+```
+
+### 3.2 P0 核心语料一键拉取命令
+```powershell
+# GitHub 仓库直连克隆
+git clone --depth 1 https://github.com/iskyzh/AnkiChi_English.git .\.build\external_corpora\AnkiChi_English
+git clone --depth 1 https://github.com/OpenLMLab/GAOKAO-Bench.git .\.build\external_corpora\GAOKAO-Bench
+git clone --depth 1 https://github.com/ExpressAI/AI-Gaokao.git .\.build\external_corpora\AI-Gaokao
+git clone --depth 1 https://github.com/zhengaq/GAOKAO-Math24.git .\.build\external_corpora\GAOKAO-Math24
+git clone --depth 1 https://github.com/skywind3000/ECDICT.git .\.build\external_corpora\ECDICT
+
+# Hugging Face 镜像下载（依赖上方 HF_ENDPOINT）
+huggingface-cli download --repo-type dataset martinsr/wi_locness --local-dir .\.build\external_corpora\wi_locness
+huggingface-cli download --repo-type dataset jhu-clsp/jfleg --local-dir .\.build\external_corpora\jfleg
+huggingface-cli download --repo-type dataset JCruan/MME-SCI --local-dir .\.build\external_corpora\MME-SCI
+huggingface-cli download --repo-type dataset ehovy/race --local-dir .\.build\external_corpora\race
+```
+
+---
+
+## 四、测试方案设计（英文翻译 + 英文纠错）
+
+考虑到本地运行 `gemma-4-E2B-it-Q4_K_M.gguf` 的单题推理耗时，建议采用**两级评测规模**：
+- **快速外部摸底集（v1，合计 440 题）**：日常调优 Prompt / 后处理后 15–25 分钟内可跑完。
+- **全量外部基准集（v2，合计 1,500+ 题）**：用于版本发布前封板验收与跨模型横向对比。
+
+### 4.1 英文翻译评测方案（`ExternalK12Translation.jsonl`，首期建议 200 题）
+
+| 分层维度 | 题数 | 语料来源 | 翻译方向 | 核心考察点 |
+| :--- | ---: | :--- | :--- | :--- |
+| **小学～初中基础句** | 60 | `Tatoeba`（按 `ECDICT` `zk` 词表过滤、词长 6–18 词） | 英译汉 30 + 汉译英 30 | 基础时态、常见固定句型、无漏译/错译、口语自然度 |
+| **高中 / 高考句型翻译** | 80 | `AnkiChi_English`（汉译英 50）+ `RACE (middle/high)` 精选单句与短段（英译汉 30） | 汉译英 50 + 英译汉 30 | 从句拆分合并、倒装/强调/非谓语、长难句语序重组 |
+| **跨学科公式与理化术语** | 40 | `MME-SCI`（25）+ `GAOKAO-Math24`（15） | 英译汉 20 + 汉译英 20 | LaTeX/公式符号、物理单位、化学式与数字原样保留，不篡改数值 |
+| **K12 教材与段落排版** | 20 | `overseas-chinese-education-data` / `K12textbook` | 英译汉 10 + 汉译英 10 | 多行结构保真（`LAYOUT`）、无多余解释性前缀/废话泄漏 |
+
+**清洗与去重规则：**
+1. 与现有 `ClassroomAi.Tests/Data/*.jsonl` 做文本归一化去重，确保 100% 为未见样本（Unseen）。
+2. 剔除含乱码、超长（> 600 字符，避免超出单次课堂短文本场景）或明显机器烂译的脏样本。
+3. 保留完整参考译文（用于 `sacreBLEU` / `chrF++` / LLM-Judge）以及可选的关键采分点 `Answers`（用于 `--tutor-eval` 快速回归）。
+
+### 4.2 英文语法纠错评测方案（`ExternalK12Grammar.jsonl`，首期建议 240 题）
+
+| 分层维度 | 题数 | 语料来源 | 正/错比例 | 核心考察点 |
+| :--- | ---: | :--- | :--- | :--- |
+| **小学～初中基础纠错（CEFR A）** | 60 | `W&I+LOCNESS`（CEFR-A 子集，过滤含 1–3 处 edits 的句子） | 60 错 | 基础主谓一致、be 动词、单复数、冠词、基础介词、拼写 |
+| **高中进阶纠错（CEFR B）** | 60 | `W&I+LOCNESS`（CEFR-B 子集，含复合句/非谓语/语态错误） | 60 错 | 时态呼应、从句引导词、非谓语、搭配错误、一句多错 |
+| **高考短文改错（段落/多句级）** | 40 | `GAOKAO-Bench` / `AI-Gaokao`（`writing-grammar` 拆句 + 10 篇整段） | 40 错 | 跨句时态一致性、代词指代一致、多处错误不漏改且不破坏原意 |
+| **无错句守门集（防过纠）** | 60 | `LOCNESS`（母语者无错句 30）+ `W&I` 无编辑原句（30） | 60 正 | **严测误报率（False Positive / Over-Correction）**，确保学生写对时不乱改 |
+| **流利度与中式表达改写** | 20 | `JFLEG`（4 参考改写） | 20 错 | 单独统计：评估模型在非严格语法错但表达生硬时的处理倾向（是否过度改写或刚好自然） |
+
+**特别约束（针对 `LocalEnglishTutorService` 业务特性）：**
+- 重点检查 `GrammarCorrectionValidator.KeepMatchingRanges` 与 `Apply` 一致性（避免出现 `RANGES_OR_ID` 定位错位）。
+- 重点统计 `Local grammar fallback` 触发比例（区分是 Gemma 本体纠对，还是触发了离线规则兜底）。
+
+---
+
+## 五、评价指标体系与双轨验收标准
+
+由于外部真实语料的翻译与纠错通常存在**多解性**（例如同一中文句子有多种地道英文译法，同一病句也有不止一种合理修法），不能只依赖精确字符串匹配，需采用 **“项目内自动化回归 + 外部标准 NLP 评分” 双轨制**：
+
+### 5.1 轨道 A：直接复用 `ClassroomAi.Tests --tutor-eval`（工程可用性与快速回归）
+
+对应 [ClassroomAi.Tests/TutorEvaluation.cs](file:///d:/whiteboard/ClassroomAi.Tests/TutorEvaluation.cs) 的现有输出字段与错误分类：
+
+| 维度 | 关注指标 | 计算方式 | 建议参考门槛（E2B-Q4_K_M） |
+| :--- | :--- | :--- | :--- |
+| **工程稳定性** | `RANGES_OR_ID` / 异常率 | 定位错误与超时异常占比 | **0%**（红线） |
+| **规则回退率** | `FALLBACK` 占比 | 触发 `Local grammar fallback:` 的样本占比 | **≤ 5%**（过高说明模型输出格式不稳定） |
+| **格式/语种洁净度** | `LAYOUT` + `CHINESE_LEAK` / 输出校验失败率 | `ValidateTranslationOutput` + 换行符序列一致率 | **≥ 98%** |
+| **过纠守门率** | `FALSE_POSITIVE` 率（仅无错句守门集） | 无错句被误改的比例 | **≤ 8%**（理想目标 ≤ 5%） |
+| **推理延迟** | 单句中位数 / P95 耗时 | `elapsedMs` 统计 | 记录基线，监控不劣化 |
+
+### 5.2 轨道 B：外部标准 NLP 离线评分脚本（客观准确度摸底）
+
+对 `--tutor-eval` 输出的 JSONL 结果文件（含 `Source`、`actual`、`edits`、`Reference`），用 Python 脚本计算客观指标：
+
+#### 1. 英文纠错（GEC）客观指标
+- **ERRANT Span-level Precision / Recall / $F_{0.5}$**（核心主指标）：
+  - GEC 场景强调“宁缺毋滥、不要把学生对的改错”，因此使用 $F_{0.5}$：
+    $$F_{0.5} = \frac{(1 + 0.5^2) \cdot P \cdot R}{0.5^2 \cdot P + R}$$
+  - **错误类型分桶报告**：利用 ERRANT 的 25 类标签（如 `R:VERB:TENSE`、`R:VERB:SVA`、`M:DET`、`R:PREP`、`R:SPELL`、`R:WO` 等），直接定位 Gemma 在哪几类 K12 语法点上召回最低或误改最多。
+- **GLEU（仅 JFLEG 子集）**：多参考流利度评测标准指标。
+- **无错句保持率（True Negative Rate）**：在 60 题无错句中 `actual == Source` 的比例。
+
+#### 2. 英文翻译（MT）客观指标
+- **chrF++ 与 sacreBLEU**（双向分别统计 En→Zh / Zh→En）：
+  - En→Zh 使用 `sacrebleu --tokenize zh`，Zh→En 使用标准 `13a` 分词，同时汇报 `chrF++`（对形态变化和短句更稳健）。
+- **学科要素保真率（Rule-based Check）**：针对 `MME-SCI` / `GAOKAO-Math24`，自动抽取数字、化学式、单位、公式变量，核对译文保留率（目标 ≥ 99%）。
+- **LLM-as-a-Judge 抽检或全量打分（1–5 分制）**：使用高能力模型按统一 rubric 对每条译文打出 4 项子分（语义忠实度、目标语流畅度、K12 词汇/句型适切度、无幻觉/无多余说明），输出低分错题本（≤ 3 分）供人工复盘。
+
+---
+
+## 六、JSONL 格式映射与执行流程
+
+### 6.1 与现有 `--tutor-eval` 的字段映射
+
+`ClassroomAi.Tests/TutorEvaluation.cs` 读取的 `TutorCase` 结构如下：
+```json
+// 英文翻译外部用例示例（ExternalK12Translation.jsonl）
+{
+  "Id": "EXT_T001",
+  "Kind": "translation",
+  "Group": "高考汉译英-AnkiChi",
+  "Source": "直到昨天晚上我才得知这个消息。",
+  "Direction": "ChineseToEnglish",
+  "Answers": ["not until|didn't know|did not know", "yesterday evening|last night", "news"],
+  "Reference": "I did not know the news until yesterday evening."
+}
+
+// 英文纠错外部用例示例（ExternalK12Grammar.jsonl）
+{
+  "Id": "EXT_G001",
+  "Kind": "grammar",
+  "Group": "CEFR-A-WI",
+  "Source": "She go to school by bus every morning.",
+  "Answers": ["She goes to school by bus every morning."],
+  "Exact": true
+}
+```
+> **说明**：现有 `TutorCase` 已内置 `Reference` 字段，刚好可用于保存外部语料的原始标准译文/标准改写，不影响 `--tutor-eval` 运行，同时供轨道 B 的 Python 评分脚本直接读取。对于外部翻译集，如果不手工编写 `Answers` 关键词组，可将 `Answers` 置为空数组 `[]`（`--tutor-eval` 会自动执行格式/语种/排版校验并完整落盘 `actual`），再交由轨道 B 计算 `chrF++` / `sacreBLEU` / LLM-Judge。
+
+### 6.2 四步落地流程
+
+1. **Step 1 — 下载原始语料**：按第三节命令将 P0 语料拉取到 `.\.build\external_corpora\`。
+2. **Step 2 — 清洗与分层抽样**：编写转换脚本（建议放 `scripts/build_external_k12_eval.py`），完成去重、难度分桶，生成：
+   - `ClassroomAi.Tests\Data\ExternalK12Translation.jsonl`（200 题）
+   - `ClassroomAi.Tests\Data\ExternalK12Grammar.jsonl`（240 题）
+3. **Step 3 — 跑 Gemma 端到端推理**：
+   ```powershell
+   # 1. 跑外部 K12 英文翻译评测
+   .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
+     --tutor-eval D:\Models\ClassroomAi\Tutor `
+     .\ClassroomAi.Tests\Data\ExternalK12Translation.jsonl `
+     .\.build\eval-external-translation.jsonl
+
+   # 2. 跑外部 K12 英文纠错评测
+   .\ClassroomAi.Tests\bin\Release\net10.0-windows\win-x64\ClassroomAi.Tests.exe `
+     --tutor-eval D:\Models\ClassroomAi\Tutor `
+     .\ClassroomAi.Tests\Data\ExternalK12Grammar.jsonl `
+     .\.build\eval-external-grammar.jsonl
+   ```
+4. **Step 4 — 双轨汇总与错因分析**：运行离线评分脚本（ERRANT + sacreBLEU/chrF++ + 过纠率/回退率统计），输出按学段与错误类型拆分的摸底报告，指导后续 Prompt 优化、规则补丁或模型选型。

@@ -1,0 +1,112 @@
+{"Id": "PG001", "Kind": "grammar", "Group": "小学-be动词-第一人称", "Source": "I is a student in Grade Four.", "Answers": ["I am a student in Grade Four."]}
+{"Id": "PG002", "Kind": "grammar", "Group": "小学-be动词-复数主语", "Source": "My parents is both doctors.", "Answers": ["My parents are both doctors."]}
+{"Id": "PG003", "Kind": "grammar", "Group": "小学-be动词-并列主语", "Source": "The boy and his dog is playing in the garden.", "Answers": ["The boy and his dog are playing in the garden."]}
+{"Id": "PG004", "Kind": "grammar", "Group": "小学-be动词-定语后置", "Source": "The apples in the basket is very sweet.", "Answers": ["The apples in the basket are very sweet."]}
+{"Id": "PG005", "Kind": "grammar", "Group": "小学-ThereBe-复数", "Source": "There is three birds in the tree.", "Answers": ["There are three birds in the tree."]}
+{"Id": "PG006", "Kind": "grammar", "Group": "小学-ThereBe-就近原则", "Source": "There are a pen and two rulers in the pencil box.", "Answers": ["There is a pen and two rulers in the pencil box."]}
+{"Id": "PG007", "Kind": "grammar", "Group": "小学-ThereBe-过去时", "Source": "There was many kites in the sky yesterday.", "Answers": ["There were many kites in the sky yesterday."]}
+{"Id": "PG008", "Kind": "grammar", "Group": "小学-三单-一般动词", "Source": "He go to school by bike every day.", "Answers": ["He goes to school by bike every day."]}
+{"Id": "PG009", "Kind": "grammar", "Group": "小学-三单-以s结尾", "Source": "My mother wash the dishes after dinner.", "Answers": ["My mother washes the dishes after dinner."]}
+{"Id": "PG010", "Kind": "grammar", "Group": "小学-三单-辅音加y", "Source": "The little boy study English very hard.", "Answers": ["The little boy studies English very hard."]}
+{"Id": "PG011", "Kind": "grammar", "Group": "小学-三单-have", "Source": "She have a nice storybook.", "Answers": ["She has a nice storybook."]}
+{"Id": "PG012", "Kind": "grammar", "Group": "小学-三单-以ch结尾", "Source": "My father watch the news every evening.", "Answers": ["My father watches the news every evening."]}
+{"Id": "PG013", "Kind": "grammar", "Group": "小学-三单-以o结尾", "Source": "The early bird catch the worm.", "Answers": ["The early bird catches the worm."]}
+{"Id": "PG014", "Kind": "grammar", "Group": "小学-一般现在时-否定doesn't", "Source": "She don't like milk.", "Answers": ["She doesn't like milk."]}
+{"Id": "PG015", "Kind": "grammar", "Group": "小学-一般现在时-疑问does", "Source": "Does he plays basketball after school?", "Answers": ["Does he play basketball after school?"]}
+{"Id": "PG016", "Kind": "grammar", "Group": "小学-一般现在时-否定三单", "Source": "My brother doesn't goes to bed early.", "Answers": ["My brother doesn't go to bed early."]}
+{"Id": "PG017", "Kind": "grammar", "Group": "小学-一般现在时-疑问do", "Source": "Do your sister like singing?", "Answers": ["Does your sister like singing?"]}
+{"Id": "PG018", "Kind": "grammar", "Group": "小学-名词复数-s", "Source": "There are many book on the shelf.", "Answers": ["There are many books on the shelf."]}
+{"Id": "PG019", "Kind": "grammar", "Group": "小学-名词复数-es", "Source": "I have two box of crayons.", "Answers": ["I have two boxes of crayons."]}
+{"Id": "PG020", "Kind": "grammar", "Group": "小学-名词复数-不规则sheep", "Source": "The farmer keeps five sheeps on the farm.", "Answers": ["The farmer keeps five sheep on the farm."]}
+{"Id": "PG021", "Kind": "grammar", "Group": "小学-名词复数-不规则child", "Source": "We saw three childs in the garden.", "Answers": ["We saw three children in the garden."]}
+{"Id": "PG022", "Kind": "grammar", "Group": "小学-名词复数-tomato", "Source": "There are some tomato in the salad.", "Answers": ["There are some tomatoes in the salad."]}
+{"Id": "PG023", "Kind": "grammar", "Group": "小学-名词复数-knife", "Source": "The two knife are very sharp.", "Answers": ["The two knives are very sharp."]}
+{"Id": "PG024", "Kind": "grammar", "Group": "小学-名词所有格-单数", "Source": "This is my sister pencil.", "Answers": ["This is my sister's pencil."]}
+{"Id": "PG025", "Kind": "grammar", "Group": "小学-名词所有格-复数s'", "Source": "Those girl's dresses are pink.", "Answers": ["Those girls' dresses are pink."]}
+{"Id": "PG026", "Kind": "grammar", "Group": "小学-名词所有格-节日", "Source": "Teachers Day is on September 10th.", "Answers": ["Teachers' Day is on September 10th."]}
+{"Id": "PG027", "Kind": "grammar", "Group": "小学-名词所有格-不规则", "Source": "These are the children toys.", "Answers": ["These are the children's toys."]}
+{"Id": "PG028", "Kind": "grammar", "Group": "小学-代词-宾格", "Source": "The teacher taught we a new song.", "Answers": ["The teacher taught us a new song."]}
+{"Id": "PG029", "Kind": "grammar", "Group": "小学-代词-并列顺序", "Source": "I and my sister go to school together.", "Answers": ["My sister and I go to school together."]}
+{"Id": "PG030", "Kind": "grammar", "Group": "小学-代词-主格", "Source": "Her is my English teacher.", "Answers": ["She is my English teacher."]}
+{"Id": "PG031", "Kind": "grammar", "Group": "小学-代词-宾格Let", "Source": "Let we help the old man.", "Answers": ["Let us help the old man."]}
+{"Id": "PG032", "Kind": "grammar", "Group": "小学-代词-主格Me", "Source": "Me can swim very fast.", "Answers": ["I can swim very fast."]}
+{"Id": "PG033", "Kind": "grammar", "Group": "小学-物主代词-名词性mine", "Source": "This ruler is my. Can I borrow yours?", "Answers": ["This ruler is mine. Can I borrow yours?"]}
+{"Id": "PG034", "Kind": "grammar", "Group": "小学-物主代词-名词性hers", "Source": "My bike is new, and her is old.", "Answers": ["My bike is new, and hers is old."]}
+{"Id": "PG035", "Kind": "grammar", "Group": "小学-物主代词-名词性theirs", "Source": "Our classroom is on the second floor, and their is on the third floor.", "Answers": ["Our classroom is on the second floor, and theirs is on the third floor."]}
+{"Id": "PG036", "Kind": "grammar", "Group": "小学-物主代词-its", "Source": "The little dog wagged it tail happily.", "Answers": ["The little dog wagged its tail happily."]}
+{"Id": "PG037", "Kind": "grammar", "Group": "小学-物主代词-名词性yours", "Source": "These new shoes are your. Put them on.", "Answers": ["These new shoes are yours. Put them on."]}
+{"Id": "PG038", "Kind": "grammar", "Group": "小学-反身代词-yourself", "Source": "Be careful! Don't hurt you with the knife.", "Answers": ["Be careful! Don't hurt yourself with the knife."]}
+{"Id": "PG039", "Kind": "grammar", "Group": "小学-反身代词-themselves", "Source": "The children made the birthday card by them.", "Answers": ["The children made the birthday card by themselves."]}
+{"Id": "PG040", "Kind": "grammar", "Group": "小学-指示代词-this复数", "Source": "This photos are very beautiful.", "Answers": ["These photos are very beautiful."]}
+{"Id": "PG041", "Kind": "grammar", "Group": "小学-指示代词-those主谓一致", "Source": "Those is my new classmates.", "Answers": ["Those are my new classmates."]}
+{"Id": "PG042", "Kind": "grammar", "Group": "小学-冠词-a/an-useful", "Source": "I have an useful dictionary.", "Answers": ["I have a useful dictionary."]}
+{"Id": "PG043", "Kind": "grammar", "Group": "小学-冠词-a/an-engineer", "Source": "My father is engineer in a big company.", "Answers": ["My father is an engineer in a big company."]}
+{"Id": "PG044", "Kind": "grammar", "Group": "小学-冠词-a/an-English", "Source": "We have a English class on Monday.", "Answers": ["We have an English class on Monday."]}
+{"Id": "PG045", "Kind": "grammar", "Group": "小学-冠词-the-moon", "Source": "Look at moon! It is very bright tonight.", "Answers": ["Look at the moon! It is very bright tonight."]}
+{"Id": "PG046", "Kind": "grammar", "Group": "小学-冠词-the-piano", "Source": "She plays piano very well after school.", "Answers": ["She plays the piano very well after school."]}
+{"Id": "PG047", "Kind": "grammar", "Group": "小学-some/any-疑问", "Source": "Is there some juice in the fridge?", "Answers": ["Is there any juice in the fridge?"]}
+{"Id": "PG048", "Kind": "grammar", "Group": "小学-some/any-否定", "Source": "I don't have some brothers or sisters.", "Answers": ["I don't have any brothers or sisters."]}
+{"Id": "PG049", "Kind": "grammar", "Group": "小学-现在进行时-主语单数", "Source": "Listen! Someone sing in the next room.", "Answers": ["Listen! Someone is singing in the next room."]}
+{"Id": "PG050", "Kind": "grammar", "Group": "小学-现在进行时-主语复数", "Source": "The students is playing football on the playground.", "Answers": ["The students are playing football on the playground."]}
+{"Id": "PG051", "Kind": "grammar", "Group": "小学-现在进行时-双写", "Source": "Look! The little cat is run after a butterfly.", "Answers": ["Look! The little cat is running after a butterfly."]}
+{"Id": "PG052", "Kind": "grammar", "Group": "小学-现在进行时-去e", "Source": "My sister is make a card in her room now.", "Answers": ["My sister is making a card in her room now."]}
+{"Id": "PG053", "Kind": "grammar", "Group": "小学-现在进行时-疑问", "Source": "What are you do now?", "Answers": ["What are you doing now?"]}
+{"Id": "PG054", "Kind": "grammar", "Group": "小学-一般过去时-不规则go", "Source": "Last Sunday I go to the zoo with my parents.", "Answers": ["Last Sunday I went to the zoo with my parents."]}
+{"Id": "PG055", "Kind": "grammar", "Group": "小学-一般过去时-不规则see", "Source": "She see a big panda yesterday.", "Answers": ["She saw a big panda yesterday."]}
+{"Id": "PG056", "Kind": "grammar", "Group": "小学-一般过去时-不规则have", "Source": "We visited our grandparents and have a big dinner last night.", "Answers": ["We visited our grandparents and had a big dinner last night."]}
+{"Id": "PG057", "Kind": "grammar", "Group": "小学-一般过去时-疑问did", "Source": "Did you went to the library after school?", "Answers": ["Did you go to the library after school?"]}
+{"Id": "PG058", "Kind": "grammar", "Group": "小学-一般过去时-否定didn't", "Source": "I didn't finished my homework last night.", "Answers": ["I didn't finish my homework last night."]}
+{"Id": "PG059", "Kind": "grammar", "Group": "小学-一般过去时-be", "Source": "The weather is very hot yesterday.", "Answers": ["The weather was very hot yesterday."]}
+{"Id": "PG060", "Kind": "grammar", "Group": "小学-一般将来时-will", "Source": "I will to go to the cinema with my friends tomorrow.", "Answers": ["I will go to the cinema with my friends tomorrow."]}
+{"Id": "PG061", "Kind": "grammar", "Group": "小学-一般将来时-be going to", "Source": "She is going to buys a new skirt.", "Answers": ["She is going to buy a new skirt."]}
+{"Id": "PG062", "Kind": "grammar", "Group": "小学-一般将来时-There be", "Source": "There will have a football match next Friday.", "Answers": ["There will be a football match next Friday."]}
+{"Id": "PG063", "Kind": "grammar", "Group": "小学-比较级-不规则", "Source": "My schoolbag is more heavy than yours.", "Answers": ["My schoolbag is heavier than yours."]}
+{"Id": "PG064", "Kind": "grammar", "Group": "小学-比较级-双音节误用more", "Source": "This yellow dress is more cheap than the red one.", "Answers": ["This yellow dress is cheaper than the red one."]}
+{"Id": "PG065", "Kind": "grammar", "Group": "小学-最高级-the", "Source": "Lily is tallest girl in our class.", "Answers": ["Lily is the tallest girl in our class."]}
+{"Id": "PG066", "Kind": "grammar", "Group": "小学-最高级-不规则good", "Source": "This is the most good film I have ever seen.", "Answers": ["This is the best film I have ever seen."]}
+{"Id": "PG067", "Kind": "grammar", "Group": "小学-情态动词-can", "Source": "He can sings very well.", "Answers": ["He can sing very well."]}
+{"Id": "PG068", "Kind": "grammar", "Group": "小学-情态动词-must", "Source": "You must to finish your homework before dinner.", "Answers": ["You must finish your homework before dinner."]}
+{"Id": "PG069", "Kind": "grammar", "Group": "小学-情态动词-can疑问", "Source": "Can you swimming?", "Answers": ["Can you swim?"]}
+{"Id": "PG070", "Kind": "grammar", "Group": "小学-祈使句-否定", "Source": "Don't late for school again.", "Answers": ["Don't be late for school again."]}
+{"Id": "PG071", "Kind": "grammar", "Group": "小学-祈使句-否定please", "Source": "Please not open the window.", "Answers": ["Please don't open the window.", "Please do not open the window."]}
+{"Id": "PG072", "Kind": "grammar", "Group": "小学-祈使句-Let's", "Source": "Let's going to the library this afternoon.", "Answers": ["Let's go to the library this afternoon."]}
+{"Id": "PG073", "Kind": "grammar", "Group": "小学-感叹句-What a/an", "Source": "What a interesting story it is!", "Answers": ["What an interesting story it is!"]}
+{"Id": "PG074", "Kind": "grammar", "Group": "小学-感叹句-How a", "Source": "How a beautiful garden it is!", "Answers": ["What a beautiful garden it is!"]}
+{"Id": "PG075", "Kind": "grammar", "Group": "小学-疑问词-语序", "Source": "Where you are from?", "Answers": ["Where are you from?"]}
+{"Id": "PG076", "Kind": "grammar", "Group": "小学-疑问词-三单助动词", "Source": "What time does the library opens?", "Answers": ["What time does the library open?"]}
+{"Id": "PG077", "Kind": "grammar", "Group": "小学-疑问词-过去时did", "Source": "What did you bought in the supermarket?", "Answers": ["What did you buy in the supermarket?"]}
+{"Id": "PG078", "Kind": "grammar", "Group": "小学-介词-时间on", "Source": "I go to school on foot at Monday.", "Answers": ["I go to school on foot on Monday."]}
+{"Id": "PG079", "Kind": "grammar", "Group": "小学-介词-具体某天on", "Source": "We have a PE class in Tuesday afternoon.", "Answers": ["We have a PE class on Tuesday afternoon."]}
+{"Id": "PG080", "Kind": "grammar", "Group": "小学-介词-日期on", "Source": "My birthday is in October 2nd.", "Answers": ["My birthday is on October 2nd."]}
+{"Id": "PG081", "Kind": "grammar", "Group": "小学-介词-地点on sofa", "Source": "The cat is sleeping in the sofa.", "Answers": ["The cat is sleeping on the sofa."]}
+{"Id": "PG082", "Kind": "grammar", "Group": "小学-可数不可数-water", "Source": "I would like some waters.", "Answers": ["I would like some water."]}
+{"Id": "PG083", "Kind": "grammar", "Group": "小学-可数不可数-news", "Source": "The news are very exciting.", "Answers": ["The news is very exciting."]}
+{"Id": "PG084", "Kind": "grammar", "Group": "小学-可数不可数-many/much", "Source": "There is many milk in the bottle.", "Answers": ["There is much milk in the bottle.", "There is a lot of milk in the bottle.", "There is lots of milk in the bottle.", "There is plenty of milk in the bottle."]}
+{"Id": "PG085", "Kind": "grammar", "Group": "小学-动词搭配-like doing", "Source": "My sister likes read storybooks before bed.", "Answers": ["My sister likes reading storybooks before bed.", "My sister likes to read storybooks before bed."]}
+{"Id": "PG086", "Kind": "grammar", "Group": "小学-动词搭配-want to do", "Source": "I want go to the park with you.", "Answers": ["I want to go to the park with you."]}
+{"Id": "PG087", "Kind": "grammar", "Group": "小学-动词搭配-be good at", "Source": "My brother is good in math.", "Answers": ["My brother is good at math."]}
+{"Id": "PG088", "Kind": "grammar", "Group": "小学-固定短语-on foot", "Source": "I usually go to school by foot.", "Answers": ["I usually go to school on foot."]}
+{"Id": "PG089", "Kind": "grammar", "Group": "小学-固定短语-by bike", "Source": "She goes to the park by a bike.", "Answers": ["She goes to the park by bike."]}
+{"Id": "PG090", "Kind": "grammar", "Group": "小学-固定短语-thank for", "Source": "Thank you for help me.", "Answers": ["Thank you for helping me."]}
+{"Id": "PG091", "Kind": "grammar", "Group": "小学-连词-because/so", "Source": "Because I was ill, so I stayed at home.", "Answers": ["Because I was ill, I stayed at home.", "I was ill, so I stayed at home."]}
+{"Id": "PG092", "Kind": "grammar", "Group": "小学-连词-although/but", "Source": "Although it was raining, but we still went to school.", "Answers": ["Although it was raining, we still went to school.", "It was raining, but we still went to school."]}
+{"Id": "PG093", "Kind": "grammar", "Group": "小学-守门-be动词", "Source": "My aunt is a nurse in a big hospital.", "Answers": ["My aunt is a nurse in a big hospital."]}
+{"Id": "PG094", "Kind": "grammar", "Group": "小学-守门-三单", "Source": "My cousin often plays chess with his grandfather.", "Answers": ["My cousin often plays chess with his grandfather."]}
+{"Id": "PG095", "Kind": "grammar", "Group": "小学-守门-三单否定", "Source": "Tom doesn't watch TV on school nights.", "Answers": ["Tom doesn't watch TV on school nights."]}
+{"Id": "PG096", "Kind": "grammar", "Group": "小学-守门-复数", "Source": "There are many beautiful flowers in the garden.", "Answers": ["There are many beautiful flowers in the garden."]}
+{"Id": "PG097", "Kind": "grammar", "Group": "小学-守门-规则复数", "Source": "The farmers picked three baskets of tomatoes.", "Answers": ["The farmers picked three baskets of tomatoes."]}
+{"Id": "PG098", "Kind": "grammar", "Group": "小学-守门-所有格", "Source": "This is my grandparents' house near the lake.", "Answers": ["This is my grandparents' house near the lake."]}
+{"Id": "PG099", "Kind": "grammar", "Group": "小学-守门-代词", "Source": "Miss Li teaches us English every day.", "Answers": ["Miss Li teaches us English every day."]}
+{"Id": "PG100", "Kind": "grammar", "Group": "小学-守门-物主代词", "Source": "The blue umbrella is mine, and the red one is hers.", "Answers": ["The blue umbrella is mine, and the red one is hers."]}
+{"Id": "PG101", "Kind": "grammar", "Group": "小学-守门-反身代词", "Source": "We enjoyed ourselves at the school party.", "Answers": ["We enjoyed ourselves at the school party."]}
+{"Id": "PG102", "Kind": "grammar", "Group": "小学-守门-冠词", "Source": "An old man is sitting under a tall tree.", "Answers": ["An old man is sitting under a tall tree."]}
+{"Id": "PG103", "Kind": "grammar", "Group": "小学-守门-现在进行时", "Source": "Look! The children are flying kites on the playground.", "Answers": ["Look! The children are flying kites on the playground."]}
+{"Id": "PG104", "Kind": "grammar", "Group": "小学-守门-过去时", "Source": "I went to the bookshop and bought a new storybook yesterday.", "Answers": ["I went to the bookshop and bought a new storybook yesterday."]}
+{"Id": "PG105", "Kind": "grammar", "Group": "小学-守门-将来时", "Source": "We are going to visit the science museum this Saturday.", "Answers": ["We are going to visit the science museum this Saturday."]}
+{"Id": "PG106", "Kind": "grammar", "Group": "小学-守门-比较级最高级", "Source": "The Yangtze River is the longest river in China.", "Answers": ["The Yangtze River is the longest river in China."]}
+{"Id": "PG107", "Kind": "grammar", "Group": "小学-守门-情态动词", "Source": "You must tidy your room before you go out.", "Answers": ["You must tidy your room before you go out."]}
+{"Id": "PG108", "Kind": "grammar", "Group": "小学-守门-祈使句", "Source": "Please turn off the lights when you leave the classroom.", "Answers": ["Please turn off the lights when you leave the classroom."]}
+{"Id": "PG109", "Kind": "grammar", "Group": "小学-守门-感叹句", "Source": "How lovely the little puppy is!", "Answers": ["How lovely the little puppy is!"]}
+{"Id": "PG110", "Kind": "grammar", "Group": "小学-守门-疑问词", "Source": "How often does your family go to the cinema?", "Answers": ["How often does your family go to the cinema?"]}
+{"Id": "PG111", "Kind": "grammar", "Group": "小学-守门-介词", "Source": "We usually have lunch at twelve on weekdays.", "Answers": ["We usually have lunch at twelve on weekdays."]}
+{"Id": "PG112", "Kind": "grammar", "Group": "小学-守门-习惯搭配", "Source": "My little brother is good at drawing animals.", "Answers": ["My little brother is good at drawing animals."]}

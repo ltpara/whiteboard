@@ -1,0 +1,100 @@
+{"Id": "JG001", "Kind": "grammar", "Group": "初中-现在完成时-过去分词", "Source": "I have see the film twice.", "Answers": ["I have seen the film twice."]}
+{"Id": "JG002", "Kind": "grammar", "Group": "初中-现在完成时-have been to", "Source": "My uncle has gone to Sanya three times.", "Answers": ["My uncle has been to Sanya three times."]}
+{"Id": "JG003", "Kind": "grammar", "Group": "初中-现在完成时-since/for", "Source": "I have known him since three years.", "Answers": ["I have known him for three years."]}
+{"Id": "JG004", "Kind": "grammar", "Group": "初中-现在完成时-延续性动词-死", "Source": "His grandfather has died for two years.", "Answers": ["His grandfather has been dead for two years."]}
+{"Id": "JG005", "Kind": "grammar", "Group": "初中-过去进行时-while", "Source": "While my mother was cooking, I am doing my homework.", "Answers": ["While my mother was cooking, I was doing my homework."]}
+{"Id": "JG006", "Kind": "grammar", "Group": "初中-过去进行时-时间状语", "Source": "At nine o'clock last night, I listen to music.", "Answers": ["At nine o'clock last night, I was listening to music.", "At nine o'clock last night, I listened to music."]}
+{"Id": "JG007", "Kind": "grammar", "Group": "初中-过去进行时-when", "Source": "The students were play basketball when the bell rang.", "Answers": ["The students were playing basketball when the bell rang."]}
+{"Id": "JG008", "Kind": "grammar", "Group": "初中-过去完成时-by the end of", "Source": "By the end of last term, we have learned two thousand words.", "Answers": ["By the end of last term, we had learned two thousand words."]}
+{"Id": "JG009", "Kind": "grammar", "Group": "初中-过去完成时-过去的过去", "Source": "When I got to the station, the train has already left.", "Answers": ["When I got to the station, the train had already left."]}
+{"Id": "JG010", "Kind": "grammar", "Group": "初中-过去完成时-宾语从句时态呼应", "Source": "She said she has finished her homework.", "Answers": ["She said she had finished her homework."]}
+{"Id": "JG011", "Kind": "grammar", "Group": "初中-被动语态-一般现在时", "Source": "English is speak by many people around the world.", "Answers": ["English is spoken by many people around the world."]}
+{"Id": "JG012", "Kind": "grammar", "Group": "初中-被动语态-一般过去时", "Source": "The Great Wall was build many years ago.", "Answers": ["The Great Wall was built many years ago."]}
+{"Id": "JG013", "Kind": "grammar", "Group": "初中-被动语态-一般将来时", "Source": "A new library will built in our school next year.", "Answers": ["A new library will be built in our school next year."]}
+{"Id": "JG014", "Kind": "grammar", "Group": "初中-被动语态-情态动词", "Source": "The homework must finish before nine o'clock.", "Answers": ["The homework must be finished before nine o'clock."]}
+{"Id": "JG015", "Kind": "grammar", "Group": "初中-宾语从句-疑问语序", "Source": "Could you tell me where is the nearest post office?", "Answers": ["Could you tell me where the nearest post office is?"]}
+{"Id": "JG016", "Kind": "grammar", "Group": "初中-宾语从句-时态呼应", "Source": "He said that he will visit his aunt the next week.", "Answers": ["He said that he would visit his aunt the next week."]}
+{"Id": "JG017", "Kind": "grammar", "Group": "初中-宾语从句-连接词whether/if", "Source": "I don't know that he will come tomorrow.", "Answers": ["I don't know whether he will come tomorrow.", "I don't know if he will come tomorrow."]}
+{"Id": "JG018", "Kind": "grammar", "Group": "初中-宾语从句-介词后whether", "Source": "It depends on if the weather is fine.", "Answers": ["It depends on whether the weather is fine."]}
+{"Id": "JG019", "Kind": "grammar", "Group": "初中-宾语从句-疑问词后陈述语序", "Source": "Can you tell me where does he live?", "Answers": ["Can you tell me where he lives?"]}
+{"Id": "JG020", "Kind": "grammar", "Group": "初中-定语从句-指人who", "Source": "The man which lives next door is a teacher.", "Answers": ["The man who lives next door is a teacher.", "The man that lives next door is a teacher."]}
+{"Id": "JG021", "Kind": "grammar", "Group": "初中-定语从句-指物which", "Source": "This is the book who I bought yesterday.", "Answers": ["This is the book which I bought yesterday.", "This is the book that I bought yesterday."]}
+{"Id": "JG022", "Kind": "grammar", "Group": "初中-定语从句-whose", "Source": "I have a friend who father is a policeman.", "Answers": ["I have a friend whose father is a policeman."]}
+{"Id": "JG023", "Kind": "grammar", "Group": "初中-定语从句-关系副词误用", "Source": "This is the school where we visited last year.", "Answers": ["This is the school that we visited last year.", "This is the school which we visited last year.", "This is the school we visited last year."]}
+{"Id": "JG024", "Kind": "grammar", "Group": "初中-状语从句-主将从现", "Source": "If it will rain tomorrow, we will stay at home.", "Answers": ["If it rains tomorrow, we will stay at home."]}
+{"Id": "JG025", "Kind": "grammar", "Group": "初中-状语从句-although/but", "Source": "Although he is young, but he knows a lot.", "Answers": ["Although he is young, he knows a lot.", "He is young, but he knows a lot."]}
+{"Id": "JG026", "Kind": "grammar", "Group": "初中-状语从句-because/so", "Source": "Because she was tired, so she went to bed early.", "Answers": ["Because she was tired, she went to bed early.", "She was tired, so she went to bed early."]}
+{"Id": "JG027", "Kind": "grammar", "Group": "初中-状语从句-until主将从现", "Source": "I will wait here until you will come back.", "Answers": ["I will wait here until you come back."]}
+{"Id": "JG028", "Kind": "grammar", "Group": "初中-比较级-as...as", "Source": "This question is as easier as that one.", "Answers": ["This question is as easy as that one."]}
+{"Id": "JG029", "Kind": "grammar", "Group": "初中-比较级-not as...as", "Source": "English is not as more difficult as math.", "Answers": ["English is not as difficult as math."]}
+{"Id": "JG030", "Kind": "grammar", "Group": "初中-比较级-the more...the more", "Source": "The more you practice, the more good your English will be.", "Answers": ["The more you practice, the better your English will be."]}
+{"Id": "JG031", "Kind": "grammar", "Group": "初中-最高级-one of + 复数", "Source": "Beijing is one of the oldest city in the world.", "Answers": ["Beijing is one of the oldest cities in the world."]}
+{"Id": "JG032", "Kind": "grammar", "Group": "初中-比较级-much修饰", "Source": "This movie is very more interesting than that one.", "Answers": ["This movie is much more interesting than that one."]}
+{"Id": "JG033", "Kind": "grammar", "Group": "初中-不定式-作宾语", "Source": "My parents decided going to Hainan for the holiday.", "Answers": ["My parents decided to go to Hainan for the holiday."]}
+{"Id": "JG034", "Kind": "grammar", "Group": "初中-不定式-目的状语", "Source": "He got up early catch the first bus.", "Answers": ["He got up early to catch the first bus."]}
+{"Id": "JG035", "Kind": "grammar", "Group": "初中-不定式-否定式", "Source": "My mother told me don't play computer games too much.", "Answers": ["My mother told me not to play computer games too much."]}
+{"Id": "JG036", "Kind": "grammar", "Group": "初中-疑问词+不定式", "Source": "I don't know what to doing next.", "Answers": ["I don't know what to do next."]}
+{"Id": "JG037", "Kind": "grammar", "Group": "初中-动名词-作主语主谓一致", "Source": "Reading books every day make us wiser.", "Answers": ["Reading books every day makes us wiser."]}
+{"Id": "JG038", "Kind": "grammar", "Group": "初中-动名词-介词后", "Source": "He is interested in play football.", "Answers": ["He is interested in playing football."]}
+{"Id": "JG039", "Kind": "grammar", "Group": "初中-动名词-mind doing", "Source": "Would you mind open the window?", "Answers": ["Would you mind opening the window?"]}
+{"Id": "JG040", "Kind": "grammar", "Group": "初中-分词-现在分词作定语", "Source": "The girl is standing over there is my sister.", "Answers": ["The girl standing over there is my sister.", "The girl who is standing over there is my sister."]}
+{"Id": "JG041", "Kind": "grammar", "Group": "初中-分词-过去分词作状语", "Source": "Seeing from the top of the hill, the city looks very beautiful.", "Answers": ["Seen from the top of the hill, the city looks very beautiful."]}
+{"Id": "JG042", "Kind": "grammar", "Group": "初中-情态动词-must表推测", "Source": "The light is on. He must is at home.", "Answers": ["The light is on. He must be at home."]}
+{"Id": "JG043", "Kind": "grammar", "Group": "初中-情态动词-needn't", "Source": "You needn't to finish the work today.", "Answers": ["You needn't finish the work today.", "You don't need to finish the work today."]}
+{"Id": "JG044", "Kind": "grammar", "Group": "初中-情态动词-should", "Source": "You should to apologize to her.", "Answers": ["You should apologize to her."]}
+{"Id": "JG045", "Kind": "grammar", "Group": "初中-反意疑问句-little半否定", "Source": "There is little water in the bottle, isn't there?", "Answers": ["There is little water in the bottle, is there?"]}
+{"Id": "JG046", "Kind": "grammar", "Group": "初中-反意疑问句-祈使句", "Source": "Don't forget to close the door, do you?", "Answers": ["Don't forget to close the door, will you?"]}
+{"Id": "JG047", "Kind": "grammar", "Group": "初中-感叹句-How", "Source": "What exciting the football match is!", "Answers": ["How exciting the football match is!", "What an exciting football match!"]}
+{"Id": "JG048", "Kind": "grammar", "Group": "初中-感叹句-不可数名词What", "Source": "What a useful advice it is!", "Answers": ["What useful advice it is!"]}
+{"Id": "JG049", "Kind": "grammar", "Group": "初中-祈使句+or", "Source": "Get up early tomorrow, and you will miss the school bus.", "Answers": ["Get up early tomorrow, or you will miss the school bus."]}
+{"Id": "JG050", "Kind": "grammar", "Group": "初中-祈使句+and", "Source": "Work hard, or you will make great progress.", "Answers": ["Work hard, and you will make great progress."]}
+{"Id": "JG051", "Kind": "grammar", "Group": "初中-主谓一致-neither...nor就近", "Source": "Neither my sister nor my parents is at home now.", "Answers": ["Neither my sister nor my parents are at home now."]}
+{"Id": "JG052", "Kind": "grammar", "Group": "初中-主谓一致-the number of", "Source": "The number of students in our school are about two thousand.", "Answers": ["The number of students in our school is about two thousand."]}
+{"Id": "JG053", "Kind": "grammar", "Group": "初中-主谓一致-each of", "Source": "Each of the students have a dictionary.", "Answers": ["Each of the students has a dictionary."]}
+{"Id": "JG054", "Kind": "grammar", "Group": "初中-不定代词-both/all", "Source": "All of the two girls are good at dancing.", "Answers": ["Both of the two girls are good at dancing."]}
+{"Id": "JG055", "Kind": "grammar", "Group": "初中-不定代词-the other", "Source": "There are two pens here. One is red, another is blue.", "Answers": ["There are two pens here. One is red, the other is blue."]}
+{"Id": "JG056", "Kind": "grammar", "Group": "初中-不定代词-another", "Source": "Would you like other cup of tea?", "Answers": ["Would you like another cup of tea?"]}
+{"Id": "JG057", "Kind": "grammar", "Group": "初中-数量词-too much/much too", "Source": "The box is too much heavy for me to carry.", "Answers": ["The box is much too heavy for me to carry."]}
+{"Id": "JG058", "Kind": "grammar", "Group": "初中-数量词-too many/too much", "Source": "There is too many water in the glass.", "Answers": ["There is too much water in the glass."]}
+{"Id": "JG059", "Kind": "grammar", "Group": "初中-数量词-few/a little", "Source": "Hurry up! We have few time left.", "Answers": ["Hurry up! We have a little time left.", "Hurry up! We have little time left."]}
+{"Id": "JG060", "Kind": "grammar", "Group": "初中-连词-both...and主谓一致", "Source": "Both my father and my mother is teachers.", "Answers": ["Both my father and my mother are teachers."]}
+{"Id": "JG061", "Kind": "grammar", "Group": "初中-连词-because of", "Source": "He didn't go to school because of he was ill.", "Answers": ["He didn't go to school because he was ill."]}
+{"Id": "JG062", "Kind": "grammar", "Group": "初中-介词-despite of", "Source": "Despite of the heavy rain, they arrived on time.", "Answers": ["Despite the heavy rain, they arrived on time.", "In spite of the heavy rain, they arrived on time."]}
+{"Id": "JG063", "Kind": "grammar", "Group": "初中-固定句型-too...to多余代词", "Source": "The box is too heavy for me to carry it.", "Answers": ["The box is too heavy for me to carry."]}
+{"Id": "JG064", "Kind": "grammar", "Group": "初中-固定句型-such...that", "Source": "It was such a hot weather that we stayed at home.", "Answers": ["It was such hot weather that we stayed at home."]}
+{"Id": "JG065", "Kind": "grammar", "Group": "初中-固定句型-It takes", "Source": "It spends me two hours to finish my homework every day.", "Answers": ["It takes me two hours to finish my homework every day."]}
+{"Id": "JG066", "Kind": "grammar", "Group": "初中-used to-过去习惯", "Source": "My grandfather used to living in the countryside.", "Answers": ["My grandfather used to live in the countryside."]}
+{"Id": "JG067", "Kind": "grammar", "Group": "初中-used to-be used to doing", "Source": "I am used to get up early every morning.", "Answers": ["I am used to getting up early every morning."]}
+{"Id": "JG068", "Kind": "grammar", "Group": "初中-系动词-sound+形容词", "Source": "The music sounds beautifully.", "Answers": ["The music sounds beautiful."]}
+{"Id": "JG069", "Kind": "grammar", "Group": "初中-副词-修饰动词", "Source": "He speaks English very good.", "Answers": ["He speaks English very well."]}
+{"Id": "JG070", "Kind": "grammar", "Group": "初中-系动词-look+形容词", "Source": "She looked happily when she heard the good news.", "Answers": ["She looked happy when she heard the good news."]}
+{"Id": "JG071", "Kind": "grammar", "Group": "初中-延续性动词-buy", "Source": "He has bought the bike for three years.", "Answers": ["He has had the bike for three years."]}
+{"Id": "JG072", "Kind": "grammar", "Group": "初中-延续性动词-borrow", "Source": "She has borrowed the book for two weeks.", "Answers": ["She has kept the book for two weeks."]}
+{"Id": "JG073", "Kind": "grammar", "Group": "初中-双宾语-buy for", "Source": "My father bought a new watch to me.", "Answers": ["My father bought me a new watch.", "My father bought a new watch for me."]}
+{"Id": "JG074", "Kind": "grammar", "Group": "初中-冠词-球类零冠词", "Source": "The boy played the football with his friends after school.", "Answers": ["The boy played football with his friends after school."]}
+{"Id": "JG075", "Kind": "grammar", "Group": "初中-数词-hundred", "Source": "Two hundreds students took part in the singing competition.", "Answers": ["Two hundred students took part in the singing competition."]}
+{"Id": "JG076", "Kind": "grammar", "Group": "初中-守门-现在完成时", "Source": "I have lived in this city since I was born.", "Answers": ["I have lived in this city since I was born."]}
+{"Id": "JG077", "Kind": "grammar", "Group": "初中-守门-have been to", "Source": "She has been to the Summer Palace twice.", "Answers": ["She has been to the Summer Palace twice."]}
+{"Id": "JG078", "Kind": "grammar", "Group": "初中-守门-过去进行时", "Source": "While I was reading, my sister was drawing a picture.", "Answers": ["While I was reading, my sister was drawing a picture."]}
+{"Id": "JG079", "Kind": "grammar", "Group": "初中-守门-过去完成时", "Source": "By the time we got to the cinema, the film had already begun.", "Answers": ["By the time we got to the cinema, the film had already begun."]}
+{"Id": "JG080", "Kind": "grammar", "Group": "初中-守门-被动语态", "Source": "The classroom is cleaned by the students every day.", "Answers": ["The classroom is cleaned by the students every day."]}
+{"Id": "JG081", "Kind": "grammar", "Group": "初中-守门-被动语态过去", "Source": "The bridge was repaired last month.", "Answers": ["The bridge was repaired last month."]}
+{"Id": "JG082", "Kind": "grammar", "Group": "初中-守门-宾语从句", "Source": "The teacher asked us whether we had finished our homework.", "Answers": ["The teacher asked us whether we had finished our homework."]}
+{"Id": "JG083", "Kind": "grammar", "Group": "初中-守门-宾语从句语序", "Source": "I wonder why he was late for the meeting.", "Answers": ["I wonder why he was late for the meeting."]}
+{"Id": "JG084", "Kind": "grammar", "Group": "初中-守门-定语从句", "Source": "The book that you lent me is very interesting.", "Answers": ["The book that you lent me is very interesting."]}
+{"Id": "JG085", "Kind": "grammar", "Group": "初中-守门-定语从句where", "Source": "This is the village where my grandparents used to live.", "Answers": ["This is the village where my grandparents used to live."]}
+{"Id": "JG086", "Kind": "grammar", "Group": "初中-守门-主将从现", "Source": "If it doesn't rain tomorrow, we will go hiking.", "Answers": ["If it doesn't rain tomorrow, we will go hiking."]}
+{"Id": "JG087", "Kind": "grammar", "Group": "初中-守门-since从句", "Source": "He has worked here since he graduated from college.", "Answers": ["He has worked here since he graduated from college."]}
+{"Id": "JG088", "Kind": "grammar", "Group": "初中-守门-比较级", "Source": "The more carefully you drive, the safer you will be.", "Answers": ["The more carefully you drive, the safer you will be."]}
+{"Id": "JG089", "Kind": "grammar", "Group": "初中-守门-最高级", "Source": "Shanghai is one of the largest cities in the world.", "Answers": ["Shanghai is one of the largest cities in the world."]}
+{"Id": "JG090", "Kind": "grammar", "Group": "初中-守门-不定式", "Source": "My mother reminded me to take an umbrella with me.", "Answers": ["My mother reminded me to take an umbrella with me."]}
+{"Id": "JG091", "Kind": "grammar", "Group": "初中-守门-动名词作主语", "Source": "Swimming is my favorite sport in summer.", "Answers": ["Swimming is my favorite sport in summer."]}
+{"Id": "JG092", "Kind": "grammar", "Group": "初中-守门-情态动词", "Source": "You needn't worry about the exam.", "Answers": ["You needn't worry about the exam."]}
+{"Id": "JG093", "Kind": "grammar", "Group": "初中-守门-反意疑问句", "Source": "He has never been to Japan, has he?", "Answers": ["He has never been to Japan, has he?"]}
+{"Id": "JG094", "Kind": "grammar", "Group": "初中-守门-主谓一致either...or", "Source": "Either you or he is going to clean the classroom today.", "Answers": ["Either you or he is going to clean the classroom today."]}
+{"Id": "JG095", "Kind": "grammar", "Group": "初中-守门-不定代词neither", "Source": "Neither of the two answers is correct.", "Answers": ["Neither of the two answers is correct."]}
+{"Id": "JG096", "Kind": "grammar", "Group": "初中-守门-数量词a little", "Source": "There is still a little milk in the fridge.", "Answers": ["There is still a little milk in the fridge."]}
+{"Id": "JG097", "Kind": "grammar", "Group": "初中-守门-not only...but also", "Source": "Not only the students but also the teacher likes the song.", "Answers": ["Not only the students but also the teacher likes the song."]}
+{"Id": "JG098", "Kind": "grammar", "Group": "初中-守门-enough to", "Source": "The little boy is old enough to dress himself.", "Answers": ["The little boy is old enough to dress himself."]}
+{"Id": "JG099", "Kind": "grammar", "Group": "初中-守门-used to", "Source": "My grandmother is used to getting up early.", "Answers": ["My grandmother is used to getting up early."]}
+{"Id": "JG100", "Kind": "grammar", "Group": "初中-守门-系动词", "Source": "The cookies smell very sweet.", "Answers": ["The cookies smell very sweet."]}
