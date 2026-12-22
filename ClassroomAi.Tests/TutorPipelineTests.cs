@@ -141,6 +141,12 @@ internal static partial class Program
         Check("Women should not be pressured into this if this is not for them.", "Women should not be pressured into this if it is not for them.", 0);
         Check("He didn't pass the exam, that made his parents sad.", "He didn't pass the exam, which made his parents sad.", 1);
         Check("This is the house in that Lu Xun once lived.", "This is the house in which Lu Xun once lived.", 1);
+        // FEANEL Chinese K12 grammar alignment regressions:
+        Check("Linda is doing help her mother do housework.", "Linda is helping her mother do housework.", 1);
+        Check("Linda is doing shopping in the supermarket.", "Linda is shopping in the supermarket.", 1);
+        Check("I felt cold and had got a headache.", "I felt cold and had a headache.", 1);
+        Check("We are going to Beijing in ths summer holiday.", "We are going to Beijing this summer holiday.", 1);
+        Check("Idon't like three blue dress.", "I don't like three blue dresses.", 2);
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),
@@ -180,7 +186,10 @@ internal static partial class Program
             ("The high-speed train leaves at 8:30 a.m. and arrives at 11:15 a.m.", "这趟高铁上午8:30发车，上午11:15到达。", zh),
             ("The first computer was invented in the 1940s.", "第一台计算机发明于20世纪40年代。", zh),
             ("The first computer was invented in the 1940s.", "第一台计算机是在上世纪 40 年代发明的。", zh),
-            ("In 2020, 500 students joined the club.", "有500名学生在2020年加入了俱乐部。", zh) })
+            ("In 2020, 500 students joined the club.", "有500名学生在2020年加入了俱乐部。", zh),
+            ("Sherman has a 30-minute commute to the office.", "谢尔曼去办公室需要30分钟的通勤时间。", zh),
+            ("她目前的薪水是10万美元。", "Her current salary is $100,000.", en),
+            ("TJ ran a 10K race last Saturday.", "TJ上周六参加了一场10公里赛跑。", zh) })
             True(TranslationReview.FindIssue(src, ok, dir) == null, "accept equivalent units/operators: " + ok);
         foreach (var (src, wrong) in new[] { ("Length: 2.5 cm", "长度为25厘米"), ("It is 5 kg.", "它重5克。"),
             ("Do not heat it.", "请加热。"), ("Not all passed.", "没有人通过。"), ("Use x = 2y + 1.", "使用x = 2y - 1。"),

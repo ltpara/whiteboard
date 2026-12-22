@@ -14,9 +14,12 @@ namespace ClassroomAi.Llm
         private static readonly Regex Prefix = new Regex(@"^[ \t　]*(?:(?:[-*•▪]|\d+[.)、．]|[（(]\d+[）)]|[A-Za-z][.)]|[一二三四五六七八九十]+、)(?!\d)[ \t　]*)?");
         private static readonly Regex Number = new Regex(@"(?:零下\s*|(?<![正胜欺抱辜自背])负\s*(?=\d))?[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?");
         private static readonly Regex Unit = new Regex(
-            @"^\s*(千米每小时|公里每小时|千米/小时|公里/小时|千米/时|公里/时|米/秒²|米/秒\^2|米每秒|米/秒|平方千米|平方公里|平方厘米|立方厘米|平方米|立方米|千米|公里|毫米|厘米|毫升|毫克|千克|公斤|摄氏度|伏特|安培|分钟|小时|牛顿|焦耳|瓦特|赫兹|米|克|升|秒|伏|安|" +
+            @"^(?:\s*|-)(千米每小时|公里每小时|千米/小时|公里/小时|千米/时|公里/时|米/秒²|米/秒\^2|米每秒|米/秒|平方千米|平方公里|平方厘米|立方厘米|平方米|立方米|千米|公里|毫米|厘米|毫升|毫克|千克|公斤|摄氏度|伏特|安培|分钟|小时|牛顿|焦耳|瓦特|赫兹|米|克|升|秒|伏|安|" +
             @"(?i:kilometers?|kilometres?|centimeters?|centimetres?|millimeters?|millimetres?|meters?|metres?|kilograms?|milligrams?|grams?|milliliters?|millilitres?|liters?|litres?|seconds?|minutes?|hours?|percent|degrees?\s*celsius|volts?|amperes?|amps?|watts?|newtons?|joules?|hertz)|" +
             @"km/h|m/s(?:²|\^2)?|[cmk]?m(?:²|³|\^[23])?|kg|mg|g|mL|ml|L|°C|℃|%|％|A|V|W|Hz|N|J|s|min|h)(?![a-zA-Z])",
+            RegexOptions.Compiled);
+        private static readonly Regex StrictPhysicalUnitSuffix = new Regex(
+            @"(?:km/h|m/s(?:²)?|[cmk]?m[²³]?|kg|mg|g|mL|L|°C|A|V|W|Hz|N|J)$",
             RegexOptions.Compiled);
         private static readonly Dictionary<string, string> Symbols = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -262,6 +265,16 @@ namespace ClassroomAi.Llm
                 bool isBelowZero = num.StartsWith("零下", StringComparison.Ordinal);
                 if (isBelowZero) num = "-" + num.Substring(2).TrimStart().TrimStart('-');
                 else if (num.StartsWith("负", StringComparison.Ordinal)) num = "-" + num.Substring(1).TrimStart().TrimStart('-');
+                // Normalize Chinese magnitude suffixes (e.g. "10万美元" == "$100,000") and running-distance "10K" == "10km".
+                if (unit.Length == 0 && after.StartsWith("万", StringComparison.Ordinal) &&
+                    decimal.TryParse(num, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal wanVal))
+                {
+                    num = (wanVal * 10000m).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else if (unit.Length == 0 && Regex.IsMatch(after, @"^[Kk](?=\s+(?:race|run|marathon)\b)"))
+                {
+                    unit = "km";
+                }
                 if (unit.Length == 0 && (isBelowZero || num.StartsWith("-", StringComparison.Ordinal)) &&
                     Regex.IsMatch(after, @"^\s*度"))
                     unit = "°C";
@@ -285,7 +298,10 @@ namespace ClassroomAi.Llm
 
         private static bool HasStrictMeasurementOrFormula(string text) =>
             Equation.IsMatch(text) ||
-            Measurements(text).Any(m => m.Any(c => char.IsLetter(c) || c == '%' || c == '°' || c == '²' || c == '³') || m.Contains('.') || m.StartsWith("-", StringComparison.Ordinal));
+            Measurements(text).Any(m =>
+                StrictPhysicalUnitSuffix.IsMatch(m) ||
+                m.Contains('.') ||
+                m.StartsWith("-", StringComparison.Ordinal));
 
         internal static string FindIssue(string source, string piece, TranslationDirection direction) =>
             FindIssue(source, piece, direction, out _);

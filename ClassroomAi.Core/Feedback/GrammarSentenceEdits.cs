@@ -22,7 +22,7 @@ namespace ClassroomAi.Core.Feedback
         private static readonly Regex ClosedClassWord = new Regex(
             @"^(?:a|an|the|to|in|on|at|by|of|for|from|with|about|as|into|onto|over|under|through|between|among|during|until|till|before|after|across|along|around|against|without|within|behind|beside|besides|near|off|out|up|down|away|back|again|" +
             @"some|any|no|not|none|neither|either|both|all|every|each|other|another|others|else|much|many|few|little|more|most|less|least|enough|too|very|so|such|quite|rather|almost|already|yet|still|just|ever|never|always|often|sometimes|seldom|rarely|hardly|barely|scarcely|also|only|even|here|there|ago|soon|long|once|twice|several|various|certain|own|" +
-            @"do|did|does|don't|doesn't|didn't|be|is|are|was|were|am|been|being|isn't|aren't|wasn't|weren't|have|has|had|having|haven't|hasn't|hadn't|" +
+            @"do|did|does|doing|don't|doesn't|didn't|be|is|are|was|were|am|been|being|isn't|aren't|wasn't|weren't|have|has|had|having|haven't|hasn't|hadn't|" +
             @"will|would|shall|should|can|could|may|might|must|won't|wouldn't|shan't|shouldn't|can't|cannot|couldn't|mightn't|mustn't|needn't|ought|" +
             @"that|which|who|whom|whose|where|when|how|what|why|whether|if|unless|although|though|because|since|while|whereas|and|or|but|nor|than|however|therefore|otherwise|instead|" +
             @"i|me|my|mine|myself|we|us|our|ours|ourselves|you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|they|them|their|theirs|themselves|this|that|these|those|one|ones|lot|lots|able|better|forward)$",
@@ -161,6 +161,11 @@ namespace ClassroomAi.Core.Feedback
             if (p.Length == s.Length + 1 && p.All(t => s.Contains(t) || t == "P3N"))
                 return true;
             if (s.Length == p.Length + 1 && s.All(t => p.Contains(t) || t == "P3N"))
+                return true;
+
+            // Allow splitting a glued first-person pronoun typo common in Chinese K12 typing (e.g. "Idon't" -> "I don't", "Ithought" -> "I thought").
+            if (p.Length == s.Length + 1 &&
+                Regex.IsMatch(source, @"\bI(?:don['’]t|didn['’]t|doesn['’]t|can['’]t|won['’]t|am|was|have|had|will|would|thought|think|like|want|went|know|feel|felt)\b"))
                 return true;
 
             return false;
@@ -485,8 +490,9 @@ namespace ClassroomAi.Core.Feedback
             if ((orig == ":" && repl == ";") || (orig == ";" && repl == ":"))
                 return true;
 
-            // 3. Pure quote/apostrophe spacing micro-tweak (e.g. "Candide '" -> "Candide'").
-            if ((orig.Contains("'") || orig.Contains("\"")) &&
+            // 3. Pure quote/apostrophe spacing micro-tweak (e.g. "Candide '" -> "Candide'"),
+            // without suppressing real glued-word splits that happen to contain an apostrophe (e.g. "Idon't" -> "I don't").
+            if ((Regex.IsMatch(orig, @"(?:\s['""]|['""]\s)") || Regex.IsMatch(repl, @"(?:\s['""]|['""]\s)")) &&
                 string.Equals(orig.Replace(" ", ""), repl.Replace(" ", ""), StringComparison.Ordinal))
                 return true;
 
@@ -576,7 +582,7 @@ namespace ClassroomAi.Core.Feedback
 
         private static readonly HashSet<string> RedundantDeletableWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "order", "doubt", "fact", "way", "thing", "things", "case", "reason"
+            "order", "doubt", "fact", "way", "thing", "things", "case", "reason", "got"
         };
 
         private static bool Plausible(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
@@ -602,6 +608,10 @@ namespace ClassroomAi.Core.Feedback
             // or a common grammatical auxiliary/verb-phrase completion, while blocking wholesale clause rewriting.
             if (left.Length != right.Length)
             {
+                // Allow fixing a misspelled closed-class word adjacent to another edit (e.g. "in ths" -> "this", "teh" -> "the").
+                if (left.Length == 1 && right.Length == 0 &&
+                    after.Any(w => ClosedClassWord.IsMatch(w) && (EditDistance(left[0], w) <= 1 || IsSingleTransposition(left[0], w))))
+                    return true;
                 if (left.Length == 1 && right.Length == 0 &&
                     (after.Length > 0 && (left[0].StartsWith(after[0], StringComparison.Ordinal) || left[0].EndsWith(after[after.Length - 1], StringComparison.Ordinal))))
                     return true;

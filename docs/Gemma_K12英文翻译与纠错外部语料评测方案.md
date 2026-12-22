@@ -27,36 +27,44 @@
 
 ---
 
-## 二、外部语料清单与下载地址
+## 二、外部语料清单与下载地址（2026-12-22 联网核验更新）
 
-> **网络连通性实测说明（Windows 本地环境）**：实测 `github.com`、`hf-mirror.com`、`www.cl.cam.ac.uk`、`corpus.bfsu.edu.cn` 均可直连返回 **HTTP 200**；`huggingface.co` 直连易超时，建议统一通过下表提供的 **`hf-mirror.com` 镜像地址**下载。
+> **网络连通性与下载门槛实测说明（Windows 本地环境）**：
+> - `github.com`、`hf-mirror.com`、`www.cl.cam.ac.uk`、`corpus.bfsu.edu.cn`、`arxiv.org` 均已实测返回 **HTTP 200**；`huggingface.co` 直连易超时，请统一走 **`hf-mirror.com`**。
+> - 下表已通过 Hugging Face API 逐一核验 **`gated=False`（免 Token 直接下载）** 与 **`gated=auto`（需登录 HF 同意协议并配 Token）**，优先推荐使用免登录直下源。
 
 ### 2.1 英文翻译（中英互译）语料
 
-| 优先级 | 数据集名称 | 学段与覆盖场景 | 官方地址 | 国内可直连地址 / 镜像 | 协议 / 获取方式 |
+| 优先级 | 数据集名称 | 学段与覆盖场景 | 官方地址 | 国内直连 / 镜像地址 | 门槛与当前验证状态 |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| **P0** | **AnkiChi_English** | 高中 / 上海高考中译英真题、模拟题、考纲例句 | https://github.com/iskyzh/AnkiChi_English | 同左（GitHub 直连） | CC-BY-4.0，`git clone` 直接获取 |
-| **P0** | **MME-SCI** | 高考数理化生真题（1,019+ 题）专业中英平行对照，专测公式/单位/学科术语 | https://huggingface.co/datasets/JCruan/MME-SCI | https://hf-mirror.com/datasets/JCruan/MME-SCI | 公开数据集，HF 镜像拉取 |
-| **P0** | **GAOKAO-Math24** | 2024 高考数学真题及英文对照翻译，专测数学表达式保真 | https://github.com/zhengaq/GAOKAO-Math24 | 同左（GitHub 直连） | 公开仓库，`git clone` |
-| **P0** | **RACE** | 中国**中考（middle）**与**高考（high）**英语阅读理解真题短文（~2.8 万篇），适合英译汉长短句/段落抽样 | https://huggingface.co/datasets/ehovy/race | https://hf-mirror.com/datasets/ehovy/race | 学术公开，HF 镜像拉取 |
-| **P1** | **Tatoeba MT (`zho-eng`)** | 大规模基础日常中英平行句对，配合中考/高考词表过滤后非常适合小学～初中短句互译 | https://huggingface.co/datasets/Helsinki-NLP/tatoeba_mt | https://hf-mirror.com/datasets/Helsinki-NLP/tatoeba_mt | CC-BY-2.0，HF 镜像拉取 |
-| **P1** | **ECDICT / HK-SHAO 词库** | 含 `zk`（中考）/ `gk`（高考）标签的词表与双语例句，用于按学段分级筛选语料 | https://github.com/skywind3000/ECDICT | https://github.com/HK-SHAO/English-Dictionary | MIT，`git clone` |
-| **P1** | **Overseas Chinese Edu Data** | K12 阶段中英双语教育参考资料（含来源标注） | https://huggingface.co/datasets/huayiguide/overseas-chinese-education-data | https://hf-mirror.com/datasets/huayiguide/overseas-chinese-education-data <br> https://github.com/Birong-byte/overseas-chinese-edu-data | CC-BY-4.0 |
-| **P1** | **K12textbook / cn-k12** | 国内小学、初中、高中课本提取文本及 K12 考题英译语料 | https://huggingface.co/datasets/opendatalab/K12textbook | https://hf-mirror.com/datasets/opendatalab/K12textbook <br> https://hf-mirror.com/datasets/aslawliet/cn-k12 | 公开数据集（需抽样清洗去噪） |
-| **P2** | **UM-Corpus（Education 子域）** | 200 万+ 句英汉平行语料中的教育领域子集 | 见开源索引仓 | https://github.com/quincyliang/nlp-public-dataset <br> https://github.com/lilanpei/NMT | 学术研究用途，按索引网盘/链接下载 |
+| **P0** | **AnkiChi_English** | 高中 / 上海高考中译英真题、模拟题、考纲例句 | https://github.com/iskyzh/AnkiChi_English | 同左（GitHub 直连） | CC-BY-4.0 / 免登录；✅ 已纳入 v1（180 题） |
+| **P0** | **MME-SCI** | 高考数理化生真题（1,019+ 题）专业中英平行对照，专测公式/单位/术语 | https://huggingface.co/datasets/JCruan/MME-SCI | https://hf-mirror.com/datasets/JCruan/MME-SCI | `gated=False` 免登录；✅ 已纳入 v1（20 题） |
+| **P0** | **GSM8K_zh** *(新增)* | **小学～初中数学应用题**（8,500 题，同文件内含原版英文 `question` + 中文 `question_zh` 平行对照） | https://huggingface.co/datasets/meta-math/GSM8K_zh | https://hf-mirror.com/datasets/meta-math/GSM8K_zh | `gated=False` 单文件 `GSM8K_zh.json` 直下；⬜ 待纳入 |
+| **P0** | **OPUS-100 (`en-zh`)** *(新增)* | 100 万级中英平行句对（含 `test`/`validation` Parquet），配合 `ECDICT zk` 词表过滤后可高质量抽取小学～初中日常短句 | https://huggingface.co/datasets/Helsinki-NLP/opus-100 | https://hf-mirror.com/datasets/Helsinki-NLP/opus-100 | `gated=False` 免登录（替代需授权的 Tatoeba）；⬜ 待纳入 |
+| **P0** | **GAOKAO-Math24** | 2024 高考数学真题及英文对照翻译，专测高中数学表达式保真 | https://github.com/zhengaq/GAOKAO-Math24 | 同左（GitHub 直连） | 公开仓库免登录；⬜ 待纳入 |
+| **P0** | **ECDICT / HK-SHAO 词库** | 含 `zk`（中考）/ `gk`（高考）标签的词表与双语例句，用于按学段分级过滤 | https://github.com/skywind3000/ECDICT | https://github.com/HK-SHAO/English-Dictionary | MIT 免登录；✅ 已用于过滤 |
+| **P1** | **OlympiadBench** *(新增)* | 高中高考（CEE）与数理竞赛双语（En/Zh）题目库，测高阶理工公式与专业术语 | https://huggingface.co/datasets/Hothan/OlympiadBench | https://hf-mirror.com/datasets/Hothan/OlympiadBench <br> https://github.com/OpenBMB/OlympiadBench | `gated=False` 免登录；⬜ 待纳入 |
+| **P1** | **FLORES+ (`eng_Latn-zho_Hans`)** *(新增)* | Meta / OLDI 国际权威人工精译评测集（~2,000 句百科/新闻平行句），适合作为域外通用翻译金标基准 | https://huggingface.co/datasets/openlanguagedata/flores_plus | https://hf-mirror.com/datasets/openlanguagedata/flores_plus | `gated=auto`（需 HF Token）；⬜ 可选域外金标 |
+| **P1** | **Tatoeba MT (`zho-eng`)** | 大规模日常口语中英平行句对 | https://huggingface.co/datasets/Helsinki-NLP/tatoeba_mt | https://hf-mirror.com/datasets/Helsinki-NLP/tatoeba_mt | `gated=auto`（需 HF Token）；建议优先用 `OPUS-100` |
+| **P1** | **Overseas Chinese Edu Data** | K12 阶段中英双语教育参考资料（含来源标注） | https://huggingface.co/datasets/huayiguide/overseas-chinese-education-data | https://hf-mirror.com/datasets/huayiguide/overseas-chinese-education-data <br> https://github.com/Birong-byte/overseas-chinese-edu-data | CC-BY-4.0 免登录；⬜ 待纳入 |
+| **P1** | **K12textbook / cn-k12** | 国内小学、初中、高中课本提取文本及 K12 考题英译语料 | https://huggingface.co/datasets/opendatalab/K12textbook | https://hf-mirror.com/datasets/opendatalab/K12textbook <br> https://hf-mirror.com/datasets/aslawliet/cn-k12 | 公开数据集（需清洗去噪）；⬜ 待纳入 |
+| **P1** | **TowerBlocks-v0.2** *(新增)* | Unbabel 开源高质量指令式多语翻译语料（含 `en-zh` 高质量句对） | https://huggingface.co/datasets/Unbabel/TowerBlocks-v0.2 | https://hf-mirror.com/datasets/Unbabel/TowerBlocks-v0.2 | `gated=False` 免登录；⬜ v2 扩充备选 |
+| **P2** | **RACE / UM-Corpus (Education)** | `RACE` 含 2.8 万篇中高考阅读（无中文译文，适合无参考 LLM-Judge）；`UM-Corpus` 含教育领域双语 | https://huggingface.co/datasets/ehovy/race | https://hf-mirror.com/datasets/ehovy/race <br> https://github.com/quincyliang/nlp-public-dataset | `RACE` 无中文参考，仅作无参考扩充 |
+| **参考** | **PEP 点读 / 新概念 NCE** *(仅限内部测试)* | `cyforkk/pep-english-words`（人教版 PEP 词句）、`iChochy/NCE`（新概念 1–4 册分级双语单句） | https://github.com/cyforkk/pep-english-words | https://github.com/iChochy/NCE <br> https://github.com/TapXWorld/ChinaTextbook | ⚠️ 含教材版权，**仅限本地内部离线评测，严禁公开发布/商用分发** |
 
 ### 2.2 英文语法纠错（English GEC）语料与评测工具
 
-| 优先级 | 数据集 / 工具名称 | 学段与覆盖场景 | 官方地址 | 国内可直连地址 / 镜像 | 特点与用途 |
+| 优先级 | 数据集 / 工具名称 | 学段与覆盖场景 | 官方地址 | 国内直连 / 镜像地址 | 特点与当前验证状态 |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| **P0** | **BEA-2019 (`W&I+LOCNESS`)** | 按 **CEFR A / B / C** 与母语 **N** 分级的真实学生写作（~4.5 万句），含标准编辑标注 | https://www.cl.cam.ac.uk/research/nl/bea2019st/ | https://hf-mirror.com/datasets/martinsr/wi_locness <br> https://hf-mirror.com/datasets/lzc03211/wi_locness | **核心分级纠错集**：A 档≈小学/初中，B 档≈高中，N 档（母语无错句）专门测**过纠率（FPR）** |
-| **P0** | **GAOKAO-Bench** | 2010–2023+ 全国卷高考真题，含英语短文改错与语法填空 | https://github.com/OpenLMLab/GAOKAO-Bench | 同左（GitHub）<br> https://hf-mirror.com/datasets/RUCAIBox/gaokao-bench | **国内高考考纲真题**：测段落级多错点纠错、时态一致与固定搭配 |
-| **P0** | **AI-Gaokao** | 高考英语专项数据集，包含结构化的 `writing-grammar`（短文改错）子集 | https://github.com/ExpressAI/AI-Gaokao | 同左（GitHub 直连） | 便于抽取历年全国卷短文改错原文与标准答案 |
-| **P1** | **JFLEG** | 面向流利度（Fluency）的多参考英文纠错集（每句 4 个参考改写） | https://huggingface.co/datasets/jhu-clsp/jfleg | https://hf-mirror.com/datasets/jhu-clsp/jfleg | 区分“最小语法纠错”与“地道润色”，评估中式表达自然度 |
-| **P1** | **CoEdIT（`gec` 子集）** | Grammarly 开源的指令式英文编辑与语法纠错语料 | https://huggingface.co/datasets/grammarly/coedit | https://hf-mirror.com/datasets/grammarly/coedit | 抽取其中 `gec` 任务句对，补充多样化的拼写、标点与从句错误 |
-| **P1** | **TECCL V1.1** | 北外中国学习者英语作文库（~180 万词，覆盖中国**小学 / 初中 / 高中**真实作文） | https://corpus.bfsu.edu.cn/ | 同左（官网可直连，学术免费申请） | **最贴近中国学生真实中式英语分布**（原库为纯文本/词性标注，可抽样人工或强模型核验基准） |
-| **P1** | **Chinese Middle School English Exams** | 10 万+ 条中国初中（7–9 年级）英语考题（单选、完形、补全句子等） | https://huggingface.co/datasets/dry-melon/Chinese-middle-school-English-exam-questions | https://hf-mirror.com/datasets/dry-melon/Chinese-middle-school-English-exam-questions | 可从中提取初中语法高频易错干扰项构造真实错题 |
-| **工具** | **ERRANT** | 英文 GEC 国际标准评测与错误分类工具（输出 M2 对齐、$P/R/F_{0.5}$ 与 25 类错误分桶） | https://github.com/chrisjbryant/errant | 同左（GitHub 直连，`pip install errant`） | **必装评测工具**：解决同一错句有多种合理改法时的精确匹配漏判问题 |
+| **P0** | **FEANEL (2025)** *(重磅新增)* | **1,000 篇中国 K12 学生真实英语作文**（500 小学 + 500 中学，8,676 处专家标注最小编辑纠错、29 类错误、严重度与解释；arXiv:2511.22883） | https://huggingface.co/datasets/Feanel/FEANEL | https://hf-mirror.com/datasets/Feanel/FEANEL <br> https://arxiv.org/abs/2511.22883 | **`gated=False` 免登录直下**（`elementary.json` + `secondary.json`）！**完美补齐中国中小学真实中式英语最大缺口**；⬜ 优先纳入 |
+| **P0** | **BEA-2019 (`W&I+LOCNESS`)** | 按 **CEFR A / B / C** 与母语 **N** 分级的真实学生写作（~4.5 万句），标准 M2 编辑标注 | https://www.cl.cam.ac.uk/research/nl/bea2019st/ | https://hf-mirror.com/datasets/martinsr/wi_locness <br> https://hf-mirror.com/datasets/lzc03211/wi_locness | ✅ 已纳入 v1（200 题：CEFR A/B + 微扰 + ASR + 无错守门 60） |
+| **P0** | **GAOKAO-Bench** | 2010–2023+ 全国卷高考真题，含英语短文改错与语法填空 | https://github.com/OpenLMLab/GAOKAO-Bench | 同左（GitHub）<br> https://hf-mirror.com/datasets/RUCAIBox/gaokao-bench | ⚠️ v1 仅抽出 **8 题**，待结合 `AI-Gaokao` 补齐至 40 题 |
+| **P0** | **AI-Gaokao** | 高考英语专项数据集，含结构化 `writing-grammar`（短文改错）子集 | https://github.com/ExpressAI/AI-Gaokao | 同左（GitHub 直连） | 免登录直连；⬜ 待拉取补齐高考改错 |
+| **P1** | **Chinese Middle School English Exams** | 10 万+ 条中国**初中 7–9 年级**结构化英语考题（按 `grade7/8/9` 分目录，含完形/单选/阅读） | https://huggingface.co/datasets/dry-melon/Chinese-middle-school-English-exam-questions | https://hf-mirror.com/datasets/dry-melon/Chinese-middle-school-English-exam-questions | `gated=False` 免登录直下；可提取初中语法高频干扰项构造错题；⬜ 待纳入 |
+| **P1** | **CoEdIT (`gec` 子集)** | Grammarly 开源的指令式英文语法纠错语料（`train.jsonl` + `validation.jsonl`） | https://huggingface.co/datasets/grammarly/coedit | https://hf-mirror.com/datasets/grammarly/coedit | `gated=False` 免登录直下；⬜ v2 扩充备选 |
+| **P1** | **JFLEG** | 面向流利度（Fluency）的多参考英文纠错集（每句 4 个参考改写） | https://huggingface.co/datasets/jhu-clsp/jfleg | https://hf-mirror.com/datasets/jhu-clsp/jfleg | `gated=False` 免登录；仅作独立流利度观测项 |
+| **P1** | **TECCL V1.1 / CLEC (`ST2`)** | 北外中国学习者作文库（~180 万词，小/初/高全覆盖）与 CLEC 高中子集 | https://corpus.bfsu.edu.cn/ | 同左（官网可直连，学术免费申请） | 需学术申请（注：`FEANEL` 已覆盖其精华专家精标子集） |
+| **工具** | **ERRANT** | 英文 GEC 国际标准评测与 25 类错误分桶工具 | https://github.com/chrisjbryant/errant | 同左（GitHub 直连，`pip install errant`） | ✅ 已集成至 `scripts/score_external_k12_eval.py` |
 
 ---
 
@@ -86,11 +94,15 @@ git clone --depth 1 https://github.com/ExpressAI/AI-Gaokao.git .\.build\external
 git clone --depth 1 https://github.com/zhengaq/GAOKAO-Math24.git .\.build\external_corpora\GAOKAO-Math24
 git clone --depth 1 https://github.com/skywind3000/ECDICT.git .\.build\external_corpora\ECDICT
 
-# Hugging Face 镜像下载（依赖上方 HF_ENDPOINT）
+# Hugging Face 镜像下载（依赖上方 HF_ENDPOINT，以下均为 gated=False 免登录直下）
+huggingface-cli download --repo-type dataset Feanel/FEANEL --local-dir .\.build\external_corpora\FEANEL
 huggingface-cli download --repo-type dataset martinsr/wi_locness --local-dir .\.build\external_corpora\wi_locness
-huggingface-cli download --repo-type dataset jhu-clsp/jfleg --local-dir .\.build\external_corpora\jfleg
 huggingface-cli download --repo-type dataset JCruan/MME-SCI --local-dir .\.build\external_corpora\MME-SCI
-huggingface-cli download --repo-type dataset ehovy/race --local-dir .\.build\external_corpora\race
+huggingface-cli download --repo-type dataset meta-math/GSM8K_zh --local-dir .\.build\external_corpora\GSM8K_zh
+huggingface-cli download --repo-type dataset Helsinki-NLP/opus-100 --include "en-zh/*" --local-dir .\.build\external_corpora\opus-100
+huggingface-cli download --repo-type dataset Hothan/OlympiadBench --local-dir .\.build\external_corpora\OlympiadBench
+huggingface-cli download --repo-type dataset grammarly/coedit --local-dir .\.build\external_corpora\coedit
+huggingface-cli download --repo-type dataset dry-melon/Chinese-middle-school-English-exam-questions --local-dir .\.build\external_corpora\middle_school_exams
 ```
 
 ---
