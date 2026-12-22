@@ -96,7 +96,9 @@ namespace ClassroomAi.Llm
                 token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(line))
                 {
-                    if (line.Length == 0) previous = "";
+                    // Always reset previous-chunk context across explicit line breaks so 2B models
+                    // never re-translate the previous line/paragraph into the next line.
+                    previous = "";
                     result.Append(line);
                     continue;
                 }

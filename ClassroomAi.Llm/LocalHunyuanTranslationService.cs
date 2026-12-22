@@ -1,6 +1,7 @@
 using ClassroomAi.Core.Translation;
 using LLama;
 using LLama.Common;
+using LLama.Native;
 using LLama.Sampling;
 using System;
 using System.Collections.Generic;
@@ -74,7 +75,28 @@ namespace ClassroomAi.Llm
             ("推迟", "put off"),
             ("已经结束", "has been over"),
             ("再小心也不为过", "cannot be too careful"),
-            ("运动会", "sports meeting")
+            ("运动会", "sports meeting"),
+            ("全心全意", "heart and soul")
+        };
+
+        private static readonly System.Text.RegularExpressions.Regex EnToZhLowercaseLeakRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"(?<![A-Za-z0-9\\/_-])([a-z]{4,})(?![A-Za-z0-9_-])",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static readonly HashSet<string> AllowedLowercaseLoanwordsInZh = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "http", "https", "www", "email", "wifi", "blog", "vlog", "quiz", "test", "mol", "sin", "cos", "tan", "log", "max", "min", "ppm", "bar", "rad", "cal", "ohm", "watt", "volt", "inch", "foot", "yard", "mile"
+        };
+
+        private static readonly string[] HunyuanAntiPrompts =
+        {
+            "<｜hy_end▁of▁sentence｜>",
+            "<｜hy_place▁holder▁no▁2｜>",
+            "<｜hy_User｜>",
+            "<|im_end|>",
+            "<|endoftext|>",
+            "</s>"
         };
 
         private readonly string _modelDirectory;
@@ -87,6 +109,7 @@ namespace ClassroomAi.Llm
         private readonly object _disposeLock = new object();
         private LLamaWeights _model;
         private ModelParams _modelParameters;
+        private LLamaContext _context;
         private LlamaModelExecutionInfo _executionInfo;
         private Task _disposeTask;
         private int _disposeRequested;
@@ -316,53 +339,163 @@ namespace ClassroomAi.Llm
                 }
             }
 
+            // If EN->ZH leaked an untranslated lowercase English content word (e.g. "maternity福利")
+            // in a non-formula sentence, retry once with explicit Chinese-only guidance.
+            if (direction == TranslationDirection.EnglishToChinese &&
+                !cancellationToken.IsCancellationRequested &&
+                chunk.IndexOf('$') < 0 && chunk.IndexOf('\\') < 0 &&
+                HasUntranslatedEnglishWordLeak(cleaned))
+            {
+                string retryRaw = await GenerateChunkAsync(chunk, direction, cancellationToken, strictNoEnglishLeak: true).ConfigureAwait(false);
+                string retryCleaned = CleanHunyuanOutput(chunk, retryRaw, direction);
+                if (!string.IsNullOrWhiteSpace(retryCleaned) &&
+                    !HasUntranslatedEnglishWordLeak(retryCleaned))
+                {
+                    return retryCleaned;
+                }
+            }
+
             return cleaned;
+        }
+
+        private static bool HasUntranslatedEnglishWordLeak(string chineseOutput)
+        {
+            if (string.IsNullOrWhiteSpace(chineseOutput) || !TranslationTextCleaner.ContainsCjkCharacters(chineseOutput))
+                return false;
+            foreach (System.Text.RegularExpressions.Match m in EnToZhLowercaseLeakRegex.Matches(chineseOutput))
+            {
+                string w = m.Groups[1].Value;
+                if (!AllowedLowercaseLoanwordsInZh.Contains(w))
+                    return true;
+            }
+            return false;
+        }
+
+        private LLamaContext EnsureContext()
+        {
+            if (_context == null)
+                _context = _model.CreateContext(_modelParameters);
+            return _context;
+        }
+
+        private void ResetContext()
+        {
+            if (_context != null)
+            {
+                try { _context.Dispose(); }
+                catch { }
+                _context = null;
+            }
         }
 
         private async Task<string> GenerateChunkAsync(
             string chunk,
             TranslationDirection direction,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool strictNoEnglishLeak = false)
         {
             string promptBody = BuildHunyuanPrompt(chunk, direction);
+            if (strictNoEnglishLeak && direction == TranslationDirection.EnglishToChinese)
+                promptBody = promptBody.Replace("不要额外解释：", "不要额外解释，并将所有英文单词完整翻译为简体中文，不要残留英文词：");
             string formattedPrompt = "<｜hy_begin▁of▁sentence｜><｜hy_User｜>" + promptBody + "<｜hy_Assistant｜>";
 
             int maxTokens = Math.Min(640, Math.Max(96, chunk.Length * 3 + 48));
-            var executor = new StatelessExecutor(_model, _modelParameters);
+            LLamaContext context = EnsureContext();
             try
             {
+                context.NativeHandle.MemoryClear(false);
+                LLamaToken[] promptTokens = context.Tokenize(formattedPrompt, addBos: false, special: true);
+                if (promptTokens == null || promptTokens.Length == 0)
+                    throw new InvalidOperationException("Failed to tokenize HY-MT prompt.");
+
+                int contextLimit = (int)context.ContextSize;
+                int promptLen = Math.Min(promptTokens.Length, Math.Max(1, contextLimit - 4));
+                int chunkSize = Math.Min(64, Math.Max(1, (int)context.BatchSize));
+                var batch = new LLamaBatch();
+                int lastLogitIndex = 0;
+
+                for (int offset = 0; offset < promptLen; offset += chunkSize)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    batch.Clear();
+                    int count = Math.Min(chunkSize, promptLen - offset);
+                    for (int i = 0; i < count; i++)
+                    {
+                        int pos = offset + i;
+                        bool needLogits = pos == promptLen - 1;
+                        int idx = batch.Add(promptTokens[pos], pos, LLamaSeqId.Zero, needLogits);
+                        if (needLogits) lastLogitIndex = idx;
+                    }
+                    DecodeResult prefillResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                    if (prefillResult != DecodeResult.Ok)
+                        throw new InvalidOperationException($"HY-MT prefill failed ({prefillResult}).");
+                }
+
                 using (var sampler = CreateSampler(temperature: 0.2f, topK: 20, topP: 0.6f, repeatPenalty: 1.05f))
                 {
-                    var inference = new InferenceParams
-                    {
-                        MaxTokens = maxTokens,
-                        AntiPrompts = new[]
-                        {
-                            "<｜hy_end▁of▁sentence｜>",
-                            "<｜hy_place▁holder▁no▁2｜>",
-                            "<｜hy_User｜>",
-                            "<|im_end|>",
-                            "<|endoftext|>",
-                            "</s>"
-                        },
-                        SamplingPipeline = sampler
-                    };
-
+                    sampler.Reset();
+                    var decoder = new StreamingTokenDecoder(context);
                     var output = new StringBuilder();
-                    await foreach (string token in executor.InferAsync(formattedPrompt, inference, cancellationToken))
+                    int cursor = promptLen;
+
+                    for (int step = 0; step < maxTokens; step++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (!string.IsNullOrEmpty(token))
-                            output.Append(token);
+                        LLamaToken next = sampler.Sample(context.NativeHandle, lastLogitIndex);
+                        sampler.Accept(next);
+
+                        if (next.IsEndOfGeneration(_model.Vocab))
+                            break;
+
+                        decoder.Add(next);
+                        string piece = decoder.Read();
+                        if (!string.IsNullOrEmpty(piece))
+                        {
+                            output.Append(piece);
+                            string current = output.ToString();
+                            int stopIdx = FindEarliestAntiPrompt(current);
+                            if (stopIdx >= 0)
+                                return current.Substring(0, stopIdx).Trim();
+                        }
+
+                        if (step + 1 >= maxTokens || cursor >= contextLimit)
+                            break;
+
+                        batch.Clear();
+                        lastLogitIndex = batch.Add(next, cursor, LLamaSeqId.Zero, true);
+                        DecodeResult stepResult = await context.DecodeAsync(batch, cancellationToken).ConfigureAwait(false);
+                        if (stepResult != DecodeResult.Ok)
+                            throw new InvalidOperationException($"HY-MT decode failed ({stepResult}).");
+                        cursor++;
                     }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return output.ToString().Trim();
+
+                    string remaining = decoder.Read();
+                    if (!string.IsNullOrEmpty(remaining))
+                        output.Append(remaining);
+                    string finalText = output.ToString();
+                    int finalStop = FindEarliestAntiPrompt(finalText);
+                    if (finalStop >= 0)
+                        finalText = finalText.Substring(0, finalStop);
+                    return finalText.Trim();
                 }
             }
-            finally
+            catch
             {
-                (executor as IDisposable)?.Dispose();
+                ResetContext();
+                throw;
             }
+        }
+
+        private static int FindEarliestAntiPrompt(string text)
+        {
+            int earliest = -1;
+            for (int i = 0; i < HunyuanAntiPrompts.Length; i++)
+            {
+                int idx = text.IndexOf(HunyuanAntiPrompts[i], StringComparison.Ordinal);
+                if (idx >= 0 && (earliest < 0 || idx < earliest))
+                    earliest = idx;
+            }
+            return earliest;
         }
 
         public static string BuildGlossaryBlock(string source, TranslationDirection direction)
@@ -609,12 +742,17 @@ namespace ClassroomAi.Llm
                 _threads,
                 _acceleratorMode,
                 _gpuLayerCount,
-                retainInitialContext: false,
+                retainInitialContext: true,
                 out ModelParams parameters,
-                out _,
+                out LLamaContext initialContext,
                 out LlamaModelExecutionInfo executionInfo);
             _modelParameters = parameters;
             _executionInfo = executionInfo;
+            if (initialContext != null)
+            {
+                ResetContext();
+                _context = initialContext;
+            }
         }
 
         private void ThrowIfDisposed()
@@ -647,6 +785,7 @@ namespace ClassroomAi.Llm
             await _workQueue.WaitAsync().ConfigureAwait(false);
             try
             {
+                ResetContext();
                 _model?.Dispose();
                 _model = null;
                 _modelParameters = null;

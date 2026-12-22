@@ -1153,6 +1153,18 @@ namespace ClassroomAi.Core.Feedback
             @"\bThere\s+(?:is|was)\s+(?:little|few)\s+[^.!?\r\n]{1,40},\s*(isn['’]t|wasn['’]t)\s+there\?",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex OneAndAHalfSingularRegex = new Regex(
+            @"\bone\s+and\s+a\s+half\s+(hour|day|week|month|year|minute|second|meter|metre|kilometer|kilometre|mile|kilo|kilogram|pound|cup|bottle|glass|apple|book|page|dollar|yuan)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex FeelMyselfAdjectiveRegex = new Regex(
+            @"\b(feel|feels|felt)\s+(myself|yourself|yourselves|himself|herself|ourselves|themselves)\s+(?:very\s+|so\s+|quite\s+|really\s+)?(?:satisfied|happy|sad|tired|nervous|excited|proud|lonely|angry|afraid|sick|ill|uncomfortable|comfortable|confident|relaxed|bored|worried|disappointed|pleased|glad|sorry|better|worse|good|bad)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SpendAGoodTimeRegex = new Regex(
+            @"\b(spend|spends|spent)\s+(a\s+(?:good|great|wonderful|nice|lovely|happy|fantastic|pleasant)\s+time)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly Regex ByTheTimePastSimpleRegex = new Regex(
             @"\bBy\s+the\s+time\s+[^,.\r\n]{3,55},\s+(?:the\s+[a-zA-Z]+|I|you|he|she|it|we|they)\s+(already\s+)?(left|went|ate|saw|wrote|arrived|finished|started|began|ended|closed|died|stopped|passed)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -2284,6 +2296,38 @@ namespace ClassroomAi.Core.Feedback
                 corrections.Add(new GrammarCorrection(
                     g.Index, g.Length, g.Value, PreserveCase(g.Value, pos),
                     "反意疑问句", $"前句含半否定词 little/few，反意疑问部分须“前否后肯”，改为 {pos} there?。"));
+            }
+
+            foreach (Match m in OneAndAHalfSingularRegex.Matches(text))
+            {
+                Group noun = m.Groups[1];
+                string plural = noun.Value.EndsWith("s", StringComparison.OrdinalIgnoreCase)
+                    ? noun.Value + "es"
+                    : noun.Value + "s";
+                if (noun.Value.Equals("yuan", StringComparison.OrdinalIgnoreCase)) continue;
+                corrections.Add(new GrammarCorrection(
+                    noun.Index, noun.Length, noun.Value, plural,
+                    "单复数", $"one and a half 表示数量大于 1，后面可数名词须用复数形式 {plural}。"));
+            }
+
+            foreach (Match m in FeelMyselfAdjectiveRegex.Matches(text))
+            {
+                Group verb = m.Groups[1], refl = m.Groups[2];
+                int start = verb.Index;
+                int len = (refl.Index + refl.Length) - start;
+                corrections.Add(new GrammarCorrection(
+                    start, len, text.Substring(start, len), verb.Value,
+                    "搭配", "feel 作系动词接形容词表示感受时，直接用 feel + 形容词，不加反身代词。"));
+            }
+
+            foreach (Match m in SpendAGoodTimeRegex.Matches(text))
+            {
+                Group verb = m.Groups[1];
+                string repl = verb.Value.Equals("spent", StringComparison.OrdinalIgnoreCase) ? "had"
+                    : (verb.Value.Equals("spends", StringComparison.OrdinalIgnoreCase) ? "has" : "have");
+                corrections.Add(new GrammarCorrection(
+                    verb.Index, verb.Length, verb.Value, PreserveCase(verb.Value, repl),
+                    "搭配", $"表示“玩得开心/度过愉快时光”固定搭配为 {repl} a good/great time，不用 {verb.Value}。"));
             }
 
             foreach (Match m in InanimatePastPerfectActiveRegex.Matches(text))

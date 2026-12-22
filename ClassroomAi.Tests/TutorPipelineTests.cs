@@ -51,7 +51,10 @@ internal static partial class Program
             ("If he will come or not is still unknown.", "Whether he will come or not is still unknown."),
             ("I find that very difficult to learn French well.", "I find it very difficult to learn French well."),
             ("I like to play piano music.", "I like to play piano music."),
-            ("They entered into a long discussion.", "They entered into a long discussion.")
+            ("They entered into a long discussion.", "They entered into a long discussion."),
+            ("We can read for one and a half hour every day.", "We can read for one and a half hours every day."),
+            ("I feel myself satisfied with the result.", "I feel satisfied with the result."),
+            ("I spent a good time with my family.", "I had a good time with my family.")
         }) Equal(expected, (await rules.ReviewAsync(new GrammarFeedbackRequest(src, ""), default)).CorrectedText, src);
 
         void Check(string src, string proposal, int count, string expected = null)
@@ -120,6 +123,24 @@ internal static partial class Program
         Check("There is little water in the bottle, isn't there?", "There is little water in the bottle, is there?", 1);
         Check("You should eat medicine on time.", "You should take medicine on time.", 1);
         Check("There was a big rain yesterday.", "There was a heavy rain yesterday.", 1);
+        // Directions 1-4 regression checks: coupled half-span guard, case-only fixes, digit restoration, stylistic filters
+        Check("In this situation, nations should take control of inflation; focus on boosting up the infrastructure.",
+            "In this situation, nations should control inflation; focus on boosting the infrastructure.",
+            1, "In this situation, nations should take control of inflation; focus on boosting the infrastructure.");
+        Check("All tv tried to get licences.", "All TV tried to get licences.", 1);
+        Check("I play football in a Portuguese club called valenciano", "I play football in a Portuguese club called Valenciano.", 1,
+            "I play football in a Portuguese club called Valenciano");
+        Check("Contemporary Art is a controversial issue.", "Contemporary art is a controversial issue.", 0);
+        Check("One upon a time there was a tiger who lives with her 3 daughters.",
+            "One time there was a tiger who lived with her three daughters.",
+            1, "One upon a time there was a tiger who lived with her 3 daughters.");
+        Check("A gap year sounds great for those that have not decided.", "A gap year sounds great for those who have not decided.", 0);
+        Check("We have a system of law which dates back centuries, and which is widely respected.",
+            "We have a system of law which dates back centuries, and is widely respected.", 0);
+        Check("Another important issue is that of conserving energy.", "Another important issue is conserving energy.", 0);
+        Check("Women should not be pressured into this if this is not for them.", "Women should not be pressured into this if it is not for them.", 0);
+        Check("He didn't pass the exam, that made his parents sad.", "He didn't pass the exam, which made his parents sad.", 1);
+        Check("This is the house in that Lu Xun once lived.", "This is the house in which Lu Xun once lived.", 1);
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),
@@ -179,6 +200,14 @@ internal static partial class Program
             }, default);
         Equal("1. 测量2.5厘米。\r\n\r\n  - 停！", translation, "list restoration");
         Equal(3, calls.Count, "retry only the failing item");
+        var contexts = new List<string>();
+        var multiLine = await TranslationReview.TranslateAsync("First paragraph.\nSecond paragraph.", zh,
+            (chunk, context, issue, token) => {
+                contexts.Add(context);
+                return Task.FromResult(chunk == "First paragraph." ? "第一段。" : "第二段。");
+            }, default);
+        Equal("第一段。\n第二段。", multiLine, "multi-line translation layout");
+        True(contexts.All(c => c.Length == 0), "previous context must reset across explicit line breaks");
         try
         {
             await TranslationReview.TranslateAsync("Measure 2.5 cm.", zh, (_, _, _, _) => Task.FromResult("测量25厘米。"), default);

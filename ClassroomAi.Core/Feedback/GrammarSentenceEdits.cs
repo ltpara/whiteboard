@@ -166,6 +166,126 @@ namespace ClassroomAi.Core.Feedback
             return false;
         }
 
+        private static readonly Dictionary<string, string> DigitToEnglishCardinal = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["0"] = "zero", ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four",
+            ["5"] = "five", ["6"] = "six", ["7"] = "seven", ["8"] = "eight", ["9"] = "nine",
+            ["10"] = "ten", ["11"] = "eleven", ["12"] = "twelve", ["13"] = "thirteen", ["14"] = "fourteen",
+            ["15"] = "fifteen", ["16"] = "sixteen", ["17"] = "seventeen", ["18"] = "eighteen", ["19"] = "nineteen",
+            ["20"] = "twenty"
+        };
+
+        private static readonly Dictionary<string, string> DigitOrdinalToEnglish = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["1st"] = "first", ["2nd"] = "second", ["3rd"] = "third", ["4th"] = "fourth", ["5th"] = "fifth",
+            ["6th"] = "sixth", ["7th"] = "seventh", ["8th"] = "eighth", ["9th"] = "ninth", ["10th"] = "tenth",
+            ["11th"] = "eleventh", ["12th"] = "twelfth", ["20th"] = "twentieth"
+        };
+
+        private static readonly Regex SourceDigitOrdinalRegex = new Regex(@"\b(\d+(?:st|nd|rd|th))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex SourceBareDigitRegex = new Regex(@"\b(\d{1,2})\b(?!(?:st|nd|rd|th)\b)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly HashSet<string> KnownAllCapsAcronyms = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "tv", "uk", "us", "usa", "cd", "pc", "ai", "pe", "id", "iq", "ok", "un", "eu", "bbc", "dna", "gps", "vip", "diy"
+        };
+
+        private static readonly HashSet<string> KnownProperCapitalizedWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "english", "chinese", "french", "german", "spanish", "japanese", "russian", "italian", "korean", "portuguese",
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+            "china", "america", "britain", "england", "france", "germany", "japan", "spain", "italy", "russia", "india", "australia", "canada",
+            "beijing", "shanghai", "london", "paris", "tokyo", "europe", "asia", "africa", "christmas", "easter", "earth", "internet"
+        };
+
+        private static readonly HashSet<string> ProperNounIntroducers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "called", "named", "titled", "mr", "mrs", "ms", "dr", "prof"
+        };
+
+        private static string RestoreSpelledOutDigits(string source, string proposal)
+        {
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(proposal))
+                return proposal;
+            if (NumberUnitSignature(source).SequenceEqual(NumberUnitSignature(proposal)))
+                return proposal;
+
+            string updated = proposal;
+            foreach (Match m in SourceDigitOrdinalRegex.Matches(source))
+            {
+                string digitOrd = m.Groups[1].Value;
+                if (updated.IndexOf(digitOrd, StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                if (DigitOrdinalToEnglish.TryGetValue(digitOrd, out string word))
+                {
+                    var wordRegex = new Regex(@"\b" + Regex.Escape(word) + @"\b", RegexOptions.IgnoreCase);
+                    if (wordRegex.Matches(updated).Count > wordRegex.Matches(source).Count)
+                        updated = wordRegex.Replace(updated, digitOrd, 1);
+                }
+            }
+
+            foreach (Match m in SourceBareDigitRegex.Matches(source))
+            {
+                string digit = m.Groups[1].Value;
+                if (Regex.IsMatch(updated, @"\b" + Regex.Escape(digit) + @"\b")) continue;
+                if (DigitToEnglishCardinal.TryGetValue(digit, out string word))
+                {
+                    var wordRegex = new Regex(@"\b" + Regex.Escape(word) + @"\b", RegexOptions.IgnoreCase);
+                    if (wordRegex.Matches(updated).Count > wordRegex.Matches(source).Count)
+                        updated = wordRegex.Replace(updated, digit, 1);
+                }
+            }
+            return updated;
+        }
+
+        private static bool IsHighPrecisionCaseFix(Match[] srcMatches, int srcIndex, string origToken, string propToken)
+        {
+            if (string.Equals(origToken, propToken, StringComparison.Ordinal))
+                return false;
+            if (!string.Equals(origToken, propToken, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            string lower = Key(origToken);
+            // 1. First-person pronoun "i" / "i'm" / "i've" / "i'll" / "i'd" -> capitalized
+            if ((lower == "i" || lower == "i'm" || lower == "i've" || lower == "i'll" || lower == "i'd") &&
+                char.IsLower(origToken[0]) && char.IsUpper(propToken[0]))
+                return true;
+
+            // 2. Sentence-initial lowercase letter -> Uppercase
+            bool isSentenceStart = srcIndex == 0 ||
+                (srcIndex > 0 && (srcMatches[srcIndex - 1].Value == "." || srcMatches[srcIndex - 1].Value == "?" || srcMatches[srcIndex - 1].Value == "!"));
+            if (isSentenceStart && char.IsLower(origToken[0]) && char.IsUpper(propToken[0]))
+                return true;
+
+            // 3. Well-known all-caps acronyms (e.g. "tv" -> "TV", "uk" -> "UK")
+            if (KnownAllCapsAcronyms.Contains(lower) && propToken.All(char.IsUpper) && !origToken.All(char.IsUpper))
+                return true;
+
+            // 4. All-lowercase proper noun upcased to TitleCase (known proper words, or right after "called"/"named")
+            bool origAllLower = origToken.All(c => !char.IsLetter(c) || char.IsLower(c));
+            bool propTitle = propToken.Length >= 2 && char.IsUpper(propToken[0]) && propToken.Skip(1).All(c => !char.IsLetter(c) || char.IsLower(c));
+            if (origAllLower && propTitle)
+            {
+                if (KnownProperCapitalizedWords.Contains(lower))
+                    return true;
+                if (srcIndex > 0 && ProperNounIntroducers.Contains(Key(srcMatches[srcIndex - 1].Value)))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private sealed class RawDiffSpan
+        {
+            public int Start;
+            public int End;
+            public int Target;
+            public int TargetEnd;
+            public bool IsUnsafe;
+            public bool IsPlausible;
+            public bool IsCaseOnly;
+        }
+
         public static IReadOnlyList<GrammarCorrection> Align(string source, string proposal)
         {
             var none = Array.Empty<GrammarCorrection>();
@@ -183,6 +303,9 @@ namespace ClassroomAi.Core.Feedback
             {
                 proposal = proposal.Substring(0, proposal.Length - 1).TrimEnd();
             }
+            // Restore digits that the LLM spelled out as equivalent English words (e.g. "3" -> "three", "3rd" -> "third")
+            // so numeric protection doesn't discard genuine grammar fixes elsewhere in the sentence.
+            proposal = RestoreSpelledOutDigits(source, proposal);
             if (!SignaturesCompatible(source, proposal) ||
                 Key(Frame.Match(source.Trim()).Value) != Key(Frame.Match(proposal).Value)) return none;
             var a = Tokens.Matches(source).Cast<Match>().ToArray();
@@ -198,12 +321,25 @@ namespace ClassroomAi.Core.Feedback
                     cost[i, j] = i == n ? m - j : j == m ? n - i : x[i] == y[j] ? cost[i + 1, j + 1] :
                         1 + Math.Min(cost[i + 1, j + 1], Math.Min(cost[i + 1, j], cost[i, j + 1]));
             int maxEdits = Math.Min(16, Math.Max(3, (int)Math.Ceiling(n * 0.6)));
-            if (cost[0, 0] == 0 || cost[0, 0] > maxEdits) return none;
-            var edits = new List<GrammarCorrection>();
-            int lastSourceEnd = 0;
+            if (cost[0, 0] > maxEdits) return none;
+
+            var rawSpans = new List<RawDiffSpan>();
             for (int i = 0, j = 0; i < n || j < m;)
             {
-                if (i < n && j < m && x[i] == y[j]) { i++; j++; continue; }
+                if (i < n && j < m && x[i] == y[j])
+                {
+                    if (IsHighPrecisionCaseFix(a, i, a[i].Value, b[j].Value))
+                    {
+                        rawSpans.Add(new RawDiffSpan
+                        {
+                            Start = i, End = i + 1, Target = j, TargetEnd = j + 1,
+                            IsUnsafe = false, IsPlausible = true, IsCaseOnly = true
+                        });
+                    }
+                    i++;
+                    j++;
+                    continue;
+                }
                 int start = i, target = j;
                 while ((i < n || j < m) && (i == n || j == m || x[i] != y[j]))
                 {
@@ -220,25 +356,53 @@ namespace ClassroomAi.Core.Feedback
                 }
                 string[] spanBefore = x.Skip(start).Take(i - start).ToArray();
                 string[] spanAfter = y.Skip(target).Take(j - target).ToArray();
-                // Hard safety checks (antonym inversion or proper noun swap like Tom->Bob) still reject the whole proposal.
-                if (HasHardUnsafeSpanChange(a, start, i - start, b, target, j - target, spanBefore, spanAfter))
+                bool isUnsafe = HasHardUnsafeSpanChange(a, start, i - start, b, target, j - target, spanBefore, spanAfter);
+                if (isUnsafe)
                     return none;
-                // Non-safety span issues (overlong paraphrase or non-plausible single span) skip ONLY this span
-                // instead of discarding other valid grammatical edits in the same sentence.
-                if (i - start > 7 || j - target > 7 ||
-                    !Plausible(a, start, i - start, b, target, j - target, spanBefore, spanAfter))
+                bool isPlausible = (i - start <= 7 && j - target <= 7) &&
+                    Plausible(a, start, i - start, b, target, j - target, spanBefore, spanAfter);
+                rawSpans.Add(new RawDiffSpan
                 {
-                    lastSourceEnd = i;
+                    Start = start, End = i, Target = target, TargetEnd = j,
+                    IsUnsafe = false, IsPlausible = isPlausible, IsCaseOnly = false
+                });
+            }
+            if (rawSpans.Count == 0) return none;
+
+            // Prevent coupled half-span corruption (e.g. "take control of inflation" -> "control inflation" where
+            // skipping "take -> ''" while keeping "control of -> control" would produce ungrammatical "take control inflation").
+            var skipSpan = new bool[rawSpans.Count];
+            for (int k = 0; k < rawSpans.Count; k++)
+            {
+                if (!rawSpans[k].IsPlausible)
+                {
+                    skipSpan[k] = true;
+                    if (k > 0 && !rawSpans[k - 1].IsCaseOnly && rawSpans[k].Start - rawSpans[k - 1].End <= 1)
+                        skipSpan[k - 1] = true;
+                    if (k + 1 < rawSpans.Count && !rawSpans[k + 1].IsCaseOnly && rawSpans[k + 1].Start - rawSpans[k].End <= 1)
+                        skipSpan[k + 1] = true;
+                }
+            }
+
+            var edits = new List<GrammarCorrection>();
+            int lastSourceEnd = 0;
+            for (int k = 0; k < rawSpans.Count; k++)
+            {
+                var sp = rawSpans[k];
+                if (skipSpan[k])
+                {
+                    lastSourceEnd = Math.Max(lastSourceEnd, sp.End);
                     continue;
                 }
+                int start = sp.Start, i = sp.End, target = sp.Target, j = sp.TargetEnd;
                 // The UI requires nonempty source and replacement spans. Anchor gaps to an unchanged word without overlapping the prior edit.
                 if (start == i || target == j)
                 {
                     if (start > lastSourceEnd && target > 0 && x[start - 1] == y[target - 1]) { start--; target--; }
                     else if (i < n && j < m) { i++; j++; }
-                    else { lastSourceEnd = i; continue; }
+                    else { lastSourceEnd = Math.Max(lastSourceEnd, i); continue; }
                 }
-                lastSourceEnd = i;
+                lastSourceEnd = Math.Max(lastSourceEnd, i);
                 int offset = a[start].Index;
                 string original = source.Substring(offset, a[i - 1].Index + a[i - 1].Length - offset);
                 string replacement = proposal.Substring(b[target].Index, b[j - 1].Index + b[j - 1].Length - b[target].Index);
@@ -254,7 +418,9 @@ namespace ClassroomAi.Core.Feedback
                     offset = prevStart;
                     original = source.Substring(offset, original.Length + extend);
                 }
-                var (category, reason) = Explain(original, replacement);
+                var (category, reason) = sp.IsCaseOnly
+                    ? ("大小写", $"此处大小写应规范写作「{replacement}」。")
+                    : Explain(original, replacement);
                 var edit = GrammarCorrectionValidator.LocateAndNormalize(source, offset, original.Length, original, replacement, category, reason);
                 if (edit == null) continue;
                 edits.Add(edit);
@@ -262,8 +428,9 @@ namespace ClassroomAi.Core.Feedback
             if (edits.Count == 0) return none;
 
             // Drop purely stylistic optional edits (optional comma toggles, optional "to" after "help",
-            // optional "that" insertion after reporting verbs, quote-spacing micro-tweaks, or ':' -> ';')
-            // while keeping all genuine grammatical edits in the same sentence.
+            // optional "that" insertion after reporting verbs, restrictive "that"->"who"/"which",
+            // coordinated "and which"->"and", formal "is that of"->"is", demonstrative "this"->"it",
+            // quote-spacing micro-tweaks, or ':' -> ';') while keeping all genuine grammatical edits in the same sentence.
             var filtered = edits.Where(e => !IsPurelyStylisticEdit(source, e)).ToList();
             if (filtered.Count == 0) return none;
             string filteredApplied = GrammarCorrectionValidator.Apply(source, filtered);
@@ -339,6 +506,40 @@ namespace ClassroomAi.Core.Feedback
             {
                 return true;
             }
+
+            // 6. Purely stylistic restrictive relative-pronoun swap ("that" -> "who"/"which"), while preserving
+            // real K12 exam errors: non-restrictive ", that" -> ", which/who" and preposition + "that" ("in that" -> "in which").
+            if (orig.Equals("that", StringComparison.OrdinalIgnoreCase) &&
+                (repl.Equals("who", StringComparison.OrdinalIgnoreCase) || repl.Equals("which", StringComparison.OrdinalIgnoreCase)))
+            {
+                string prefix = source.Substring(0, Math.Max(0, edit.StartIndex)).TrimEnd();
+                bool afterComma = prefix.EndsWith(",", StringComparison.Ordinal);
+                bool afterPrep = Regex.IsMatch(prefix, @"\b(?:in|on|at|by|for|with|to|from|of|about|through|under|over|between|among|without|during)$", RegexOptions.IgnoreCase);
+                if (!afterComma && !afterPrep)
+                    return true;
+            }
+
+            // 7. Coordinated relative pronoun deletion ("which ..., and which ..." -> "and") where preceding text already has a relative pronoun.
+            if ((orig.Equals("and which", StringComparison.OrdinalIgnoreCase) || orig.Equals("and who", StringComparison.OrdinalIgnoreCase)) &&
+                repl.Equals("and", StringComparison.OrdinalIgnoreCase))
+            {
+                string prefix = source.Substring(0, Math.Max(0, edit.StartIndex));
+                if (Regex.IsMatch(prefix, @"\b(?:which|who|that)\b", RegexOptions.IgnoreCase))
+                    return true;
+            }
+
+            // 8. Formal "is/was that of" / "are/were those of" deletion (e.g. "Another important issue is that of conserving energy.").
+            if (Regex.IsMatch(orig, @"^(is|was)\s+that\s+of$", RegexOptions.IgnoreCase) &&
+                Regex.IsMatch(repl, @"^(is|was)$", RegexOptions.IgnoreCase))
+                return true;
+            if (Regex.IsMatch(orig, @"^(are|were)\s+those\s+of$", RegexOptions.IgnoreCase) &&
+                Regex.IsMatch(repl, @"^(are|were)$", RegexOptions.IgnoreCase))
+                return true;
+
+            // 9. Pure demonstrative pronoun style swap ("this" -> "it") without adjacent grammar change.
+            if (orig.Equals("this", StringComparison.OrdinalIgnoreCase) &&
+                repl.Equals("it", StringComparison.OrdinalIgnoreCase))
+                return true;
 
             return false;
         }
