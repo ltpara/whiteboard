@@ -512,8 +512,9 @@ namespace ClassroomAi.Llm
                             var remapped = RemapCorrectionsAfterStrict(source, strict.Corrections, deltaEdits);
                             if (remapped.Count > strict.Corrections.Count)
                             {
-                                Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_delta final={1}", strict.Corrections.Count, remapped.Count);
-                                return remapped;
+                                var refined = await TrySecondPassRefinementAsync(source, remapped, context, strict.Corrections, token).ConfigureAwait(false);
+                                Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_delta final={1}", strict.Corrections.Count, refined.Count);
+                                return refined;
                             }
                         }
                     }
@@ -522,8 +523,9 @@ namespace ClassroomAi.Llm
                     if (edits.Count > 0)
                     {
                         var merged = PreferStrictExplanations(edits, strict.Corrections);
-                        Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_direct final={1}", strict.Corrections.Count, merged.Count);
-                        return merged;
+                        var refined = await TrySecondPassRefinementAsync(source, merged, context, strict.Corrections, token).ConfigureAwait(false);
+                        Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed=True outcome=stage2_direct final={1}", strict.Corrections.Count, refined.Count);
+                        return refined;
                     }
                 }
 
@@ -553,6 +555,81 @@ namespace ClassroomAi.Llm
                 Trace.TraceWarning("Local grammar fallback: {0}", ex.GetType().Name);
                 return (await _fallbackGrammar.ReviewAsync(request, token).ConfigureAwait(false)).Corrections;
             }
+        }
+
+        private static bool IsTwoPassGrammarEnabled()
+        {
+            string val = Environment.GetEnvironmentVariable("CLASSROOMAI_GRAMMAR_TWOPASS");
+            return string.Equals(val, "1", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(val, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private async Task<IReadOnlyList<GrammarCorrection>> TrySecondPassRefinementAsync(
+            string source,
+            IReadOnlyList<GrammarCorrection> firstPassEdits,
+            string context,
+            IReadOnlyList<GrammarCorrection> strictCorrections,
+            CancellationToken token)
+        {
+            if (!IsTwoPassGrammarEnabled() || firstPassEdits == null || firstPassEdits.Count == 0 || source.Length < 24)
+                return firstPassEdits;
+
+            string firstApplied = GrammarCorrectionValidator.Apply(source, firstPassEdits);
+            if (string.Equals(firstApplied.Trim(), source.Trim(), StringComparison.Ordinal))
+                return firstPassEdits;
+
+            string secondSentence = await GenerateCorrectedSentenceAsync(firstApplied, context, token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(secondSentence) ||
+                secondSentence.Trim().Equals(firstApplied.Trim(), StringComparison.Ordinal) ||
+                GrammarSentenceEdits.IsTrivialStylisticDifference(firstApplied, secondSentence))
+            {
+                return firstPassEdits;
+            }
+
+            // Require the incremental second-pass edits themselves to pass plausibility & stylistic filters,
+            // and reject purely optional deletions (e.g. dropping leading "And"/"But" or optional "that"/"about").
+            var rawPass2Delta = GrammarSentenceEdits.Align(firstApplied, secondSentence);
+            var pass2Delta = new List<GrammarCorrection>(rawPass2Delta.Count);
+            foreach (var edit in rawPass2Delta)
+            {
+                if (!IsConservativePass2OptionalDrop(firstApplied, edit))
+                    pass2Delta.Add(edit);
+            }
+            if (pass2Delta.Count == 0)
+                return firstPassEdits;
+
+            string secondApplied = GrammarCorrectionValidator.Apply(firstApplied, pass2Delta);
+            if (string.Equals(secondApplied.Trim(), firstApplied.Trim(), StringComparison.Ordinal))
+                return firstPassEdits;
+
+            // Re-align against original learner source so all global invariants (numbers, pronouns, edit budget) still hold.
+            var combined = GrammarSentenceEdits.Align(source, secondApplied);
+            if (combined.Count < firstPassEdits.Count)
+                return firstPassEdits;
+
+            return PreferStrictExplanations(combined, strictCorrections);
+        }
+
+        private static bool IsConservativePass2OptionalDrop(string sentence, GrammarCorrection edit)
+        {
+            string orig = (edit.OriginalFragment ?? string.Empty).Trim();
+            string repl = (edit.SuggestedFragment ?? string.Empty).Trim();
+            // Do not delete a sentence-initial coordinating conjunction ("And Dave" -> "Dave") in pass 2.
+            if (edit.StartIndex == 0 &&
+                (orig.StartsWith("And ", StringComparison.Ordinal) || orig.StartsWith("But ", StringComparison.Ordinal)) &&
+                string.Equals(orig.Substring(4).TrimStart(), repl, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            // Do not delete optional "that" or "about" ("thing that" -> "thing", "forget about" -> "forget") in pass 2.
+            if ((orig.EndsWith(" that", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(orig.Substring(0, orig.Length - 5).TrimEnd(), repl, StringComparison.OrdinalIgnoreCase)) ||
+                (orig.EndsWith(" about", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(orig.Substring(0, orig.Length - 6).TrimEnd(), repl, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            return false;
         }
 
         private static IReadOnlyList<GrammarCorrection> PreferStrictExplanations(

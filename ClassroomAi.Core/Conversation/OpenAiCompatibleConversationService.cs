@@ -134,7 +134,8 @@ namespace ClassroomAi.Core.Conversation
             {
                 model = options.Model,
                 temperature = 0.55,
-                max_tokens = 220,
+                // Keep enough room for reasoning_tokens on reasoning-capable models (e.g. deepseek-flash).
+                max_tokens = 2048,
                 stream = false,
                 messages = new[]
                 {
@@ -320,7 +321,8 @@ namespace ClassroomAi.Core.Conversation
             messages.Add(new { role = "user", content = LimitText(studentText) });
 
             bool useStreaming = partialText != null;
-            int maxTokens = isDetailedRequest ? 1200 : 384;
+            // Generous budget so reasoning-capable models never exhaust max_tokens before emitting assistant text.
+            int maxTokens = isDetailedRequest ? 4096 : 2048;
             var payload = new
             {
                 model = options.Model,

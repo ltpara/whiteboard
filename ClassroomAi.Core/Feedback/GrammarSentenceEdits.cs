@@ -24,7 +24,7 @@ namespace ClassroomAi.Core.Feedback
             @"some|any|no|not|none|neither|either|both|all|every|each|other|another|others|else|much|many|few|little|more|most|less|least|enough|too|very|so|such|quite|rather|almost|already|yet|still|just|ever|never|always|often|sometimes|seldom|rarely|hardly|barely|scarcely|also|only|even|here|there|ago|soon|long|once|twice|several|various|certain|own|" +
             @"do|did|does|doing|don't|doesn't|didn't|be|is|are|was|were|am|been|being|isn't|aren't|wasn't|weren't|have|has|had|having|haven't|hasn't|hadn't|" +
             @"will|would|shall|should|can|could|may|might|must|won't|wouldn't|shan't|shouldn't|can't|cannot|couldn't|mightn't|mustn't|needn't|ought|" +
-            @"that|which|who|whom|whose|where|when|how|what|why|whether|if|unless|although|though|because|since|while|whereas|and|or|but|nor|than|however|therefore|otherwise|instead|" +
+            @"that|which|who|whom|whose|where|when|how|what|why|whether|if|unless|although|though|because|since|while|whereas|and|or|but|nor|than|plus|however|therefore|otherwise|instead|" +
             @"i|me|my|mine|myself|we|us|our|ours|ourselves|you|your|yours|yourself|yourselves|he|him|his|himself|she|her|hers|herself|it|its|itself|they|them|their|theirs|themselves|this|that|these|those|one|ones|lot|lots|able|better|forward)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex PunctuationOnly = new Regex(@"^[^a-zA-Z\d]+$", RegexOptions.Compiled);
@@ -117,10 +117,13 @@ namespace ClassroomAi.Core.Feedback
                 return false;
 
             // 2. Reject bare deletion of meaning-bearing "more"/"less" unless it's a grammatical comparative fix
-            // (e.g. allow "more big" -> "bigger" and "not as more difficult as", block "I want more water" -> "I want water").
+            // or an "any more" -> "anymore" spelling merge (e.g. allow "more big" -> "bigger", "any more" -> "anymore",
+            // "not as more difficult as"; block "I want more water" -> "I want water").
             int srcMore = Regex.Matches(source, @"\bmore\b", RegexOptions.IgnoreCase).Count;
             int propMore = Regex.Matches(proposal, @"\bmore\b", RegexOptions.IgnoreCase).Count;
-            if (propMore < srcMore &&
+            int addedAnymore = Regex.Matches(proposal, @"\banymore\b", RegexOptions.IgnoreCase).Count -
+                               Regex.Matches(source, @"\banymore\b", RegexOptions.IgnoreCase).Count;
+            if (propMore + Math.Max(0, addedAnymore) < srcMore &&
                 !Regex.IsMatch(source, @"\bas\s+more\s+[a-z]+\s+as\b", RegexOptions.IgnoreCase))
             {
                 var srcWords = new HashSet<string>(Tokens.Matches(source).Cast<Match>().Select(m => Key(m.Value)));
@@ -163,10 +166,46 @@ namespace ClassroomAi.Core.Feedback
             if (s.Length == p.Length + 1 && s.All(t => p.Contains(t) || t == "P3N"))
                 return true;
 
-            // Allow splitting a glued first-person pronoun typo common in Chinese K12 typing (e.g. "Idon't" -> "I don't", "Ithought" -> "I thought").
+            // Allow splitting a glued first-person pronoun typo common in Chinese K12 typing (e.g. "Idon't" -> "I don't", "Ithought" -> "I thought"),
+            // or fixing a standalone OCR/typo first-person token ("iI" / "Ii" / "l" -> "I").
             if (p.Length == s.Length + 1 &&
-                Regex.IsMatch(source, @"\bI(?:don['’]t|didn['’]t|doesn['’]t|can['’]t|won['’]t|am|was|have|had|will|would|thought|think|like|want|went|know|feel|felt)\b"))
+                (Regex.IsMatch(source, @"\bI(?:don['’]t|didn['’]t|doesn['’]t|can['’]t|won['’]t|am|was|have|had|will|would|thought|think|like|want|went|know|feel|felt)\b") ||
+                 Regex.IsMatch(source, @"\b(?:iI|Ii|l)\b")))
                 return true;
+
+            // Allow inserting a missing possessive determiner (e.g. "Linda is helping mother" -> "Linda is helping her mother")
+            // without changing any existing pronoun's person/gender identity.
+            if (p.Length > s.Length && p.Length <= s.Length + 2)
+            {
+                var propMatches = ProtectedPronoun.Matches(proposal).Cast<Match>().ToArray();
+                int idxS = 0;
+                int extraAllowed = 0;
+                bool typoIInSource = Regex.IsMatch(source, @"\b(?:iI|Ii|l)\b");
+                bool allExtrasAllowed = true;
+                for (int idxP = 0; idxP < propMatches.Length; idxP++)
+                {
+                    string pGroup = NormalizePronounGroup(Key(propMatches[idxP].Value));
+                    if (idxS < s.Length && s[idxS] == pGroup)
+                    {
+                        idxS++;
+                        continue;
+                    }
+                    string rawP = Key(propMatches[idxP].Value);
+                    bool isPossessiveDet = rawP == "my" || rawP == "your" || rawP == "his" || rawP == "her" || rawP == "our" || rawP == "their";
+                    bool isTypoIFix = rawP == "i" && typoIInSource;
+                    if (isPossessiveDet || isTypoIFix || pGroup == "P3N")
+                    {
+                        extraAllowed++;
+                    }
+                    else
+                    {
+                        allExtrasAllowed = false;
+                        break;
+                    }
+                }
+                if (allExtrasAllowed && idxS == s.Length && extraAllowed > 0)
+                    return true;
+            }
 
             return false;
         }
@@ -407,6 +446,15 @@ namespace ClassroomAi.Core.Feedback
                     else if (i < n && j < m) { i++; j++; }
                     else { lastSourceEnd = Math.Max(lastSourceEnd, i); continue; }
                 }
+                // Prevent word-glue corruption when replacing punctuation attached to the prior word with a word token
+                // (e.g. "pink shirt, a white shoes" -> "pink shirtand white shoes" if ", a" is replaced with "and").
+                if (start > lastSourceEnd && target > 0 && x[start - 1] == y[target - 1] &&
+                    a[start].Index > 0 && !char.IsWhiteSpace(source[a[start].Index - 1]) &&
+                    char.IsLetterOrDigit(b[target].Value[0]))
+                {
+                    start--;
+                    target--;
+                }
                 lastSourceEnd = Math.Max(lastSourceEnd, i);
                 int offset = a[start].Index;
                 string original = source.Substring(offset, a[i - 1].Index + a[i - 1].Length - offset);
@@ -473,7 +521,7 @@ namespace ClassroomAi.Core.Feedback
             @"^(?:think|thinks|thought|believe|believes|believed|hope|hopes|hoped|know|knows|knew|say|says|said|feel|feels|felt|doubt|doubts|doubted|suppose|supposes|supposed|guess|guesses|guessed|wish|wishes|wished|agree|agrees|agreed|realize|realizes|realized|notice|notices|noticed|hear|hears|heard)$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        private static bool IsPurelyStylisticEdit(string source, GrammarCorrection edit)
+        internal static bool IsPurelyStylisticEdit(string source, GrammarCorrection edit)
         {
             string orig = (edit.OriginalFragment ?? string.Empty).Trim();
             string repl = (edit.SuggestedFragment ?? string.Empty).Trim();
@@ -513,10 +561,12 @@ namespace ClassroomAi.Core.Feedback
                 return true;
             }
 
-            // 6. Purely stylistic restrictive relative-pronoun swap ("that" -> "who"/"which"), while preserving
+            // 6. Purely stylistic restrictive relative-pronoun swap ("that" <-> "who"/"which"), while preserving
             // real K12 exam errors: non-restrictive ", that" -> ", which/who" and preposition + "that" ("in that" -> "in which").
-            if (orig.Equals("that", StringComparison.OrdinalIgnoreCase) &&
-                (repl.Equals("who", StringComparison.OrdinalIgnoreCase) || repl.Equals("which", StringComparison.OrdinalIgnoreCase)))
+            if ((orig.Equals("that", StringComparison.OrdinalIgnoreCase) &&
+                 (repl.Equals("who", StringComparison.OrdinalIgnoreCase) || repl.Equals("which", StringComparison.OrdinalIgnoreCase))) ||
+                (orig.Equals("which", StringComparison.OrdinalIgnoreCase) &&
+                 repl.Equals("that", StringComparison.OrdinalIgnoreCase)))
             {
                 string prefix = source.Substring(0, Math.Max(0, edit.StartIndex)).TrimEnd();
                 bool afterComma = prefix.EndsWith(",", StringComparison.Ordinal);
@@ -547,8 +597,34 @@ namespace ClassroomAi.Core.Feedback
                 repl.Equals("it", StringComparison.OrdinalIgnoreCase))
                 return true;
 
+            // 10. Pure standard contraction expansion (e.g. "it's" -> "it is", "don't" -> "do not").
+            if (StandardContractionExpansions.TryGetValue(Key(orig), out string expanded) &&
+                string.Equals(Key(repl), expanded, StringComparison.Ordinal))
+                return true;
+
+            // 11. Dropping a trailing ellipsis (e.g. "but..." -> "but").
+            if (orig.EndsWith("...", StringComparison.Ordinal) &&
+                string.Equals(orig.Substring(0, orig.Length - 3).TrimEnd(), repl, StringComparison.Ordinal))
+                return true;
+
             return false;
         }
+
+        private static readonly Dictionary<string, string> StandardContractionExpansions =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["it's"] = "it is", ["that's"] = "that is", ["there's"] = "there is",
+                ["what's"] = "what is", ["who's"] = "who is", ["he's"] = "he is", ["she's"] = "she is",
+                ["i'm"] = "i am", ["we're"] = "we are", ["you're"] = "you are", ["they're"] = "they are",
+                ["i've"] = "i have", ["we've"] = "we have", ["you've"] = "you have", ["they've"] = "they have",
+                ["i'll"] = "i will", ["we'll"] = "we will", ["you'll"] = "you will", ["they'll"] = "they will",
+                ["he'll"] = "he will", ["she'll"] = "she will", ["it'll"] = "it will",
+                ["don't"] = "do not", ["doesn't"] = "does not", ["didn't"] = "did not",
+                ["can't"] = "cannot", ["won't"] = "will not",
+                ["isn't"] = "is not", ["aren't"] = "are not", ["wasn't"] = "was not", ["weren't"] = "were not",
+                ["haven't"] = "have not", ["hasn't"] = "has not", ["hadn't"] = "had not",
+                ["wouldn't"] = "would not", ["couldn't"] = "could not", ["shouldn't"] = "should not"
+            };
 
         private static bool HasHardUnsafeSpanChange(Match[] srcMatches, int srcStart, int srcLen, Match[] dstMatches, int dstStart, int dstLen, string[] before, string[] after)
         {
@@ -603,6 +679,17 @@ namespace ClassroomAi.Core.Feedback
             // Allow deleting redundant learner filler words (e.g. "in order to" -> "to", "not doubt it is" -> "it is").
             if (left.Length == 1 && right.Length == 0 && RedundantDeletableWords.Contains(left[0]))
                 return true;
+
+            // Allow deleting an immediately duplicated word or 1-3 word phrase (dittography / stutter, e.g. "staying at home at home alone").
+            if (after.Length == 0 && before.Length >= 1 && before.Length <= 3)
+            {
+                bool matchesPrev = srcStart >= srcLen &&
+                    Enumerable.Range(0, srcLen).All(k => Key(srcMatches[srcStart - srcLen + k].Value) == before[k]);
+                bool matchesNext = srcStart + 2 * srcLen <= srcMatches.Length &&
+                    Enumerable.Range(0, srcLen).All(k => Key(srcMatches[srcStart + srcLen + k].Value) == before[k]);
+                if (matchesPrev || matchesNext)
+                    return true;
+            }
 
             // Allow inserting/deleting at most 1 open-class word only when it's a split/merge spelling fix (e.g. "alot"->"a lot", "everyday"->"every day")
             // or a common grammatical auxiliary/verb-phrase completion, while blocking wholesale clause rewriting.

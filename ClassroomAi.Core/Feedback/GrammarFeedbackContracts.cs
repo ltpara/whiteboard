@@ -453,7 +453,14 @@ namespace ClassroomAi.Core.Feedback
                 exactOriginal.Equals("one", StringComparison.OrdinalIgnoreCase) &&
                 suggestion.Equals("once", StringComparison.OrdinalIgnoreCase) &&
                 source.IndexOf("upon a time", resolvedStart, StringComparison.OrdinalIgnoreCase) >= 0;
-            if (!isOnceUponATimeTypo)
+            bool isSingleWordQuantitySpellingFix =
+                exactOriginal.IndexOf(' ') < 0 &&
+                suggestion.IndexOf(' ') < 0 &&
+                QuantityRegex.IsMatch(suggestion) &&
+                !QuantityRegex.IsMatch(exactOriginal) &&
+                !Regex.IsMatch(exactOriginal, @"\d") &&
+                IsCloseQuantitySpellingTypo(exactOriginal, suggestion);
+            if (!isOnceUponATimeTypo && !isSingleWordQuantitySpellingFix)
             {
                 MatchCollection originalQuantities = QuantityRegex.Matches(exactOriginal);
                 MatchCollection suggestedQuantities = QuantityRegex.Matches(suggestion);
@@ -569,6 +576,39 @@ namespace ClassroomAi.Core.Feedback
                 case "ten": case "tenth": return "10";
                 default: return value ?? string.Empty;
             }
+        }
+
+        private static bool IsCloseQuantitySpellingTypo(string original, string suggestion)
+        {
+            string a = (original ?? string.Empty).Trim().ToLowerInvariant();
+            string b = (suggestion ?? string.Empty).Trim().ToLowerInvariant();
+            if (a.Length < 3 || b.Length < 4 || Math.Abs(a.Length - b.Length) > 2)
+                return false;
+            int[,] dp = new int[a.Length + 1, b.Length + 1];
+            for (int i = 0; i <= a.Length; i++) dp[i, 0] = i;
+            for (int j = 0; j <= b.Length; j++) dp[0, j] = j;
+            for (int i = 1; i <= a.Length; i++)
+                for (int j = 1; j <= b.Length; j++)
+                    dp[i, j] = Math.Min(
+                        Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1),
+                        dp[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            int dist = dp[a.Length, b.Length];
+            if (dist <= 1) return true;
+            if (dist == 2 && a.Length == b.Length)
+            {
+                // Single adjacent transposition (e.g. "thrid" -> "third", "fisrt" -> "first").
+                int first = -1;
+                for (int i = 0; i < a.Length; i++)
+                {
+                    if (a[i] == b[i]) continue;
+                    if (first >= 0 || i + 1 >= a.Length || a[i] != b[i + 1] || a[i + 1] != b[i])
+                        return false;
+                    first = i;
+                    i++;
+                }
+                return first >= 0;
+            }
+            return false;
         }
 
         private static readonly string[] EllipticalCopulaPrefixes =

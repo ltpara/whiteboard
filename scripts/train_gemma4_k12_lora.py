@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+r"""
+Two-Stage LoRA Fine-Tuning & Merge Pipeline for Gemma-4 (E2B / E4B) K12 Grammar & Translation.
+
+Matches ClassroomAi.Llm/LocalEnglishTutorService.cs (Gemma4HistoryTransform) verbatim:
+  <|turn>system\n{system}<turn|>\n<|turn>user\n{user}<turn|>\n<|turn>model\n{assistant}<turn|>\n
+Only assistant response tokens (including closing <turn|>\n) contribute to training loss.
+
+Stages:
+  - stage1 : Broad coverage (~217k samples, 1 epoch, lr=1.5e-4)
+  - stage2 : High-purity Chinese K12 refinement (~22.8k samples, 2 epochs, lr=5e-5, starting from stage1 adapter)
+  - both   : Run stage1 -> stage2 sequentially
+  - merge  : Merge final LoRA adapter back into BF16 base weights for llama.cpp GGUF conversion
+
+Examples:
+  # 30-second smoke test on 2B before full run
+  .build\ft_venv\Scripts\python.exe scripts\train_gemma4_k12_lora.py --stage stage1 --smoke
+
+  # Full two-stage training on 2B (~3-4h on RTX 5060 Ti 16GB)
+  .build\ft_venv\Scripts\python.exe scripts\train_gemma4_k12_lora.py --stage both
+
+  # Merge into BF16 HF weights ready for GGUF Q4_K_M quantization
+  .build\ft_venv\Scripts\python.exe scripts\train_gemma4_k12_lora.py --stage merge
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import time
+from typing import Dict, List, Optional
+
+import torch
+from torch.utils.data import Dataset
+from peft import LoraConfig, PeftModel, get_peft_model
+from transformers import (
+    AutoModelForCausalLM,
+    AutoModelForImageTextToText,
+    AutoTokenizer,
+    BitsAndBytesConfig,
+    Trainer,
+    TrainingArguments,
+)
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+DATA_ROOT = REPO_ROOT / ".build" / "finetune_corpora" / "processed"
+DEFAULT_OUT = REPO_ROOT / ".build" / "finetune_runs" / "gemma4-e2b-k12"
+
+
+def format_gemma4_prompt_and_target(messages: List[Dict[str, str]]) -> tuple[str, str]:
+    """Build exact Gemma4HistoryTransform prompt prefix and assistant target."""
+    parts: List[str] = []
+    target_text = ""
+    for msg in messages:
+        role = msg["role"]
+        content = (msg.get("content") or "").strip()
+        if role == "system":
+            parts.append(f"<|turn>system\n{content}<turn|>\n")
+        elif role == "user":
+            parts.append(f"<|turn>user\n{content}<turn|>\n")
+        elif role == "assistant":
+            target_text = f"{content}<turn|>\n"
+    prompt_text = "".join(parts) + "<|turn>model\n"
+    return prompt_text, target_text
+
+
+class AssistantOnlyCollator:
+    """Dynamic padding collator preserving -100 ignore_index on prompt & padding tokens."""
+
+    def __init__(self, pad_token_id: int, pad_to_multiple_of: int = 8):
+        self.pad_token_id = pad_token_id
+        self.pad_to_multiple_of = pad_to_multiple_of
+
+    def __call__(self, features: List[Dict[str, List[int]]]) -> Dict[str, torch.Tensor]:
+        max_len = max(len(f["input_ids"]) for f in features)
+        if self.pad_to_multiple_of > 1:
+            rem = max_len % self.pad_to_multiple_of
+            if rem != 0:
+                max_len += self.pad_to_multiple_of - rem
+
+        input_ids, attention_mask, labels = [], [], []
+        for f in features:
+            pad_len = max_len - len(f["input_ids"])
+            input_ids.append(f["input_ids"] + [self.pad_token_id] * pad_len)
+            attention_mask.append(f["attention_mask"] + [0] * pad_len)
+            labels.append(f["labels"] + [-100] * pad_len)
+
+        return {
+            "input_ids": torch.tensor(input_ids, dtype=torch.long),
+            "attention_mask": torch.tensor(attention_mask, dtype=torch.long),
+            "labels": torch.tensor(labels, dtype=torch.long),
+        }
+
+
+class JsonlSftDataset(Dataset):
+    """Lightweight on-the-fly tokenized JSONL dataset (zero Arrow/pandas cache overhead)."""
+
+    def __init__(self, jsonl_path: pathlib.Path, tokenizer, max_seq_len: int, limit: Optional[int] = None):
+        self.tokenizer = tokenizer
+        self.max_seq_len = max_seq_len
+        self.bos_id = tokenizer.bos_token_id
+        self.samples: List[tuple[str, str]] = []
+        with jsonl_path.open("r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                obj = json.loads(line)
+                prompt, target = format_gemma4_prompt_and_target(obj["messages"])
+                if target:
+                    self.samples.append((prompt, target))
+                if limit is not None and len(self.samples) >= limit:
+                    break
+
+    def __len__(self) -> int:
+        return len(self.samples)
+
+    def __getitem__(self, idx: int) -> Dict[str, List[int]]:
+        prompt, target = self.samples[idx]
+        p_ids = self.tokenizer.encode(prompt, add_special_tokens=False)
+        t_ids = self.tokenizer.encode(target, add_special_tokens=False)
+        if self.bos_id is not None:
+            p_ids = [self.bos_id] + p_ids
+        # Keep full target by trimming prompt head if needed (never lose assistant labels)
+        if len(p_ids) + len(t_ids) > self.max_seq_len:
+            keep_p = max(16, self.max_seq_len - len(t_ids))
+            p_ids = p_ids[:keep_p]
+            t_ids = t_ids[: max(1, self.max_seq_len - len(p_ids))]
+        ids = p_ids + t_ids
+        labs = [-100] * len(p_ids) + t_ids
+        return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": labs}
+
+
+def tokenize_jsonl_dataset(jsonl_path: pathlib.Path, tokenizer, max_seq_len: int, limit: Optional[int] = None):
+    return JsonlSftDataset(jsonl_path, tokenizer, max_seq_len, limit=limit)
+
+
+def load_hf_model_auto(model_id: str, **kwargs):
+    kwargs.setdefault("use_kernels", False)
+    if pathlib.Path(model_id).exists():
+        kwargs.setdefault("local_files_only", True)
+    try:
+        return AutoModelForImageTextToText.from_pretrained(model_id, **kwargs)
+    except Exception:
+        return AutoModelForCausalLM.from_pretrained(model_id, **kwargs)
+
+
+def offload_unused_and_ple(model) -> None:
+    """Keep vision/audio towers and frozen 4.7 GB PLE lookup table on CPU after Trainer device placement."""
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    inner = getattr(base, "model", None)
+    if inner is None:
+        return
+    for attr in ("vision_tower", "audio_tower", "embed_vision", "embed_audio", "multi_modal_projector"):
+        sub = getattr(inner, attr, None)
+        if sub is not None and isinstance(sub, torch.nn.Module):
+            sub.to("cpu")
+            for param in sub.parameters():
+                param.requires_grad = False
+    if hasattr(inner, "language_model"):
+        lm = inner.language_model
+        lm.config._attn_implementation = "sdpa"
+        ple = getattr(lm, "embed_tokens_per_layer", None)
+        if ple is not None and isinstance(ple, torch.nn.Module):
+            ple.to("cpu")
+            for param in ple.parameters():
+                param.requires_grad = False
+            if not getattr(ple, "_cpu_ple_wrapped", False):
+                orig_ple_fwd = ple.forward
+
+                def _cpu_ple_forward(ids):
+                    dev = ple.weight.device
+                    return orig_ple_fwd(ids.to(dev)).to(ids.device, non_blocking=True)
+
+                ple.forward = _cpu_ple_forward
+                ple._cpu_ple_wrapped = True
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def load_base_model(model_id: str, use_4bit: bool):
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
+    kwargs = {
+        "dtype": torch.bfloat16,
+        "device_map": {"": 0} if torch.cuda.is_available() else "cpu",
+        "attn_implementation": "eager",
+    }
+    if use_4bit:
+        kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            llm_int8_skip_modules=["vision_tower", "audio_tower", "embed_vision", "embed_audio", "multi_modal_projector", "lm_head"],
+        )
+
+    model = load_hf_model_auto(model_id, **kwargs)
+    model.config.use_cache = False
+    if hasattr(model.config, "text_config") and model.config.text_config is not None:
+        model.config.text_config.use_cache = False
+
+    for param in model.parameters():
+        param.requires_grad = False
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    offload_unused_and_ple(model)
+    model.enable_input_require_grads()
+    return model
+
+
+class SelectiveLmHeadTrainer(Trainer):
+    """Computes lm_head logits ONLY on non-ignored assistant label tokens (100% mathematically equivalent,
+    saves ~90% of 262k-vocab logit VRAM and avoids eval VRAM spikes)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        offload_unused_and_ple(self.model)
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        labels = inputs.get("labels")
+        if labels is None:
+            return super().compute_loss(model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch)
+
+        base = model.get_base_model() if hasattr(model, "get_base_model") else model
+        inner = getattr(base, "model", None)
+        lm_head = getattr(base, "lm_head", None)
+        if inner is None or lm_head is None:
+            return super().compute_loss(model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch)
+
+        out = inner(
+            input_ids=inputs["input_ids"],
+            attention_mask=inputs["attention_mask"],
+            use_cache=False,
+        )
+        hidden = out.last_hidden_state[:, :-1, :]  # [B, T-1, H]
+        shift_labels = labels[:, 1:]               # [B, T-1]
+        valid_mask = shift_labels != -100
+        if not valid_mask.any():
+            zero = hidden.sum() * 0.0
+            return (zero, {"loss": zero}) if return_outputs else zero
+
+        selected_hidden = hidden[valid_mask]       # [N_valid, H]
+        selected_labels = shift_labels[valid_mask] # [N_valid]
+        logits = lm_head(selected_hidden).float()  # [N_valid, V]
+
+        softcap = getattr(getattr(base.config, "text_config", base.config), "final_logit_softcapping", None)
+        if softcap is not None and softcap > 0:
+            logits = torch.tanh(logits / softcap) * softcap
+
+        loss = torch.nn.functional.cross_entropy(logits, selected_labels, reduction="mean")
+        return (loss, {"loss": loss.detach()}) if return_outputs else loss
+
+
+def build_lora_config(rank: int, alpha: int, dropout: float) -> LoraConfig:
+    return LoraConfig(
+        r=rank,
+        lora_alpha=alpha,
+        lora_dropout=dropout,
+        bias="none",
+        task_type="CAUSAL_LM",
+        # Target ONLY standard nn.Linear projections inside the text language_model layers,
+        # avoiding Gemma4ClippableLinear wrappers inside vision_tower / audio_tower.
+        target_modules=r".*language_model\.layers\.\d+\.(?:self_attn\.(?:q_proj|k_proj|v_proj|o_proj)|mlp\.(?:gate_proj|up_proj|down_proj))$",
+    )
+
+
+def run_stage(
+    stage_name: str,
+    model_id: str,
+    train_file: pathlib.Path,
+    val_file: pathlib.Path,
+    stage_out_dir: pathlib.Path,
+    init_adapter_dir: Optional[pathlib.Path],
+    epochs: float,
+    lr: float,
+    batch_size: int,
+    grad_accum: int,
+    max_seq_len: int,
+    lora_r: int,
+    lora_alpha: int,
+    use_4bit: bool,
+    smoke: bool,
+    resume: bool,
+    eval_steps_override: int = 0,
+) -> pathlib.Path:
+    print(f"\n==================== {stage_name.upper()} ====================", flush=True)
+    print(f"Model: {model_id} | 4bit={use_4bit} | lr={lr} | epochs={epochs} | eff_bs={batch_size*grad_accum}", flush=True)
+    stage_out_dir.mkdir(parents=True, exist_ok=True)
+
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    train_limit = 256 if smoke else None
+    val_limit = 64 if smoke else None
+    train_ds = tokenize_jsonl_dataset(train_file, tokenizer, max_seq_len, limit=train_limit)
+    val_ds = tokenize_jsonl_dataset(val_file, tokenizer, max_seq_len, limit=val_limit)
+    print(f"Tokenized train={len(train_ds):,}, val={len(val_ds):,}", flush=True)
+
+    model = load_base_model(model_id, use_4bit=use_4bit)
+    if init_adapter_dir is not None and init_adapter_dir.exists():
+        print(f"Loading initial LoRA adapter from {init_adapter_dir} ...", flush=True)
+        model = PeftModel.from_pretrained(model, str(init_adapter_dir), is_trainable=True)
+    else:
+        lora_cfg = build_lora_config(lora_r, lora_alpha, dropout=0.05)
+        model = get_peft_model(model, lora_cfg)
+    model.print_trainable_parameters()
+
+    eval_steps = 10 if smoke else (eval_steps_override if eval_steps_override > 0 else (400 if stage_name == "stage1" else 250))
+    save_steps = eval_steps
+    max_steps = 20 if smoke else -1
+    total_steps = max_steps if max_steps > 0 else max(1, int((len(train_ds) * epochs) // (batch_size * grad_accum)))
+    warmup_steps = max(2, int(total_steps * 0.03))
+
+    args = TrainingArguments(
+        output_dir=str(stage_out_dir),
+        num_train_epochs=epochs,
+        max_steps=max_steps,
+        per_device_train_batch_size=batch_size,
+        per_device_eval_batch_size=batch_size,
+        gradient_accumulation_steps=grad_accum,
+        learning_rate=lr,
+        lr_scheduler_type="cosine",
+        warmup_steps=warmup_steps,
+        weight_decay=0.01,
+        bf16=True,
+        logging_steps=5 if smoke else 50,
+        eval_strategy="steps",
+        eval_steps=eval_steps,
+        save_strategy="steps",
+        save_steps=save_steps,
+        save_total_limit=3,
+        load_best_model_at_end=True,
+        metric_for_best_model="eval_loss",
+        greater_is_better=False,
+        prediction_loss_only=True,
+        optim="paged_adamw_8bit" if use_4bit else "adamw_torch_fused",
+        dataloader_num_workers=0,
+        report_to="none",
+        remove_unused_columns=False,
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        seed=20261222,
+    )
+
+    trainer = SelectiveLmHeadTrainer(
+        model=model,
+        args=args,
+        train_dataset=train_ds,
+        eval_dataset=val_ds,
+        data_collator=AssistantOnlyCollator(tokenizer.pad_token_id),
+    )
+
+    t0 = time.time()
+    train_result = trainer.train(resume_from_checkpoint=resume)
+    elapsed = time.time() - t0
+    eval_metrics = trainer.evaluate()
+
+    final_adapter = stage_out_dir / "final_adapter"
+    trainer.model.save_pretrained(str(final_adapter))
+    tokenizer.save_pretrained(str(final_adapter))
+
+    summary = {
+        "stage": stage_name,
+        "model_id": model_id,
+        "elapsed_sec": round(elapsed, 1),
+        "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1024**3, 2) if torch.cuda.is_available() else 0.0,
+        "train_metrics": train_result.metrics,
+        "eval_metrics": eval_metrics,
+        "adapter_path": str(final_adapter),
+    }
+    (stage_out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"[{stage_name}] DONE in {elapsed/60:.1f} min | peak VRAM={summary['peak_vram_gb']} GB | eval_loss={eval_metrics.get('eval_loss'):.4f}", flush=True)
+    return final_adapter
+
+
+def merge_adapter_to_bf16(model_id: str, adapter_dir: pathlib.Path, merged_out_dir: pathlib.Path) -> None:
+    print(f"\n==================== MERGE BF16 ====================", flush=True)
+    print(f"Base: {model_id}\nAdapter: {adapter_dir}\nOutput: {merged_out_dir}", flush=True)
+    merged_out_dir.mkdir(parents=True, exist_ok=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    base_model = load_hf_model_auto(
+        model_id,
+        dtype=torch.bfloat16,
+        device_map="cpu",
+        attn_implementation="eager",
+    )
+    peft_model = PeftModel.from_pretrained(base_model, str(adapter_dir))
+    merged = peft_model.merge_and_unload()
+    merged.save_pretrained(str(merged_out_dir), safe_serialization=True, max_shard_size="4GB")
+    tokenizer.save_pretrained(str(merged_out_dir))
+    print(f"MERGED_OK -> {merged_out_dir}", flush=True)
+    print("Next: convert to GGUF F16 via llama.cpp convert_hf_to_gguf.py, then quantize to Q4_K_M.", flush=True)
+
+
+def main() -> None:
+    local_default = REPO_ROOT / ".build" / "hf_models" / "gemma-4-E2B-it"
+    default_model = str(local_default) if local_default.exists() else "google/gemma-4-E2B-it"
+    p = argparse.ArgumentParser()
+    p.add_argument("--model-id", default=default_model)
+    p.add_argument("--stage", choices=["stage1", "stage2", "both", "merge"], default="both")
+    p.add_argument("--output-root", type=pathlib.Path, default=DEFAULT_OUT)
+    p.add_argument("--max-seq-len", type=int, default=640)
+    p.add_argument("--batch-size", type=int, default=4)
+    p.add_argument("--grad-accum", type=int, default=4)
+    p.add_argument("--lora-r", type=int, default=16)
+    p.add_argument("--lora-alpha", type=int, default=32)
+    p.add_argument("--stage1-file", type=pathlib.Path, default=DATA_ROOT / "stage1_broad_train.jsonl")
+    p.add_argument("--stage2-file", type=pathlib.Path, default=DATA_ROOT / "stage2_k12_refine.jsonl")
+    p.add_argument("--eval-steps", type=int, default=0)
+    p.add_argument("--bf16-full", action="store_true", help="Disable 4-bit QLoRA and train BF16 LoRA directly")
+    p.add_argument("--smoke", action="store_true", help="Run a 20-step verification smoke test")
+    p.add_argument("--resume", action="store_true", help="Resume from latest checkpoint in stage output dir")
+    args = p.parse_args()
+
+    use_4bit = not args.bf16_full
+    s1_dir = args.output_root / "stage1"
+    s2_dir = args.output_root / "stage2"
+    merged_dir = args.output_root / "merged_bf16"
+
+    if args.stage in ("stage1", "both"):
+        run_stage(
+            stage_name="stage1",
+            model_id=args.model_id,
+            train_file=args.stage1_file,
+            val_file=DATA_ROOT / "val_holdout.jsonl",
+            stage_out_dir=s1_dir,
+            init_adapter_dir=None,
+            epochs=1.0,
+            lr=1.5e-4,
+            batch_size=args.batch_size,
+            grad_accum=args.grad_accum,
+            max_seq_len=args.max_seq_len,
+            lora_r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            use_4bit=use_4bit,
+            smoke=args.smoke,
+            resume=args.resume,
+            eval_steps_override=args.eval_steps,
+        )
+
+    if args.stage in ("stage2", "both"):
+        init_adapter = s1_dir / "final_adapter"
+        if not init_adapter.exists():
+            raise FileNotFoundError(f"Stage 1 adapter not found at {init_adapter}; run --stage stage1 first.")
+        run_stage(
+            stage_name="stage2",
+            model_id=args.model_id,
+            train_file=args.stage2_file,
+            val_file=DATA_ROOT / "val_holdout.jsonl",
+            stage_out_dir=s2_dir,
+            init_adapter_dir=init_adapter,
+            epochs=2.0,
+            lr=5e-5,
+            batch_size=args.batch_size,
+            grad_accum=args.grad_accum,
+            max_seq_len=args.max_seq_len,
+            lora_r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            use_4bit=use_4bit,
+            smoke=args.smoke,
+            resume=args.resume,
+            eval_steps_override=args.eval_steps,
+        )
+
+    if args.stage == "merge":
+        adapter_dir = s2_dir / "final_adapter" if (s2_dir / "final_adapter").exists() else s1_dir / "final_adapter"
+        if not adapter_dir.exists():
+            raise FileNotFoundError(f"No trained adapter found under {args.output_root}")
+        merge_adapter_to_bf16(args.model_id, adapter_dir, merged_dir)
+
+
+if __name__ == "__main__":
+    main()

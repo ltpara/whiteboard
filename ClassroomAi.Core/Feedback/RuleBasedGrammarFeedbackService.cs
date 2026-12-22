@@ -3363,7 +3363,16 @@ namespace ClassroomAi.Core.Feedback
                 ["woken"] = "wake", ["stolen"] = "steal", ["frozen"] = "freeze", ["gotten"] = "get",
                 ["sang"] = "sing", ["drew"] = "draw", ["flew"] = "fly", ["knew"] = "know", ["began"] = "begin",
                 ["chose"] = "choose", ["drove"] = "drive", ["fell"] = "fall", ["grew"] = "grow",
-                ["rode"] = "ride", ["spoke"] = "speak", ["stole"] = "steal", ["threw"] = "throw", ["wore"] = "wear"
+                ["rode"] = "ride", ["spoke"] = "speak", ["stole"] = "steal", ["threw"] = "throw", ["wore"] = "wear",
+                ["tore"] = "tear", ["hid"] = "hide", ["bit"] = "bite", ["shook"] = "shake", ["woke"] = "wake",
+                ["froze"] = "freeze", ["rang"] = "ring", ["rose"] = "rise", ["blew"] = "blow", ["sank"] = "sink",
+                ["sunk"] = "sink", ["bore"] = "bear", ["swore"] = "swear", ["sworn"] = "swear", ["struck"] = "strike",
+                ["dug"] = "dig", ["hung"] = "hang", ["lit"] = "light", ["shot"] = "shoot", ["dealt"] = "deal",
+                ["bent"] = "bend", ["swept"] = "sweep", ["wept"] = "weep", ["crept"] = "creep", ["leapt"] = "leap",
+                ["slid"] = "slide", ["forgave"] = "forgive", ["forgiven"] = "forgive", ["forbade"] = "forbid",
+                ["forbidden"] = "forbid", ["sought"] = "seek", ["mistook"] = "mistake", ["mistaken"] = "mistake",
+                ["overcame"] = "overcome", ["shone"] = "shine", ["spelt"] = "spell", ["burnt"] = "burn",
+                ["learnt"] = "learn", ["dreamt"] = "dream", ["smelt"] = "smell"
             };
 
         private static readonly Dictionary<string, string> IrregularWordRoots =

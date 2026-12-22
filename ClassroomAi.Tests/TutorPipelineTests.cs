@@ -147,6 +147,24 @@ internal static partial class Program
         Check("I felt cold and had got a headache.", "I felt cold and had a headache.", 1);
         Check("We are going to Beijing in ths summer holiday.", "We are going to Beijing this summer holiday.", 1);
         Check("Idon't like three blue dress.", "I don't like three blue dresses.", 2);
+        // Edge-case grammar gate fixes (irregular verbs, possessive determiner, dittography, anymore, ordinal typos, OCR I, plus):
+        Check("When I tear apart my fifth birthday toy train, my father said, \"That's it.", "When I tore apart my fifth birthday toy train, my father said, \"That's it.", 1);
+        Check("Linda is helping mother do housework.", "Linda is helping her mother do housework.", 1);
+        Check("How do you feel about staying at home at home alone?", "How do you feel about staying at home alone?", 1);
+        Check("Love can make the children will not alone any more.", "Love can make the children not alone anymore.", 2);
+        Check("Firest, many students may chat online or play games.", "First, many students may chat online or play games.", 1);
+        Check("Suddenly iI saw a boy fell down.", "Suddenly I saw a boy fall down.", 2);
+        Check("After school, l begin have first lesson.", "After school, I begin my first lesson.", 2);
+        Check("The centre is administered from accordance plus the rules.", "The centre is administered in accordance with the rules.", 2);
+        Check("I bought two books yesterday.", "I bought three books yesterday.", 0);
+        Check("They contract it like their clients.", "You contract it like your clients.", 0);
+        // Punctuation-to-word spacing & contraction-expansion regressions:
+        Equal("My classmate wears a pink shirt and white shoes.",
+            GrammarCorrectionValidator.Apply("My classcase wear a pink shirt, a white shoes.",
+                GrammarSentenceEdits.Align("My classcase wear a pink shirt, a white shoes.", "My classmate wears a pink shirt and white shoes.")),
+            "comma-to-and replacement must preserve word boundary space");
+        Check("It's very difficult.", "It is very difficult.", 0);
+        Check("He would be happy, but...", "He would be happy, but", 0);
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),

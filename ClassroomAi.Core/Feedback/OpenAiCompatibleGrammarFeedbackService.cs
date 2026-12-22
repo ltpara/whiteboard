@@ -96,7 +96,9 @@ namespace ClassroomAi.Core.Feedback
             {
                 model = options.Model,
                 temperature = 0.1,
-                max_tokens = 768,
+                // Reasoning models (e.g. deepseek-flash / deepseek-v4-pro / deepseek-reasoner) count
+                // internal reasoning_tokens against max_tokens; keep a generous budget so content is never truncated.
+                max_tokens = 4096,
                 stream = false,
                 messages = new[]
                 {
@@ -221,7 +223,7 @@ namespace ClassroomAi.Core.Feedback
 
                         GrammarCorrection located = GrammarCorrectionValidator.LocateAndNormalize(
                             source, hintedStart, hintedLength, original, suggestion, category, explanation);
-                        if (located != null)
+                        if (located != null && !GrammarSentenceEdits.IsPurelyStylisticEdit(source, located))
                             list.Add(located);
                     }
 
