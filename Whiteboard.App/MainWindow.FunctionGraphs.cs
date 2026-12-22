@@ -84,8 +84,8 @@ namespace Whiteboard.App
                 }
             }
 
-            double width = 580;
-            double height = curve.Family == FunctionFamily.Trigonometric ? 390 : 370;
+            double width = 480;
+            double height = curve.Family == FunctionFamily.Trigonometric ? 320 : 300;
             double left = Math.Max(16, ((_document?.CanvasWidth ?? 960) - width) * 0.5);
             double top = Math.Max(16, ((_document?.CanvasHeight ?? 540) - height) * 0.5);
 

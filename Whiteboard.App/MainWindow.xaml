@@ -434,6 +434,25 @@
                                 local:Icon.Path="M12 2 L14.4 8.6 L21 11 L14.4 13.4 L12 20 L9.6 13.4 L3 11 L9.6 8.6 Z"
                                 Click="AiOrbTutorSplit_Click"
                                 ToolTip="一键打开右侧分屏 AI 英语虚拟外教（保留 2D 卡通虚拟人、语音评测、示范教案与单词闪卡）" />
+
+                        <Border Width="1" Height="30" Background="{StaticResource DividerBrush}" Margin="8,0" />
+
+                        <!-- Phase-1 Third-Party Integration Verification Buttons (Standalone Mini-Board Host) -->
+                        <Button x:Name="VerifyMiniBoardSolidButton" Style="{StaticResource HeroFeatureToolButton}"
+                                Content="板中板·几何" Background="#F0F9FF" BorderBrush="#7DD3FC" Foreground="#0369A1"
+                                local:Icon.Path="M12 2.5 L20.5 7.2 V16.8 L12 21.5 L3.5 16.8 V7.2 Z M12 12 L20.5 7.2 M12 12 L3.5 7.2 M12 12 V21.5"
+                                Click="LaunchTeachingBoardSolid_Click"
+                                ToolTip="【第三方接入验证】通过独立进程板中板打开立体几何模块" />
+                        <Button x:Name="VerifyMiniBoardFunctionButton" Style="{StaticResource HeroFeatureToolButton}"
+                                Content="板中板·函数" Background="#FFFBEB" BorderBrush="#FCD34D" Foreground="#B45309"
+                                local:Icon.Path="M4 19 V5 M4 19 H20 M6 16 Q10 6 14 12 T20 6"
+                                Click="LaunchTeachingBoardFunction_Click"
+                                ToolTip="【第三方接入验证】通过独立进程板中板打开函数图像模块" />
+                        <Button x:Name="VerifyMiniBoardTutorButton" Style="{StaticResource HeroFeatureToolButton}"
+                                Content="板中板·外教" Background="#F5F3FF" BorderBrush="#C4B5FD" Foreground="#6D28D9"
+                                local:Icon.Path="M12 2 L14.4 8.6 L21 11 L14.4 13.4 L12 20 L9.6 13.4 L3 11 L9.6 8.6 Z"
+                                Click="LaunchTeachingBoardTutor_Click"
+                                ToolTip="【第三方接入验证】通过独立进程板中板打开 AI 英语外教模块" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -1087,6 +1106,20 @@
                                 <Button x:Name="TeachingToolsButton" Style="{StaticResource TeachingToolButton}"
                                         Content="工具箱" Click="TeachingTools_Click" ToolTip="课堂插入与讲解工具"
                                         local:Icon.Path="M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M17.5 14 V21 M14 17.5 H21" />
+                                <Border Width="1" Height="30" Background="#28FFFFFF" Margin="4,0" />
+                                <Button x:Name="TeachingMiniBoardSolidButton" Style="{StaticResource TeachingToolButton}"
+                                        Width="58" Content="几何板" Foreground="#7DD3FC" Click="LaunchTeachingBoardSolid_Click"
+                                        ToolTip="【授课验证】通过独立板中板打开立体几何"
+                                        local:Icon.Path="M12 2.5 L20.5 7.2 V16.8 L12 21.5 L3.5 16.8 V7.2 Z M12 12 L20.5 7.2 M12 12 L3.5 7.2 M12 12 V21.5" />
+                                <Button x:Name="TeachingMiniBoardFunctionButton" Style="{StaticResource TeachingToolButton}"
+                                        Width="58" Content="函数板" Foreground="#FCD34D" Click="LaunchTeachingBoardFunction_Click"
+                                        ToolTip="【授课验证】通过独立板中板打开函数图像"
+                                        local:Icon.Path="M4 19 V5 M4 19 H20 M6 16 Q10 6 14 12 T20 6" />
+                                <Button x:Name="TeachingMiniBoardTutorButton" Style="{StaticResource TeachingToolButton}"
+                                        Width="58" Content="外教板" Foreground="#C4B5FD" Click="LaunchTeachingBoardTutor_Click"
+                                        ToolTip="【授课验证】通过独立板中板打开 AI 英语外教"
+                                        local:Icon.Path="M12 2 L14.4 8.6 L21 11 L14.4 13.4 L12 20 L9.6 13.4 L3 11 L9.6 8.6 Z" />
+                                <Border Width="1" Height="30" Background="#28FFFFFF" Margin="4,0" />
                                 <Button Style="{StaticResource TeachingToolButton}" Content="收起"
                                         Click="ToggleTeachingToolbar_Click" ToolTip="收起授课工具栏"
                                         local:Icon.Path="M6 8 L12 14 L18 8" />
@@ -1264,6 +1297,18 @@
                                         <Button x:Name="TeachingScratch" Content="板中板" Style="{StaticResource DarkToolboxTileButton}"
                                                 BorderBrush="#2DD4BF" Click="OpenScratch_Click"
                                                 local:Icon.Path="M3 5 H21 V19 H3 Z M12 5 V19 M6 10 H9 M15 10 H18" />
+                                        <Button Content="板中板·几何" Style="{StaticResource DarkToolboxTileButton}"
+                                                BorderBrush="#38BDF8" Click="LaunchTeachingBoardSolid_Click"
+                                                local:Icon.Path="M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M12 12 L20 7.5 M12 12 L4 7.5 M12 12 V21"
+                                                ToolTip="【第三方接入验证】在独立板中板中打开立体几何" />
+                                        <Button Content="板中板·函数" Style="{StaticResource DarkToolboxTileButton}"
+                                                BorderBrush="#FBBF24" Click="LaunchTeachingBoardFunction_Click"
+                                                local:Icon.Path="M4 19 V5 M4 19 H20 M6 16 Q10 6 14 12 T20 6"
+                                                ToolTip="【第三方接入验证】在独立板中板中打开函数图像" />
+                                        <Button Content="板中板·外教" Style="{StaticResource DarkToolboxTileButton}"
+                                                BorderBrush="#A78BFA" Click="LaunchTeachingBoardTutor_Click"
+                                                local:Icon.Path="M12 3 L14.2 9 L20 11.2 L14.2 13.4 L12 19.2 L9.8 13.4 L4 11.2 L9.8 9 Z"
+                                                ToolTip="【第三方接入验证】在独立板中板中打开 AI 英语外教" />
                                         <Button x:Name="TeachingTimer" Content="计时器" Style="{StaticResource DarkToolboxTileButton}"
                                                 BorderBrush="#FBBF24" Click="TeachingTimer_Click"
                                                 local:Icon.Path="M9 3 H15 M12 6 A7 7 0 1 0 12 20 A7 7 0 1 0 12 6 M12 10 V13 L14.5 14.5" />

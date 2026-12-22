@@ -5,9 +5,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal sealed class PronunciationApiSettingsStore
+    public sealed class PronunciationApiSettingsStore
     {
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Whiteboard.ClassroomAi.PronunciationApi.v1");
         private readonly string _filePath;
@@ -107,7 +107,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Failed to read Azure pronunciation API settings.", ex);
+                    ClassroomAiLog.Error("Failed to read Azure pronunciation API settings.", ex);
                 }
             }
 

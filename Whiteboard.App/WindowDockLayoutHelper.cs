@@ -3,16 +3,10 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using ClassroomAi.Wpf;
 
 namespace Whiteboard.App
 {
-    internal enum CompanionDockMode
-    {
-        FloatingCenter = 0,
-        DockedRight = 1,
-        MinimizedToOrb = 2
-    }
-
     internal static class WindowDockLayoutHelper
     {
         private const uint MonitorDefaultToNearest = 0x00000002;

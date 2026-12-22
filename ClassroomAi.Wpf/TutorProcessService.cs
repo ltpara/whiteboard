@@ -11,9 +11,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal enum TutorWorkPriority
+    public enum TutorWorkPriority
     {
         Background = 0,
         Normal = 1,
@@ -175,7 +175,7 @@ namespace Whiteboard.App
     // LLamaSharp's native bindings require the modern .NET runtime. Keep two lightweight
     // dedicated channels (Gemma tutor worker + optional HY-MT1.5 translator worker), with priority
     // scheduling, graceful cancellation without killing the shared Gemma process, and idle RAM reclamation.
-    internal sealed class TutorProcessService : ILocalConversationService, IGrammarFeedbackService, ITranslationService, IReplyHintService
+    public sealed class TutorProcessService : ILocalConversationService, IGrammarFeedbackService, ITranslationService, IReplyHintService
     {
         private readonly string _modelDirectory;
         private readonly Func<bool> _isDedicatedTranslatorEnabled;
@@ -394,7 +394,7 @@ namespace Whiteboard.App
                     (isGpu.ValueKind == JsonValueKind.True || isGpu.ValueKind == JsonValueKind.False))
                     IsUsingGpu = isGpu.GetBoolean();
                 if (!string.IsNullOrWhiteSpace(ActiveExecutionDevice))
-                    ApplicationLog.Info("Local tutor worker ready on " + ActiveExecutionDevice + ".");
+                    ClassroomAiLog.Info("Local tutor worker ready on " + ActiveExecutionDevice + ".");
             }
         }
 
@@ -499,7 +499,7 @@ namespace Whiteboard.App
             }
             catch (Exception error)
             {
-                ApplicationLog.Error("Local tutor grammar review failed. Using the K12 rule engine.", error);
+                ClassroomAiLog.Error("Local tutor grammar review failed. Using the K12 rule engine.", error);
                 return await _fallback.ReviewAsync(request, token).ConfigureAwait(false);
             }
         }

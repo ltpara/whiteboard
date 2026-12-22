@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>ClassroomAi.Wpf</RootNamespace>
+    <AssemblyName>ClassroomAi.Wpf</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <PackageId>ClassroomAi.Wpf</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>Whiteboard Team</Authors>
+    <Description>Standalone WPF UI and orchestration module for the K12 AI English Tutor (dialogue, voice practice, pronunciation grading, PK mode, classroom review, and local worker process bridge).</Description>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Whiteboard.App" />
+    <InternalsVisibleTo Include="Whiteboard.App.Tests" />
+    <InternalsVisibleTo Include="TeachingBoard.Host" />
+    <ProjectReference Include="..\ClassroomAi.Core\ClassroomAi.Core.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Llm\ClassroomAi.Llm.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Onnx\ClassroomAi.Onnx.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Sherpa\ClassroomAi.Sherpa.csproj" />
+    <ProjectReference Include="..\ClassroomAi.SystemSpeech\ClassroomAi.SystemSpeech.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Windows\ClassroomAi.Windows.csproj" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Security" />
+  </ItemGroup>
+</Project>

@@ -4,9 +4,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal sealed class SampleLessonDescriptor
+    public sealed class SampleLessonDescriptor
     {
         public string DisplayTitle { get; }
         public string FileName { get; }
@@ -28,7 +28,7 @@ namespace Whiteboard.App
     /// Automatically reads from the bundled SampleLessons directory and self-generates them on demand
     /// if missing, so teachers can launch a complete lesson demo in 1 click without searching folders.
     /// </summary>
-    internal static class SampleLessonCatalog
+    public static class SampleLessonCatalog
     {
         private sealed class SeedDefinition
         {
@@ -122,7 +122,7 @@ namespace Whiteboard.App
                     }
                     catch (Exception ex)
                     {
-                        ApplicationLog.Error($"Failed to materialize sample lesson '{seed.FileName}'.", ex);
+                        ClassroomAiLog.Error($"Failed to materialize sample lesson '{seed.FileName}'.", ex);
                     }
                 }
                 result.Add(new SampleLessonDescriptor(seed.DisplayTitle, seed.FileName, path, seed.Difficulty));

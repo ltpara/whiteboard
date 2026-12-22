@@ -297,9 +297,17 @@ namespace Whiteboard.App.Tests
             Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve) == "y = x³ + x² + 1",
                 "Resetting 3-term cubic parameters did not restore original formula.");
 
-            // (3) 4-term cubic y = x^3 + x^2 + x + 1 exposes 4 parameters (a, b, c, d) and supports 2D rigid translation updating b, c, d together!
+            // (3) 4-term cubic y = x^3 + x^2 + x + 1 exposes 4 parameters (a, b, c, d), 4 handles, and supports 2D rigid translation updating b, c, d together!
             ws.LoadFormula("y = x^3 + x^2 + x + 1", autoPlot: true);
             Assert(ws.ActiveCurve.Parameters.Count == 4, "4-term cubic should expose all 4 parameters (a, b, c, d).");
+            var fourTermHandles = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(ws.ActiveCurve, ws.PlotCanvas.Viewport);
+            Assert(fourTermHandles.Count == 4 &&
+                   fourTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.CubicTranslate) &&
+                   fourTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.CubicQuadratic) &&
+                   fourTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.CubicLinear) &&
+                   fourTermHandles.Any(h => h.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.GeneralScale),
+                "4-term cubic curve should expose all 4 control handles (translate, b, c, a), got: " +
+                string.Join(",", fourTermHandles.Select(h => h.Kind.ToString())));
             ws.PlotCanvas.IsCurveEditMode = true;
             // Shift right dx=+1.0, up dy=+1.0: f(x-1)+1 = (x-1)^3 + (x-1)^2 + (x-1) + 2 = x^3 - 2x^2 + 2x + 1
             Assert(ws.PlotCanvas.DragActiveCurve(FunctionGraph.Core.MathEngine.CurveDragHandleKind.CurveBody, 0, 1.0, 1.0, 2.0),

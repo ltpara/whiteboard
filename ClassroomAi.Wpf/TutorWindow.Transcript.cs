@@ -9,7 +9,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorWindow
     {
@@ -281,7 +281,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to export printable K12 worksheet.", ex);
+                ClassroomAiLog.Error("Failed to export printable K12 worksheet.", ex);
                 SessionStatusText.Text = "导出练习单失败：" + ex.Message;
                 MessageBox.Show(this, "导出练习单失败：" + ex.Message, "导出失败",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -317,7 +317,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to export tutor classroom transcript.", ex);
+                ClassroomAiLog.Error("Failed to export tutor classroom transcript.", ex);
                 SessionStatusText.Text = "导出失败：" + ex.Message;
                 MessageBox.Show(this, "导出课堂记录失败：" + ex.Message, "导出失败",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -357,7 +357,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to import tutor transcript or lesson material.", ex);
+                ClassroomAiLog.Error("Failed to import tutor transcript or lesson material.", ex);
                 SessionStatusText.Text = "导入失败：" + ex.Message;
                 MessageBox.Show(this, "导入失败：" + ex.Message, "导入失败",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -421,7 +421,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to insert tutor summary to whiteboard.", ex);
+                ClassroomAiLog.Error("Failed to insert tutor summary to whiteboard.", ex);
                 SessionStatusText.Text = "汇总到白板失败：" + ex.Message;
             }
         }

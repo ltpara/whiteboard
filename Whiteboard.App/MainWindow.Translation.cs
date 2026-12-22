@@ -1,3 +1,4 @@
+using ClassroomAi.Wpf;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Speech;
@@ -893,6 +894,7 @@ namespace Whiteboard.App
 
         private void MainWindow_Closed(object sender, EventArgs e)
         {
+            ShutdownTeachingBoardHost();
             ResetTutorTool();
             ResetTranslationTool();
             DisposeSharedAudioServices();

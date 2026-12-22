@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using FunctionGraph.Core.MathEngine;
+using FunctionGraph.Core.Models;
+using FunctionGraph.Wpf;
+
+namespace TeachingBoard.Host
+{
+    /// <summary>
+    /// Interactive function graph card with FunctionPlotCanvas, coordinate controls
+    /// (刻度 / 网格 / 复位 / − / +), and live right-side parameter sliders matching Whiteboard.App.
+    /// </summary>
+    internal sealed class MiniBoardFunctionCard : Border
+    {
+        private readonly FunctionPlotCanvas _plot;
+        private readonly TextBlock _formulaText;
+        private readonly StackPanel _slidersPanel;
+        private readonly Border _sideBorder;
+        private readonly Button _curveDragToggleButton;
+        private readonly Dictionary<string, Slider> _sliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TextBlock> _valueLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        private FunctionCurveState _curve;
+        private bool _isDark;
+        private bool _suppressSliderEvents;
+
+        public MiniBoardFunctionCard(FunctionCurveState curve, FunctionViewportState viewport = null, bool isDark = false)
+        {
+            _curve = (curve ?? new FunctionCurveState()).Clone();
+            _isDark = isDark;
+
+            CornerRadius = new CornerRadius(12);
+            BorderThickness = new Thickness(1);
+            BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            Background = Brushes.White;
+            ClipToBounds = true;
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
+
+            // Left: Interactive coordinate plot + bottom-right quick buttons
+            var plotHost = new Grid { ClipToBounds = true };
+            _plot = new FunctionPlotCanvas
+            {
+                IsDarkBoard = isDark,
+                ShowKeyPoints = true,
+                ShowFormulaBadge = false
+            };
+            _plot.SetCurves(new[] { _curve }, _curve.Id);
+            if (viewport != null)
+                _plot.Viewport = viewport.Clone();
+            else
+                _plot.ResetViewportForActiveCurve();
+            _plot.CurveDragged += OnPlotCurveDragged;
+            _plot.CurveEditModeChanged += _ => UpdateCurveDragToggleVisual();
+            plotHost.Children.Add(_plot);
+
+            var coordBar = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 8, 8),
+                Padding = new Thickness(4, 3, 4, 3),
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromArgb(232, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1)
+            };
+            var coordStack = new StackPanel { Orientation = Orientation.Horizontal };
+            _curveDragToggleButton = MakeCoordBtn("拖线", "切换「平移坐标系 / 拖动曲线改参」（也可双击图像切换）", () =>
+            {
+                _plot.IsCurveEditMode = !_plot.IsCurveEditMode;
+                UpdateCurveDragToggleVisual();
+            });
+            coordStack.Children.Add(_curveDragToggleButton);
+            coordStack.Children.Add(MakeCoordBtn("网格", "显示/隐藏坐标网格", () =>
+            {
+                var vp = _plot.Viewport.Clone();
+                vp.ShowGrid = !vp.ShowGrid;
+                _plot.Viewport = vp;
+            }));
+            coordStack.Children.Add(MakeCoordBtn("刻度", "显示/隐藏坐标刻度", () =>
+            {
+                var vp = _plot.Viewport.Clone();
+                vp.ShowAxisTicks = !vp.ShowAxisTicks;
+                _plot.Viewport = vp;
+            }));
+            coordStack.Children.Add(MakeCoordBtn("复位", "重置视野", () => _plot.ResetViewportForActiveCurve()));
+            coordStack.Children.Add(MakeCoordBtn("−", "缩小视野", () => _plot.ZoomBy(1.25)));
+            coordStack.Children.Add(MakeCoordBtn("+", "放大视野", () => _plot.ZoomBy(0.8)));
+            coordBar.Child = coordStack;
+            plotHost.Children.Add(coordBar);
+
+            Grid.SetColumn(plotHost, 0);
+            grid.Children.Add(plotHost);
+
+            // Right: Formula header + live parameter sliders
+            _sideBorder = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                Padding = new Thickness(12, 10, 12, 10)
+            };
+            var sideDock = new DockPanel { LastChildFill = true };
+
+            var headerStack = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            headerStack.Children.Add(new TextBlock
+            {
+                Text = "函数表达式",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
+            });
+            _formulaText = new TextBlock
+            {
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(29, 78, 216)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            headerStack.Children.Add(_formulaText);
+            DockPanel.SetDock(headerStack, Dock.Top);
+            sideDock.Children.Add(headerStack);
+
+            _slidersPanel = new StackPanel();
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _slidersPanel
+            };
+            sideDock.Children.Add(scroll);
+            _sideBorder.Child = sideDock;
+
+            Grid.SetColumn(_sideBorder, 1);
+            grid.Children.Add(_sideBorder);
+            Child = grid;
+
+            RebuildSliders();
+            UpdateFormulaLabel();
+            ApplyTheme(isDark);
+        }
+
+        public FunctionCurveState Curve => _curve.Clone();
+        public FunctionViewportState Viewport => _plot.Viewport.Clone();
+        public FunctionPlotCanvas PlotCanvas => _plot;
+
+        public void UpdateCurve(FunctionCurveState curve, FunctionViewportState viewport = null)
+        {
+            if (curve == null) return;
+            _curve = curve.Clone();
+            _plot.SetCurves(new[] { _curve }, _curve.Id);
+            if (viewport != null)
+                _plot.Viewport = viewport.Clone();
+            RebuildSliders();
+            UpdateFormulaLabel();
+        }
+
+        public void ApplyTheme(bool isDark)
+        {
+            _isDark = isDark;
+            _plot.IsDarkBoard = isDark;
+            Background = isDark ? new SolidColorBrush(Color.FromRgb(18, 42, 32)) : Brushes.White;
+            BorderBrush = isDark
+                ? new SolidColorBrush(Color.FromArgb(64, 255, 255, 255))
+                : new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            _sideBorder.Background = isDark
+                ? new SolidColorBrush(Color.FromRgb(22, 48, 37))
+                : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+            _sideBorder.BorderBrush = isDark
+                ? new SolidColorBrush(Color.FromArgb(48, 255, 255, 255))
+                : new SolidColorBrush(Color.FromRgb(226, 232, 240));
+            _formulaText.Foreground = isDark
+                ? new SolidColorBrush(Color.FromRgb(125, 211, 252))
+                : new SolidColorBrush(Color.FromRgb(29, 78, 216));
+        }
+
+        private void RebuildSliders()
+        {
+            _slidersPanel.Children.Clear();
+            _sliders.Clear();
+            _valueLabels.Clear();
+            List<FunctionParameterSpec> parameters = _curve.Parameters;
+            if (parameters == null || parameters.Count == 0)
+            {
+                _slidersPanel.Children.Add(new TextBlock
+                {
+                    Text = "点击下方「调参」可在函数工作台中编辑表达式",
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                return;
+            }
+
+            foreach (FunctionParameterSpec param in parameters)
+            {
+                string key = param.Name;
+                var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+                var labelDock = new DockPanel();
+                var valueText = new TextBlock
+                {
+                    Text = param.Value.ToString("0.##", CultureInfo.InvariantCulture),
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(37, 99, 235))
+                };
+                DockPanel.SetDock(valueText, Dock.Right);
+                labelDock.Children.Add(valueText);
+                labelDock.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(param.DisplaySymbol) ? key : param.DisplaySymbol,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = _isDark ? Brushes.White : new SolidColorBrush(Color.FromRgb(51, 65, 85))
+                });
+                row.Children.Add(labelDock);
+
+                double min = param.Minimum < param.Maximum ? param.Minimum : -10;
+                double max = param.Minimum < param.Maximum ? param.Maximum : 10;
+                if (param.Value < min) min = Math.Floor(param.Value - 2);
+                if (param.Value > max) max = Math.Ceiling(param.Value + 2);
+                var slider = new Slider
+                {
+                    Minimum = min,
+                    Maximum = max,
+                    Value = Math.Max(min, Math.Min(max, param.Value)),
+                    TickFrequency = param.Step > 0 ? param.Step : 0.1,
+                    IsSnapToTickEnabled = param.Step > 0,
+                    Margin = new Thickness(0, 3, 0, 0)
+                };
+                _sliders[key] = slider;
+                _valueLabels[key] = valueText;
+                slider.ValueChanged += (s, e) =>
+                {
+                    if (_suppressSliderEvents) return;
+                    double v = Math.Round(e.NewValue, 3);
+                    _curve.SetParamExpanding(key, v);
+                    valueText.Text = v.ToString("0.##", CultureInfo.InvariantCulture);
+                    _plot.RefreshPlot();
+                    UpdateFormulaLabel();
+                };
+                row.Children.Add(slider);
+                _slidersPanel.Children.Add(row);
+            }
+        }
+
+        private void OnPlotCurveDragged(FunctionCurveState dragged)
+        {
+            if (dragged == null) return;
+            _suppressSliderEvents = true;
+            try
+            {
+                if (dragged.Parameters != null)
+                {
+                    foreach (FunctionParameterSpec spec in dragged.Parameters)
+                    {
+                        if (_sliders.TryGetValue(spec.Name, out Slider slider))
+                        {
+                            double step = spec.Step > 0 ? spec.Step : 0.1;
+                            if (spec.Value < slider.Minimum)
+                                slider.Minimum = Math.Floor(spec.Value - step * 10);
+                            if (spec.Value > slider.Maximum)
+                                slider.Maximum = Math.Ceiling(spec.Value + step * 10);
+                            slider.Value = spec.Value;
+                        }
+                        if (_valueLabels.TryGetValue(spec.Name, out TextBlock lbl))
+                        {
+                            lbl.Text = spec.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _suppressSliderEvents = false;
+            }
+            UpdateFormulaLabel();
+        }
+
+        private void UpdateCurveDragToggleVisual()
+        {
+            if (_curveDragToggleButton == null) return;
+            bool edit = _plot.IsCurveEditMode;
+            _curveDragToggleButton.Background = edit
+                ? new SolidColorBrush(Color.FromRgb(219, 234, 254))
+                : Brushes.Transparent;
+            _curveDragToggleButton.Foreground = edit
+                ? new SolidColorBrush(Color.FromRgb(29, 78, 216))
+                : new SolidColorBrush(Color.FromRgb(30, 41, 59));
+        }
+
+        private void UpdateFormulaLabel()
+        {
+            try
+            {
+                string formatted = FunctionFamilyAnalyzer.FormatPrintedFormula(_curve);
+                _formulaText.Text = string.IsNullOrWhiteSpace(formatted) ? _curve.TemplateExpression : formatted;
+            }
+            catch
+            {
+                _formulaText.Text = string.IsNullOrWhiteSpace(_curve.TemplateExpression) ? "y = f(x)" : _curve.TemplateExpression;
+            }
+        }
+
+        private static Button MakeCoordBtn(string text, string tip, Action onClick)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                ToolTip = tip,
+                Height = 24,
+                MinWidth = 26,
+                Padding = new Thickness(6, 0, 6, 0),
+                Margin = new Thickness(1, 0, 1, 0),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            btn.Click += (s, e) =>
+            {
+                e.Handled = true;
+                onClick?.Invoke();
+            };
+            return btn;
+        }
+    }
+}

@@ -1,0 +1,14 @@
+<Window x:Class="TeachingBoard.Host.StandaloneFunctionToolWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fg="clr-namespace:FunctionGraph.Wpf;assembly=FunctionGraph.Wpf"
+        Title="函数画图与手写识别" Width="1180" Height="740" MinWidth="820" MinHeight="560"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="CanResizeWithGrip" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Border CornerRadius="14" Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.18" Color="#0F172A" />
+        </Border.Effect>
+        <fg:FunctionToolWorkspace x:Name="Workspace" />
+    </Border>
+</Window>

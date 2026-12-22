@@ -10,7 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorWindow
     {
@@ -102,7 +102,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to save Azure pronunciation settings.", ex);
+                ClassroomAiLog.Error("Failed to save Azure pronunciation settings.", ex);
                 PronunciationSettingsHintText.Foreground = ScoreRedTextBrush;
                 PronunciationSettingsHintText.Text = "保存失败：" + ex.Message;
                 PronunciationSettingsHintText.Visibility = Visibility.Visible;
@@ -136,7 +136,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Pronunciation assessment failed unexpectedly.", ex);
+                    ClassroomAiLog.Error("Pronunciation assessment failed unexpectedly.", ex);
                     assessment = null;
                 }
                 if (_closing || !IsCurrentSession(sessionId)) return false;
@@ -389,7 +389,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Free-speaking pronunciation assessment failed.", ex);
+                ClassroomAiLog.Error("Free-speaking pronunciation assessment failed.", ex);
                 return;
             }
 
@@ -894,7 +894,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Failed to replay student practice audio.", ex);
+                    ClassroomAiLog.Error("Failed to replay student practice audio.", ex);
                 }
             });
         }

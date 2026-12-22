@@ -4,34 +4,11 @@ using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text;
+using ClassroomAi.Wpf;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
 {
-    [DataContract]
-    internal sealed class WordFlashcardData
-    {
-        [DataMember(Order = 0)] public string Word { get; set; } = string.Empty;
-        [DataMember(Order = 1)] public string Phonetic { get; set; } = string.Empty;
-        [DataMember(Order = 2)] public string Translation { get; set; } = string.Empty;
-        [DataMember(Order = 3)] public string Definition { get; set; } = string.Empty;
-        [DataMember(Order = 4)] public string ExampleSentence { get; set; } = string.Empty;
-        [DataMember(Order = 5)] public bool ShowingBack { get; set; }
-
-        public WordFlashcardData Clone()
-        {
-            return new WordFlashcardData
-            {
-                Word = Word ?? string.Empty,
-                Phonetic = Phonetic ?? string.Empty,
-                Translation = Translation ?? string.Empty,
-                Definition = Definition ?? string.Empty,
-                ExampleSentence = ExampleSentence ?? string.Empty,
-                ShowingBack = ShowingBack
-            };
-        }
-    }
-
     /// <summary>
     /// Builds and flips K12 interactive English Word Flashcards as native <see cref="BoardElement"/>
     /// cards on the whiteboard canvas (front: English word + IPA; back: Chinese meaning + example).

@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorWindow
     {
@@ -25,7 +25,7 @@ namespace Whiteboard.App
         private bool _stageSubtitleMode;
         private bool _coursewareContextEnabled;
 
-        internal CompanionDockMode DockMode => _dockMode;
+        public CompanionDockMode DockMode => _dockMode;
         internal bool IsContinuousDialogueEnabled => _continuousDialogueMode;
         internal bool IsStageSubtitleMode => _stageSubtitleMode;
         internal bool IsCoursewareContextEnabled => _coursewareContextEnabled;
@@ -93,7 +93,7 @@ namespace Whiteboard.App
 
         // ==================== Three-State Docking & Cross-Tool Navigation ====================
 
-        internal void SetDockMode(CompanionDockMode mode)
+        public void SetDockMode(CompanionDockMode mode)
         {
             _dockMode = mode;
             if (mode == CompanionDockMode.MinimizedToOrb)
@@ -116,9 +116,9 @@ namespace Whiteboard.App
             }
 
             if (mode == CompanionDockMode.DockedRight)
-                WindowDockLayoutHelper.ApplyDockedRight(this, Owner, widthRatio: 0.44);
+                TutorDockLayoutHelper.ApplyDockedRight(this, Owner, widthRatio: 0.44);
             else
-                WindowDockLayoutHelper.ApplyFloatingCenter(this, Owner, 1180, 740);
+                TutorDockLayoutHelper.ApplyFloatingCenter(this, Owner, 1180, 740);
         }
 
         private void TutorDockRightToggle_Changed(object sender, RoutedEventArgs e)
@@ -165,15 +165,7 @@ namespace Whiteboard.App
                 _services.OpenClassroomPreflight(this);
                 return;
             }
-            var preflight = new ClassroomPreflightWindow(
-                _services.ModelDirectory,
-                AppDomain.CurrentDomain.BaseDirectory,
-                null,
-                _services.PronunciationSettings != null ? (Func<AzurePronunciationOptions>)(() => _services.PronunciationSettings.Load()) : null)
-            {
-                Owner = this
-            };
-            preflight.ShowDialog();
+            SessionStatusText.Text = "🩺 课前自检仅在宿主提供自检窗口时可用。";
         }
 
         internal void OpenClassroomReviewIfReady()

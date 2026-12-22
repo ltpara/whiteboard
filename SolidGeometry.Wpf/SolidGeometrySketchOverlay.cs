@@ -49,7 +49,7 @@ namespace SolidGeometry.Wpf
             var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _statusLabel = new TextBlock
             {
-                Text = "手绘立体识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱，停笔自动成型",
+                Text = "手绘识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱或正方形/圆/三角形，停笔自动成型",
                 FontSize = 12,
                 Foreground = new SolidColorBrush(Color.FromRgb(30, 58, 138)),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -84,7 +84,7 @@ namespace SolidGeometry.Wpf
             bar.Child = stack;
             Children.Add(bar);
 
-            _autoRecognizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1850) };
+            _autoRecognizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2400) };
             _autoRecognizeTimer.Tick += (s, e) =>
             {
                 _autoRecognizeTimer.Stop();
@@ -94,8 +94,15 @@ namespace SolidGeometry.Wpf
 
         public event EventHandler<SolidSketchRecognizedEventArgs> SketchRecognized;
         public event EventHandler<SolidSketchFallbackEventArgs> SketchFallbackRequested;
+        public event EventHandler<IReadOnlyList<SketchStroke2D>> StrokesSubmitted;
         public event EventHandler<SolidGeometryKind> InsertPresetRequested;
         public event EventHandler ExitRequested;
+
+        public void SetStatus(string text)
+        {
+            if (_statusLabel != null && !string.IsNullOrWhiteSpace(text))
+                _statusLabel.Text = text;
+        }
 
         public TimeSpan AutoRecognizeDelay
         {
@@ -118,7 +125,7 @@ namespace SolidGeometry.Wpf
             _strokes.Clear();
             _activeStroke = null;
             _isDrawing = false;
-            _statusLabel.Text = "手绘立体识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱，停笔自动成型";
+            _statusLabel.Text = "手绘识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱或正方形/圆/三角形，停笔自动成型";
             _surface.InvalidateVisual();
         }
 
@@ -148,9 +155,19 @@ namespace SolidGeometry.Wpf
             _autoRecognizeTimer.Stop();
             if (_strokes.Count == 0) return;
             var batch = _strokes.Select(s => new SketchStroke2D(s.Points)).ToList();
-            _strokes.Clear();
-            _surface.InvalidateVisual();
-            RecognizeStrokes(batch);
+
+            if (StrokesSubmitted != null)
+            {
+                StrokesSubmitted.Invoke(this, batch);
+                return;
+            }
+
+            SolidRecognitionResult res = RecognizeStrokes(batch);
+            if (res.IsRecognized)
+            {
+                _strokes.Clear();
+                _surface.InvalidateVisual();
+            }
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

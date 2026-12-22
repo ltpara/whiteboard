@@ -1,3 +1,4 @@
+using ClassroomAi.Wpf;
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;

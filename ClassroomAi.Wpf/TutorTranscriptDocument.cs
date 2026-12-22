@@ -9,9 +9,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal sealed class TutorTranscriptGrammarItem
+    public sealed class TutorTranscriptGrammarItem
     {
         public string Original { get; set; } = string.Empty;
         public string Suggestion { get; set; } = string.Empty;
@@ -19,14 +19,14 @@ namespace Whiteboard.App
         public string Explanation { get; set; } = string.Empty;
     }
 
-    internal sealed class TutorTranscriptPhonemeScore
+    public sealed class TutorTranscriptPhonemeScore
     {
         public string Phoneme { get; set; } = string.Empty;
         public double Score { get; set; }
         public string Tip { get; set; } = string.Empty;
     }
 
-    internal sealed class TutorTranscriptWordScore
+    public sealed class TutorTranscriptWordScore
     {
         public string Word { get; set; } = string.Empty;
         public double AccuracyScore { get; set; }
@@ -34,7 +34,7 @@ namespace Whiteboard.App
         public List<TutorTranscriptPhonemeScore> Phonemes { get; set; } = new List<TutorTranscriptPhonemeScore>();
     }
 
-    internal sealed class TutorTranscriptTurn
+    public sealed class TutorTranscriptTurn
     {
         public string Role { get; set; } = "Student";
         public string SpeakerLabel { get; set; } = "学生";
@@ -63,7 +63,7 @@ namespace Whiteboard.App
         }
     }
 
-    internal sealed class TutorTranscriptDocument
+    public sealed class TutorTranscriptDocument
     {
         public int SchemaVersion { get; set; } = 1;
         public string Title { get; set; } = "AI 英语外教课堂互动与评测记录";
@@ -158,7 +158,7 @@ namespace Whiteboard.App
         }
     }
 
-    internal sealed class TutorStudentAnalytics
+    public sealed class TutorStudentAnalytics
     {
         public string StudentName { get; }
         public int TurnCount { get; }
@@ -184,7 +184,7 @@ namespace Whiteboard.App
     /// Also imports teacher-prepared English lesson plans / reading scripts (.docx / .txt)
     /// into interactive follow-along / dialogue turns.
     /// </summary>
-    internal static class TutorTranscriptCodec
+    public static class TutorTranscriptCodec
     {
         private const string EmbeddedJsonEntryPath = "customXml/tutor-transcript.json";
 

@@ -54,6 +54,7 @@ namespace FunctionGraph.Wpf
             MouseLeftButtonDown += OnMouseLeftButtonDown;
             MouseMove += OnMouseMove;
             MouseLeftButtonUp += OnMouseLeftButtonUp;
+            LostMouseCapture += OnLostMouseCapture;
             MouseWheel += OnMouseWheel;
         }
 
@@ -878,6 +879,16 @@ namespace FunctionGraph.Wpf
             _isPanning = false;
             ReleaseMouseCapture();
             e.Handled = true;
+        }
+
+        private void OnLostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (_activeDragSession != null)
+            {
+                _activeDragSession = null;
+                InvalidateVisual();
+            }
+            _isPanning = false;
         }
 
         private (double WorldX, double WorldY) ScreenToWorld(Point p)

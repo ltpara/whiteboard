@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using ClassroomAi.Wpf;
 using Whiteboard.Core.Models;
 
 namespace Whiteboard.App
@@ -39,32 +40,6 @@ namespace Whiteboard.App
             ActivePageIndex = Pages.Count == 0
                 ? 0
                 : Math.Max(0, Math.Min(Pages.Count - 1, activePageIndex));
-        }
-    }
-
-    internal sealed class CoursewareContextResult
-    {
-        public string ContextText { get; }
-        public bool IsOnlineFullDeck { get; }
-        public int TotalPageCount { get; }
-        public int ActivePageNumber { get; }
-        public IReadOnlyList<int> IncludedPageNumbers { get; }
-        public bool IncludedOutline { get; }
-
-        public CoursewareContextResult(
-            string contextText,
-            bool isOnlineFullDeck,
-            int totalPageCount,
-            int activePageNumber,
-            IReadOnlyList<int> includedPageNumbers,
-            bool includedOutline)
-        {
-            ContextText = contextText ?? string.Empty;
-            IsOnlineFullDeck = isOnlineFullDeck;
-            TotalPageCount = totalPageCount;
-            ActivePageNumber = activePageNumber;
-            IncludedPageNumbers = includedPageNumbers ?? Array.Empty<int>();
-            IncludedOutline = includedOutline;
         }
     }
 

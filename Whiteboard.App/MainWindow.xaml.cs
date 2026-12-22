@@ -1473,6 +1473,16 @@ namespace Whiteboard.App
             {
                 _teachingEraserPopupHooked = true;
                 TeachingEraserPopup.Closed += (s, args) => _teachingEraserPopupClosedUtc = DateTime.UtcNow;
+                TeachingEraserPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+                TeachingEraserPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) =>
+                {
+                    double x = (targetSize.Width - popupSize.Width) * 0.5;
+                    double y = -popupSize.Height - 10;
+                    return new[]
+                    {
+                        new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(x, y), System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
+                    };
+                };
             }
             if (_activeTool == BoardTool.PartialEraser)
             {
@@ -2816,6 +2826,16 @@ namespace Whiteboard.App
             {
                 _prepEraserPopupHooked = true;
                 PrepEraserPopup.Closed += (s, args) => _prepEraserPopupClosedUtc = DateTime.UtcNow;
+                PrepEraserPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+                PrepEraserPopup.CustomPopupPlacementCallback = (popupSize, targetSize, offset) =>
+                {
+                    double x = (targetSize.Width - popupSize.Width) * 0.5;
+                    double y = targetSize.Height + 8;
+                    return new[]
+                    {
+                        new System.Windows.Controls.Primitives.CustomPopupPlacement(new Point(x, y), System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal)
+                    };
+                };
             }
             if (_activeTool == BoardTool.PartialEraser)
             {

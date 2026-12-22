@@ -4,9 +4,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal sealed class FollowAlongWordItem
+    public sealed class FollowAlongWordItem
     {
         public string Display { get; }
         public string CleanWord { get; }
@@ -20,7 +20,7 @@ namespace Whiteboard.App
         }
     }
 
-    internal sealed class FollowAlongMatchResult
+    public sealed class FollowAlongMatchResult
     {
         public IReadOnlyList<FollowAlongWordItem> Words { get; }
         public int MatchedCount { get; }
@@ -35,7 +35,7 @@ namespace Whiteboard.App
         }
     }
 
-    internal static class TutorK12Helpers
+    public static class TutorK12Helpers
     {
         private static readonly Regex CleanWordRegex = new Regex(@"[^a-zA-Z0-9']", RegexOptions.Compiled);
         private static readonly Regex ClickableTokenRegex = new Regex(@"([A-Za-z]+(?:'[A-Za-z]+)*|[^A-Za-z]+)", RegexOptions.Compiled);

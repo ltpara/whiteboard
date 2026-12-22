@@ -5,6 +5,7 @@ using ClassroomAi.Onnx;
 using ClassroomAi.Sherpa;
 using ClassroomAi.SystemSpeech;
 using ClassroomAi.Windows;
+using ClassroomAi.Wpf;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -81,6 +82,8 @@ namespace Whiteboard.App
 
         private TutorWindowServices CreateTutorWindowServices()
         {
+            ClassroomAiLog.OnInfo = ApplicationLog.Info;
+            ClassroomAiLog.OnError = ApplicationLog.Error;
             string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string modelRoot = GetClassroomAiModelRoot();
             string speechRoot = Path.Combine(modelRoot, "ASR");
@@ -179,7 +182,32 @@ namespace Whiteboard.App
                 setOnlineMode: SetOnlineModeEnabled,
                 getCoursewareContext: BuildLiveCoursewareContextForTutor,
                 getCoursewareStatus: GetLiveCoursewareStatusForTutor,
-                warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground());
+                warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground(),
+                dictionaryProvider: new WhiteboardTutorDictionaryProvider());
+        }
+
+        private sealed class WhiteboardTutorDictionaryProvider : ITutorDictionaryProvider
+        {
+            public TutorDictionaryEntry LookupWord(string word)
+            {
+                if (string.IsNullOrWhiteSpace(word)) return null;
+                List<BoardEnglishWord> matches = EnglishDictionaryStore.Search(word, 3);
+                BoardEnglishWord entry = matches.FirstOrDefault(m => string.Equals(m.Word, word, StringComparison.OrdinalIgnoreCase))
+                    ?? matches.FirstOrDefault();
+                if (entry == null) return null;
+                return new TutorDictionaryEntry
+                {
+                    Word = entry.Word,
+                    Phonetic = EnglishDictionaryStore.NormalizePhoneticToIpa(entry.Phonetic ?? string.Empty),
+                    Translation = entry.Translation ?? string.Empty,
+                    Definition = entry.Definition ?? string.Empty
+                };
+            }
+
+            public void AppendOfflineSpellingCorrections(string sourceText, List<GrammarCorrection> targetCorrections)
+            {
+                EnglishDictionaryStore.AppendOfflineSpellingCorrections(sourceText, targetCorrections);
+            }
         }
 
         private CoursewareContextResult BuildLiveCoursewareContextForTutor(string studentQuery, bool isOnlineModel)
@@ -204,6 +232,8 @@ namespace Whiteboard.App
         private TutorVoiceSettingsStore GetSharedVoiceSettingsStore()
         {
             if (_sharedVoiceSettings != null) return _sharedVoiceSettings;
+            ClassroomAiLog.OnInfo = ApplicationLog.Info;
+            ClassroomAiLog.OnError = ApplicationLog.Error;
             string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string aiClassroomDir = Path.Combine(localData, "ltpara", "Whiteboard", "AIClassroom");
             _sharedVoiceSettings = new TutorVoiceSettingsStore(Path.Combine(aiClassroomDir, "tutor-voice.json"));

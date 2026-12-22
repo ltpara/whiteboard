@@ -1,3 +1,4 @@
+using ClassroomAi.Wpf;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Speech;
 using System;

@@ -462,7 +462,7 @@ namespace FunctionGraph.Core.MathEngine
 
             if (kind == CurveDragHandleKind.LinearIntercept)
             {
-                double bNew = ClampAndRound(curY, -50.0, 50.0, 0.1);
+                double bNew = ClampAndRound(curY, -500.0, 500.0, 0.1);
                 return SetIfChanged(curve, "b", bNew);
             }
 
@@ -471,12 +471,12 @@ namespace FunctionGraph.Core.MathEngine
                 double denom = curX;
                 if (Math.Abs(denom) < 0.35)
                     denom = denom >= 0 ? 0.35 : -0.35;
-                double kNew = ClampAndRound((curY - b0) / denom, -20.0, 20.0, 0.1);
+                double kNew = ClampAndRound((curY - b0) / denom, -100.0, 100.0, 0.1);
                 return SetIfChanged(curve, "k", kNew);
             }
 
             // Whole-line drag near y-intercept: keep slope fixed, shift intercept so grabbed point follows cursor
-            double bShift = ClampAndRound(b0 + dy - k0 * dx, -50.0, 50.0, 0.1);
+            double bShift = ClampAndRound(b0 + dy - k0 * dx, -500.0, 500.0, 0.1);
             return SetIfChanged(curve, "b", bShift);
         }
 
@@ -504,7 +504,7 @@ namespace FunctionGraph.Core.MathEngine
                     dxFromV = dxFromV >= 0 ? 0.35 : -0.35;
 
                 double rawA = (curY - vy0) / (dxFromV * dxFromV);
-                double aNew = ClampAndRound(rawA, -10.0, 10.0, 0.1);
+                double aNew = ClampAndRound(rawA, -50.0, 50.0, 0.1);
                 if (Math.Abs(aNew) < 0.1)
                     aNew = curY >= vy0 ? 0.1 : -0.1;
 
@@ -518,11 +518,11 @@ namespace FunctionGraph.Core.MathEngine
 
             // Vertex or center-bowl drag: translate entire parabola rigidly so vertex follows pointer (updates b and c)
             double vxNew = kind == CurveDragHandleKind.QuadraticVertex
-                ? ClampAndRound(curX, -30.0, 30.0, 0.1)
-                : ClampAndRound(vx0 + dx, -30.0, 30.0, 0.1);
+                ? ClampAndRound(curX, -300.0, 300.0, 0.1)
+                : ClampAndRound(vx0 + dx, -300.0, 300.0, 0.1);
             double vyNew = kind == CurveDragHandleKind.QuadraticVertex
-                ? ClampAndRound(curY, -50.0, 50.0, 0.1)
-                : ClampAndRound(vy0 + dy, -50.0, 50.0, 0.1);
+                ? ClampAndRound(curY, -500.0, 500.0, 0.1)
+                : ClampAndRound(vy0 + dy, -500.0, 500.0, 0.1);
 
             double bTrans = RoundClean(-2.0 * a0 * vxNew, 0.05);
             double cTrans = RoundClean(a0 * vxNew * vxNew + vyNew, 0.05);
@@ -552,7 +552,7 @@ namespace FunctionGraph.Core.MathEngine
                 // Preserve sign relative to whether user grabbed a peak (+1) or trough (-1)
                 double grabSign = session.StartWorldY >= k0 ? 1.0 : -1.0;
                 double rawAmp = (curY - k0) * grabSign * (a0 >= 0 ? 1.0 : -1.0);
-                double aNew = ClampAndRound(rawAmp, -15.0, 15.0, 0.1);
+                double aNew = ClampAndRound(rawAmp, -100.0, 100.0, 0.1);
                 if (Math.Abs(aNew) < 0.1)
                     aNew = rawAmp >= 0 ? 0.1 : -0.1;
                 return SetIfChanged(curve, "A", aNew);
@@ -564,7 +564,7 @@ namespace FunctionGraph.Core.MathEngine
                 double sign = session.ReferenceDeltaAngle >= 0 ? 1.0 : -1.0;
                 if (dist * sign < 0.25)
                     dist = sign * 0.25;
-                double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.2, 8.0, 0.1);
+                double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.05, 20.0, 0.1);
                 double pNew = WrapPhase(session.AnchorAngle - wNew * session.AnchorX);
                 pNew = SnapPhase(pNew);
 
@@ -574,7 +574,7 @@ namespace FunctionGraph.Core.MathEngine
             }
 
             // Whole-wave translation: vertical shift -> k, horizontal shift -> phase φ
-            double kNew = ClampAndRound(k0 + dy, -30.0, 30.0, 0.1);
+            double kNew = ClampAndRound(k0 + dy, -300.0, 300.0, 0.1);
             double pShift = SnapPhase(WrapPhase(p0 - w0 * dx));
             bool moved = SetIfChanged(curve, "k", kNew);
             moved |= SetIfChanged(curve, "p", pShift);
@@ -603,7 +603,7 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = b * x * x + c * x + d;
                     double rawA = (curY - rest) / (x * x * x);
-                    a = ClampAndRound(rawA, -12.0, 12.0, 0.1);
+                    a = ClampAndRound(rawA, -50.0, 50.0, 0.1);
                     if (Math.Abs(a) < 0.1)
                         a = rawA >= 0 ? 0.1 : -0.1;
                 }
@@ -614,7 +614,7 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = a * x * x * x + c * x + d;
                     double rawB = (curY - rest) / (x * x);
-                    b = ClampAndRound(rawB, -20.0, 20.0, 0.1);
+                    b = ClampAndRound(rawB, -100.0, 100.0, 0.1);
                 }
                 else if (session.HandleKind == CurveDragHandleKind.CubicLinear)
                 {
@@ -623,26 +623,26 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = a * x * x * x + b * x * x + d;
                     double rawC = (curY - rest) / x;
-                    c = ClampAndRound(rawC, -20.0, 20.0, 0.1);
+                    c = ClampAndRound(rawC, -100.0, 100.0, 0.1);
                 }
                 else if (session.HandleKind == CurveDragHandleKind.CubicTranslate)
                 {
                     // Exact 2D rigid translation g(x) = f(x - h) + vShift updates b (x^2), c (x), and d together!
-                    double h = ClampAndRound(dx, -15.0, 15.0, 0.05);
+                    double h = ClampAndRound(dx, -100.0, 100.0, 0.05);
                     if (Math.Abs(h) < 0.05) h = 0.0;
-                    double vShift = ClampAndRound(dy, -50.0, 50.0, 0.1);
+                    double vShift = ClampAndRound(dy, -500.0, 500.0, 0.1);
 
                     double bNew = RoundClean(b - 3.0 * a * h, 0.05);
                     double cNew = RoundClean(c + 3.0 * a * h * h - 2.0 * b * h, 0.05);
                     double dNew = RoundClean(d - a * h * h * h + b * h * h - c * h + vShift, 0.05);
 
-                    b = Math.Max(-50.0, Math.Min(50.0, bNew));
-                    c = Math.Max(-50.0, Math.Min(50.0, cNew));
-                    d = Math.Max(-80.0, Math.Min(80.0, dNew));
+                    b = Math.Max(-500.0, Math.Min(500.0, bNew));
+                    c = Math.Max(-500.0, Math.Min(500.0, cNew));
+                    d = Math.Max(-1000.0, Math.Min(1000.0, dNew));
                 }
                 else
                 {
-                    d = ClampAndRound(session.CubicD + dy, -50.0, 50.0, 0.1);
+                    d = ClampAndRound(session.CubicD + dy, -500.0, 500.0, 0.1);
                 }
 
                 if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
@@ -701,7 +701,7 @@ namespace FunctionGraph.Core.MathEngine
             }
             else
             {
-                double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -50.0, 50.0, 0.1);
+                double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -500.0, 500.0, 0.1);
                 nextExpr = AppendConstant(session.GeneralBaseExpression, newConst);
             }
 
@@ -756,10 +756,67 @@ namespace FunctionGraph.Core.MathEngine
             double c,
             double d)
         {
-            bool IsVisible(double x, double y, double padFrac = 0.08) =>
+            bool IsVisible(double x, double y, double padFrac = 0.06) =>
                 !double.IsNaN(y) && !double.IsInfinity(y) &&
                 x >= viewport.XMin + spanX * padFrac && x <= viewport.XMax - spanX * padFrac &&
                 y >= viewport.YMin + spanY * padFrac && y <= viewport.YMax - spanY * padFrac;
+
+            double MinNormDist(double x, double y)
+            {
+                if (handles.Count == 0) return double.MaxValue;
+                double minD = double.MaxValue;
+                foreach (CurveDragHandle existing in handles)
+                {
+                    double dxN = (x - existing.X) / spanX;
+                    double dyN = (y - existing.Y) / spanY;
+                    double dist = Math.Sqrt(dxN * dxN + dyN * dyN);
+                    if (dist < minD) minD = dist;
+                }
+                return minD;
+            }
+
+            bool TryPickCubicHandle(double[] preferredXs, double minAbsX, double minSpacing, out double outX, out double outY)
+            {
+                outX = double.NaN;
+                outY = double.NaN;
+
+                if (preferredXs != null)
+                {
+                    foreach (double cx in preferredXs)
+                    {
+                        if (Math.Abs(cx) < minAbsX) continue;
+                        double cy = ((a * cx + b) * cx + c) * cx + d;
+                        if (IsVisible(cx, cy, 0.06) && MinNormDist(cx, cy) >= minSpacing)
+                        {
+                            outX = cx;
+                            outY = cy;
+                            return true;
+                        }
+                    }
+                }
+
+                // Fallback scan across visible x range to pick the best spaced visible point on the curve
+                double xStart = viewport.XMin + spanX * 0.06;
+                double xEnd = viewport.XMax - spanX * 0.06;
+                double bestScore = -1.0;
+                const int steps = 80;
+                for (int i = 0; i <= steps; i++)
+                {
+                    double cx = xStart + (xEnd - xStart) * (i / (double)steps);
+                    if (Math.Abs(cx) < minAbsX) continue;
+                    double cy = ((a * cx + b) * cx + c) * cx + d;
+                    if (!IsVisible(cx, cy, 0.06)) continue;
+                    double spacing = MinNormDist(cx, cy);
+                    if (spacing > bestScore)
+                    {
+                        bestScore = spacing;
+                        outX = cx;
+                        outY = cy;
+                    }
+                }
+
+                return !double.IsNaN(outX) && bestScore >= 0.04;
+            }
 
             bool hasB = HasCubicParam(curve, "b");
             bool hasC = HasCubicParam(curve, "c");
@@ -767,85 +824,51 @@ namespace FunctionGraph.Core.MathEngine
 
             double xInf = -b / (3.0 * a);
             double yInf = ((a * xInf + b) * xInf + c) * xInf + d;
-            double transX = 0.0;
 
             if (hasB && hasC && hasD)
             {
-                transX = xInf;
                 if (IsVisible(xInf, yInf, 0.06))
                 {
                     handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicTranslate, xInf, yInf, "平移曲线"));
                 }
                 else if (IsVisible(0.0, d, 0.06))
                 {
-                    transX = 0.0;
                     handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicTranslate, 0.0, d, "平移曲线"));
+                }
+                else if (TryPickCubicHandle(new[] { xInf, 0.0, 0.5, -0.5 }, 0.0, 0.08, out double tx, out double ty))
+                {
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicTranslate, tx, ty, "平移曲线"));
                 }
             }
             else if (hasD && IsVisible(0.0, d, 0.06))
             {
-                transX = 0.0;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, d, "常数项 d"));
             }
 
-            // Show intermediate x^2 (b) or x (c) handle ONLY when that term exists in the equation!
-            double midHandleX = double.NaN;
+            // Show BOTH x^2 (b) and x (c) handles independently whenever each term exists in the equation!
             if (hasB)
             {
-                double[] bCandidates = { 0.9, -0.9, 1.1, -1.1, 0.75, -0.75, 1.35, -1.35, 1.6, -1.6 };
-                foreach (double cx in bCandidates)
+                double[] bCandidates = { -0.9, 0.9, -1.1, 1.1, -0.75, 0.75, -1.35, 1.35, -1.6, 1.6 };
+                if (TryPickCubicHandle(bCandidates, 0.5, 0.11, out double bx, out double by))
                 {
-                    if (Math.Abs(cx) < 0.6 || Math.Abs(cx - transX) < 0.55) continue;
-                    double cy = ((a * cx + b) * cx + c) * cx + d;
-                    if (IsVisible(cx, cy, 0.08))
-                    {
-                        midHandleX = cx;
-                        handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicQuadratic, cx, cy, "二次项 b"));
-                        break;
-                    }
-                }
-            }
-            else if (hasC)
-            {
-                double[] cCandidates = { 0.9, -0.9, 1.1, -1.1, 0.75, -0.75, 1.35, -1.35 };
-                foreach (double cx in cCandidates)
-                {
-                    if (Math.Abs(cx) < 0.6 || Math.Abs(cx - transX) < 0.55) continue;
-                    double cy = ((a * cx + b) * cx + c) * cx + d;
-                    if (IsVisible(cx, cy, 0.08))
-                    {
-                        midHandleX = cx;
-                        handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicLinear, cx, cy, "一次项 c"));
-                        break;
-                    }
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicQuadratic, bx, by, "二次项 b"));
                 }
             }
 
-            // Pick a visible outer-wing point for leading x^3 coefficient a (prefer opposite side of midHandleX)
-            double aHandleX = double.NaN;
-            double aHandleY = double.NaN;
-            double preferredSign = double.IsNaN(midHandleX) ? 1.0 : (midHandleX >= 0 ? -1.0 : 1.0);
-            double[] aMagnitudes = { 1.4, 1.2, 1.6, 1.0, 1.9, 0.85 };
-            foreach (double mag in aMagnitudes)
+            if (hasC)
             {
-                foreach (double sgn in new[] { preferredSign, -preferredSign })
+                double[] cCandidates = { 0.85, -0.85, 1.15, -1.15, 0.6, -0.6, 1.45, -1.45, 2.2, -2.2 };
+                if (TryPickCubicHandle(cCandidates, 0.45, 0.11, out double cx, out double cy))
                 {
-                    double cx = mag * sgn;
-                    if (Math.Abs(cx - transX) < 0.6) continue;
-                    if (!double.IsNaN(midHandleX) && Math.Abs(cx - midHandleX) < 0.75) continue;
-                    double cy = ((a * cx + b) * cx + c) * cx + d;
-                    if (IsVisible(cx, cy, 0.08))
-                    {
-                        aHandleX = cx;
-                        aHandleY = cy;
-                        break;
-                    }
+                    handles.Add(new CurveDragHandle(CurveDragHandleKind.CubicLinear, cx, cy, "一次项 c"));
                 }
-                if (!double.IsNaN(aHandleX)) break;
             }
-            if (!double.IsNaN(aHandleX))
+
+            // Pick a well-spaced visible outer-wing point for leading x^3 coefficient a
+            double[] aCandidates = { 1.4, -1.4, 1.2, -1.2, 1.6, -1.6, 1.9, -1.9, 2.4, -2.4, 1.0, -1.0, 0.85, -0.85 };
+            if (TryPickCubicHandle(aCandidates, 0.5, 0.10, out double ax, out double ay))
             {
-                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, aHandleX, aHandleY, "三次项 a"));
+                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, ax, ay, "三次项 a"));
             }
         }
 

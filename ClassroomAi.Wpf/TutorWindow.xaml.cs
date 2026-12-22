@@ -18,25 +18,25 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorWindow : Window
     {
-        private static readonly Brush MicIdleBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
-        private static readonly Brush MicRecordingBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+        private static readonly Brush MicIdleBrush = Freeze(new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        private static readonly Brush MicRecordingBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 68, 68)));
         private static readonly Brush MicSpeakingBrush = Freeze(new SolidColorBrush(Color.FromRgb(249, 115, 22)));
         private static readonly Brush MicBusyBrush = Freeze(new SolidColorBrush(Color.FromRgb(100, 116, 139)));
-        private static readonly Brush PulseBlueBrush = Freeze(new SolidColorBrush(Color.FromArgb(48, 59, 130, 246)));
-        private static readonly Brush PulseRedBrush = Freeze(new SolidColorBrush(Color.FromArgb(62, 244, 63, 94)));
-        private static readonly Brush WaveNormalBrush = Freeze(new SolidColorBrush(Color.FromRgb(59, 130, 246)));
-        private static readonly Brush WaveClipBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
+        private static readonly Brush PulseBlueBrush = Freeze(new SolidColorBrush(Color.FromArgb(44, 37, 99, 235)));
+        private static readonly Brush PulseRedBrush = Freeze(new SolidColorBrush(Color.FromArgb(56, 239, 68, 68)));
+        private static readonly Brush WaveNormalBrush = Freeze(new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        private static readonly Brush WaveClipBrush = Freeze(new SolidColorBrush(Color.FromRgb(239, 68, 68)));
 
         private static readonly Brush TutorBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 255, 255)));
-        private static readonly Brush TutorBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(191, 219, 254)));
+        private static readonly Brush TutorBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(226, 232, 240)));
         private static readonly Brush StudentBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(239, 246, 255)));
-        private static readonly Brush StudentBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(147, 197, 253)));
+        private static readonly Brush StudentBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(191, 219, 254)));
         private static readonly Brush TeacherBubbleBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 247, 237)));
-        private static readonly Brush TeacherBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(253, 215, 170)));
+        private static readonly Brush TeacherBubbleBorder = Freeze(new SolidColorBrush(Color.FromRgb(254, 215, 170)));
         private static readonly Brush GrammarCardBg = Freeze(new SolidColorBrush(Color.FromRgb(255, 251, 235)));
         private static readonly Brush GrammarCardBorder = Freeze(new SolidColorBrush(Color.FromRgb(252, 211, 77)));
         private static readonly Brush GrammarTextBrush = Freeze(new SolidColorBrush(Color.FromRgb(146, 64, 14)));
@@ -136,11 +136,11 @@ namespace Whiteboard.App
         private bool _suppressOnlineModeChanged;
         private bool _isInitializing = true;
 
-        internal TutorWindow(TutorWindowServices services)
+        public TutorWindow(TutorWindowServices services)
         {
             _services = services ?? throw new ArgumentNullException(nameof(services));
             InitializeComponent();
-            WindowSizing.FitOnFirstShow(this);
+            TutorDockLayoutHelper.FitOnFirstShow(this);
 
             _waveBars = new[]
             {
@@ -203,7 +203,7 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
-                ApplicationLog.Error("Background local tutor warm-up failed.", exception);
+                ClassroomAiLog.Error("Background local tutor warm-up failed.", exception);
             }
         }
 
@@ -225,7 +225,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception exception)
                 {
-                    ApplicationLog.Error("Background neural speech warm-up failed.", exception);
+                    ClassroomAiLog.Error("Background neural speech warm-up failed.", exception);
                 }
             });
             _backgroundTasks.Add(warmupTask);
@@ -516,7 +516,7 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 SessionStatusText.Text = "无法读取麦克风列表。";
-                ApplicationLog.Error("Unable to enumerate classroom microphones.", exception);
+                ClassroomAiLog.Error("Unable to enumerate classroom microphones.", exception);
             }
             finally
             {
@@ -877,7 +877,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Dynamic reply hint generation failed; falling back to local heuristic.", ex);
+                    ClassroomAiLog.Error("Dynamic reply hint generation failed; falling back to local heuristic.", ex);
                 }
 
                 if (_closing || hintCts.IsCancellationRequested || !IsCurrentSession(sessionId))
@@ -925,8 +925,8 @@ namespace Whiteboard.App
                 {
                     Background = Brushes.White,
                     BorderBrush = GrammarCardBorder,
-                    BorderThickness = new Thickness(1.5, 1.5, 1.5, 3),
-                    CornerRadius = new CornerRadius(16),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(14),
                     Padding = new Thickness(4, 2, 6, 2),
                     Margin = new Thickness(0, 0, 8, 6)
                 };
@@ -1137,7 +1137,7 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Failed to save tutor voice settings.", ex);
+                ClassroomAiLog.Error("Failed to save tutor voice settings.", ex);
             }
         }
 
@@ -1762,7 +1762,7 @@ namespace Whiteboard.App
                 ReleaseHoldPointerCapture();
                 SessionStatusText.Text = "无法开始录音，请检查麦克风权限和连接。";
                 AudioQualityStatusText.Text = exception.Message;
-                ApplicationLog.Error("Unable to start classroom microphone capture.", exception);
+                ClassroomAiLog.Error("Unable to start classroom microphone capture.", exception);
                 await StopCaptureAndDiscardAsync();
                 LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 RestoreRecordControls();
@@ -1868,7 +1868,7 @@ namespace Whiteboard.App
                 {
                     SessionStatusText.Text = "录音未能正常结束，请重试。";
                     AudioQualityStatusText.Text = exception.Message;
-                    ApplicationLog.Error("Classroom microphone capture failed while stopping.", exception);
+                    ClassroomAiLog.Error("Classroom microphone capture failed while stopping.", exception);
                     LiveVoiceStrip.Visibility = Visibility.Collapsed;
                     TutorAvatar.SetState(TutorAvatarState.Idle);
                     RestoreRecordControls();
@@ -1889,7 +1889,7 @@ namespace Whiteboard.App
                 catch (Exception exception)
                 {
                     AudioQualityStatusText.Text = "收音配置无法读取，将使用默认收音阈值继续评测。";
-                    ApplicationLog.Error("Unable to load an audio profile for the current recording.", exception);
+                    ClassroomAiLog.Error("Unable to load an audio profile for the current recording.", exception);
                 }
 
                 AudioQualityReport quality = AudioQualityAnalyzer.Analyze(audio, profile);
@@ -1971,7 +1971,7 @@ namespace Whiteboard.App
                 LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 SessionStatusText.Text = "语音识别失败，可重新录音或切换键盘输入。";
                 AudioQualityStatusText.Text = exception.Message;
-                ApplicationLog.Error("Classroom speech recognition failed.", exception);
+                ClassroomAiLog.Error("Classroom speech recognition failed.", exception);
             }
             finally
             {
@@ -2050,7 +2050,7 @@ namespace Whiteboard.App
                 if (!IsCurrentSession(sessionId) || _audioCapture == null || !_audioCapture.IsRecording) return;
                 _previewTimer.Stop();
                 TranscriptPreviewText.Text = "实时预览暂不可用，停止录音后仍会完整识别。";
-                ApplicationLog.Error("Classroom speech preview failed.", exception);
+                ClassroomAiLog.Error("Classroom speech preview failed.", exception);
             }
         }
 
@@ -2145,7 +2145,7 @@ namespace Whiteboard.App
                             }
                             catch (Exception cwError)
                             {
-                                ApplicationLog.Error("Failed to extract live whiteboard courseware context.", cwError);
+                                ClassroomAiLog.Error("Failed to extract live whiteboard courseware context.", cwError);
                             }
                         }
 
@@ -2292,7 +2292,7 @@ namespace Whiteboard.App
                                     card.StatusText.Text = "回复失败，可点「订正」或「撤回重说」";
                                     SessionStatusText.Text = "无法生成外教回复，请检查本地模型包。";
                                     AudioQualityStatusText.Text = exception.Message;
-                                    ApplicationLog.Error("The local English tutor could not generate a reply.", exception);
+                                    ClassroomAiLog.Error("The local English tutor could not generate a reply.", exception);
                                     return;
                                 }
                                 finally
@@ -2509,7 +2509,7 @@ namespace Whiteboard.App
             var combined = new List<GrammarCorrection>();
             if (ruleResult?.Corrections != null)
                 combined.AddRange(ruleResult.Corrections);
-            try { EnglishDictionaryStore.AppendOfflineSpellingCorrections(source, combined); }
+            try { _services.DictionaryProvider?.AppendOfflineSpellingCorrections(source, combined); }
             catch { }
             IReadOnlyList<GrammarCorrection> ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(
                 source, combined);
@@ -2558,7 +2558,7 @@ namespace Whiteboard.App
                 var quickCombined = new List<GrammarCorrection>();
                 if (quickRes?.Corrections != null)
                     quickCombined.AddRange(quickRes.Corrections);
-                try { EnglishDictionaryStore.AppendOfflineSpellingCorrections(source, quickCombined); }
+                try { _services.DictionaryProvider?.AppendOfflineSpellingCorrections(source, quickCombined); }
                 catch { }
                 ruleValid = GrammarCorrectionValidator.KeepMatchingRanges(source, quickCombined);
             }
@@ -2577,7 +2577,7 @@ namespace Whiteboard.App
             {
                 if (ruleValid.Count == 0)
                     card.StatusText.Text = "语法分析暂不可用";
-                ApplicationLog.Error("Local grammar feedback failed.", exception);
+                ClassroomAiLog.Error("Local grammar feedback failed.", exception);
                 return;
             }
 
@@ -2626,8 +2626,8 @@ namespace Whiteboard.App
             {
                 Background = ErrorCardBg,
                 BorderBrush = ErrorCardBorder,
-                BorderThickness = new Thickness(4, 1.5, 1.5, 2),
-                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(3, 1, 1, 1),
+                CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(0, 8, 0, 0)
             };
@@ -2992,7 +2992,7 @@ namespace Whiteboard.App
                 if (_closing) return;
                 SessionStatusText.Text = "外教回复已显示字幕（语音播放暂不可用）。";
                 AudioQualityStatusText.Text = exception.Message;
-                ApplicationLog.Error("Local English tutor speech output failed.", exception);
+                ClassroomAiLog.Error("Local English tutor speech output failed.", exception);
             }
             finally
             {
@@ -3425,12 +3425,10 @@ namespace Whiteboard.App
             string cleaned = (rawWord ?? string.Empty).Trim().Trim('.', '!', '?', ',', ';', ':', '"', '\'', '(', ')');
             if (string.IsNullOrWhiteSpace(cleaned)) return;
 
-            Whiteboard.Core.Models.BoardEnglishWord entry = null;
+            TutorDictionaryEntry entry = null;
             try
             {
-                List<Whiteboard.Core.Models.BoardEnglishWord> matches = EnglishDictionaryStore.Search(cleaned, 3);
-                entry = matches.FirstOrDefault(m => string.Equals(m.Word, cleaned, StringComparison.OrdinalIgnoreCase))
-                    ?? matches.FirstOrDefault();
+                entry = _services.DictionaryProvider?.LookupWord(cleaned);
             }
             catch
             {
@@ -3438,8 +3436,8 @@ namespace Whiteboard.App
 
             _spotlightWordData = new WordFlashcardData
             {
-                Word = entry?.Word ?? cleaned,
-                Phonetic = EnglishDictionaryStore.NormalizePhoneticToIpa(entry?.Phonetic ?? string.Empty),
+                Word = !string.IsNullOrWhiteSpace(entry?.Word) ? entry.Word : cleaned,
+                Phonetic = entry?.Phonetic ?? string.Empty,
                 Translation = entry?.Translation ?? string.Empty,
                 Definition = entry?.Definition ?? string.Empty,
                 ExampleSentence = (exampleSentence ?? string.Empty).Trim(),
@@ -3615,7 +3613,7 @@ namespace Whiteboard.App
                 {
                     SessionStatusText.Text = "收音校准未完成，请检查设备和音量后重试。";
                     AudioQualityStatusText.Text = exception.Message;
-                    ApplicationLog.Error("Classroom microphone calibration failed.", exception);
+                    ClassroomAiLog.Error("Classroom microphone calibration failed.", exception);
                 }
             }
             finally
@@ -3668,7 +3666,7 @@ namespace Whiteboard.App
             catch (Exception exception)
             {
                 AudioQualityStatusText.Text = "收音配置无法读取。";
-                ApplicationLog.Error("Unable to load a microphone quality profile.", exception);
+                ClassroomAiLog.Error("Unable to load a microphone quality profile.", exception);
             }
         }
 
@@ -3718,7 +3716,7 @@ namespace Whiteboard.App
             catch (InvalidOperationException) { }
             catch (Exception exception)
             {
-                ApplicationLog.Error("Unable to finish discarded microphone audio.", exception);
+                ClassroomAiLog.Error("Unable to finish discarded microphone audio.", exception);
             }
         }
 
@@ -3769,7 +3767,7 @@ namespace Whiteboard.App
                 {
                     try { await Task.WhenAll(pending); }
                     catch (OperationCanceledException) { }
-                    catch (Exception exception) { ApplicationLog.Error("A classroom AI operation stopped during session reset.", exception); }
+                    catch (Exception exception) { ClassroomAiLog.Error("A classroom AI operation stopped during session reset.", exception); }
                 }
                 if (_closing) return;
 
@@ -3835,7 +3833,7 @@ namespace Whiteboard.App
                 if (_closing) return;
                 SessionStatusText.Text = "操作出现异常，可重试。";
                 AudioQualityStatusText.Text = exception.Message;
-                ApplicationLog.Error("A classroom AI operation failed.", exception);
+                ClassroomAiLog.Error("A classroom AI operation failed.", exception);
             }
         }
 
@@ -3922,6 +3920,47 @@ namespace Whiteboard.App
 
         private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
+        private void MinimizeWindowButton_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = WindowState.Minimized;
+        }
+
+        private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = WindowState == WindowState.Maximized
+                ? WindowState.Normal
+                : WindowState.Maximized;
+        }
+
+        private void HeaderBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ClickCount == 2)
+            {
+                MaximizeRestoreButton_Click(sender, e);
+                return;
+            }
+            if (e.ButtonState == MouseButtonState.Pressed)
+            {
+                try { DragMove(); } catch { }
+            }
+        }
+
+        private void Window_StateChanged(object sender, EventArgs e)
+        {
+            bool isMax = WindowState == WindowState.Maximized;
+            if (RootWindowBorder != null)
+            {
+                RootWindowBorder.Padding = isMax ? new Thickness(7) : new Thickness(0);
+                RootWindowBorder.BorderThickness = isMax ? new Thickness(0) : new Thickness(1);
+            }
+            if (MaximizeIconPath != null)
+            {
+                MaximizeIconPath.Data = Geometry.Parse(isMax
+                    ? "M 2.5,0.5 L 9.5,0.5 L 9.5,7.5 M 0.5,2.5 L 7.5,2.5 L 7.5,9.5 L 0.5,9.5 Z"
+                    : "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
+            }
+        }
+
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             CancelContinuousAutoListen();
@@ -3972,7 +4011,7 @@ namespace Whiteboard.App
                 {
                     try { await Task.WhenAll(pending); }
                     catch (OperationCanceledException) { }
-                    catch (Exception exception) { ApplicationLog.Error("A classroom AI task failed during shutdown.", exception); }
+                    catch (Exception exception) { ClassroomAiLog.Error("A classroom AI task failed during shutdown.", exception); }
                 }
 
                 if (_audioCapture != null)
@@ -3984,11 +4023,11 @@ namespace Whiteboard.App
                 }
 
                 try { await _services.DisposeAsync(); }
-                catch (Exception exception) { ApplicationLog.Error("Unable to release the classroom AI session.", exception); }
+                catch (Exception exception) { ClassroomAiLog.Error("Unable to release the classroom AI session.", exception); }
             }
             catch (Exception exception)
             {
-                ApplicationLog.Error("Classroom tutor window cleanup encountered an error.", exception);
+                ClassroomAiLog.Error("Classroom tutor window cleanup encountered an error.", exception);
             }
             finally
             {
@@ -4088,10 +4127,10 @@ namespace Whiteboard.App
             {
                 Background = isTutor ? TutorBubbleBg : role == ClassroomRole.Student ? StudentBubbleBg : TeacherBubbleBg,
                 BorderBrush = isTutor ? TutorBubbleBorder : role == ClassroomRole.Student ? StudentBubbleBorder : TeacherBubbleBorder,
-                BorderThickness = new Thickness(1.5, 1.5, 1.5, 3.5),
-                CornerRadius = isTutor ? new CornerRadius(6, 20, 20, 20) : new CornerRadius(20, 6, 20, 20),
-                Padding = new Thickness(16, 12, 16, 12),
-                Margin = isTutor ? new Thickness(0, 0, 68, 12) : new Thickness(68, 0, 0, 12),
+                BorderThickness = new Thickness(1),
+                CornerRadius = isTutor ? new CornerRadius(4, 16, 16, 16) : new CornerRadius(16, 4, 16, 16),
+                Padding = new Thickness(15, 11, 15, 11),
+                Margin = isTutor ? new Thickness(0, 0, 64, 10) : new Thickness(64, 0, 0, 10),
                 HorizontalAlignment = isTutor ? HorizontalAlignment.Left : HorizontalAlignment.Right,
                 MinWidth = 240
             };

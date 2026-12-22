@@ -2,13 +2,13 @@ using ClassroomAi.Core.Speech;
 using System;
 using System.IO;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     /// <summary>
     /// Validates and loads standard PCM WAV files into <see cref="AudioClip"/> for offline
     /// pronunciation assessment (e.g. grading student homework recordings).
     /// </summary>
-    internal static class WavAudioClipLoader
+    public static class WavAudioClipLoader
     {
         private const long MaximumFileBytes = 50L * 1024 * 1024; // 50 MB safety cap
 

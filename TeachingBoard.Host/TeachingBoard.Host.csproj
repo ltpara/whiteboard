@@ -1,0 +1,92 @@
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>TeachingBoard.Host</RootNamespace>
+    <AssemblyName>TeachingBoard.Host</AssemblyName>
+    <Version>1.0.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppConfig>App.config</AppConfig>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <ClassroomAiTranslationModelsDirectory Condition="'$(ClassroomAiTranslationModelsDirectory)' == ''">$(MSBuildProjectDirectory)/../.build/Models/Translation</ClassroomAiTranslationModelsDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Integration\**" />
+    <None Include="Integration\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SolidGeometry.Core\SolidGeometry.Core.csproj" />
+    <ProjectReference Include="..\SolidGeometry.Wpf\SolidGeometry.Wpf.csproj" />
+    <ProjectReference Include="..\FunctionGraph.Core\FunctionGraph.Core.csproj" />
+    <ProjectReference Include="..\FunctionGraph.Wpf\FunctionGraph.Wpf.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Core\ClassroomAi.Core.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Onnx\ClassroomAi.Onnx.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Sherpa\ClassroomAi.Sherpa.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Llm\ClassroomAi.Llm.csproj" />
+    <ProjectReference Include="..\ClassroomAi.ConsoleHost\ClassroomAi.ConsoleHost.csproj"
+                      ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\ClassroomAi.Windows\ClassroomAi.Windows.csproj" />
+    <ProjectReference Include="..\ClassroomAi.SystemSpeech\ClassroomAi.SystemSpeech.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Wpf\ClassroomAi.Wpf.csproj" />
+    <Compile Include="..\Whiteboard.App\OnnxSketchShapeClassifier.cs" Link="Recognition\OnnxSketchShapeClassifier.cs" />
+    <Compile Include="..\Whiteboard.App\OnnxMathFormulaRecognizer.cs" Link="Recognition\OnnxMathFormulaRecognizer.cs" />
+    <Compile Include="..\Whiteboard.App\Controls\SlideToClearBar.cs" Link="Controls\SlideToClearBar.cs" />
+    <None Include="..\Whiteboard.App\Assets\Models\sketch_shape_cnn.onnx"
+          Condition="Exists('..\Whiteboard.App\Assets\Models\sketch_shape_cnn.onnx')">
+      <Link>Assets\Models\sketch_shape_cnn.onnx</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <EmbeddedResource Include="..\Whiteboard.App\Data\EnglishDictionarySources.zip"
+                      Condition="Exists('..\Whiteboard.App\Data\EnglishDictionarySources.zip')">
+      <LogicalName>TeachingBoard.Host.Data.EnglishDictionarySources.zip</LogicalName>
+    </EmbeddedResource>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Speech" />
+  </ItemGroup>
+  <Target Name="CopyTutorHost" AfterTargets="Build">
+    <PropertyGroup>
+      <TutorHostDir>../ClassroomAi.ConsoleHost/bin/$(Configuration)/net10.0-windows/win-x64</TutorHostDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/ClassroomAi.ConsoleHost.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TutorHostFiles)" DestinationFolder="$(TargetDir)TutorHost/%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyClassroomAiTranslationModels" AfterTargets="Build"
+          Condition="Exists('$(ClassroomAiTranslationModelsDirectory)')">
+    <ItemGroup>
+      <ClassroomAiTranslationModelFile Include="$(ClassroomAiTranslationModelsDirectory)/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ClassroomAiTranslationModelFile)"
+          DestinationFiles="@(ClassroomAiTranslationModelFile->'$(TargetDir)Models/Translation/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyClassroomAiNativeDependencies" AfterTargets="Build"
+          Condition="'$(PlatformTarget)' == 'x64'">
+    <ItemGroup>
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime/1.32.0/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)tokenizers.dotnet.runtime.win-x64/1.4.1/runtimes/win-x64/native/*.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)org.k2fsa.sherpa.onnx.runtime.win-x64/2.0.4/runtimes/win-x64/native/sherpa-onnx-c-api.dll" />
+      <ClassroomAiNativeDependency Include="$(NuGetPackageRoot)vosk/0.3.38/build/lib/win-x64/*.dll" />
+      <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.cpu/0.30.0/LLamaSharpRuntimes/win-x64/native/**/*.dll">
+        <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </ClassroomAiLlmNativeDependency>
+      <ClassroomAiLlmNativeDependency Include="$(NuGetPackageRoot)llamasharp.backend.vulkan.windows/0.30.0/LLamaSharpRuntimes/win-x64/native/**/*.dll">
+        <Link>runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)</Link>
+      </ClassroomAiLlmNativeDependency>
+    </ItemGroup>
+    <Copy SourceFiles="@(ClassroomAiNativeDependency)" DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(ClassroomAiLlmNativeDependency)"
+          DestinationFiles="@(ClassroomAiLlmNativeDependency->'$(TargetDir)runtimes/win-x64/native/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+</Project>

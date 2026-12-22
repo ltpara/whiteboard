@@ -12,7 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorWindow
     {
@@ -345,7 +345,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error($"Offline WAV grading failed for '{path}'.", ex);
+                    ClassroomAiLog.Error($"Offline WAV grading failed for '{path}'.", ex);
                 }
             }
 

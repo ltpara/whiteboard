@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -9,6 +10,32 @@ namespace Whiteboard.App
 {
     public partial class App : Application
     {
+        private const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+
+        static App()
+        {
+            PreloadBundledNativeDll("onnxruntime_providers_shared.dll");
+            PreloadBundledNativeDll("onnxruntime.dll");
+        }
+
+        private static void PreloadBundledNativeDll(string fileName)
+        {
+            try
+            {
+                string fullPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, fileName);
+                if (File.Exists(fullPath))
+                {
+                    LoadLibraryEx(fullPath, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public App()
         {
             DispatcherUnhandledException += Application_DispatcherUnhandledException;

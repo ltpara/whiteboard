@@ -30,7 +30,9 @@
                       ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <ProjectReference Include="..\ClassroomAi.Windows\ClassroomAi.Windows.csproj" />
     <ProjectReference Include="..\ClassroomAi.SystemSpeech\ClassroomAi.SystemSpeech.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Wpf\ClassroomAi.Wpf.csproj" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
+    <Compile Include="..\TeachingBoard.Host\Integration\TeachingBoardLauncher.cs" Link="Integration\TeachingBoardLauncher.cs" />
     <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
     <EmbeddedResource Include="Data\EnglishDictionarySources.zip" />
     <EmbeddedResource Include="Data\PeriodicTableSources.zip" />

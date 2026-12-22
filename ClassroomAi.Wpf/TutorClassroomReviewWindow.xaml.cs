@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
     public partial class TutorClassroomReviewWindow : Window
     {
@@ -25,7 +25,7 @@ namespace Whiteboard.App
             _insertToWhiteboard = insertToWhiteboard;
             _customTitle = customTitle;
             InitializeComponent();
-            Loaded += (s, e) => WindowDockLayoutHelper.ClampDialogToWorkArea(this, Owner);
+            Loaded += (s, e) => TutorDockLayoutHelper.ClampDialogToWorkArea(this, Owner);
             PinToBoardButton.Visibility = _insertToWhiteboard != null ? Visibility.Visible : Visibility.Collapsed;
             PopulateDashboard();
         }

@@ -10,6 +10,7 @@
   <ItemGroup>
     <Reference Include="System.IO.Compression" />
     <ProjectReference Include="..\Whiteboard.App\Whiteboard.App.csproj" />
+    <ProjectReference Include="..\ClassroomAi.Wpf\ClassroomAi.Wpf.csproj" />
   </ItemGroup>
   <Target Name="CopyClassroomAiNativeDependencies" AfterTargets="Build"
           Condition="'$(PlatformTarget)' == 'x64'">

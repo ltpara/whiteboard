@@ -3,9 +3,9 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 
-namespace Whiteboard.App
+namespace ClassroomAi.Wpf
 {
-    internal sealed class TutorVoicePreset
+    public sealed class TutorVoicePreset
     {
         public int SpeakerId { get; }
         public string Name { get; }
@@ -21,7 +21,7 @@ namespace Whiteboard.App
         public override string ToString() => $"{Name} · {Description}";
     }
 
-    internal sealed class TutorVoiceSettings
+    public sealed class TutorVoiceSettings
     {
         public int SpeakerId { get; }
         public int ChineseSpeakerId { get; }
@@ -37,7 +37,7 @@ namespace Whiteboard.App
         }
     }
 
-    internal sealed class TutorVoiceSettingsStore
+    public sealed class TutorVoiceSettingsStore
     {
         // Kokoro v1.0 multi-lang official English speaker IDs (verified against model.int8.onnx metadata).
         // Default accent is British (Emma) so the Kokoro GB lexicon, the bundled British IPA dictionary
@@ -174,7 +174,7 @@ namespace Whiteboard.App
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Failed to read tutor voice settings.", ex);
+                    ClassroomAiLog.Error("Failed to read tutor voice settings.", ex);
                 }
             }
 
