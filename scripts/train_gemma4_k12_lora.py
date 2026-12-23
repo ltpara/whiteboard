@@ -41,6 +41,7 @@ from transformers import (
     AutoTokenizer,
     BitsAndBytesConfig,
     Trainer,
+    TrainerCallback,
     TrainingArguments,
 )
 
@@ -105,6 +106,8 @@ class JsonlSftDataset(Dataset):
         self.samples: List[tuple[str, str]] = []
         skipped_overlong = 0
         max_seen_len = 0
+        bos_overhead = 1 if self.bos_id is not None else 0
+        raw_pairs: List[tuple[str, str]] = []
         with jsonl_path.open("r", encoding="utf-8") as f:
             for line in f:
                 if not line.strip():
@@ -113,17 +116,23 @@ class JsonlSftDataset(Dataset):
                 prompt, target = format_gemma4_prompt_and_target(obj["messages"])
                 if not target:
                     continue
-                p_ids = tokenizer.encode(prompt, add_special_tokens=False)
-                t_ids = tokenizer.encode(target, add_special_tokens=False)
-                total_len = (1 if self.bos_id is not None else 0) + len(p_ids) + len(t_ids)
+                raw_pairs.append((prompt, target))
+                if limit is not None and len(raw_pairs) >= limit:
+                    break
+
+        chunk_size = 4096
+        for start in range(0, len(raw_pairs), chunk_size):
+            chunk = raw_pairs[start : start + chunk_size]
+            p_enc = tokenizer([p for p, _ in chunk], add_special_tokens=False)["input_ids"]
+            t_enc = tokenizer([t for _, t in chunk], add_special_tokens=False)["input_ids"]
+            for (prompt, target), p_ids, t_ids in zip(chunk, p_enc, t_enc):
+                total_len = bos_overhead + len(p_ids) + len(t_ids)
                 if total_len > max_seen_len:
                     max_seen_len = total_len
                 if total_len > max_seq_len:
                     skipped_overlong += 1
                     continue
                 self.samples.append((prompt, target))
-                if limit is not None and len(self.samples) >= limit:
-                    break
         print(
             f"Dataset {jsonl_path.name}: kept={len(self.samples):,}, skipped_over_{max_seq_len}={skipped_overlong}, max_seen_tok={max_seen_len}",
             flush=True,
@@ -288,6 +297,44 @@ def build_lora_config(rank: int, alpha: int, dropout: float) -> LoraConfig:
     )
 
 
+class WallClockStopCallback(TrainerCallback):
+    """Gracefully saves a checkpoint and stops training once the wall-clock budget expires."""
+
+    def __init__(self, deadline_monotonic: float):
+        self.deadline_monotonic = deadline_monotonic
+        self.stopped_early = False
+        self.stop_step = 0
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step > 0 and state.global_step < state.max_steps:
+            if time.monotonic() >= self.deadline_monotonic:
+                self.stopped_early = True
+                self.stop_step = state.global_step
+                control.should_save = True
+                control.should_training_stop = True
+                pct = 100.0 * state.global_step / max(1, state.max_steps)
+                print(
+                    f"\n[WallClockStop] Reached time budget at step {state.global_step}/{state.max_steps} ({pct:.1f}%). "
+                    f"Saving clean checkpoint and pausing...",
+                    flush=True,
+                )
+        return control
+
+
+def _latest_checkpoint_dir(stage_out_dir: pathlib.Path) -> Optional[pathlib.Path]:
+    if not stage_out_dir.exists():
+        return None
+    ckpts = []
+    for child in stage_out_dir.iterdir():
+        if child.is_dir() and child.name.startswith("checkpoint-"):
+            try:
+                step = int(child.name.split("-", 1)[1])
+                ckpts.append((step, child))
+            except ValueError:
+                pass
+    return max(ckpts, key=lambda x: x[0])[1] if ckpts else None
+
+
 def run_stage(
     stage_name: str,
     model_id: str,
@@ -306,10 +353,30 @@ def run_stage(
     smoke: bool,
     resume: bool,
     eval_steps_override: int = 0,
-) -> pathlib.Path:
+    max_hours: float = 0.0,
+) -> tuple[Optional[pathlib.Path], bool]:
     print(f"\n==================== {stage_name.upper()} ====================", flush=True)
-    print(f"Model: {model_id} | 4bit={use_4bit} | lr={lr} | epochs={epochs} | eff_bs={batch_size*grad_accum}", flush=True)
+    budget_str = f"{max_hours:.2f}h" if max_hours > 0 else "unlimited"
+    print(
+        f"Model: {model_id} | 4bit={use_4bit} | lr={lr} | epochs={epochs} | "
+        f"bs={batch_size}x{grad_accum} (eff={batch_size*grad_accum}) | max_seq={max_seq_len} | budget={budget_str}",
+        flush=True,
+    )
     stage_out_dir.mkdir(parents=True, exist_ok=True)
+    final_adapter = stage_out_dir / "final_adapter"
+
+    if resume and final_adapter.exists() and not smoke:
+        print(f"[{stage_name}] Already completed ({final_adapter} exists); skipping stage.", flush=True)
+        return final_adapter, True
+
+    latest_ckpt = _latest_checkpoint_dir(stage_out_dir) if resume else None
+    if resume and latest_ckpt is not None:
+        print(f"[{stage_name}] Resuming from checkpoint: {latest_ckpt}", flush=True)
+        resume_arg: object = str(latest_ckpt)
+    else:
+        if resume:
+            print(f"[{stage_name}] --resume set but no checkpoint found under {stage_out_dir}; starting from step 0.", flush=True)
+        resume_arg = None
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     if tokenizer.pad_token_id is None:
@@ -330,7 +397,14 @@ def run_stage(
         model = get_peft_model(model, lora_cfg)
     model.print_trainable_parameters()
 
-    eval_steps = 10 if smoke else (eval_steps_override if eval_steps_override > 0 else (400 if stage_name == "stage1" else 250))
+    if smoke:
+        eval_steps = 10
+    elif eval_steps_override > 0:
+        eval_steps = eval_steps_override
+    elif stage_name == "stage1":
+        eval_steps = 1000 if len(train_ds) >= 100_000 else 400
+    else:
+        eval_steps = 250
     save_steps = eval_steps
     max_steps = 20 if smoke else -1
     total_steps = max_steps if max_steps > 0 else max(1, int((len(train_ds) * epochs) // (batch_size * grad_accum)))
@@ -354,7 +428,7 @@ def run_stage(
         save_strategy="steps",
         save_steps=save_steps,
         save_total_limit=3,
-        load_best_model_at_end=True,
+        load_best_model_at_end=(max_hours <= 0),
         metric_for_best_model="eval_loss",
         greater_is_better=False,
         prediction_loss_only=True,
@@ -367,35 +441,67 @@ def run_stage(
         seed=20261222,
     )
 
+    callbacks: List[TrainerCallback] = []
+    wall_clock_cb: Optional[WallClockStopCallback] = None
+    if max_hours > 0:
+        wall_clock_cb = WallClockStopCallback(time.monotonic() + max_hours * 3600.0)
+        callbacks.append(wall_clock_cb)
+
     trainer = SelectiveLmHeadTrainer(
         model=model,
         args=args,
         train_dataset=train_ds,
         eval_dataset=val_ds,
         data_collator=AssistantOnlyCollator(tokenizer.pad_token_id),
+        callbacks=callbacks,
     )
 
     t0 = time.time()
-    train_result = trainer.train(resume_from_checkpoint=resume)
+    train_result = trainer.train(resume_from_checkpoint=resume_arg)
     elapsed = time.time() - t0
-    eval_metrics = trainer.evaluate()
+    peak_vram = round(torch.cuda.max_memory_allocated() / 1024**3, 2) if torch.cuda.is_available() else 0.0
 
-    final_adapter = stage_out_dir / "final_adapter"
+    if wall_clock_cb is not None and wall_clock_cb.stopped_early:
+        saved_ckpt = _latest_checkpoint_dir(stage_out_dir)
+        pct = 100.0 * trainer.state.global_step / max(1, trainer.state.max_steps)
+        pause_info = {
+            "stage": stage_name,
+            "status": "paused",
+            "global_step": trainer.state.global_step,
+            "max_steps": trainer.state.max_steps,
+            "progress_pct": round(pct, 2),
+            "session_elapsed_sec": round(elapsed, 1),
+            "peak_vram_gb": peak_vram,
+            "latest_checkpoint": str(saved_ckpt) if saved_ckpt else None,
+            "train_metrics": train_result.metrics,
+        }
+        (stage_out_dir / "pause_state.json").write_text(json.dumps(pause_info, indent=2), encoding="utf-8")
+        print(
+            f"[{stage_name}] PAUSED cleanly at step {trainer.state.global_step}/{trainer.state.max_steps} "
+            f"({pct:.1f}%) after {elapsed/60:.1f} min | peak VRAM={peak_vram} GB | ckpt={saved_ckpt}",
+            flush=True,
+        )
+        return None, False
+
+    eval_metrics = trainer.evaluate()
     trainer.model.save_pretrained(str(final_adapter))
     tokenizer.save_pretrained(str(final_adapter))
+    pause_file = stage_out_dir / "pause_state.json"
+    if pause_file.exists():
+        pause_file.unlink()
 
     summary = {
         "stage": stage_name,
         "model_id": model_id,
         "elapsed_sec": round(elapsed, 1),
-        "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1024**3, 2) if torch.cuda.is_available() else 0.0,
+        "peak_vram_gb": peak_vram,
         "train_metrics": train_result.metrics,
         "eval_metrics": eval_metrics,
         "adapter_path": str(final_adapter),
     }
     (stage_out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"[{stage_name}] DONE in {elapsed/60:.1f} min | peak VRAM={summary['peak_vram_gb']} GB | eval_loss={eval_metrics.get('eval_loss'):.4f}", flush=True)
-    return final_adapter
+    print(f"[{stage_name}] DONE in {elapsed/60:.1f} min | peak VRAM={peak_vram} GB | eval_loss={eval_metrics.get('eval_loss'):.4f}", flush=True)
+    return final_adapter, True
 
 
 def merge_adapter_to_bf16(model_id: str, adapter_dir: pathlib.Path, merged_out_dir: pathlib.Path) -> None:
@@ -429,25 +535,37 @@ def main() -> None:
     p.add_argument("--grad-accum", type=int, default=4)
     p.add_argument("--lora-r", type=int, default=16)
     p.add_argument("--lora-alpha", type=int, default=32)
-    default_s2 = DATA_ROOT / "stage2_k12_targeted.jsonl"
+    default_s1 = DATA_ROOT / "stage1_broad_train_clean.jsonl"
+    if not default_s1.exists():
+        default_s1 = DATA_ROOT / "stage1_broad_train.jsonl"
+    default_s2 = DATA_ROOT / "stage2_k12_targeted_clean.jsonl"
+    if not default_s2.exists():
+        default_s2 = DATA_ROOT / "stage2_k12_targeted.jsonl"
     if not default_s2.exists():
         default_s2 = DATA_ROOT / "stage2_k12_refine.jsonl"
-    p.add_argument("--stage1-file", type=pathlib.Path, default=DATA_ROOT / "stage1_broad_train.jsonl")
+    p.add_argument("--stage1-file", type=pathlib.Path, default=default_s1)
     p.add_argument("--stage2-file", type=pathlib.Path, default=default_s2)
     p.add_argument("--stage2-epochs", type=float, default=1.0)
     p.add_argument("--eval-steps", type=int, default=0)
+    p.add_argument(
+        "--max-hours",
+        type=float,
+        default=0.0,
+        help="Gracefully save checkpoint and pause after this many wall-clock hours (0 = unlimited). Combine with --resume for daily 8h runs.",
+    )
     p.add_argument("--bf16-full", action="store_true", help="Disable 4-bit QLoRA and train BF16 LoRA directly")
     p.add_argument("--smoke", action="store_true", help="Run a 20-step verification smoke test")
-    p.add_argument("--resume", action="store_true", help="Resume from latest checkpoint in stage output dir")
+    p.add_argument("--resume", action="store_true", help="Resume from latest checkpoint in stage output dir (safe if none exists yet)")
     args = p.parse_args()
 
     use_4bit = not args.bf16_full
     s1_dir = args.output_root / "stage1"
     s2_dir = args.output_root / "stage2"
     merged_dir = args.output_root / "merged_bf16"
+    session_start = time.monotonic()
 
     if args.stage in ("stage1", "both"):
-        run_stage(
+        _, s1_done = run_stage(
             stage_name="stage1",
             model_id=args.model_id,
             train_file=args.stage1_file,
@@ -465,9 +583,22 @@ def main() -> None:
             smoke=args.smoke,
             resume=args.resume,
             eval_steps_override=args.eval_steps,
+            max_hours=args.max_hours,
         )
+        if not s1_done:
+            return
 
     if args.stage in ("stage2", "both"):
+        remaining_hours = 0.0
+        if args.max_hours > 0:
+            remaining_hours = args.max_hours - (time.monotonic() - session_start) / 3600.0
+            if remaining_hours < 0.25 and not args.smoke:
+                print(
+                    f"\n[Session] Stage 1 finished with only {remaining_hours*60:.1f} min left in today's "
+                    f"{args.max_hours:.2f}h budget. Stopping cleanly; re-run tomorrow with --resume to run Stage 2.",
+                    flush=True,
+                )
+                return
         init_adapter = s1_dir / "final_adapter"
         if not init_adapter.exists():
             raise FileNotFoundError(f"Stage 1 adapter not found at {init_adapter}; run --stage stage1 first.")
@@ -489,6 +620,7 @@ def main() -> None:
             smoke=args.smoke,
             resume=args.resume,
             eval_steps_override=args.eval_steps,
+            max_hours=max(0.0, remaining_hours) if args.max_hours > 0 else 0.0,
         )
 
     if args.stage == "merge":
