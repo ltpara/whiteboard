@@ -46,6 +46,7 @@ namespace Whiteboard.App
         private BoardFunctionGraph _panStartGraph;
         private double _canvasScale = 1.0;
         private bool _placeToolbarBelow = true;
+        private bool _suppressSliderEvents;
 
         public FunctionGraphControl(BoardFunctionGraph graph, double width, double height, bool slidersEnabled = true)
         {
@@ -242,7 +243,11 @@ namespace Whiteboard.App
             {
                 string[] parameters = { "a", "b", "c" };
                 foreach (string name in parameters.Where(value => _plot.ParametersUsed.Contains(value)))
-                    paramPanel.Children.Add(CreateParameterRow(name, name, -5, 5, 0.1, ReadCoefficient(name), slidersEnabled));
+                {
+                    double cur = ReadCoefficient(name);
+                    double bound = FunctionFamilyAnalyzer.ComputeDefaultParameterBound(cur);
+                    paramPanel.Children.Add(CreateParameterRow(name, name, -bound, bound, 0.1, cur, slidersEnabled));
+                }
             }
             contentBlock.Children.Add(paramPanel);
 
@@ -681,10 +686,16 @@ namespace Whiteboard.App
         private FrameworkElement CreateParameterRow(
             string name, string displaySymbol, double min, double max, double step, double currentValue, bool enabled)
         {
+            double safeStep = step > 0 ? step : 0.1;
+            double safeMin = min < max ? min : -FunctionParameterSpec.DefaultBound;
+            double safeMax = min < max ? max : FunctionParameterSpec.DefaultBound;
+            if (currentValue < safeMin) safeMin = Math.Floor(currentValue - Math.Max(5.0, Math.Abs(currentValue) * 0.25));
+            if (currentValue > safeMax) safeMax = Math.Ceiling(currentValue + Math.Max(5.0, Math.Abs(currentValue) * 0.25));
+
             var row = new Grid { Margin = new Thickness(0, 3, 0, 3), Height = 26 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
 
             var label = new TextBlock
             {
@@ -702,18 +713,19 @@ namespace Whiteboard.App
             var slider = new Slider
             {
                 Tag = name,
-                Minimum = min,
-                Maximum = max,
-                SmallChange = step,
-                LargeChange = Math.Max(step * 5, 1),
-                TickFrequency = step,
-                IsSnapToTickEnabled = true,
+                Minimum = safeMin,
+                Maximum = safeMax,
+                SmallChange = safeStep,
+                LargeChange = Math.Max(safeStep * 5, (safeMax - safeMin) / 20.0),
+                TickFrequency = safeStep,
+                IsSnapToTickEnabled = false,
                 IsMoveToPointEnabled = true,
                 IsEnabled = enabled,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(2, 0, 2, 0)
+                Margin = new Thickness(2, 0, 4, 0),
+                ToolTip = $"拖动调节（范围：{Format(safeMin)} ~ {Format(safeMax)}）"
             };
-            slider.Value = Math.Max(min, Math.Min(max, currentValue));
+            slider.Value = Math.Max(safeMin, Math.Min(safeMax, currentValue));
             slider.ValueChanged += Slider_ValueChanged;
             slider.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent,
                 new MouseButtonEventHandler((sender, args) => BeginParameterAdjustment(name)), true);
@@ -728,31 +740,130 @@ namespace Whiteboard.App
             Grid.SetColumn(slider, 1);
             row.Children.Add(slider);
 
-            var value = new TextBlock
+            var valueBox = new TextBox
             {
                 Tag = "value:" + name,
-                Text = Format(slider.Value),
-                FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI"),
+                Text = Format(currentValue),
+                FontFamily = new FontFamily("Consolas, Segoe UI, Microsoft YaHei UI"),
                 FontSize = 11.5,
                 TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Height = 22,
+                Padding = new Thickness(3, 0, 3, 0),
+                Background = enabled ? new SolidColorBrush(Color.FromRgb(248, 250, 252)) : Brushes.Transparent,
+                BorderBrush = enabled ? new SolidColorBrush(Color.FromRgb(203, 213, 225)) : Brushes.Transparent,
+                BorderThickness = new Thickness(1),
+                IsReadOnly = !enabled,
+                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                ToolTip = "点击输入任意数值，超范围自动扩界"
             };
-            Grid.SetColumn(value, 2);
-            row.Children.Add(value);
+
+            Action commitBox = () =>
+            {
+                if (!enabled) return;
+                if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
+                {
+                    double clamped = Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude,
+                        Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, parsed));
+                    ApplyDirectParameterValue(name, clamped, slider, valueBox);
+                }
+                else
+                {
+                    valueBox.Text = Format(ReadCoefficient(name));
+                }
+            };
+
+            valueBox.PreviewMouseLeftButtonDown += (sender, args) =>
+            {
+                if (!enabled) return;
+                if (!valueBox.IsKeyboardFocusWithin)
+                {
+                    args.Handled = true;
+                    valueBox.Focus();
+                    valueBox.SelectAll();
+                }
+            };
+            valueBox.GotKeyboardFocus += (sender, args) => { if (enabled) valueBox.SelectAll(); };
+            valueBox.LostFocus += (sender, args) => commitBox();
+            valueBox.KeyDown += (sender, args) =>
+            {
+                if (!enabled) return;
+                if (args.Key == Key.Enter)
+                {
+                    commitBox();
+                    Keyboard.ClearFocus();
+                    args.Handled = true;
+                }
+                else if (args.Key == Key.Escape)
+                {
+                    valueBox.Text = Format(ReadCoefficient(name));
+                    Keyboard.ClearFocus();
+                    args.Handled = true;
+                }
+            };
+
+            Grid.SetColumn(valueBox, 2);
+            row.Children.Add(valueBox);
             return row;
+        }
+
+        private void ApplyDirectParameterValue(string name, double value, Slider slider, TextBox valueBox)
+        {
+            double current = ReadCoefficient(name);
+            if (Math.Abs(current - value) < 1e-6)
+            {
+                valueBox.Text = Format(current);
+                return;
+            }
+            BeginParameterAdjustment(name);
+            WriteCoefficient(name, value);
+            double actual = ReadCoefficient(name);
+            _suppressSliderEvents = true;
+            try
+            {
+                FunctionParameterSpec spec = _curveState?.Parameters?.FirstOrDefault(
+                    p => string.Equals(p.Name, name, StringComparison.Ordinal));
+                if (spec != null)
+                {
+                    if (spec.Minimum < slider.Minimum) slider.Minimum = spec.Minimum;
+                    if (spec.Maximum > slider.Maximum) slider.Maximum = spec.Maximum;
+                }
+                else
+                {
+                    double margin = Math.Max(5.0, Math.Abs(actual) * 0.25);
+                    if (actual < slider.Minimum) slider.Minimum = Math.Floor(actual - margin);
+                    if (actual > slider.Maximum) slider.Maximum = Math.Ceiling(actual + margin);
+                }
+                slider.LargeChange = Math.Max(slider.SmallChange * 5, (slider.Maximum - slider.Minimum) / 20.0);
+                slider.ToolTip = $"拖动调节（范围：{Format(slider.Minimum)} ~ {Format(slider.Maximum)}）";
+                slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, actual));
+            }
+            finally
+            {
+                _suppressSliderEvents = false;
+            }
+            valueBox.Text = Format(actual);
+            if (_formulaText != null) _formulaText.Text = FormatCurrentFormula();
+            _plot.SetGraph(_graph);
+            ParametersPreviewChanged?.Invoke(this, new FunctionGraphParameterChangedEventArgs(
+                _gestureStart, _graph, name));
+            EndParameterAdjustment();
         }
 
         private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (!(sender is Slider slider)) return;
+            if (_suppressSliderEvents || !(sender is Slider slider)) return;
             string name = slider.Tag as string;
             if (string.IsNullOrEmpty(name)) return;
+            double step = slider.TickFrequency > 0 ? slider.TickFrequency : 0.1;
+            double snapped = Math.Round(e.NewValue / step) * step;
+            if (Math.Abs(snapped) < 1e-6) snapped = 0;
             BeginParameterAdjustment(name);
-            WriteCoefficient(name, e.NewValue);
+            WriteCoefficient(name, snapped);
             var row = slider.Parent as Grid;
-            var valueText = row?.Children.OfType<TextBlock>().FirstOrDefault(item => (item.Tag as string) == "value:" + name);
-            if (valueText != null) valueText.Text = Format(e.NewValue);
+            var valueBox = row?.Children.OfType<TextBox>().FirstOrDefault(item => (item.Tag as string) == "value:" + name);
+            if (valueBox != null) valueBox.Text = Format(snapped);
             if (_formulaText != null) _formulaText.Text = FormatCurrentFormula();
             _plot.SetGraph(_graph);
             ParametersPreviewChanged?.Invoke(this, new FunctionGraphParameterChangedEventArgs(
@@ -808,7 +919,7 @@ namespace Whiteboard.App
         {
             if (_curveState != null)
             {
-                _curveState.SetParam(name, value);
+                _curveState.SetParamExpanding(name, value);
                 _graph.CurveStateJson = _curveState.ToJson();
                 if (_curveState.Family == FunctionFamily.Quadratic)
                 {
@@ -819,9 +930,10 @@ namespace Whiteboard.App
                 return;
             }
 
-            if (name == "a") _graph.CoefficientA = value;
-            else if (name == "b") _graph.CoefficientB = value;
-            else _graph.CoefficientC = value;
+            double clamped = ClampLegacyCoeff(value);
+            if (name == "a") _graph.CoefficientA = clamped;
+            else if (name == "b") _graph.CoefficientB = clamped;
+            else _graph.CoefficientC = clamped;
         }
 
         private static double ChooseSafeTick(double span, int targetTicks)
@@ -835,7 +947,7 @@ namespace Whiteboard.App
             return 10 * exp;
         }
 
-        private static double ClampLegacyCoeff(double v) => Math.Max(-5, Math.Min(5, v));
+        private static double ClampLegacyCoeff(double v) => Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude, Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, v));
 
         private static bool SameCoefficients(BoardFunctionGraph left, BoardFunctionGraph right) =>
             Math.Abs(left.CoefficientA - right.CoefficientA) < .000001 &&

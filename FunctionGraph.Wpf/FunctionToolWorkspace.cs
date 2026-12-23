@@ -45,7 +45,7 @@ namespace FunctionGraph.Wpf
         private readonly List<string> _formulaHistory = new List<string>();
         private readonly List<(Button Tile, string Expr)> _galleryTiles = new List<(Button, string)>();
         private readonly Dictionary<string, Slider> _paramSliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
-        private readonly Dictionary<string, TextBlock> _paramValueLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TextBox> _paramValueBoxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
 
         private InkCanvas _inkCanvas;
         private TextBlock _inkPlaceholderText;
@@ -75,6 +75,10 @@ namespace FunctionGraph.Wpf
         private TextBlock _headerStatusText;
         private Popup _historyPopup;
         private StackPanel _historyListPanel;
+        private Button _paramRangeButton;
+        private Popup _paramRangePopup;
+        private TextBox _rangeMinBox;
+        private TextBox _rangeMaxBox;
 
         private FunctionRecognitionCandidate _currentCandidate;
         private FunctionCurveState _activeCurve;
@@ -203,17 +207,50 @@ namespace FunctionGraph.Wpf
         public void SetActiveParameter(string parameterName, double value)
         {
             if (_activeCurve == null || string.IsNullOrWhiteSpace(parameterName)) return;
-            _activeCurve.SetParam(parameterName, value);
+            if (double.IsNaN(value) || double.IsInfinity(value)) return;
+            _activeCurve.SetParamExpanding(parameterName, value);
+            FunctionParameterSpec spec = _activeCurve.Parameters?.FirstOrDefault(
+                p => string.Equals(p.Name, parameterName, StringComparison.Ordinal));
+            double actual = spec != null ? spec.Value : _activeCurve.GetParam(parameterName);
             if (_paramSliders.TryGetValue(parameterName, out Slider slider))
             {
                 _suppressSliderEvents = true;
-                slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, value));
-                _suppressSliderEvents = false;
+                try
+                {
+                    if (spec != null)
+                    {
+                        if (spec.Minimum < slider.Minimum) slider.Minimum = spec.Minimum;
+                        if (spec.Maximum > slider.Maximum) slider.Maximum = spec.Maximum;
+                        double step = spec.Step > 0 ? spec.Step : 0.1;
+                        slider.LargeChange = Math.Max(step * 5, (slider.Maximum - slider.Minimum) / 20.0);
+                        slider.ToolTip = $"拖动调节（当前范围：{FormatNumber(slider.Minimum)} ~ {FormatNumber(slider.Maximum)}）";
+                    }
+                    else
+                    {
+                        if (actual < slider.Minimum) slider.Minimum = Math.Floor(actual - 5);
+                        if (actual > slider.Maximum) slider.Maximum = Math.Ceiling(actual + 5);
+                    }
+                    slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, actual));
+                }
+                finally
+                {
+                    _suppressSliderEvents = false;
+                }
             }
-            if (_paramValueLabels.TryGetValue(parameterName, out TextBlock lbl))
-                lbl.Text = FormatParamValue(parameterName, _activeCurve.GetParam(parameterName));
+            if (_paramValueBoxes.TryGetValue(parameterName, out TextBox box))
+                box.Text = FormatParamValue(parameterName, actual);
 
+            UpdateParameterRangeButtonLabel();
             UpdateLiveCurveVisuals();
+        }
+
+        public void SetActiveParameterRange(double minimum, double maximum)
+        {
+            if (_activeCurve == null || double.IsNaN(minimum) || double.IsInfinity(minimum) ||
+                double.IsNaN(maximum) || double.IsInfinity(maximum) || maximum <= minimum)
+                return;
+            _activeCurve.SetAllParameterRanges(minimum, maximum, preservePositiveFrequency: true);
+            RebuildParameterStudio();
         }
 
         public byte[] RenderPlotSnapshotPng(double dpiScale = 2.0)
@@ -905,12 +942,27 @@ namespace FunctionGraph.Wpf
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Parameter sliders
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Insight + Single Insert CTA
 
-            // Row 0: ② 动态参数调节 + 复位
+            // Row 0: ② 动态参数调节 + 范围切换 + 复位
             var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var headerActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            _paramRangeButton = CreateTinyButton("范围 ±20 ▾");
+            _paramRangeButton.Margin = new Thickness(0, 0, 6, 0);
+            _paramRangeButton.ToolTip = "调整参数滑块范围（也可在右侧数值框直接输入任意数值自动扩界）";
+            _paramRangePopup = BuildParameterRangePopup(_paramRangeButton);
+            _paramRangeButton.Click += (s, e) =>
+            {
+                SyncRangePopupInputs();
+                _paramRangePopup.IsOpen = !_paramRangePopup.IsOpen;
+            };
+            headerActions.Children.Add(_paramRangeButton);
+
             Button resetParamsBtn = CreateTinyButton("复位");
             resetParamsBtn.Click += (s, e) => ResetActiveParameters();
-            DockPanel.SetDock(resetParamsBtn, Dock.Right);
-            header.Children.Add(resetParamsBtn);
+            headerActions.Children.Add(resetParamsBtn);
+
+            DockPanel.SetDock(headerActions, Dock.Right);
+            header.Children.Add(headerActions);
 
             header.Children.Add(new TextBlock
             {
@@ -1250,16 +1302,208 @@ namespace FunctionGraph.Wpf
             _recognitionStatusText.Text = "已清空手写区，书写完成后自动识别并绘图";
         }
 
+        private Popup BuildParameterRangePopup(UIElement placementTarget)
+        {
+            var card = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 9, 10, 10),
+                Width = 250,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = Color.FromRgb(15, 23, 42),
+                    BlurRadius = 14,
+                    ShadowDepth = 3,
+                    Opacity = 0.14
+                }
+            };
+
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = "快速切换滑块范围",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            var presetRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            double[] presetBounds = { 5, 10, 20, 50, 100 };
+            foreach (double b in presetBounds)
+            {
+                double boundVal = b;
+                Button chip = CreateTinyButton("±" + boundVal.ToString("0", CultureInfo.InvariantCulture));
+                chip.Margin = new Thickness(0, 0, 4, 4);
+                chip.Padding = new Thickness(7, 2, 7, 2);
+                chip.Click += (s, e) =>
+                {
+                    SetActiveParameterRange(-boundVal, boundVal);
+                    if (_paramRangePopup != null) _paramRangePopup.IsOpen = false;
+                };
+                presetRow.Children.Add(chip);
+            }
+            stack.Children.Add(presetRow);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "自定义范围（最小 ~ 最大）",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+
+            var customRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            customRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            customRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            customRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            customRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _rangeMinBox = new TextBox
+            {
+                Height = 26,
+                Padding = new Thickness(5, 2, 5, 2),
+                FontSize = 12,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1)
+            };
+            Grid.SetColumn(_rangeMinBox, 0);
+            customRow.Children.Add(_rangeMinBox);
+
+            var tilde = new TextBlock
+            {
+                Text = "~",
+                Margin = new Thickness(5, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
+            };
+            Grid.SetColumn(tilde, 1);
+            customRow.Children.Add(tilde);
+
+            _rangeMaxBox = new TextBox
+            {
+                Height = 26,
+                Padding = new Thickness(5, 2, 5, 2),
+                FontSize = 12,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1)
+            };
+            Grid.SetColumn(_rangeMaxBox, 2);
+            customRow.Children.Add(_rangeMaxBox);
+
+            Button applyBtn = CreatePrimaryButton("应用");
+            applyBtn.Height = 26;
+            applyBtn.Padding = new Thickness(9, 2, 9, 2);
+            applyBtn.FontSize = 11.5;
+            applyBtn.Margin = new Thickness(6, 0, 0, 0);
+            Action applyCustomRange = () =>
+            {
+                if (FunctionFamilyAnalyzer.TryParseParameterValue(_rangeMinBox.Text, out double minV) &&
+                    FunctionFamilyAnalyzer.TryParseParameterValue(_rangeMaxBox.Text, out double maxV) &&
+                    maxV > minV)
+                {
+                    SetActiveParameterRange(minV, maxV);
+                    if (_paramRangePopup != null) _paramRangePopup.IsOpen = false;
+                }
+            };
+            applyBtn.Click += (s, e) => applyCustomRange();
+            KeyEventHandler onRangeKey = (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    applyCustomRange();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape && _paramRangePopup != null)
+                {
+                    _paramRangePopup.IsOpen = false;
+                    e.Handled = true;
+                }
+            };
+            _rangeMinBox.KeyDown += onRangeKey;
+            _rangeMaxBox.KeyDown += onRangeKey;
+
+            Grid.SetColumn(applyBtn, 3);
+            customRow.Children.Add(applyBtn);
+            stack.Children.Add(customRow);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = "提示：也可在右侧数值框直接输入任意数值，超范围时自动扩界。",
+                FontSize = 10.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            card.Child = stack;
+            return new Popup
+            {
+                PlacementTarget = placementTarget,
+                Placement = PlacementMode.Bottom,
+                StaysOpen = false,
+                AllowsTransparency = true,
+                Child = card
+            };
+        }
+
+        private void SyncRangePopupInputs()
+        {
+            if (_rangeMinBox == null || _rangeMaxBox == null) return;
+            var (minV, maxV) = GetRepresentativeParameterRange();
+            _rangeMinBox.Text = minV.ToString("0.##", CultureInfo.InvariantCulture);
+            _rangeMaxBox.Text = maxV.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        private (double Min, double Max) GetRepresentativeParameterRange()
+        {
+            List<FunctionParameterSpec> specs = _activeCurve?.Parameters;
+            if (specs == null || specs.Count == 0)
+                return (-FunctionParameterSpec.DefaultBound, FunctionParameterSpec.DefaultBound);
+            List<FunctionParameterSpec> candidates = specs
+                .Where(p => p != null && p.Name != "w" && p.Name != "p" && p.Maximum > p.Minimum)
+                .ToList();
+            if (candidates.Count == 0)
+                candidates = specs.Where(p => p != null && p.Maximum > p.Minimum).ToList();
+            if (candidates.Count == 0)
+                return (-FunctionParameterSpec.DefaultBound, FunctionParameterSpec.DefaultBound);
+            return (candidates.Min(p => p.Minimum), candidates.Max(p => p.Maximum));
+        }
+
+        private void UpdateParameterRangeButtonLabel()
+        {
+            if (_paramRangeButton == null) return;
+            List<FunctionParameterSpec> specs = _activeCurve?.Parameters;
+            bool hasParams = specs != null && specs.Count > 0;
+            _paramRangeButton.Visibility = hasParams ? Visibility.Visible : Visibility.Collapsed;
+            if (!hasParams) return;
+
+            var (minV, maxV) = GetRepresentativeParameterRange();
+            if (Math.Abs(minV + maxV) < 1e-6 && maxV > 0)
+                _paramRangeButton.Content = $"范围 ±{FormatNumber(maxV)} ▾";
+            else
+                _paramRangeButton.Content = $"范围 {FormatNumber(minV)}~{FormatNumber(maxV)} ▾";
+        }
+
         private void RebuildParameterStudio()
         {
             _parameterRowsPanel.Children.Clear();
             _paramSliders.Clear();
-            _paramValueLabels.Clear();
+            _paramValueBoxes.Clear();
 
             if (_activeCurve == null)
             {
                 _mathInsightText.Text = "手写函数或选择右侧模板后，将自动绘图并在此调参。";
                 if (_insertButton != null) _insertButton.IsEnabled = false;
+                UpdateParameterRangeButtonLabel();
                 return;
             }
 
@@ -1289,21 +1533,35 @@ namespace FunctionGraph.Wpf
                 }
             }
 
+            UpdateParameterRangeButtonLabel();
             UpdateLiveCurveVisuals();
         }
 
         private UIElement BuildParameterRow(FunctionParameterSpec spec, Color accentColor)
         {
+            double step = spec.Step > 0 ? spec.Step : 0.1;
             double currentVal = _activeCurve.GetParam(spec.Name, spec.DefaultValue);
-            double minVal = Math.Min(spec.Minimum, currentVal - spec.Step * 4);
-            double maxVal = Math.Max(spec.Maximum, currentVal + spec.Step * 4);
+            double minVal = spec.Minimum;
+            double maxVal = spec.Maximum;
+            if (maxVal <= minVal)
+            {
+                double fallbackBound = FunctionParameterSpec.ComputeDefaultBound(currentVal);
+                minVal = -fallbackBound;
+                maxVal = fallbackBound;
+            }
+            if (currentVal < minVal)
+                minVal = Math.Floor(currentVal - Math.Max(5.0, step * 10));
+            if (currentVal > maxVal)
+                maxVal = Math.Ceiling(currentVal + Math.Max(5.0, step * 10));
+            spec.Minimum = minVal;
+            spec.Maximum = maxVal;
 
             var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
 
             var labelStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             labelStack.Children.Add(new TextBlock
@@ -1338,13 +1596,15 @@ namespace FunctionGraph.Wpf
                 Minimum = minVal,
                 Maximum = maxVal,
                 Value = currentVal,
-                SmallChange = spec.Step,
-                LargeChange = spec.Step * 5,
-                TickFrequency = spec.Step,
-                IsSnapToTickEnabled = true,
+                SmallChange = step,
+                LargeChange = Math.Max(step * 5, (maxVal - minVal) / 20.0),
+                TickFrequency = step,
+                IsSnapToTickEnabled = false,
+                IsMoveToPointEnabled = true,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(5, 0, 5, 0),
-                Height = 26
+                Height = 26,
+                ToolTip = $"拖动调节（当前范围：{FormatNumber(minVal)} ~ {FormatNumber(maxVal)}）"
             };
             Grid.SetColumn(slider, 2);
             row.Children.Add(slider);
@@ -1353,37 +1613,98 @@ namespace FunctionGraph.Wpf
             Grid.SetColumn(plusBtn, 3);
             row.Children.Add(plusBtn);
 
-            var valueText = new TextBlock
+            var valueBox = new TextBox
             {
                 Text = FormatParamValue(spec.Name, currentVal),
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4, 1, 4, 1),
+                Height = 24,
                 TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 2, 0)
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 0, 0),
+                ToolTip = "点击输入任意数值（支持分数或 π，超出当前范围时自动扩界）"
             };
-            Grid.SetColumn(valueText, 4);
-            row.Children.Add(valueText);
+            Grid.SetColumn(valueBox, 4);
+            row.Children.Add(valueBox);
 
             _paramSliders[spec.Name] = slider;
-            _paramValueLabels[spec.Name] = valueText;
+            _paramValueBoxes[spec.Name] = valueBox;
 
             string pName = spec.Name;
-            double step = spec.Step;
             slider.ValueChanged += (s, e) =>
             {
                 if (_suppressSliderEvents || _activeCurve == null) return;
                 double v = Math.Round(e.NewValue / step) * step;
                 if (Math.Abs(v) < 1e-6) v = 0;
-                _activeCurve.SetParam(pName, v);
-                valueText.Text = FormatParamValue(pName, v);
+                _activeCurve.SetParamExpanding(pName, v);
+                valueBox.Text = FormatParamValue(pName, v);
                 UpdateLiveCurveVisuals();
             };
 
-            minusBtn.Click += (s, e) => slider.Value = Math.Max(slider.Minimum, Math.Round((slider.Value - step) / step) * step);
-            plusBtn.Click += (s, e) => slider.Value = Math.Min(slider.Maximum, Math.Round((slider.Value + step) / step) * step);
+            Action commitBoxValue = () =>
+            {
+                if (_activeCurve == null) return;
+                if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
+                {
+                    SetActiveParameter(pName, parsed);
+                }
+                else
+                {
+                    valueBox.Text = FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue));
+                }
+            };
+
+            valueBox.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (!valueBox.IsKeyboardFocusWithin)
+                {
+                    e.Handled = true;
+                    valueBox.Focus();
+                    valueBox.SelectAll();
+                }
+            };
+            valueBox.GotKeyboardFocus += (s, e) => valueBox.SelectAll();
+            valueBox.LostFocus += (s, e) => commitBoxValue();
+            valueBox.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    commitBoxValue();
+                    Keyboard.ClearFocus();
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    if (_activeCurve != null)
+                        valueBox.Text = FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue));
+                    Keyboard.ClearFocus();
+                    e.Handled = true;
+                }
+            };
+
+            minusBtn.Click += (s, e) =>
+            {
+                if (_activeCurve == null) return;
+                double cur = _activeCurve.GetParam(pName, spec.DefaultValue);
+                double next = Math.Round((cur - step) / step) * step;
+                if (Math.Abs(next) < 1e-6) next = 0;
+                SetActiveParameter(pName, next);
+            };
+            plusBtn.Click += (s, e) =>
+            {
+                if (_activeCurve == null) return;
+                double cur = _activeCurve.GetParam(pName, spec.DefaultValue);
+                double next = Math.Round((cur + step) / step) * step;
+                if (Math.Abs(next) < 1e-6) next = 0;
+                SetActiveParameter(pName, next);
+            };
 
             if (string.Equals(spec.Name, "p", StringComparison.Ordinal) && _activeCurve?.Family == FunctionFamily.Trigonometric)
             {
@@ -1436,13 +1757,10 @@ namespace FunctionGraph.Wpf
         private void ResetActiveParameters()
         {
             if (_activeCurve == null) return;
+            if (_paramRangePopup != null) _paramRangePopup.IsOpen = false;
             _activeCurve.ResetParameters();
-            List<FunctionParameterSpec> specs = _activeCurve.Parameters ?? new List<FunctionParameterSpec>();
-            foreach (FunctionParameterSpec spec in specs)
-            {
-                SetActiveParameter(spec.Name, spec.DefaultValue);
-            }
-            UpdateLiveCurveVisuals();
+            RebuildParameterStudio();
+            SyncRangePopupInputs();
             _plotCanvas.ResetViewportForActiveCurve();
             SyncToggleButtons();
         }
@@ -1462,15 +1780,18 @@ namespace FunctionGraph.Wpf
                         double val = spec.Value;
                         if (_paramSliders.TryGetValue(spec.Name, out Slider slider))
                         {
+                            if (spec.Minimum < slider.Minimum) slider.Minimum = spec.Minimum;
+                            if (spec.Maximum > slider.Maximum) slider.Maximum = spec.Maximum;
                             if (val < slider.Minimum)
-                                slider.Minimum = Math.Floor(val - spec.Step * 10);
+                                slider.Minimum = Math.Floor(val - Math.Max(5.0, spec.Step * 10));
                             if (val > slider.Maximum)
-                                slider.Maximum = Math.Ceiling(val + spec.Step * 10);
+                                slider.Maximum = Math.Ceiling(val + Math.Max(5.0, spec.Step * 10));
+                            slider.ToolTip = $"拖动调节（当前范围：{FormatNumber(slider.Minimum)} ~ {FormatNumber(slider.Maximum)}）";
                             slider.Value = val;
                         }
-                        if (_paramValueLabels.TryGetValue(spec.Name, out TextBlock lbl))
+                        if (_paramValueBoxes.TryGetValue(spec.Name, out TextBox box))
                         {
-                            lbl.Text = FormatParamValue(spec.Name, val);
+                            box.Text = FormatParamValue(spec.Name, val);
                         }
                     }
                 }
@@ -1480,6 +1801,7 @@ namespace FunctionGraph.Wpf
                 }
             }
 
+            UpdateParameterRangeButtonLabel();
             string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
             _printedFormulaView.Formula = printed;
             if (_manualFormulaBox != null)

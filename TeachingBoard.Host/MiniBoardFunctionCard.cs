@@ -23,7 +23,7 @@ namespace TeachingBoard.Host
         private readonly Border _sideBorder;
         private readonly Button _curveDragToggleButton;
         private readonly Dictionary<string, Slider> _sliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
-        private readonly Dictionary<string, TextBlock> _valueLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TextBox> _valueBoxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
         private FunctionCurveState _curve;
         private bool _isDark;
         private bool _suppressSliderEvents;
@@ -185,7 +185,7 @@ namespace TeachingBoard.Host
         {
             _slidersPanel.Children.Clear();
             _sliders.Clear();
-            _valueLabels.Clear();
+            _valueBoxes.Clear();
             List<FunctionParameterSpec> parameters = _curve.Parameters;
             if (parameters == null || parameters.Count == 0)
             {
@@ -202,51 +202,127 @@ namespace TeachingBoard.Host
             foreach (FunctionParameterSpec param in parameters)
             {
                 string key = param.Name;
+                double step = param.Step > 0 ? param.Step : 0.1;
                 var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
 
                 var labelDock = new DockPanel();
-                var valueText = new TextBlock
+                var valueBox = new TextBox
                 {
                     Text = param.Value.ToString("0.##", CultureInfo.InvariantCulture),
+                    FontFamily = new FontFamily("Consolas, Segoe UI"),
                     FontSize = 12,
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(37, 99, 235))
+                    Width = 58,
+                    Height = 22,
+                    Padding = new Thickness(4, 0, 4, 0),
+                    TextAlignment = TextAlignment.Right,
+                    VerticalContentAlignment = VerticalAlignment.Center,
+                    Foreground = _isDark ? new SolidColorBrush(Color.FromRgb(125, 211, 252)) : new SolidColorBrush(Color.FromRgb(37, 99, 235)),
+                    Background = _isDark ? new SolidColorBrush(Color.FromRgb(30, 41, 59)) : new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                    BorderBrush = _isDark ? new SolidColorBrush(Color.FromRgb(71, 85, 105)) : new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                    BorderThickness = new Thickness(1),
+                    ToolTip = "点击输入任意数值，超范围自动扩界"
                 };
-                DockPanel.SetDock(valueText, Dock.Right);
-                labelDock.Children.Add(valueText);
+                DockPanel.SetDock(valueBox, Dock.Right);
+                labelDock.Children.Add(valueBox);
                 labelDock.Children.Add(new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(param.DisplaySymbol) ? key : param.DisplaySymbol,
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
                     Foreground = _isDark ? Brushes.White : new SolidColorBrush(Color.FromRgb(51, 65, 85))
                 });
                 row.Children.Add(labelDock);
 
-                double min = param.Minimum < param.Maximum ? param.Minimum : -10;
-                double max = param.Minimum < param.Maximum ? param.Maximum : 10;
-                if (param.Value < min) min = Math.Floor(param.Value - 2);
-                if (param.Value > max) max = Math.Ceiling(param.Value + 2);
+                double min = param.Minimum < param.Maximum ? param.Minimum : -FunctionParameterSpec.DefaultBound;
+                double max = param.Minimum < param.Maximum ? param.Maximum : FunctionParameterSpec.DefaultBound;
+                if (param.Value < min) min = Math.Floor(param.Value - Math.Max(5.0, Math.Abs(param.Value) * 0.25));
+                if (param.Value > max) max = Math.Ceiling(param.Value + Math.Max(5.0, Math.Abs(param.Value) * 0.25));
+                param.Minimum = min;
+                param.Maximum = max;
                 var slider = new Slider
                 {
                     Minimum = min,
                     Maximum = max,
                     Value = Math.Max(min, Math.Min(max, param.Value)),
-                    TickFrequency = param.Step > 0 ? param.Step : 0.1,
-                    IsSnapToTickEnabled = param.Step > 0,
-                    Margin = new Thickness(0, 3, 0, 0)
+                    SmallChange = step,
+                    LargeChange = Math.Max(step * 5, (max - min) / 20.0),
+                    TickFrequency = step,
+                    IsSnapToTickEnabled = false,
+                    IsMoveToPointEnabled = true,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    ToolTip = $"拖动调节（范围：{min:0.##} ~ {max:0.##}）"
                 };
                 _sliders[key] = slider;
-                _valueLabels[key] = valueText;
+                _valueBoxes[key] = valueBox;
                 slider.ValueChanged += (s, e) =>
                 {
                     if (_suppressSliderEvents) return;
-                    double v = Math.Round(e.NewValue, 3);
+                    double v = Math.Round(e.NewValue / step) * step;
+                    if (Math.Abs(v) < 1e-6) v = 0;
                     _curve.SetParamExpanding(key, v);
-                    valueText.Text = v.ToString("0.##", CultureInfo.InvariantCulture);
+                    valueBox.Text = v.ToString("0.##", CultureInfo.InvariantCulture);
                     _plot.RefreshPlot();
                     UpdateFormulaLabel();
                 };
+
+                Action commitBox = () =>
+                {
+                    if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
+                    {
+                        _curve.SetParamExpanding(key, parsed);
+                        double actual = _curve.GetParam(key, parsed);
+                        _suppressSliderEvents = true;
+                        try
+                        {
+                            if (param.Minimum < slider.Minimum) slider.Minimum = param.Minimum;
+                            if (param.Maximum > slider.Maximum) slider.Maximum = param.Maximum;
+                            slider.LargeChange = Math.Max(step * 5, (slider.Maximum - slider.Minimum) / 20.0);
+                            slider.ToolTip = $"拖动调节（范围：{slider.Minimum:0.##} ~ {slider.Maximum:0.##}）";
+                            slider.Value = Math.Max(slider.Minimum, Math.Min(slider.Maximum, actual));
+                        }
+                        finally
+                        {
+                            _suppressSliderEvents = false;
+                        }
+                        valueBox.Text = actual.ToString("0.##", CultureInfo.InvariantCulture);
+                        _plot.RefreshPlot();
+                        UpdateFormulaLabel();
+                    }
+                    else
+                    {
+                        valueBox.Text = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
+                    }
+                };
+
+                valueBox.PreviewMouseLeftButtonDown += (s, e) =>
+                {
+                    if (!valueBox.IsKeyboardFocusWithin)
+                    {
+                        e.Handled = true;
+                        valueBox.Focus();
+                        valueBox.SelectAll();
+                    }
+                };
+                valueBox.GotKeyboardFocus += (s, e) => valueBox.SelectAll();
+                valueBox.LostFocus += (s, e) => commitBox();
+                valueBox.KeyDown += (s, e) =>
+                {
+                    if (e.Key == Key.Enter)
+                    {
+                        commitBox();
+                        Keyboard.ClearFocus();
+                        e.Handled = true;
+                    }
+                    else if (e.Key == Key.Escape)
+                    {
+                        valueBox.Text = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
+                        Keyboard.ClearFocus();
+                        e.Handled = true;
+                    }
+                };
+
                 row.Children.Add(slider);
                 _slidersPanel.Children.Add(row);
             }
@@ -265,15 +341,18 @@ namespace TeachingBoard.Host
                         if (_sliders.TryGetValue(spec.Name, out Slider slider))
                         {
                             double step = spec.Step > 0 ? spec.Step : 0.1;
+                            if (spec.Minimum < slider.Minimum) slider.Minimum = spec.Minimum;
+                            if (spec.Maximum > slider.Maximum) slider.Maximum = spec.Maximum;
                             if (spec.Value < slider.Minimum)
-                                slider.Minimum = Math.Floor(spec.Value - step * 10);
+                                slider.Minimum = Math.Floor(spec.Value - Math.Max(5.0, step * 10));
                             if (spec.Value > slider.Maximum)
-                                slider.Maximum = Math.Ceiling(spec.Value + step * 10);
+                                slider.Maximum = Math.Ceiling(spec.Value + Math.Max(5.0, step * 10));
+                            slider.ToolTip = $"拖动调节（范围：{slider.Minimum:0.##} ~ {slider.Maximum:0.##}）";
                             slider.Value = spec.Value;
                         }
-                        if (_valueLabels.TryGetValue(spec.Name, out TextBlock lbl))
+                        if (_valueBoxes.TryGetValue(spec.Name, out TextBox box))
                         {
-                            lbl.Text = spec.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                            box.Text = spec.Value.ToString("0.##", CultureInfo.InvariantCulture);
                         }
                     }
                 }

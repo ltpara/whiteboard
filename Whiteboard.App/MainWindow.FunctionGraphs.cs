@@ -189,7 +189,7 @@ namespace Whiteboard.App
             }
         }
 
-        private static double ClampLegacy(double v) => Math.Max(-5, Math.Min(5, v));
+        private static double ClampLegacy(double v) => Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude, Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, v));
 
         private void AddFunctionGraph_Click(object sender, RoutedEventArgs e)
         {

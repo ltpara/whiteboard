@@ -32,6 +32,9 @@ namespace FunctionGraph.Core.Tests
             Console.WriteLine("7. NestedTrigVariantsCompoundFallbackAndLargeViewportSafety...");
             NestedTrigVariantsCompoundFallbackAndLargeViewportSafety();
 
+            Console.WriteLine("8. ParameterRangeExpansionAndReset...");
+            ParameterRangeExpansionAndReset();
+
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
         }
@@ -201,6 +204,45 @@ namespace FunctionGraph.Core.Tests
             var twoThirdsEval = FunctionFamilyAnalyzer.CompileCurveEvaluator(twoThirdsCurve);
             AssertNear(twoThirdsEval(-8.0), 4.0, "(-8)^(2/3) = 4");
             AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(twoThirdsCurve, -8.0), 4.0, "EvaluateCurve (-8)^(2/3)");
+        }
+
+        private static void ParameterRangeExpansionAndReset()
+        {
+            FunctionCurveState cubic = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^3 + x^2 + x + 1");
+            Assert(cubic.Parameters.Count == 4, "Cubic should have a, b, c, d parameters.");
+            foreach (FunctionParameterSpec p in cubic.Parameters)
+            {
+                AssertNear(p.Minimum, -20.0, $"Default min for {p.Name}");
+                AssertNear(p.Maximum, 20.0, $"Default max for {p.Name}");
+            }
+
+            cubic.SetAllParameterRanges(-100, 100);
+            cubic.SetParamExpanding("a", 10000);
+            FunctionParameterSpec aSpec = cubic.Parameters.First(p => p.Name == "a");
+            AssertNear(aSpec.Value, 10000.0, "Expanded a value");
+            Assert(aSpec.Maximum >= 10000.0, "Expanded a maximum should include 10000.");
+
+            cubic.ResetParameters();
+            foreach (FunctionParameterSpec p in cubic.Parameters)
+            {
+                AssertNear(p.Value, 1.0, $"Reset value for {p.Name}");
+                AssertNear(p.Minimum, -20.0, $"Reset min for {p.Name}");
+                AssertNear(p.Maximum, 20.0, $"Reset max for {p.Name}");
+            }
+
+            FunctionCurveState trig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(x)");
+            trig.SetAllParameterRanges(-50, 50);
+            trig.SetParamExpanding("A", 80);
+            trig.ResetParameters();
+            FunctionParameterSpec amp = trig.Parameters.First(p => p.Name == "A");
+            FunctionParameterSpec omega = trig.Parameters.First(p => p.Name == "w");
+            FunctionParameterSpec phi = trig.Parameters.First(p => p.Name == "p");
+            AssertNear(amp.Minimum, -20.0, "Reset trig A min");
+            AssertNear(amp.Maximum, 20.0, "Reset trig A max");
+            AssertNear(omega.Minimum, 0.1, "Reset trig w min");
+            AssertNear(omega.Maximum, 20.0, "Reset trig w max");
+            AssertNear(phi.Minimum, -6.3, "Reset trig p min");
+            AssertNear(phi.Maximum, 6.3, "Reset trig p max");
         }
 
         private static void Assert(bool condition, string message)

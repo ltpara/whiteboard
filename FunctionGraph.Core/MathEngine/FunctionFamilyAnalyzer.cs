@@ -97,6 +97,7 @@ namespace FunctionGraph.Core.MathEngine
             foreach (string p in expr.ParametersUsed)
             {
                 double def = (p == "a" || p == "k" || p == "A" || p == "w") ? 1.0 : 0.0;
+                double bound = ComputeDefaultParameterBound(def);
                 generalParams.Add(new FunctionParameterSpec
                 {
                     Name = p,
@@ -104,8 +105,8 @@ namespace FunctionGraph.Core.MathEngine
                     Description = "参数 " + p,
                     Value = def,
                     DefaultValue = def,
-                    Minimum = -6,
-                    Maximum = 6,
+                    Minimum = -bound,
+                    Maximum = bound,
                     Step = 0.1
                 });
             }
@@ -142,6 +143,55 @@ namespace FunctionGraph.Core.MathEngine
             return true;
         }
 
+        public static double ComputeDefaultParameterBound(double initialValue, double defaultBound = FunctionParameterSpec.DefaultBound)
+        {
+            return FunctionParameterSpec.ComputeDefaultBound(initialValue, defaultBound);
+        }
+
+        public static bool TryParseParameterValue(string rawText, out double value)
+        {
+            value = 0;
+            if (string.IsNullOrWhiteSpace(rawText)) return false;
+
+            string normalized = rawText.Trim()
+                .Replace('−', '-')
+                .Replace('–', '-')
+                .Replace('—', '-')
+                .Replace('－', '-')
+                .Replace('＋', '+')
+                .Replace('，', '.')
+                .Replace(" ", string.Empty);
+
+            if (double.TryParse(normalized, NumberStyles.Float, CultureInfo.InvariantCulture, out double direct))
+            {
+                if (double.IsNaN(direct) || double.IsInfinity(direct)) return false;
+                if (Math.Abs(direct) > FunctionParameterSpec.MaximumParameterMagnitude) return false;
+                value = Math.Abs(direct) < 1e-9 ? 0.0 : direct;
+                return true;
+            }
+
+            try
+            {
+                MathFunctionExpression expr = MathFunctionExpression.Parse(normalized);
+                if (expr.ParametersUsed.Count > 0) return false;
+                // Ensure the expression is constant (does not depend on variable x)
+                double v0 = expr.Evaluate(0.0);
+                double v1 = expr.Evaluate(1.234567);
+                if (double.IsNaN(v0) || double.IsInfinity(v0) || double.IsNaN(v1) || double.IsInfinity(v1))
+                    return false;
+                if (Math.Abs(v0 - v1) > 1e-7)
+                    return false;
+                if (Math.Abs(v0) > FunctionParameterSpec.MaximumParameterMagnitude)
+                    return false;
+                value = Math.Abs(v0) < 1e-9 ? 0.0 : v0;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static FunctionCurveState BuildCubicCurve(double a, double b, double c, double d, string colorHex = "#FF2563EB")
         {
             double ra = RoundParam(a);
@@ -152,27 +202,27 @@ namespace FunctionGraph.Core.MathEngine
             var parameters = new List<FunctionParameterSpec>();
             var exprTerms = new List<string>();
 
-            double aBound = Math.Max(5, Math.Ceiling(Math.Abs(ra) + 2));
+            double aBound = ComputeDefaultParameterBound(ra);
             parameters.Add(new FunctionParameterSpec { Name = "a", DisplaySymbol = "a", Description = "三次项系数", Value = ra, DefaultValue = ra, Minimum = -aBound, Maximum = aBound, Step = 0.1 });
             exprTerms.Add("a*x^3");
 
             if (Math.Abs(rb) > 1e-6)
             {
-                double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
+                double bBound = ComputeDefaultParameterBound(rb);
                 parameters.Add(new FunctionParameterSpec { Name = "b", DisplaySymbol = "b", Description = "二次项系数", Value = rb, DefaultValue = rb, Minimum = -bBound, Maximum = bBound, Step = 0.1 });
                 exprTerms.Add("b*x^2");
             }
 
             if (Math.Abs(rc) > 1e-6)
             {
-                double cBound = Math.Max(6, Math.Ceiling(Math.Abs(rc) + 2));
+                double cBound = ComputeDefaultParameterBound(rc);
                 parameters.Add(new FunctionParameterSpec { Name = "c", DisplaySymbol = "c", Description = "一次项系数", Value = rc, DefaultValue = rc, Minimum = -cBound, Maximum = cBound, Step = 0.1 });
                 exprTerms.Add("c*x");
             }
 
             if (Math.Abs(rd) > 1e-6)
             {
-                double dBound = Math.Max(6, Math.Ceiling(Math.Abs(rd) + 2));
+                double dBound = ComputeDefaultParameterBound(rd);
                 parameters.Add(new FunctionParameterSpec { Name = "d", DisplaySymbol = "d", Description = "常数项（上下平移）", Value = rd, DefaultValue = rd, Minimum = -dBound, Maximum = dBound, Step = 0.1 });
                 exprTerms.Add("d");
             }
@@ -192,8 +242,8 @@ namespace FunctionGraph.Core.MathEngine
         {
             double rk = RoundParam(k);
             double rb = RoundParam(b);
-            double kBound = Math.Max(6, Math.Ceiling(Math.Abs(rk) + 2));
-            double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
+            double kBound = ComputeDefaultParameterBound(rk);
+            double bBound = ComputeDefaultParameterBound(rb);
             return new FunctionCurveState
             {
                 Family = FunctionFamily.Linear,
@@ -212,9 +262,9 @@ namespace FunctionGraph.Core.MathEngine
             double ra = RoundParam(a);
             double rb = RoundParam(b);
             double rc = RoundParam(c);
-            double aBound = Math.Max(5, Math.Ceiling(Math.Abs(ra) + 2));
-            double bBound = Math.Max(6, Math.Ceiling(Math.Abs(rb) + 2));
-            double cBound = Math.Max(6, Math.Ceiling(Math.Abs(rc) + 2));
+            double aBound = ComputeDefaultParameterBound(ra);
+            double bBound = ComputeDefaultParameterBound(rb);
+            double cBound = ComputeDefaultParameterBound(rc);
             return new FunctionCurveState
             {
                 Family = FunctionFamily.Quadratic,
@@ -237,9 +287,12 @@ namespace FunctionGraph.Core.MathEngine
             double rW = RoundParam(Math.Abs(omega) < 0.05 ? 1.0 : omega);
             double rP = RoundParam(phi);
             double rK = RoundParam(shift);
-            double aBound = Math.Max(5, Math.Ceiling(Math.Abs(rA) + 2));
-            double wBound = Math.Max(5, Math.Ceiling(Math.Abs(rW) + 2));
-            double kBound = Math.Max(5, Math.Ceiling(Math.Abs(rK) + 2));
+            double aBound = ComputeDefaultParameterBound(rA);
+            double wBound = ComputeDefaultParameterBound(rW);
+            double wMin = rW < 0.1 ? Math.Min(-wBound, Math.Floor(rW - 2.0)) : 0.1;
+            double pBound = Math.Min(FunctionParameterSpec.MaximumParameterMagnitude,
+                Math.Max(6.3, Math.Ceiling(Math.Abs(rP) + Math.PI)));
+            double kBound = ComputeDefaultParameterBound(rK);
             return new FunctionCurveState
             {
                 Family = FunctionFamily.Trigonometric,
@@ -249,8 +302,8 @@ namespace FunctionGraph.Core.MathEngine
                 Parameters = new List<FunctionParameterSpec>
                 {
                     new FunctionParameterSpec { Name = "A", DisplaySymbol = "A", Description = "振幅（波峰高度）", Value = rA, DefaultValue = rA, Minimum = -aBound, Maximum = aBound, Step = 0.1 },
-                    new FunctionParameterSpec { Name = "w", DisplaySymbol = "ω", Description = "频率（周期伸缩）", Value = rW, DefaultValue = rW, Minimum = 0.2, Maximum = wBound, Step = 0.1 },
-                    new FunctionParameterSpec { Name = "p", DisplaySymbol = "φ", Description = "初相（左右平移）", Value = rP, DefaultValue = rP, Minimum = -6.3, Maximum = 6.3, Step = 0.1 },
+                    new FunctionParameterSpec { Name = "w", DisplaySymbol = "ω", Description = "频率（周期伸缩）", Value = rW, DefaultValue = rW, Minimum = wMin, Maximum = wBound, Step = 0.1 },
+                    new FunctionParameterSpec { Name = "p", DisplaySymbol = "φ", Description = "初相（左右平移）", Value = rP, DefaultValue = rP, Minimum = -pBound, Maximum = pBound, Step = 0.1 },
                     new FunctionParameterSpec { Name = "k", DisplaySymbol = "k", Description = "偏置（上下平移）", Value = rK, DefaultValue = rK, Minimum = -kBound, Maximum = kBound, Step = 0.1 }
                 }
             };
@@ -262,7 +315,7 @@ namespace FunctionGraph.Core.MathEngine
             if (curve.Family == FunctionFamily.Trigonometric)
             {
                 double amp = Math.Max(1.5, Math.Abs(curve.GetParam("A", 1)) + Math.Abs(curve.GetParam("k", 0)) + 1.5);
-                double yRange = Math.Min(10, Math.Ceiling(amp));
+                double yRange = Math.Min(50000, Math.Ceiling(amp));
                 return new FunctionViewportState
                 {
                     XMin = -2 * Math.PI,
@@ -270,7 +323,7 @@ namespace FunctionGraph.Core.MathEngine
                     YMin = -yRange,
                     YMax = yRange,
                     XTick = Math.PI / 2,
-                    YTick = 1,
+                    YTick = ChooseSafeTick(yRange * 2.0, 10),
                     UsePiTicks = true,
                     DarkBoardTheme = darkTheme
                 };
@@ -299,14 +352,21 @@ namespace FunctionGraph.Core.MathEngine
                     DarkBoardTheme = darkTheme
                 };
             }
+            double yIntercept = curve.Family == FunctionFamily.Linear
+                ? curve.GetParam("b", 0)
+                : (IsParameterizedCubic(curve) ? curve.GetParam("d", 0) : 0);
+            double clampedY = Math.Max(-50000, Math.Min(50000, yIntercept));
+            double defaultYMin = Math.Min(-5, Math.Floor(clampedY) - 4);
+            double defaultYMax = Math.Max(5, Math.Ceiling(clampedY) + 4);
+            double defaultYSpan = Math.Max(1.0, defaultYMax - defaultYMin);
             return new FunctionViewportState
             {
                 XMin = -6,
                 XMax = 6,
-                YMin = -5,
-                YMax = 5,
+                YMin = defaultYMin,
+                YMax = defaultYMax,
                 XTick = 1,
-                YTick = 1,
+                YTick = ChooseSafeTick(defaultYSpan, 10),
                 UsePiTicks = false,
                 DarkBoardTheme = darkTheme
             };

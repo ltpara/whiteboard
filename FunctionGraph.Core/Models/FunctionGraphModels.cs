@@ -35,9 +35,21 @@ namespace FunctionGraph.Core.Models
         [DataMember(Order = 2)] public string Description { get; set; } = string.Empty;
         [DataMember(Order = 3)] public double Value { get; set; }
         [DataMember(Order = 4)] public double DefaultValue { get; set; }
-        [DataMember(Order = 5)] public double Minimum { get; set; } = -6;
-        [DataMember(Order = 6)] public double Maximum { get; set; } = 6;
+        public const double DefaultBound = 20.0;
+        public const double MaximumParameterMagnitude = 100000.0;
+
+        [DataMember(Order = 5)] public double Minimum { get; set; } = -DefaultBound;
+        [DataMember(Order = 6)] public double Maximum { get; set; } = DefaultBound;
         [DataMember(Order = 7)] public double Step { get; set; } = 0.1;
+
+        public static double ComputeDefaultBound(double initialValue, double defaultBound = DefaultBound)
+        {
+            double abs = Math.Abs(initialValue);
+            if (double.IsNaN(abs) || double.IsInfinity(abs))
+                return defaultBound;
+            double bound = Math.Max(defaultBound, Math.Ceiling(abs * 1.5 + 5.0));
+            return Math.Min(MaximumParameterMagnitude, bound);
+        }
 
         public FunctionParameterSpec Clone() => new FunctionParameterSpec
         {
@@ -113,13 +125,59 @@ namespace FunctionGraph.Core.Models
 
         public void SetParamExpanding(string name, double value)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return;
             FunctionParameterSpec spec = Parameters?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
             if (spec == null) return;
-            if (value < spec.Minimum)
-                spec.Minimum = Math.Floor(value - Math.Max(2.0, spec.Step * 10));
-            if (value > spec.Maximum)
-                spec.Maximum = Math.Ceiling(value + Math.Max(2.0, spec.Step * 10));
-            spec.Value = value;
+            double clamped = Math.Max(-FunctionParameterSpec.MaximumParameterMagnitude,
+                Math.Min(FunctionParameterSpec.MaximumParameterMagnitude, value));
+            double margin = Math.Max(5.0, Math.Max(spec.Step * 10.0, Math.Abs(clamped) * 0.25));
+            if (clamped < spec.Minimum)
+                spec.Minimum = Math.Max(-FunctionParameterSpec.MaximumParameterMagnitude, Math.Floor(clamped - margin));
+            if (clamped > spec.Maximum)
+                spec.Maximum = Math.Min(FunctionParameterSpec.MaximumParameterMagnitude, Math.Ceiling(clamped + margin));
+            spec.Value = clamped;
+        }
+
+        public bool SetParamRange(string name, double minimum, double maximum)
+        {
+            if (double.IsNaN(minimum) || double.IsInfinity(minimum) ||
+                double.IsNaN(maximum) || double.IsInfinity(maximum) ||
+                maximum <= minimum)
+                return false;
+
+            FunctionParameterSpec spec = Parameters?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+            if (spec == null) return false;
+            double clampedMin = Math.Max(-FunctionParameterSpec.MaximumParameterMagnitude, minimum);
+            double clampedMax = Math.Min(FunctionParameterSpec.MaximumParameterMagnitude, maximum);
+            if (clampedMax <= clampedMin) return false;
+            spec.Minimum = clampedMin;
+            spec.Maximum = clampedMax;
+            spec.Value = Math.Max(clampedMin, Math.Min(clampedMax, spec.Value));
+            return true;
+        }
+
+        public void SetAllParameterRanges(double minimum, double maximum, bool preservePositiveFrequency = true)
+        {
+            if (Parameters == null || double.IsNaN(minimum) || double.IsInfinity(minimum) ||
+                double.IsNaN(maximum) || double.IsInfinity(maximum) || maximum <= minimum)
+                return;
+
+            foreach (FunctionParameterSpec spec in Parameters)
+            {
+                if (spec == null) continue;
+                double paramMin = minimum;
+                double paramMax = maximum;
+                if (preservePositiveFrequency &&
+                    Family == FunctionFamily.Trigonometric &&
+                    string.Equals(spec.Name, "w", StringComparison.Ordinal) &&
+                    spec.Value >= 0.1 &&
+                    paramMin < 0.1 &&
+                    paramMax > 0.1)
+                {
+                    paramMin = 0.1;
+                }
+                SetParamRange(spec.Name, paramMin, paramMax);
+            }
         }
 
         public void ResetParameters()
@@ -127,7 +185,30 @@ namespace FunctionGraph.Core.Models
             if (Parameters != null)
             {
                 foreach (FunctionParameterSpec p in Parameters)
+                {
+                    if (p == null) continue;
                     p.Value = p.DefaultValue;
+                    double bound = FunctionParameterSpec.ComputeDefaultBound(p.DefaultValue);
+                    if (Family == FunctionFamily.Trigonometric && string.Equals(p.Name, "w", StringComparison.Ordinal))
+                    {
+                        p.Minimum = p.DefaultValue < 0.1
+                            ? Math.Min(-bound, Math.Floor(p.DefaultValue - 2.0))
+                            : 0.1;
+                        p.Maximum = bound;
+                    }
+                    else if (Family == FunctionFamily.Trigonometric && string.Equals(p.Name, "p", StringComparison.Ordinal))
+                    {
+                        double pBound = Math.Min(FunctionParameterSpec.MaximumParameterMagnitude,
+                            Math.Max(6.3, Math.Ceiling(Math.Abs(p.DefaultValue) + Math.PI)));
+                        p.Minimum = -pBound;
+                        p.Maximum = pBound;
+                    }
+                    else
+                    {
+                        p.Minimum = -bound;
+                        p.Maximum = bound;
+                    }
+                }
             }
             if (!string.IsNullOrWhiteSpace(InitialTemplateExpression))
                 TemplateExpression = InitialTemplateExpression;

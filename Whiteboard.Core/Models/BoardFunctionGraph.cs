@@ -30,12 +30,16 @@ namespace Whiteboard.Core.Models
             ShowAxisTicks = true;
         }
 
+        public const double MaximumCoefficientMagnitude = 100000.0;
+
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Expression) || Expression.Length > BoardFunctionExpression.MaximumLength ||
                 !Finite(CoefficientA) || !Finite(CoefficientB) || !Finite(CoefficientC) ||
-                CoefficientA < -5 || CoefficientA > 5 || CoefficientB < -5 || CoefficientB > 5 ||
-                CoefficientC < -5 || CoefficientC > 5 || !Finite(XMinimum) || !Finite(XMaximum) || !Finite(YMinimum) || !Finite(YMaximum) ||
+                Math.Abs(CoefficientA) > MaximumCoefficientMagnitude ||
+                Math.Abs(CoefficientB) > MaximumCoefficientMagnitude ||
+                Math.Abs(CoefficientC) > MaximumCoefficientMagnitude ||
+                !Finite(XMinimum) || !Finite(XMaximum) || !Finite(YMinimum) || !Finite(YMaximum) ||
                 !Finite(XTick) || !Finite(YTick) || XMinimum < -1000000 || XMaximum > 1000000 ||
                 YMinimum < -1000000 || YMaximum > 1000000 || XMaximum <= XMinimum || YMaximum <= YMinimum ||
                 XTick <= 0 || YTick <= 0 || (XMaximum - XMinimum) / XTick > 200 ||
