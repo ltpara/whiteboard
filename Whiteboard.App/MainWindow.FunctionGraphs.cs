@@ -1,6 +1,8 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using FunctionGraph.Core.MathEngine;
@@ -145,7 +147,12 @@ namespace Whiteboard.App
             FunctionViewportState vp = viewportOverride != null
                 ? viewportOverride.Clone()
                 : FunctionFamilyAnalyzer.BuildRecommendedViewport(curve);
-            string safeExpr = BuildLegacySafeExpression(curve);
+            // Preserve the established quadratic legacy schema because its a/b/c fields are
+            // explicitly persisted. Other families receive a numeric expression so the graph
+            // remains faithful if CurveStateJson is unavailable during legacy rendering.
+            string safeExpr = curve.Family == FunctionFamily.Quadratic
+                ? "a*x^2+b*x+c"
+                : BuildLegacySafeExpression(curve);
             double a = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("a", 1)) : 1;
             double b = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("b", 0)) : 0;
             double c = curve.Family == FunctionFamily.Quadratic ? ClampLegacy(curve.GetParam("c", 0)) : 0;
@@ -179,13 +186,67 @@ namespace Whiteboard.App
 
         private static string BuildLegacySafeExpression(FunctionCurveState curve)
         {
-            switch (curve.Family)
+            if (curve == null) return "0";
+
+            string template = curve.TemplateExpression;
+            if (string.IsNullOrWhiteSpace(template))
             {
-                case FunctionFamily.Linear: return "x";
-                case FunctionFamily.Quadratic: return "a*x^2+b*x+c";
-                case FunctionFamily.Trigonometric:
-                    return (curve.TrigKind == "cos" || curve.TrigKind == "tan") ? curve.TrigKind + "(x)" : "sin(x)";
-                default: return "x";
+                template = curve.Family == FunctionFamily.Quadratic
+                    ? "a*x^2+b*x+c"
+                    : curve.Family == FunctionFamily.Trigonometric
+                        ? $"A*{(string.IsNullOrWhiteSpace(curve.TrigKind) ? "sin" : curve.TrigKind)}(w*x+p)+k"
+                        : curve.Family == FunctionFamily.Linear ? "k*x+b" : "0";
+            }
+
+            var values = curve.BuildParameterMap();
+            string substituted = Regex.Replace(template, @"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])",
+                match =>
+                {
+                    string name = match.Groups[1].Value;
+                    if (name.Equals("x", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("pi", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("e", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("sin", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("cos", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("tan", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("abs", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("sqrt", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("asin", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("acos", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("atan", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("exp", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("ln", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("log", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("floor", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("ceil", StringComparison.OrdinalIgnoreCase))
+                        return name;
+                    return values.TryGetValue(name, out double value)
+                        ? "(" + value.ToString("0.################", CultureInfo.InvariantCulture) + ")"
+                        : name;
+                });
+
+            try
+            {
+                BoardFunctionExpression.Parse(substituted);
+                return substituted;
+            }
+            catch
+            {
+                // Keep the legacy field valid even when a future curve template is unsupported.
+                string Number(double value) => ClampLegacy(value).ToString("0.################", CultureInfo.InvariantCulture);
+                if (curve.Family == FunctionFamily.Linear)
+                    return "(" + Number(curve.GetParam("k", 1)) + ")*x+(" + Number(curve.GetParam("b", 0)) + ")";
+                if (curve.Family == FunctionFamily.Trigonometric)
+                {
+                    string fn = curve.TrigKind == "cos" || curve.TrigKind == "tan" ? curve.TrigKind : "sin";
+                    return "(" + Number(curve.GetParam("A", 1)) + ")*" + fn + "((" +
+                        Number(curve.GetParam("w", 1)) + ")*x+(" + Number(curve.GetParam("p", 0)) + "))+(" +
+                        Number(curve.GetParam("k", 0)) + ")";
+                }
+                if (curve.Family == FunctionFamily.Quadratic)
+                    return "(" + Number(curve.GetParam("a", 1)) + ")*x^2+(" + Number(curve.GetParam("b", 0)) + ")*x+(" +
+                        Number(curve.GetParam("c", 0)) + ")";
+                return "0";
             }
         }
 
@@ -211,7 +272,7 @@ namespace Whiteboard.App
             if (!string.IsNullOrWhiteSpace(element.FunctionGraph?.CurveStateJson))
             {
                 FunctionCurveState curve = FunctionCurveState.FromJson(element.FunctionGraph.CurveStateJson);
-                if (curve != null)
+                if (curve != null && FunctionFamilyAnalyzer.IsCurveStateUsable(curve))
                 {
                     var savedViewport = new FunctionViewportState
                     {

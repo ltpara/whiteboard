@@ -573,7 +573,7 @@ namespace SolidGeometry.Wpf
                     Vec2 tip = _lastScene.NormalHandle.Position;
                     Vec2 axis2D = (tip - origin).Normalized();
                     _normalDragAxis2D = axis2D.LengthSquared < 0.01 ? new Vec2(0, -1) : axis2D;
-                    (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
+                    (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state);
                     _gestureStartState = _state.Clone();
                     _gestureOperation = "平移切面";
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -640,7 +640,21 @@ namespace SolidGeometry.Wpf
             {
                 SolidEdgeAnchor moved = CrossSectionSolver.SolveDraggedAnchor(
                     _state.SectionAnchors, _draggedAnchorIndex, vPos, _lastScene.Camera.ProjectToScreen, enableSnapping: true);
-                _state.SectionAnchors[_draggedAnchorIndex] = moved;
+                List<SolidEdgeAnchor> updatedAnchors = _state.SectionAnchors
+                    .Select(anchor => anchor.Clone()).ToList();
+                updatedAnchors[_draggedAnchorIndex] = moved;
+                try
+                {
+                    // Keep the persisted plane equation synchronized with the moved edge point.
+                    // ComputeSection prioritizes this equation for arbitrary sections.
+                    _state.SetArbitrarySection(updatedAnchors, _state.SectionNormalOffset);
+                }
+                catch (ArgumentException)
+                {
+                    _transientHint = "三个控制点不能共线，请换一个位置";
+                    e.Handled = true;
+                    return;
+                }
                 _transientHint = CrossSectionSolver.DescribeSnapParameter(moved.EdgeIndex, moved.Parameter);
                 RefreshVisuals();
                 StatePreviewChanged?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -965,9 +979,11 @@ namespace SolidGeometry.Wpf
             }
             Vec2 vStart = _lastScene.Camera.ScreenToView2D(new Vec2(start.X, start.Y));
             Vec2 vEnd = _lastScene.Camera.ScreenToView2D(new Vec2(end.X, end.Y));
+            bool hasPlane = CrossSectionSolver.TryBuildPlaneFromViewCutLine(
+                _lastScene.Camera.Orientation, vStart, vEnd, out Vec3 worldNormal, out double planeOffset);
             List<SolidEdgeAnchor> anchors = CrossSectionSolver.BuildAnchorsFromViewCutLine(
                 _lastScene.Camera.Orientation, vStart, vEnd);
-            if (anchors == null || anchors.Count != 3)
+            if (!hasPlane || (_state.Kind == SolidGeometryKind.Cube && (anchors == null || anchors.Count != 3)))
             {
                 _transientHint = "未切中立方体，请重新划过模型内部";
                 RefreshVisuals();
@@ -975,7 +991,17 @@ namespace SolidGeometry.Wpf
             }
 
             SolidGeometryState prev = _state.Clone();
-            _state.SetArbitrarySection(anchors, 0.0);
+            SolidMesh targetMesh = SolidMeshCatalog.CreateMesh(_state);
+            CrossSectionResult targetSection = CrossSectionSolver.ComputePlaneSectionByEquation(
+                targetMesh, worldNormal, planeOffset, _state.Kind);
+            if (!targetSection.IsValid)
+            {
+                _transientHint = "切线没有穿过实体，请重新划过模型内部";
+                RefreshVisuals();
+                return;
+            }
+            _state.SetArbitrarySectionPlane(worldNormal, planeOffset, 0.0,
+                _state.Kind == SolidGeometryKind.Cube ? anchors : null);
             if (_state.RenderMode == SolidRenderMode.Solid)
                 _state.SetRenderMode(SolidRenderMode.Translucent);
             _transientHint = null;

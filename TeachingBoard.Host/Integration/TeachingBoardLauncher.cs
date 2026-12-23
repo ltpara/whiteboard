@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
 using System.Windows;
 using System.Windows.Interop;
 
@@ -23,6 +26,9 @@ namespace ThirdPartyWhiteboard.Integration
     /// </summary>
     public sealed class TeachingBoardLauncher
     {
+        private const string HostPipeName = "TeachingBoard.Host.Ipc.v1";
+        private const int RunningHostConnectTimeoutMs = 120;
+
         private readonly string _hostExePath;
         private readonly string _modelsDirectory;
 
@@ -66,20 +72,42 @@ namespace ThirdPartyWhiteboard.Integration
                 return false;
             }
 
-            var args = new List<string>
-            {
-                "--mode",
-                ToModeArg(module)
-            };
+            string mode = ToModeArg(module);
+            long ownerHwnd = 0;
 
             if (ownerWindow != null)
             {
                 IntPtr hwnd = new WindowInteropHelper(ownerWindow).Handle;
                 if (hwnd != IntPtr.Zero)
-                {
-                    args.Add("--owner");
-                    args.Add(hwnd.ToInt64().ToString());
-                }
+                    ownerHwnd = hwnd.ToInt64();
+            }
+
+            var command = new HostCommand
+            {
+                Mode = mode,
+                OwnerHwnd = ownerHwnd,
+                Topic = topic ?? string.Empty,
+                ModelsDirectory = _modelsDirectory ?? string.Empty,
+                ExitRequested = false
+            };
+
+            // Avoid creating a short-lived TeachingBoard.Host process for every click.
+            // The running host owns the UI thread and can apply the command directly.
+            // If it is not ready yet, retain the existing process-start fallback so
+            // cold start and startup races continue to work as before.
+            if (TrySendToRunningHost(command, RunningHostConnectTimeoutMs))
+                return true;
+
+            var args = new List<string>
+            {
+                "--mode",
+                mode
+            };
+
+            if (ownerHwnd != 0)
+            {
+                args.Add("--owner");
+                args.Add(ownerHwnd.ToString());
             }
 
             if (!string.IsNullOrWhiteSpace(topic))
@@ -103,6 +131,14 @@ namespace ThirdPartyWhiteboard.Integration
         public void Shutdown()
         {
             if (!File.Exists(_hostExePath)) return;
+            if (TrySendToRunningHost(new HostCommand
+            {
+                Mode = "solid",
+                Topic = string.Empty,
+                ModelsDirectory = string.Empty,
+                ExitRequested = true
+            }, RunningHostConnectTimeoutMs))
+                return;
             StartHostProcess("--exit");
         }
 
@@ -125,6 +161,45 @@ namespace ThirdPartyWhiteboard.Integration
                 Debug.WriteLine("[TeachingBoardLauncher] Failed to launch host: " + ex);
                 return false;
             }
+        }
+
+        private static bool TrySendToRunningHost(HostCommand command, int timeoutMs)
+        {
+            try
+            {
+                using (var client = new NamedPipeClientStream(".", HostPipeName, PipeDirection.Out))
+                {
+                    client.Connect(timeoutMs);
+                    byte[] payload = Serialize(command);
+                    client.Write(payload, 0, payload.Length);
+                    client.Flush();
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static byte[] Serialize(HostCommand command)
+        {
+            var serializer = new DataContractJsonSerializer(typeof(HostCommand));
+            using (var stream = new MemoryStream())
+            {
+                serializer.WriteObject(stream, command);
+                return stream.ToArray();
+            }
+        }
+
+        [DataContract]
+        private sealed class HostCommand
+        {
+            [DataMember(Order = 0)] public string Mode { get; set; }
+            [DataMember(Order = 1)] public long OwnerHwnd { get; set; }
+            [DataMember(Order = 2)] public string Topic { get; set; }
+            [DataMember(Order = 3)] public string ModelsDirectory { get; set; }
+            [DataMember(Order = 4)] public bool ExitRequested { get; set; }
         }
 
         private static string ToModeArg(TeachingBoardModule module)

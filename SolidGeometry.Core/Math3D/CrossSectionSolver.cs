@@ -39,9 +39,13 @@ namespace SolidGeometry.Core.Math3D
             if (state.Kind == SolidGeometryKind.Cube && state.UnfoldProgress > 1e-4)
                 return empty;
 
-            if (state.SectionMode == SolidSectionMode.Arbitrary &&
-                state.SectionAnchors != null && state.SectionAnchors.Count == 3)
+            if (state.SectionMode == SolidSectionMode.Arbitrary)
             {
+                if (state.TryGetSectionPlane(out Vec3 storedNormal, out double storedBaseOffset))
+                    return ComputePlaneSectionByEquation(mesh, storedNormal,
+                        storedBaseOffset + state.SectionNormalOffset, state.Kind);
+                if (state.SectionAnchors == null || state.SectionAnchors.Count != 3)
+                    return empty;
                 Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[0].EdgeIndex, state.SectionAnchors[0].Parameter);
                 Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[1].EdgeIndex, state.SectionAnchors[1].Parameter);
                 Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(state.SectionAnchors[2].EdgeIndex, state.SectionAnchors[2].Parameter);
@@ -565,6 +569,24 @@ namespace SolidGeometry.Core.Math3D
             return (minOffset, maxOffset);
         }
 
+        public static (double MinOffset, double MaxOffset) GetValidNormalOffsetRange(SolidGeometryState state)
+        {
+            if (state == null || !state.TryGetSectionPlane(out Vec3 normal, out double baseOffset))
+                return GetValidNormalOffsetRange(state?.SectionAnchors, state?.Kind ?? SolidGeometryKind.Cube);
+
+            SolidMesh mesh = SolidMeshCatalog.CreateMesh(state);
+            List<double> projections = mesh.Faces.SelectMany(face => face.Vertices)
+                .Select(point => Vec3.Dot(normal, point)).ToList();
+            if (projections.Count == 0) return (-1.0, 1.0);
+
+            double lo = projections.Min();
+            double hi = projections.Max();
+            double margin = Math.Min(0.12, Math.Max(0.01, (hi - lo) * 0.08));
+            double minOffset = SolidGeometryState.Clamp(lo + margin - baseOffset, -1.45, 1.45);
+            double maxOffset = SolidGeometryState.Clamp(hi - margin - baseOffset, -1.45, 1.45);
+            return minOffset <= maxOffset ? (minOffset, maxOffset) : ((minOffset + maxOffset) * 0.5, (minOffset + maxOffset) * 0.5);
+        }
+
         /// <summary>
         /// Rotates an existing arbitrary cutting plane around its current centroid by delta pitch/yaw degrees
         /// and re-materializes 3 well-spaced cube edge anchors on the rotated plane.
@@ -724,15 +746,25 @@ namespace SolidGeometry.Core.Math3D
         /// </summary>
         public static List<SolidEdgeAnchor> BuildAnchorsFromViewCutLine(Quat orientation, Vec2 cutStartView, Vec2 cutEndView)
         {
+            if (!TryBuildPlaneFromViewCutLine(orientation, cutStartView, cutEndView,
+                out Vec3 worldNormal, out double d)) return null;
+            return PickThreeBestEdgeAnchorsOnPlane(worldNormal, d);
+        }
+
+        public static bool TryBuildPlaneFromViewCutLine(Quat orientation, Vec2 cutStartView, Vec2 cutEndView,
+            out Vec3 worldNormal, out double planeOffset)
+        {
+            worldNormal = Vec3.Zero;
+            planeOffset = 0;
             Vec2 dir2D = cutEndView - cutStartView;
-            if (dir2D.Length < 1e-4) return null;
+            if (dir2D.Length < 1e-4) return false;
             Vec3 viewNormal = new Vec3(dir2D.Y, 0, dir2D.X).Normalized();
             Vec3 viewPointOnPlane = new Vec3(cutStartView.X, 0, -cutStartView.Y);
             Quat inv = orientation.Conjugate();
-            Vec3 worldNormal = inv.Rotate(viewNormal).Normalized();
+            worldNormal = inv.Rotate(viewNormal).Normalized();
             Vec3 worldPoint = inv.Rotate(viewPointOnPlane);
-            double d = Vec3.Dot(worldNormal, worldPoint);
-            return PickThreeBestEdgeAnchorsOnPlane(worldNormal, d);
+            planeOffset = Vec3.Dot(worldNormal, worldPoint);
+            return worldNormal.Length > 1e-6;
         }
 
         /// <summary>

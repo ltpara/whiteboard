@@ -547,7 +547,7 @@ namespace SolidGeometry.Core.Rendering
                 IsBadge = true
             });
 
-            if (includeInteractiveHandles && state.SectionMode == SolidSectionMode.Arbitrary &&
+            if (includeInteractiveHandles && state.ShowSectionHandles && state.SectionMode == SolidSectionMode.Arbitrary &&
                 state.SectionAnchors != null && state.SectionAnchors.Count == 3 &&
                 state.SectionSplitGap <= 1e-4)
             {

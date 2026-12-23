@@ -77,6 +77,7 @@ namespace SolidGeometry.Wpf
         private readonly Slider _normalOffsetSlider;
         private readonly Slider _splitGapSlider;
         private readonly CheckBox _extractCardToggle;
+        private readonly CheckBox _sectionHandlesCheck;
         private readonly UniformGrid _tiltButtonsGrid;
         private SolidGeometryKind? _populatedSectionPresetKind;
         private Style _panelActionButtonStyle;
@@ -234,7 +235,7 @@ namespace SolidGeometry.Wpf
             (_unfoldPopup, _unfoldSlider, _netPatternSelector) = BuildUnfoldPopup(_unfoldBtn);
             (_fillPopup, _renderModeSelector, _opacitySlider, _hiddenEdgesCheck, _perspectiveCheck, _groundShadowCheck, _paintWholeRadio, _paintFaceRadio) = BuildFillPopup(_fillBtn);
             (_threeViewPopup, _threeViewsToggle) = BuildThreeViewPopup(_threeViewBtn);
-            (_sectionPopup, _pick3SectionBtn, _sectionPresetHeader, _sectionPresetGrid, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid) = BuildSectionPopup(_sectionBtn);
+            (_sectionPopup, _pick3SectionBtn, _sectionPresetHeader, _sectionPresetGrid, _horizontalSectionToggle, _horizontalSectionSlider, _normalOffsetSlider, _splitGapSlider, _extractCardToggle, _tiltButtonsGrid, _sectionHandlesCheck) = BuildSectionPopup(_sectionBtn);
 
             _panelActionButtonStyle = BuildPopupActionButtonStyle();
             foreach (Button b in _panelActionButtons) b.Style = _panelActionButtonStyle;
@@ -733,7 +734,7 @@ namespace SolidGeometry.Wpf
             container.Children.Add(btn);
         }
 
-        private (Popup, Button, TextBlock, UniformGrid, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid) BuildSectionPopup(UIElement target)
+        private (Popup, Button, TextBlock, UniformGrid, CheckBox, Slider, Slider, Slider, CheckBox, UniformGrid, CheckBox) BuildSectionPopup(UIElement target)
         {
             var panel = new StackPanel { Width = 314 };
             panel.Children.Add(CreateSectionHeader("任意切面绘制与调节"));
@@ -774,7 +775,7 @@ namespace SolidGeometry.Wpf
             var normalSlider = new Slider { Minimum = -1.25, Maximum = 1.25, Value = 0, Height = 20 };
             HookSlider(normalSlider, "平移切面", val =>
             {
-                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state);
                 _state.SetSectionNormalOffset(SolidGeometryState.Clamp(val, minOff, maxOff));
             });
             normalCol.Children.Add(normalSlider);
@@ -807,6 +808,19 @@ namespace SolidGeometry.Wpf
             };
             panel.Children.Add(extractCheck);
 
+            var handlesCheck = new CheckBox
+            {
+                Content = "显示切面控制点（用于拖动调整）",
+                Margin = new Thickness(0, 0, 0, 5),
+                FontSize = 11.5
+            };
+            handlesCheck.Click += (s, e) =>
+            {
+                if (_updating) return;
+                ApplyDiscreteEdit("切换切面控制点", st => st.ShowSectionHandles = handlesCheck.IsChecked == true);
+            };
+            panel.Children.Add(handlesCheck);
+
             var horizRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
             var horizToggle = new CheckBox { Content = "水平截面", VerticalAlignment = VerticalAlignment.Center, FontSize = 11.5, Margin = new Thickness(0, 0, 8, 0) };
             horizToggle.Click += (s, e) =>
@@ -826,7 +840,7 @@ namespace SolidGeometry.Wpf
             horizRow.Children.Add(horizSlider);
             panel.Children.Add(horizRow);
 
-            return (WrapPopup(target, panel), pick3Btn, presetHeader, presetGrid, horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid);
+            return (WrapPopup(target, panel), pick3Btn, presetHeader, presetGrid, horizToggle, horizSlider, normalSlider, splitSlider, extractCheck, tiltGrid, handlesCheck);
         }
 
         private void RebuildSectionPresetButtons(SolidGeometryKind kind)
@@ -1030,7 +1044,7 @@ namespace SolidGeometry.Wpf
             bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary;
             if (hasArbitrary && _state.SectionAnchors != null && _state.SectionAnchors.Count == 3)
             {
-                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state.SectionAnchors, _state.Kind);
+                var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state);
                 _normalOffsetSlider.Minimum = minOff;
                 _normalOffsetSlider.Maximum = Math.Max(minOff + 0.01, maxOff);
                 _normalOffsetSlider.Value = SolidGeometryState.Clamp(_state.SectionNormalOffset, minOff, maxOff);
@@ -1047,6 +1061,8 @@ namespace SolidGeometry.Wpf
             _splitGapSlider.IsEnabled = _interactive && _state.SectionEnabled;
             _extractCardToggle.IsEnabled = _interactive && _state.SectionEnabled;
             _extractCardToggle.IsChecked = _state.SectionEnabled && _state.ShowSectionCard;
+            _sectionHandlesCheck.IsEnabled = _interactive && hasArbitrary;
+            _sectionHandlesCheck.IsChecked = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary && _state.ShowSectionHandles;
 
             SyncButtonLabelsOnly();
             _updating = false;

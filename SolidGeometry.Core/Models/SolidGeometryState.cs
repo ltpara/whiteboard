@@ -153,6 +153,12 @@ namespace SolidGeometry.Core.Models
         [DataMember(Order = 25)] public bool HideGroundShadow { get; set; }
         [DataMember(Order = 26)] public double ZoomScale { get; set; } = DefaultZoomScale;
         [DataMember(Order = 27)] public bool ShowSectionCard { get; set; }
+        // Effective arbitrary-section plane in the solid's local world coordinates.
+        // SectionAnchors remain the legacy cube-edge handles used by cube editing.
+        [DataMember(Order = 28, EmitDefaultValue = false)] public double[] SectionPlaneNormal { get; set; }
+        [DataMember(Order = 29, EmitDefaultValue = false)] public double SectionPlaneBaseOffset { get; set; }
+        // Editing affordances are hidden in the normal presentation state.
+        [DataMember(Order = 30)] public bool ShowSectionHandles { get; set; }
 
         public double EffectiveZoom => (IsFinite(ZoomScale) && ZoomScale >= MinZoomScale && ZoomScale <= MaxZoomScale)
             ? ZoomScale
@@ -211,14 +217,26 @@ namespace SolidGeometry.Core.Models
             OrthographicProjection = OrthographicProjection,
             HideGroundShadow = HideGroundShadow,
             ZoomScale = EffectiveZoom,
-            ShowSectionCard = ShowSectionCard
+            ShowSectionCard = ShowSectionCard,
+            ShowSectionHandles = ShowSectionHandles
+            ,SectionPlaneNormal = SectionPlaneNormal != null ? (double[])SectionPlaneNormal.Clone() : null
+            ,SectionPlaneBaseOffset = SectionPlaneBaseOffset
         };
 
         public void SetKind(SolidGeometryKind kind)
         {
             if (!Enum.IsDefined(typeof(SolidGeometryKind), kind))
                 throw new ArgumentOutOfRangeException(nameof(kind));
+            SolidGeometryKind previousKind = Kind;
             Kind = kind;
+            if (previousKind != kind && SectionMode == SolidSectionMode.Arbitrary)
+            {
+                SectionAnchors?.Clear();
+                SectionPlaneNormal = null;
+                SectionPlaneBaseOffset = 0;
+                SectionNormalOffset = 0;
+                SectionMode = SectionEnabled ? SolidSectionMode.Horizontal : SolidSectionMode.None;
+            }
             if (Kind != SolidGeometryKind.Cube)
             {
                 UnfoldProgress = 0;
@@ -408,11 +426,62 @@ namespace SolidGeometry.Core.Models
             if (!IsFinite(normalOffset) || normalOffset < -1.5 || normalOffset > 1.5)
                 throw new ArgumentOutOfRangeException(nameof(normalOffset));
 
+            Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(list[0].EdgeIndex, list[0].Parameter);
+            Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(list[1].EdgeIndex, list[1].Parameter);
+            Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(list[2].EdgeIndex, list[2].Parameter);
+            Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1);
+            if (normal.Length < 1e-6)
+                throw new ArgumentException("任意切面控制点不能共线。", nameof(anchors));
+            normal = NormalizePlaneNormal(normal);
+            double baseOffset = Vec3.Dot(normal, p1);
             SectionAnchors = list;
             SectionNormalOffset = normalOffset;
             SectionMode = SolidSectionMode.Arbitrary;
             SectionEnabled = true;
             UnfoldProgress = 0;
+            SectionPlaneNormal = new[] { normal.X, normal.Y, normal.Z };
+            SectionPlaneBaseOffset = baseOffset;
+        }
+
+        public void SetArbitrarySectionPlane(Vec3 normal, double baseOffset,
+            double normalOffset = 0.0, IEnumerable<SolidEdgeAnchor> legacyAnchors = null)
+        {
+            if (!IsFinite(normal.X) || !IsFinite(normal.Y) || !IsFinite(normal.Z) ||
+                normal.Length < 1e-6 || !IsFinite(baseOffset))
+                throw new ArgumentException("任意切面平面参数无效。", nameof(normal));
+            if (!IsFinite(normalOffset) || normalOffset < -1.5 || normalOffset > 1.5)
+                throw new ArgumentOutOfRangeException(nameof(normalOffset));
+
+            double normalLength = normal.Length;
+            Vec3 unitNormal = normal / normalLength;
+            normal = NormalizePlaneNormal(unitNormal);
+            SectionPlaneNormal = new[] { normal.X, normal.Y, normal.Z };
+            SectionPlaneBaseOffset = Vec3.Dot(normal, unitNormal) < 0
+                ? -baseOffset / normalLength
+                : baseOffset / normalLength;
+            SectionNormalOffset = normalOffset;
+            SectionAnchors = legacyAnchors?.Select(a => a.Clone()).ToList() ?? new List<SolidEdgeAnchor>();
+            SectionMode = SolidSectionMode.Arbitrary;
+            SectionEnabled = true;
+            UnfoldProgress = 0;
+        }
+
+        public bool TryGetSectionPlane(out Vec3 normal, out double baseOffset)
+        {
+            normal = Vec3.Zero;
+            baseOffset = 0;
+            if (SectionPlaneNormal == null || SectionPlaneNormal.Length != 3 ||
+                SectionPlaneNormal.Any(value => !IsFinite(value)))
+                return false;
+            Vec3 candidate = new Vec3(SectionPlaneNormal[0], SectionPlaneNormal[1], SectionPlaneNormal[2]);
+            if (candidate.Length < 1e-6 || !IsFinite(SectionPlaneBaseOffset)) return false;
+            double normalLength = candidate.Length;
+            Vec3 unitNormal = candidate / normalLength;
+            normal = NormalizePlaneNormal(unitNormal);
+            baseOffset = Vec3.Dot(normal, unitNormal) < 0
+                ? -SectionPlaneBaseOffset / normalLength
+                : SectionPlaneBaseOffset / normalLength;
+            return true;
         }
 
         public void SetSectionNormalOffset(double offset)
@@ -437,6 +506,9 @@ namespace SolidGeometry.Core.Models
             SectionAnchors?.Clear();
             SectionNormalOffset = 0;
             SectionSplitGap = 0;
+            SectionPlaneNormal = null;
+            SectionPlaneBaseOffset = 0;
+            ShowSectionHandles = false;
             ShowSectionCard = false;
         }
 
@@ -494,13 +566,19 @@ namespace SolidGeometry.Core.Models
 
             if (SectionMode == SolidSectionMode.Arbitrary)
             {
-                if (SectionAnchors == null || SectionAnchors.Count != 3)
+                bool hasStoredPlane = TryGetSectionPlane(out _, out _);
+                if (!hasStoredPlane && (SectionAnchors == null || SectionAnchors.Count != 3))
                     throw new InvalidOperationException("任意切面必须包含 3 个有效棱控制点。");
-                foreach (SolidEdgeAnchor anchor in SectionAnchors)
+                foreach (SolidEdgeAnchor anchor in SectionAnchors ?? new List<SolidEdgeAnchor>())
                 {
                     if (anchor == null) throw new InvalidOperationException("切面控制点不能为空。");
                     anchor.Validate();
                 }
+                if (SectionPlaneNormal != null &&
+                    (SectionPlaneNormal.Length != 3 || SectionPlaneNormal.Any(value => !IsFinite(value)) ||
+                     new Vec3(SectionPlaneNormal[0], SectionPlaneNormal[1], SectionPlaneNormal[2]).Length < 1e-6 ||
+                     !IsFinite(SectionPlaneBaseOffset)))
+                    throw new InvalidOperationException("任意切面平面参数无效。");
             }
             else if (SectionAnchors != null)
             {
@@ -572,5 +650,14 @@ namespace SolidGeometry.Core.Models
 
         public static double Clamp(double value, double min, double max) => Math.Max(min, Math.Min(max, value));
         public static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static Vec3 NormalizePlaneNormal(Vec3 normal)
+        {
+            normal = normal.Normalized();
+            if (normal.Z < -1e-4 || (Math.Abs(normal.Z) <= 1e-4 && normal.Y < -1e-4) ||
+                (Math.Abs(normal.Z) <= 1e-4 && Math.Abs(normal.Y) <= 1e-4 && normal.X < 0))
+                normal = -normal;
+            return normal;
+        }
     }
 }

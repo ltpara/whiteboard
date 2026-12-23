@@ -34,6 +34,8 @@ namespace FunctionGraph.Core.Tests
 
             Console.WriteLine("8. ParameterRangeExpansionAndReset...");
             ParameterRangeExpansionAndReset();
+            Console.WriteLine("9. AllSupportedFunctionOperatorsCompileAndSample...");
+            AllSupportedFunctionOperatorsCompileAndSample();
 
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
@@ -243,6 +245,69 @@ namespace FunctionGraph.Core.Tests
             AssertNear(omega.Maximum, 20.0, "Reset trig w max");
             AssertNear(phi.Minimum, -6.3, "Reset trig p min");
             AssertNear(phi.Maximum, 6.3, "Reset trig p max");
+        }
+
+        private static void AllSupportedFunctionOperatorsCompileAndSample()
+        {
+            var samples = new[]
+            {
+                new { Expression = "y = sin(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = cos(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = tan(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = asin(x/2)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = acos(x/2)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = atan(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = sqrt(abs(x))", X = new[] { -1.0, 0.0, 4.0 } },
+                new { Expression = "y = abs(x - 1)", X = new[] { -1.0, 1.0, 3.0 } },
+                new { Expression = "y = exp(x/4)", X = new[] { -4.0, 0.0, 4.0 } },
+                new { Expression = "y = ln(abs(x) + 1)", X = new[] { -2.0, 0.0, 2.0 } },
+                new { Expression = "y = log(abs(x) + 1)", X = new[] { -2.0, 0.0, 2.0 } },
+                new { Expression = "y = floor(x)", X = new[] { -1.5, 0.25, 2.9 } },
+                new { Expression = "y = ceil(x)", X = new[] { -1.5, 0.25, 2.1 } },
+                new { Expression = "y = x^3 + x^2 - x + 1", X = new[] { -2.0, 0.0, 2.0 } },
+                new { Expression = "y = 1/x", X = new[] { -2.0, -0.5, 0.5, 2.0 } },
+                new { Expression = "y = sin(x) + cos(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = x*sin(x)", X = new[] { -1.0, 0.0, 1.0 } },
+                new { Expression = "y = x^(1/3)", X = new[] { -8.0, 0.0, 8.0 } },
+                new { Expression = "y = x^(2/3)", X = new[] { -8.0, 0.0, 8.0 } }
+            };
+
+            foreach (var sample in samples)
+            {
+                FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(sample.Expression);
+                Assert(FunctionFamilyAnalyzer.IsCurveStateUsable(curve),
+                    "Curve state was unusable for " + sample.Expression);
+                Func<double, double> evaluator = FunctionFamilyAnalyzer.CompileCurveEvaluator(curve);
+                foreach (double x in sample.X)
+                {
+                    double value = evaluator(x);
+                    Assert(!double.IsNaN(value) && !double.IsInfinity(value),
+                        $"Curve evaluator returned {value} for {sample.Expression} at x={x}.");
+                }
+
+                FunctionViewportState viewport = FunctionFamilyAnalyzer.BuildRecommendedViewport(curve);
+                Assert(viewport.XMax > viewport.XMin && viewport.YMax > viewport.YMin &&
+                    viewport.XTick > 0 && viewport.YTick > 0,
+                    "Invalid recommended viewport for " + sample.Expression);
+                Assert((viewport.XMax - viewport.XMin) / viewport.XTick <= 45 &&
+                    (viewport.YMax - viewport.YMin) / viewport.YTick <= 45,
+                    "Recommended viewport was too dense for " + sample.Expression);
+            }
+
+            var expectedFamilies = new Dictionary<string, FunctionFamily>
+            {
+                ["y = 2x + 1"] = FunctionFamily.Linear,
+                ["y = x^2 - 2x - 3"] = FunctionFamily.Quadratic,
+                ["y = 2sin(3x - 1) + 0.5"] = FunctionFamily.Trigonometric,
+                ["y = x^3 + x^2 + x + 1"] = FunctionFamily.General,
+                ["y = x^4 + 1"] = FunctionFamily.General
+            };
+            foreach (var pair in expectedFamilies)
+            {
+                FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(pair.Key);
+                Assert(curve.Family == pair.Value,
+                    $"Expected {pair.Value} for {pair.Key}, got {curve.Family}.");
+            }
         }
 
         private static void Assert(bool condition, string message)

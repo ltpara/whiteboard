@@ -127,7 +127,11 @@ namespace FunctionGraph.Core.MathEngine
                 double vy = a * vx * vx + b * vx + c;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.QuadraticVertex, vx, vy, "顶点"));
 
-                double idealDx = Math.Max(0.8, Math.Min(2.5, Math.Sqrt(Math.Max(0.2, spanY * 0.22 / Math.Abs(a)))));
+                // Keep the opening handle near a consistent vertical distance from the vertex.
+                // A fixed 0.8-unit floor pushes the handle above the plot for larger |a|, making
+                // the coefficient impossible to keep adjusting after the handle disappears.
+                double idealDx = Math.Sqrt(Math.Max(1e-6, spanY * 0.22 / Math.Max(1e-5, Math.Abs(a))));
+                idealDx = Math.Max(0.005, Math.Min(2.5, idealDx));
                 double armX = vx + idealDx;
                 if (armX > viewport.XMax - spanX * 0.08)
                     armX = vx - idealDx;

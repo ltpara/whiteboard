@@ -25,6 +25,7 @@ namespace Whiteboard.App
         private readonly BoardFunctionGraph _graph;
         private readonly FunctionGraphView _plot;
         private readonly FunctionCurveState _curveState;
+        private readonly bool _curveStateLoadFailed;
         private readonly TextBlock _formulaText;
         private readonly Button _ticksToggleButton;
         private readonly Button _gridToggleButton;
@@ -48,13 +49,17 @@ namespace Whiteboard.App
         private bool _placeToolbarBelow = true;
         private bool _suppressSliderEvents;
 
+        internal bool CurveStateLoadFailed => _curveStateLoadFailed;
+
         public FunctionGraphControl(BoardFunctionGraph graph, double width, double height, bool slidersEnabled = true)
         {
             _graph = graph?.Clone() ?? throw new ArgumentNullException(nameof(graph));
             _graph.Validate();
-            _curveState = !string.IsNullOrWhiteSpace(_graph.CurveStateJson)
-                ? FunctionCurveState.FromJson(_graph.CurveStateJson)
-                : null;
+            bool hasCurveStatePayload = !string.IsNullOrWhiteSpace(_graph.CurveStateJson);
+            _curveState = hasCurveStatePayload ? FunctionCurveState.FromJson(_graph.CurveStateJson) : null;
+            _curveStateLoadFailed = hasCurveStatePayload &&
+                (_curveState == null || !FunctionFamilyAnalyzer.IsCurveStateUsable(_curveState));
+            if (_curveStateLoadFailed) _curveState = null;
             _interactive = slidersEnabled;
 
             Width = width;
@@ -225,7 +230,7 @@ namespace Whiteboard.App
             contentBlock.Children.Add(formulaHeader);
 
             var paramPanel = new StackPanel { IsEnabled = slidersEnabled };
-            if (_curveState != null && _curveState.Parameters != null && _curveState.Parameters.Count > 0)
+            if (!_curveStateLoadFailed && _curveState != null && _curveState.Parameters != null && _curveState.Parameters.Count > 0)
             {
                 foreach (FunctionParameterSpec spec in _curveState.Parameters)
                 {
@@ -239,7 +244,7 @@ namespace Whiteboard.App
                         slidersEnabled));
                 }
             }
-            else
+            else if (!_curveStateLoadFailed)
             {
                 string[] parameters = { "a", "b", "c" };
                 foreach (string name in parameters.Where(value => _plot.ParametersUsed.Contains(value)))
@@ -889,6 +894,8 @@ namespace Whiteboard.App
 
         private string FormatCurrentFormula()
         {
+            if (_curveStateLoadFailed)
+                return "函数状态损坏，请重新编辑";
             if (_curveState != null)
                 return FunctionFamilyAnalyzer.FormatPrintedFormula(_curveState);
             return "y = " + _graph.Expression;

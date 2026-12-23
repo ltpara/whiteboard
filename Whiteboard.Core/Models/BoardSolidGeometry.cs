@@ -127,6 +127,9 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 25)] public bool HideGroundShadow { get; set; }
         [DataMember(Order = 26)] public double ZoomScale { get; set; } = CoreModels.SolidGeometryState.DefaultZoomScale;
         [DataMember(Order = 27)] public bool ShowSectionCard { get; set; }
+        [DataMember(Order = 28, EmitDefaultValue = false)] public double[] SectionPlaneNormal { get; set; }
+        [DataMember(Order = 29, EmitDefaultValue = false)] public double SectionPlaneBaseOffset { get; set; }
+        [DataMember(Order = 30)] public bool ShowSectionHandles { get; set; }
 
         public BoardSolidGeometry Clone() => new BoardSolidGeometry
         {
@@ -157,7 +160,10 @@ namespace Whiteboard.Core.Models
             OrthographicProjection = OrthographicProjection,
             HideGroundShadow = HideGroundShadow,
             ZoomScale = ZoomScale > 0 ? ZoomScale : CoreModels.SolidGeometryState.DefaultZoomScale,
-            ShowSectionCard = ShowSectionCard
+            ShowSectionCard = ShowSectionCard,
+            SectionPlaneNormal = SectionPlaneNormal != null ? (double[])SectionPlaneNormal.Clone() : null,
+            SectionPlaneBaseOffset = SectionPlaneBaseOffset,
+            ShowSectionHandles = ShowSectionHandles
         };
 
         public CoreModels.SolidGeometryState ToCoreState()
@@ -193,7 +199,10 @@ namespace Whiteboard.Core.Models
                 OrthographicProjection = OrthographicProjection,
                 HideGroundShadow = HideGroundShadow,
                 ZoomScale = ZoomScale > 0 ? ZoomScale : CoreModels.SolidGeometryState.DefaultZoomScale,
-                ShowSectionCard = ShowSectionCard
+                ShowSectionCard = ShowSectionCard,
+                SectionPlaneNormal = SectionPlaneNormal != null ? (double[])SectionPlaneNormal.Clone() : null,
+                SectionPlaneBaseOffset = SectionPlaneBaseOffset,
+                ShowSectionHandles = ShowSectionHandles
             };
             state.NormalizeAfterDeserialize();
             return state;
@@ -232,6 +241,9 @@ namespace Whiteboard.Core.Models
             HideGroundShadow = state.HideGroundShadow;
             ZoomScale = state.EffectiveZoom;
             ShowSectionCard = state.ShowSectionCard;
+            SectionPlaneNormal = state.SectionPlaneNormal != null ? (double[])state.SectionPlaneNormal.Clone() : null;
+            SectionPlaneBaseOffset = state.SectionPlaneBaseOffset;
+            ShowSectionHandles = state.ShowSectionHandles;
         }
 
         public static BoardSolidGeometry FromCoreState(CoreModels.SolidGeometryState state)
@@ -259,6 +271,9 @@ namespace Whiteboard.Core.Models
             SectionSplitGap = 0;
             ZoomScale = CoreModels.SolidGeometryState.DefaultZoomScale;
             ShowSectionCard = false;
+            SectionPlaneNormal = null;
+            SectionPlaneBaseOffset = 0;
+            ShowSectionHandles = false;
         }
 
         public void SetKind(SolidGeometryKind kind)

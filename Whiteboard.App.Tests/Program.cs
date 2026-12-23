@@ -113,6 +113,8 @@ namespace Whiteboard.App.Tests
                     FunctionGraphEditorPreviewsAndValidates();
                     FunctionGraphObjectsEditCopyRenderAndUndo();
                     FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
+                    FunctionGraphLegacyFallbackAndCorruptionGuard();
+                    AllSupportedFunctionExpressionsRender();
                     Console.WriteLine("Function graph checks passed.");
                     return 0;
                 }
@@ -125,6 +127,7 @@ namespace Whiteboard.App.Tests
                 if (args.Contains("--solid-geometry-only"))
                 {
                     SolidGeometryObjectsEditCopyRenderAndUndo();
+                    EverySolidKindRendersToPixels();
                     Console.WriteLine("Solid geometry checks passed.");
                     return 0;
                 }
@@ -270,6 +273,7 @@ namespace Whiteboard.App.Tests
                 FunctionGraphEditorPreviewsAndValidates();
                 FunctionGraphObjectsEditCopyRenderAndUndo();
                 FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
+                FunctionGraphLegacyFallbackAndCorruptionGuard();
                 RulersMoveRotateAndSnapDrawing();
                 ProtractorAndCompassToolsWork();
                 ExerciseEditorSupportsDraftRowsAndCancellation();

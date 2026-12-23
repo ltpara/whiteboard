@@ -22,6 +22,7 @@ namespace Whiteboard.App
         private BoardFunctionGraph _graph;
         private BoardFunctionExpression _expression;
         private FunctionCurveState _curveState;
+        private bool _curveStateLoadFailed;
         private readonly Typeface _typeface = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI"),
             FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         private readonly Typeface _mathTypeface = new Typeface(new FontFamily("Cambria Math, Georgia, Microsoft YaHei UI"),
@@ -49,6 +50,7 @@ namespace Whiteboard.App
         public bool ShowFormulaFooter { get; set; }
         public IReadOnlyList<string> ParametersUsed => _expression.ParametersUsed;
         public FunctionCurveState CurveState => _curveState;
+        internal bool CurveStateLoadFailed => _curveStateLoadFailed;
 
         public void SetGraph(BoardFunctionGraph graph)
         {
@@ -57,9 +59,11 @@ namespace Whiteboard.App
             next.Validate();
             if (_expression == null || !string.Equals(_graph?.Expression, next.Expression, StringComparison.Ordinal))
                 _expression = BoardFunctionExpression.Parse(next.Expression);
-            _curveState = !string.IsNullOrWhiteSpace(next.CurveStateJson)
-                ? FunctionCurveState.FromJson(next.CurveStateJson)
-                : null;
+            bool hasCurveStatePayload = !string.IsNullOrWhiteSpace(next.CurveStateJson);
+            _curveState = hasCurveStatePayload ? FunctionCurveState.FromJson(next.CurveStateJson) : null;
+            _curveStateLoadFailed = hasCurveStatePayload &&
+                (_curveState == null || !FunctionFamilyAnalyzer.IsCurveStateUsable(_curveState));
+            if (_curveStateLoadFailed) _curveState = null;
             _graph = next;
             InvalidateVisual();
         }
@@ -224,8 +228,11 @@ namespace Whiteboard.App
             }
 
             // 4. Curve and key points
-            DrawCurve(dc, plot);
-            if (_curveState != null && _curveState.ShowKeyPoints)
+            if (_curveStateLoadFailed)
+                DrawCurveStateWarning(dc, plot);
+            else
+                DrawCurve(dc, plot);
+            if (!_curveStateLoadFailed && _curveState != null && _curveState.ShowKeyPoints)
                 DrawKeyPoints(dc, plot);
 
             dc.Pop();
@@ -233,7 +240,9 @@ namespace Whiteboard.App
             if (ShowFormulaFooter)
             {
                 dc.DrawRectangle(null, new Pen(BorderBrushValue, 1), plot);
-                string formulaLabel = _curveState != null
+                string formulaLabel = _curveStateLoadFailed
+                    ? "函数状态损坏，请重新编辑"
+                    : _curveState != null
                     ? FunctionFamilyAnalyzer.FormatPrintedFormula(_curveState)
                     : "y = " + _graph.Expression;
                 DrawFormulaLabel(dc, formulaLabel, new Point(padLeft, bounds.Bottom - 22), 12.5);
@@ -307,6 +316,18 @@ namespace Whiteboard.App
             }
             geometry.Freeze();
             dc.DrawGeometry(null, pen, geometry);
+        }
+
+        private void DrawCurveStateWarning(DrawingContext dc, Rect plot)
+        {
+            var background = new SolidColorBrush(Color.FromArgb(245, 255, 247, 237));
+            var border = new Pen(new SolidColorBrush(Color.FromRgb(234, 179, 8)), 1.2);
+            dc.DrawRoundedRectangle(background, border, new Rect(plot.Left + 14, plot.Top + 14,
+                Math.Max(80, plot.Width - 28), 54), 8, 8);
+            DrawLabel(dc, "函数曲线数据损坏", new Point(plot.Left + plot.Width / 2, plot.Top + 24),
+                13, true, _typeface, new SolidColorBrush(Color.FromRgb(146, 64, 14)));
+            DrawLabel(dc, "请打开编辑器重新保存此函数", new Point(plot.Left + plot.Width / 2, plot.Top + 44),
+                11, true, _typeface, new SolidColorBrush(Color.FromRgb(120, 53, 15)));
         }
 
         private void DrawKeyPoints(DrawingContext dc, Rect plot)

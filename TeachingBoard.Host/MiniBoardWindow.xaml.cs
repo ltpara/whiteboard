@@ -87,6 +87,9 @@ namespace TeachingBoard.Host
         // AI English Tutor
         private TutorWindow _tutorWindow;
         private StandaloneTutorServiceFactory _tutorFactory;
+        private Task<TutorWindowServices> _tutorInitializationTask;
+        private volatile bool _tutorUiConsumerActive;
+        private bool _hostClosed;
 
         private TeachingModuleMode _currentMode = TeachingModuleMode.SolidGeometry;
         private CanvasToolMode _currentTool = CanvasToolMode.Select;
@@ -202,7 +205,10 @@ namespace TeachingBoard.Host
                     _tutorWasMinimizedToOrb = AiTutorFloatingOrb.Visibility == Visibility.Visible;
                     AiTutorFloatingOrb.Visibility = Visibility.Collapsed;
                     if (_tutorWindow != null && _tutorWindow.IsVisible)
+                    {
+                        _tutorUiConsumerActive = false;
                         _tutorWindow.Hide();
+                    }
                 }
 
                 // Detach outgoing module's visuals (items stay preserved in _boardStates[_currentMode])
@@ -1477,6 +1483,7 @@ namespace TeachingBoard.Host
             if (_tutorWindow != null)
             {
                 if (!_tutorWindow.IsVisible) _tutorWindow.Show();
+                _tutorUiConsumerActive = true;
                 if (_tutorWindow.WindowState == WindowState.Minimized)
                     _tutorWindow.WindowState = WindowState.Normal;
                 if (dockRight)
@@ -1485,17 +1492,26 @@ namespace TeachingBoard.Host
                 return;
             }
 
+            if (_tutorInitializationTask != null)
+            {
+                StatusHintText.Text = "AI 外教正在准备，请稍候...";
+                return;
+            }
+
             try
             {
                 if (_tutorFactory == null)
                     _tutorFactory = new StandaloneTutorServiceFactory(_customModelsDir);
 
-                TutorWindowServices services = _tutorFactory.CreateServices(
-                    classroomTopic: _currentTopic,
-                    hasActiveUiConsumer: () => _tutorWindow != null && _tutorWindow.IsVisible,
-                    insertSummaryToBoard: doc => Dispatcher.BeginInvoke(new Action(() => InsertTutorSummaryCard(doc))),
-                    insertWordFlashcardToBoard: data => Dispatcher.BeginInvoke(new Action(() => InsertWordFlashcardCard(data))),
-                    onMinimizedToOrb: () => Dispatcher.BeginInvoke(new Action(() =>
+                StandaloneTutorServiceFactory factory = _tutorFactory;
+                string classroomTopic = _currentTopic;
+                var uiDispatcher = Dispatcher;
+                Task<TutorWindowServices> initializationTask = RunOnStaThread(() => factory.CreateServices(
+                    classroomTopic: classroomTopic,
+                    hasActiveUiConsumer: () => _tutorUiConsumerActive,
+                    insertSummaryToBoard: doc => uiDispatcher.BeginInvoke(new Action(() => InsertTutorSummaryCard(doc))),
+                    insertWordFlashcardToBoard: data => uiDispatcher.BeginInvoke(new Action(() => InsertWordFlashcardCard(data))),
+                    onMinimizedToOrb: () => uiDispatcher.BeginInvoke(new Action(() =>
                     {
                         _tutorWasMinimizedToOrb = true;
                         if (_currentMode == TeachingModuleMode.AiTutor)
@@ -1503,7 +1519,34 @@ namespace TeachingBoard.Host
                             AiTutorFloatingOrb.Visibility = Visibility.Visible;
                             StatusHintText.Text = "AI 外教已最小化到右侧悬浮球，点击随时恢复";
                         }
-                    })));
+                    }))));
+
+                _tutorInitializationTask = initializationTask;
+                StatusHintText.Text = "AI 外教正在准备，请稍候...";
+                _ = FinishTutorInitializationAsync(initializationTask, dockRight);
+            }
+            catch (Exception ex)
+            {
+                _tutorInitializationTask = null;
+                StatusHintText.Text = "AI 外教启动失败：" + ex.Message;
+                MessageBox.Show(this, "AI 英语外教暂时无法启动，请检查本地模型目录与音频设备。\n\n" + ex.Message,
+                    "AI 外教", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private async Task FinishTutorInitializationAsync(Task<TutorWindowServices> initializationTask, bool dockRight)
+        {
+            try
+            {
+                TutorWindowServices services = await initializationTask;
+                if (!ReferenceEquals(_tutorInitializationTask, initializationTask)) return;
+                _tutorInitializationTask = null;
+
+                // The user may have switched away while services were loading. Keep the
+                // prepared factory for the next visit, but do not unexpectedly open a
+                // window over another active module.
+                if (_hostClosed || _currentMode != TeachingModuleMode.AiTutor)
+                    return;
 
                 var tutor = new TutorWindow(services) { Owner = this };
                 _tutorWindow = tutor;
@@ -1511,22 +1554,51 @@ namespace TeachingBoard.Host
                 {
                     if (ReferenceEquals(_tutorWindow, tutor))
                         _tutorWindow = null;
+                    _tutorUiConsumerActive = false;
                     _tutorWasMinimizedToOrb = false;
                     AiTutorFloatingOrb.Visibility = Visibility.Collapsed;
                     _tutorFactory?.NotifyUiConsumersChanged();
                 };
                 if (dockRight)
                     tutor.SetDockMode(CompanionDockMode.DockedRight);
+                _tutorUiConsumerActive = true;
                 tutor.Show();
+                StatusHintText.Text = "右侧外教实时互动，单词闪卡与课堂总结直接贴板";
             }
             catch (Exception ex)
             {
+                if (ReferenceEquals(_tutorInitializationTask, initializationTask))
+                    _tutorInitializationTask = null;
+                if (_hostClosed || _currentMode != TeachingModuleMode.AiTutor) return;
+
                 StatusHintText.Text = "AI 外教启动失败：" + ex.Message;
                 MessageBox.Show(this, "AI 英语外教暂时无法启动，请检查本地模型目录与音频设备。\n\n" + ex.Message,
                     "AI 外教", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
+        private static Task<T> RunOnStaThread<T>(Func<T> work)
+        {
+            var completion = new TaskCompletionSource<T>();
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    completion.SetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    completion.SetException(ex);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "TeachingBoard.AiTutor.Initialization"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return completion.Task;
+        }
         private void InsertWordFlashcardCard(WordFlashcardData data)
         {
             if (data == null || string.IsNullOrWhiteSpace(data.Word)) return;
@@ -1935,12 +2007,17 @@ namespace TeachingBoard.Host
             CloseBoxRecognizeMode();
             SolidCandidateBar.Hide();
             if (_tutorWindow != null && _tutorWindow.IsVisible)
+            {
+                _tutorUiConsumerActive = false;
                 _tutorWindow.Hide();
+            }
             Hide();
         }
 
         private void Window_Closed(object sender, EventArgs e)
         {
+            _hostClosed = true;
+            _tutorUiConsumerActive = false;
             try { CloseBoxRecognizeMode(); } catch { }
             try
             {

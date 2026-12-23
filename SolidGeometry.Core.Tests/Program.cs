@@ -36,6 +36,10 @@ namespace SolidGeometry.Core.Tests
                 SectionOffsetBoundsPlaneTiltAndAiFusion();
                 Console.WriteLine("10. SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate...");
                 SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate();
+                Console.WriteLine("11. NonCubeArbitrarySectionUsesPersistedWorldPlane...");
+                NonCubeArbitrarySectionUsesPersistedWorldPlane();
+                Console.WriteLine("12. EverySolidBuildsValidMeshSceneAndThreeViews...");
+                EverySolidBuildsValidMeshSceneAndThreeViews();
 
                 Console.WriteLine("All SolidGeometry.Core standalone verification checks passed.");
                 return 0;
@@ -180,9 +184,15 @@ namespace SolidGeometry.Core.Tests
 
         private static void CrossSectionAnchorEdgeCrossingAndCutLine()
         {
+            SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
             var state = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
             state.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("EquilateralTriangle"));
+            Assert(!state.ShowSectionHandles, "Section handles should be hidden by default.");
             SolidRenderScene scene = SolidSceneBuilder.Build(state, new Rect2D(0, 0, 420, 320), includeInteractiveHandles: true);
+            Assert(scene.AnchorHandles.Count == 0 && scene.NormalHandle == null,
+                "Hidden arbitrary section still generated interactive handles.");
+            state.ShowSectionHandles = true;
+            scene = SolidSceneBuilder.Build(state, new Rect2D(0, 0, 420, 320), includeInteractiveHandles: true);
             Assert(scene.AnchorHandles.Count == 3 && scene.NormalHandle != null,
                 "Interactive arbitrary section did not generate 3 anchor handles and normal handle.");
 
@@ -192,6 +202,15 @@ namespace SolidGeometry.Core.Tests
                 state.SectionAnchors, 0, targetOnAdjacent, scene.Camera.ProjectToScreen, enableSnapping: false);
             Assert(moved.EdgeIndex == 5 && moved.Parameter > 0.1 && moved.Parameter < 0.9,
                 $"Expected anchor to cross onto edge 5, got edge {moved.EdgeIndex} t={moved.Parameter:F2}.");
+            CrossSectionResult beforeDrag = CrossSectionSolver.ComputeSection(state, cube);
+            List<SolidEdgeAnchor> draggedAnchors = state.SectionAnchors.Select(anchor => anchor.Clone()).ToList();
+            draggedAnchors[0] = moved;
+            state.SetArbitrarySection(draggedAnchors, 0.0);
+            CrossSectionResult afterDrag = CrossSectionSolver.ComputeSection(state, cube);
+            Assert(beforeDrag.IsValid && afterDrag.IsValid &&
+                (Math.Abs(beforeDrag.PlaneOffset - afterDrag.PlaneOffset) > 1e-5 ||
+                 Math.Abs(Vec3.Dot(beforeDrag.PlaneNormal, afterDrag.PlaneNormal)) < 0.99999),
+                "Dragging an anchor did not update the persisted cutting plane.");
 
             // Shifted normal offset materializes back onto 3 exact boundary anchors with zero plane drift
             var shiftedAnchors = CrossSectionSolver.MaterializeShiftedAnchors(
@@ -781,6 +800,125 @@ namespace SolidGeometry.Core.Tests
                 }
             }
         }
+
+        private static void NonCubeArbitrarySectionUsesPersistedWorldPlane()
+        {
+            Quat orientation = Quat.Identity;
+            bool built = CrossSectionSolver.TryBuildPlaneFromViewCutLine(
+                orientation, new Vec2(-1.2, -0.2), new Vec2(1.2, 0.2),
+                out Vec3 normal, out double offset);
+            Assert(built, "Could not build a cut plane from the view line.");
+
+            List<SolidEdgeAnchor> legacyAnchors = CrossSectionSolver.BuildAnchorsFromViewCutLine(
+                orientation, new Vec2(-1.2, -0.2), new Vec2(1.2, 0.2));
+            Assert(legacyAnchors != null && legacyAnchors.Count == 3,
+                "The view line did not produce legacy handles for persistence.");
+
+            var state = SolidGeometryState.CreateDefault(SolidGeometryKind.Cuboid);
+            state.SetArbitrarySectionPlane(normal, offset, 0, legacyAnchors);
+            CrossSectionResult direct = CrossSectionSolver.ComputePlaneSectionByEquation(
+                SolidMeshCatalog.CreateMesh(state), normal, offset, state.Kind);
+            CrossSectionResult stored = CrossSectionSolver.ComputeSection(
+                state, SolidMeshCatalog.CreateMesh(state));
+            Assert(direct.IsValid && stored.IsValid && direct.WorldPolygon.Count == stored.WorldPolygon.Count &&
+                Math.Abs(Vec3.Dot(direct.PlaneNormal, stored.PlaneNormal)) > 0.9999 &&
+                Math.Abs(direct.PlaneOffset - stored.PlaneOffset) < 1e-6,
+                "Non-cube arbitrary section did not use its persisted world plane.");
+
+            SolidGeometryState restored = SolidGeometryState.FromJson(state.ToJson());
+            CrossSectionResult roundTrip = CrossSectionSolver.ComputeSection(
+                restored, SolidMeshCatalog.CreateMesh(restored));
+            Assert(roundTrip.IsValid && Math.Abs(roundTrip.PlaneOffset - stored.PlaneOffset) < 1e-6,
+                "Non-cube arbitrary section plane did not survive JSON round-trip.");
+
+            bool edgeFreePlane = CrossSectionSolver.TryBuildPlaneFromViewCutLine(
+                orientation, new Vec2(1.1, -1.0), new Vec2(1.1, 1.0),
+                out Vec3 edgeFreeNormal, out double edgeFreeOffset);
+            Assert(edgeFreePlane && CrossSectionSolver.BuildAnchorsFromViewCutLine(
+                orientation, new Vec2(1.1, -1.0), new Vec2(1.1, 1.0)) == null,
+                "The non-cube regression setup unexpectedly found cube-edge anchors.");
+            var edgeFreeState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cuboid);
+            edgeFreeState.SetArbitrarySectionPlane(edgeFreeNormal, edgeFreeOffset);
+            CrossSectionResult edgeFreeSection = CrossSectionSolver.ComputeSection(
+                edgeFreeState, SolidMeshCatalog.CreateMesh(edgeFreeState));
+            Assert(edgeFreeSection.IsValid && edgeFreeState.SectionAnchors.Count == 0,
+                "A valid non-cube plane without cube anchors was rejected.");
+
+            restored.SetKind(SolidGeometryKind.Cylinder);
+            Assert(restored.SectionMode == SolidSectionMode.Horizontal &&
+                restored.SectionPlaneNormal == null && restored.SectionAnchors.Count == 0,
+                "Changing solid type retained an incompatible arbitrary section plane.");
+        }
+
+        private static void EverySolidBuildsValidMeshSceneAndThreeViews()
+        {
+            foreach (SolidGeometryKind kind in Enum.GetValues(typeof(SolidGeometryKind)))
+            {
+                var state = SolidGeometryState.CreateDefault(kind);
+                state.SetSectionEnabled(true);
+                state.SetSectionPosition(0.5);
+                state.ShowThreeViews = true;
+                state.ShowVertexLabels = true;
+                state.Validate();
+
+                SolidMesh mesh = SolidMeshCatalog.CreateMesh(state);
+                Assert(mesh != null && mesh.Faces.Count >= 2,
+                    $"{kind} did not produce a usable mesh.");
+                Assert(mesh.Edges.Count > 0,
+                    $"{kind} did not produce topology edges.");
+
+                List<Vec3> allVertices = mesh.Faces.SelectMany(face => face.Vertices).ToList();
+                Vec3 meshCenter = new Vec3(allVertices.Average(v => v.X), allVertices.Average(v => v.Y),
+                    allVertices.Average(v => v.Z));
+                int outwardSigns = 0;
+                foreach (SolidMeshFace face in mesh.Faces)
+                {
+                    Assert(face.Vertices.Count >= 3,
+                        $"{kind} contains a face with fewer than 3 vertices.");
+                    Assert(face.Vertices.All(IsFinite),
+                        $"{kind} contains a non-finite face vertex.");
+                    Vec3 normal = face.ComputeNormal();
+                    Assert(IsFinite(normal) && normal.Length > 0.5,
+                        $"{kind} contains a degenerate face normal.");
+                    Vec3 center = new Vec3(face.Vertices.Average(v => v.X), face.Vertices.Average(v => v.Y),
+                        face.Vertices.Average(v => v.Z));
+                    double outward = Vec3.Dot(normal, center - meshCenter);
+                    if (Math.Abs(outward) > 1e-4)
+                        outwardSigns += outward > 0 ? 1 : -1;
+                }
+                Assert(Math.Abs(outwardSigns) >= mesh.Faces.Count - 1,
+                    $"{kind} has inconsistent face winding ({outwardSigns}/{mesh.Faces.Count}).");
+
+                SolidRenderScene scene = SolidSceneBuilder.Build(state, new Rect2D(0, 0, 520, 380),
+                    includeInteractiveHandles: true);
+                Assert(scene.Camera != null && scene.FrontFaces.Count + scene.BackFaces.Count > 0,
+                    $"{kind} did not build a render scene with faces.");
+                Assert(scene.VisibleEdges.Count + scene.HiddenEdges.Count > 0,
+                    $"{kind} did not build render edges.");
+                Assert(scene.Section == null || !scene.Section.IsValid || scene.Section.WorldPolygon.Count >= 3,
+                    $"{kind} produced a malformed section polygon.");
+
+                ThreeViewsResult views = ThreeViewsSolver.ComputeThreeViews(state);
+                foreach (OrthographicViewData view in new[] { views.FrontView, views.LeftView, views.TopView })
+                {
+                    Assert(view != null && view.Bounds.Width > 0 && view.Bounds.Height > 0,
+                        $"{kind} produced an empty orthographic view.");
+                    Assert(view.FilledPolygons.Count > 0 && view.Segments.Count > 0,
+                        $"{kind} produced an incomplete orthographic view.");
+                    Assert(view.FilledPolygons.All(p => p.Count >= 3 && p.All(IsFinite)),
+                        $"{kind} produced an invalid orthographic polygon.");
+                }
+            }
+        }
+
+        private static bool IsFinite(Vec3 value) =>
+            !double.IsNaN(value.X) && !double.IsInfinity(value.X) &&
+            !double.IsNaN(value.Y) && !double.IsInfinity(value.Y) &&
+            !double.IsNaN(value.Z) && !double.IsInfinity(value.Z);
+
+        private static bool IsFinite(Vec2 value) =>
+            !double.IsNaN(value.X) && !double.IsInfinity(value.X) &&
+            !double.IsNaN(value.Y) && !double.IsInfinity(value.Y);
 
         private static void Assert(bool condition, string message)
         {

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SolidGeometry.Core.Math3D;
 using SolidGeometry.Core.Recognition;
@@ -52,6 +53,33 @@ namespace Whiteboard.App.Tests
             byte[] sectionThreeViewsPixels = ExportPixels(main);
             Assert(!sectionThreeViewsPixels.SequenceEqual(defaultCubePixels),
                 "Arbitrary cross-section, face colors, and three views did not change rendered page pixels.");
+
+            // Section editing handles are opt-in and remain connected to the rendered cutting plane.
+            coreState.SetSectionSplitGap(0);
+            element.SolidGeometry = BoardSolidGeometry.FromCoreState(coreState);
+            Call(main, "RenderAll");
+            control = FindSolidGeometryControl(main, element);
+            CheckBox handlesCheck = (CheckBox)typeof(SolidGeometryToolbar)
+                .GetField("_sectionHandlesCheck", PrivateInstance).GetValue(control.Workspace.Toolbar);
+            Assert(handlesCheck != null && handlesCheck.IsChecked == false &&
+                SolidGeometry.Core.Rendering.SolidSceneBuilder.Build(coreState,
+                    new SolidGeometry.Core.Math3D.Rect2D(0, 0, 420, 320), includeInteractiveHandles: true).AnchorHandles.Count == 0,
+                "Section handles were visible by default.");
+            handlesCheck.IsChecked = true;
+            handlesCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SolidGeometry.Core.Rendering.SolidRenderScene handlesScene = SolidGeometry.Core.Rendering.SolidSceneBuilder.Build(
+                element.SolidGeometry.ToCoreState(), new SolidGeometry.Core.Math3D.Rect2D(0, 0, 420, 320),
+                includeInteractiveHandles: true);
+            Assert(element.SolidGeometry.ShowSectionHandles &&
+                handlesScene.AnchorHandles.Count == 3 && handlesScene.NormalHandle != null,
+                "Enabling section controls did not show draggable handles.");
+            handlesCheck.IsChecked = false;
+            handlesCheck.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            handlesScene = SolidGeometry.Core.Rendering.SolidSceneBuilder.Build(element.SolidGeometry.ToCoreState(),
+                new SolidGeometry.Core.Math3D.Rect2D(0, 0, 420, 320), includeInteractiveHandles: true);
+            Assert(!element.SolidGeometry.ShowSectionHandles &&
+                handlesScene.AnchorHandles.Count == 0 && handlesScene.NormalHandle == null,
+                "Disabling section controls did not hide the handles.");
 
             // Test unfolding cube net
             coreState.ClearSection();
@@ -399,6 +427,54 @@ namespace Whiteboard.App.Tests
                     restored[1].SolidGeometry.YawDegrees == afterRotation.YawDegrees + 5 &&
                     restored[2].SolidGeometry.Kind == SolidGeometryKind.Cube,
                     "Solid geometry settings did not survive save and reopen.");
+            }
+        }
+
+        private static void EverySolidKindRendersToPixels()
+        {
+            foreach (SolidGeometry.Core.Models.SolidGeometryKind kind in
+                Enum.GetValues(typeof(SolidGeometry.Core.Models.SolidGeometryKind)))
+            {
+                var state = SolidGeometry.Core.Models.SolidGeometryState.CreateDefault(kind);
+                state.SetSectionEnabled(true);
+                state.SetSectionPosition(0.5);
+                state.ShowThreeViews = true;
+                state.ShowVertexLabels = true;
+                var geometry = BoardSolidGeometry.FromCoreState(state);
+                var view = new SolidGeometryThumbnailView(geometry, 520, 380, isDarkBackground: false);
+                view.Measure(new Size(520, 380));
+                view.Arrange(new Rect(0, 0, 520, 380));
+                view.UpdateLayout();
+
+                var bitmap = new RenderTargetBitmap(520, 380, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                byte[] pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+                bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+                Assert(pixels.Any(value => value != 0),
+                    "Solid geometry rendered no pixels for " + kind);
+                Assert(pixels.Distinct().Count() > 4,
+                    "Solid geometry rendered a visually empty image for " + kind);
+            }
+
+            foreach (SolidGeometry.Core.Models.CubeNetPattern pattern in
+                Enum.GetValues(typeof(SolidGeometry.Core.Models.CubeNetPattern)))
+            {
+                var state = SolidGeometry.Core.Models.SolidGeometryState.CreateDefault(
+                    SolidGeometry.Core.Models.SolidGeometryKind.Cube);
+                state.SetUnfoldProgress(0.85);
+                state.SetCubeNetPattern(pattern);
+                var view = new SolidGeometryThumbnailView(
+                    BoardSolidGeometry.FromCoreState(state), 520, 380, isDarkBackground: false);
+                view.Measure(new Size(520, 380));
+                view.Arrange(new Rect(0, 0, 520, 380));
+                view.UpdateLayout();
+
+                var bitmap = new RenderTargetBitmap(520, 380, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                byte[] pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+                bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+                Assert(pixels.Any(value => value != 0) && pixels.Distinct().Count() > 4,
+                    "Cube net rendered no meaningful pixels for " + pattern);
             }
         }
 

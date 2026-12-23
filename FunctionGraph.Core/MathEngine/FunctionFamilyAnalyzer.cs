@@ -148,6 +148,23 @@ namespace FunctionGraph.Core.MathEngine
             return FunctionParameterSpec.ComputeDefaultBound(initialValue, defaultBound);
         }
 
+        public static bool IsCurveStateUsable(FunctionCurveState curve)
+        {
+            if (curve == null || !Enum.IsDefined(typeof(FunctionFamily), curve.Family) ||
+                string.IsNullOrWhiteSpace(curve.TemplateExpression))
+                return false;
+            if (!MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression expression))
+                return false;
+            Dictionary<string, double> values = curve.BuildParameterMap();
+            foreach (string parameter in expression.ParametersUsed)
+            {
+                if (!values.ContainsKey(parameter)) return false;
+            }
+            return curve.Parameters == null || curve.Parameters.All(parameter =>
+                parameter != null && !string.IsNullOrWhiteSpace(parameter.Name) &&
+                !double.IsNaN(parameter.Value) && !double.IsInfinity(parameter.Value));
+        }
+
         public static bool TryParseParameterValue(string rawText, out double value)
         {
             value = 0;

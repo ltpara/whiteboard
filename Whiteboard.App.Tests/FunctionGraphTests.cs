@@ -238,6 +238,54 @@ namespace Whiteboard.App.Tests
                    ws.CurrentRecognizedCandidate.PrintedFormula == "y = x² − 2x + 3",
                 "Quadratic arm CurveBody drag did not change x^2 coefficient a: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
 
+            // Re-grabbing the opening handle must keep working as a grows. Previously its
+            // 0.8-unit minimum offset moved the handle above the plot around a=14.
+            var highQuadratic = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildQuadraticCurve(1.0, 0.0, 0.0);
+            var highQuadraticViewport = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildRecommendedViewport(highQuadratic);
+            var highQuadraticPlot = new FunctionGraph.Wpf.FunctionPlotCanvas();
+            highQuadraticPlot.SetCurves(new[] { highQuadratic }, highQuadratic.Id);
+            highQuadraticPlot.Viewport = highQuadraticViewport;
+            highQuadraticPlot.IsCurveEditMode = true;
+
+            foreach (double targetA in new[] { 2.5, 6.3, 14.0, 20.0, 50.0 })
+            {
+                var openingHandle = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(
+                        highQuadratic, highQuadraticViewport)
+                    .Single(handle => handle.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticOpening);
+                Assert(openingHandle.X >= highQuadraticViewport.XMin && openingHandle.X <= highQuadraticViewport.XMax &&
+                       openingHandle.Y >= highQuadraticViewport.YMin && openingHandle.Y <= highQuadraticViewport.YMax,
+                    "Quadratic opening handle disappeared from the viewport at a=" + highQuadratic.GetParam("a"));
+
+                double vertexX = -highQuadratic.GetParam("b") / (2.0 * highQuadratic.GetParam("a"));
+                double handleOffset = openingHandle.X - vertexX;
+                double targetY = targetA * handleOffset * handleOffset;
+                Assert(targetY >= highQuadraticViewport.YMin && targetY <= highQuadraticViewport.YMax,
+                    "Quadratic test drag target unexpectedly left the viewport at a=" + targetA);
+                Assert(highQuadraticPlot.DragActiveCurve(
+                        FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticOpening,
+                        openingHandle.X, openingHandle.Y,
+                        openingHandle.X, targetY),
+                    "Quadratic opening handle could not drag to a=" + targetA);
+                Assert(Math.Abs(highQuadratic.GetParam("a") - targetA) < 0.051,
+                    "Quadratic opening drag did not reach a=" + targetA + ". Actual=" + highQuadratic.GetParam("a") +
+                    ", handleX=" + openingHandle.X + ", handleY=" + openingHandle.Y + ", targetY=" + targetY);
+            }
+            var finalOpeningHandle = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(
+                    highQuadratic, highQuadraticViewport)
+                .Single(handle => handle.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticOpening);
+            Assert(finalOpeningHandle.X >= highQuadraticViewport.XMin && finalOpeningHandle.X <= highQuadraticViewport.XMax &&
+                   finalOpeningHandle.Y >= highQuadraticViewport.YMin && finalOpeningHandle.Y <= highQuadraticViewport.YMax,
+                "Quadratic opening handle disappeared from the viewport at a=50.");
+
+            var downwardQuadratic = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildQuadraticCurve(-50.0, 0.0, 0.0);
+            var downwardViewport = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildRecommendedViewport(downwardQuadratic);
+            var downwardOpeningHandle = FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(
+                    downwardQuadratic, downwardViewport)
+                .Single(handle => handle.Kind == FunctionGraph.Core.MathEngine.CurveDragHandleKind.QuadraticOpening);
+            Assert(downwardOpeningHandle.X >= downwardViewport.XMin && downwardOpeningHandle.X <= downwardViewport.XMax &&
+                   downwardOpeningHandle.Y >= downwardViewport.YMin && downwardOpeningHandle.Y <= downwardViewport.YMax,
+                "Downward-opening quadratic control handle disappeared from the viewport at a=-50.");
+
             // Direct curve-dragging & term-matching parameter tests on Cubic polynomials:
             // (1) 2-term cubic y = x^3 + 1 must expose ONLY 2 parameters (a, d) and ONLY 2 handles (d, a)!
             ws.LoadFormula("y = x^3 + 1", autoPlot: true);
@@ -673,6 +721,82 @@ namespace Whiteboard.App.Tests
                 var liveRes = inkRec.RecognizeStrokesAsync(linearStrokes).GetAwaiter().GetResult();
                 Assert(liveRes.Success && liveRes.Best.PrintedFormula == "y = 2x + 1",
                     "Live Windows Ink recognition did not recognize handwritten 'y = 2x + 1', got: " + liveRes.Best?.PrintedFormula);
+            }
+        }
+
+        private static void FunctionGraphLegacyFallbackAndCorruptionGuard()
+        {
+            var linear = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2x + 3");
+            BoardFunctionGraph linearGraph = MainWindow.BuildBoardFunctionGraphFromCurve(linear);
+            linearGraph.CurveStateJson = null;
+            double linearValue = BoardFunctionExpression.Parse(linearGraph.Expression).Evaluate(2, linearGraph);
+            Assert(Math.Abs(linearValue - 7) < 1e-6,
+                "Linear graph lost its slope/intercept when CurveStateJson was missing.");
+
+            var trig = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 3sin(2x) - 0.5");
+            BoardFunctionGraph trigGraph = MainWindow.BuildBoardFunctionGraphFromCurve(trig);
+            trigGraph.CurveStateJson = null;
+            double trigValue = BoardFunctionExpression.Parse(trigGraph.Expression).Evaluate(0.37, trigGraph);
+            double expected = 3 * Math.Sin(2 * 0.37) - 0.5;
+            Assert(Math.Abs(trigValue - expected) < 1e-6,
+                "Trigonometric graph lost amplitude/frequency/phase when CurveStateJson was missing.");
+
+            BoardFunctionGraph damaged = linearGraph.Clone();
+            damaged.CurveStateJson = "{ damaged curve state";
+            var view = new FunctionGraphView(damaged);
+            Assert(view.CurveStateLoadFailed,
+                "A damaged CurveStateJson was silently accepted by the graph view.");
+            var control = new FunctionGraphControl(damaged, 480, 300, slidersEnabled: true);
+            Assert(control.CurveStateLoadFailed,
+                "A damaged CurveStateJson was silently accepted by the graph control.");
+        }
+
+        private static void AllSupportedFunctionExpressionsRender()
+        {
+            string[] expressions =
+            {
+                "y = 2x + 1",
+                "y = x^2 - 2x - 3",
+                "y = x^3 + x^2 - x + 1",
+                "y = 2sin(3x - 1) + 0.5",
+                "y = cos(x)",
+                "y = tan(x)",
+                "y = asin(x/2)",
+                "y = acos(x/2)",
+                "y = atan(x)",
+                "y = sqrt(abs(x))",
+                "y = abs(x - 1)",
+                "y = exp(x/4)",
+                "y = ln(abs(x) + 1)",
+                "y = log(abs(x) + 1)",
+                "y = floor(x)",
+                "y = ceil(x)",
+                "y = 1/x",
+                "y = sin(x) + cos(x)",
+                "y = x*sin(x)",
+                "y = x^(1/3)",
+                "y = x^(2/3)",
+                "y = x^4 + 1"
+            };
+
+            foreach (string expression in expressions)
+            {
+                var curve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(expression);
+                BoardFunctionGraph graph = MainWindow.BuildBoardFunctionGraphFromCurve(curve);
+                graph.Validate();
+
+                var view = new FunctionGraphView(graph, 480, 320, showFormulaFooter: true);
+                view.Measure(new Size(480, 320));
+                view.Arrange(new Rect(0, 0, 480, 320));
+                view.UpdateLayout();
+                var bitmap = new RenderTargetBitmap(480, 320, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                byte[] pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+                bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+                Assert(pixels.Any(value => value != 0),
+                    "Function graph rendered no pixels for " + expression);
+                Assert(pixels.Distinct().Count() > 4,
+                    "Function graph rendered a visually empty image for " + expression);
             }
         }
 
