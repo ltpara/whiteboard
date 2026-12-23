@@ -165,6 +165,28 @@ internal static partial class Program
             "comma-to-and replacement must preserve word boundary space");
         Check("It's very difficult.", "It is very difficult.", 0);
         Check("He would be happy, but...", "He would be happy, but", 0);
+        // Stage-1 audit fixes: right-side hyphen spacing, period-drop capitalization guard, bidirectional word/digit restore,
+        // semi-auxiliary "want to" insertion, same-stem proper-noun skip without killing valid edits, and possessive reorder:
+        Equal("From 8:40 to 9:45, she reads English texts.",
+            GrammarCorrectionValidator.Apply("At 8:40-9:45, she reads English texts.",
+                GrammarSentenceEdits.Align("At 8:40-9:45, she reads English texts.", "From 8:40 to 9:45, she reads English texts.")),
+            "hyphen-to-word replacement must preserve space before following digit");
+        Check("They can become more happy. Because people need rest.", "They can become more happy Because people need rest.", 0);
+        Check("They can become more happy. Because people need rest.", "They can become more happy, because people need rest.", 1);
+        Check("Turkey is home in 2 of the Seven wonder out the World.",
+            "Turkey is home to 2 of the 7 Wonders of the World.",
+            2, "Turkey is home to 2 of the Seven Wonders of the World.");
+        Check("Tom was so sad because Becky didn't to talk with him.", "Tom was so sad because Becky didn't want to talk with him.", 1);
+        Check("I'm writing because I tell you about my holiday.", "I'm writing because I want to tell you about my holiday.", 1);
+        Equal("English does help us read works, but Chinese helps us learn a true Canada.",
+            GrammarCorrectionValidator.Apply("English do help us read works, but Chinese helps us learn a true Canada.",
+                GrammarSentenceEdits.Align("English do help us read works, but Chinese helps us learn a true Canada.",
+                    "English does help us read works, but Chinese helps us learn a true Canadian.")),
+            "same-stem proper-noun shift must not kill valid grammar fix elsewhere in the sentence");
+        Check("With the international cooperation's increasing, we must study.",
+            "With the increasing international cooperation, we must study.", 1);
+        Check("Not every book can you read in one day.", "Not every book can read in one day.", 0);
+        Check("The manager's assistant called.", "The assistant manager called.", 0);
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),

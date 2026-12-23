@@ -279,6 +279,24 @@ namespace ClassroomAi.Core.Feedback
                         updated = wordRegex.Replace(updated, digit, 1);
                 }
             }
+
+            // Also restore the reverse direction: when the source wrote an English cardinal word (e.g. "Seven")
+            // and the LLM shortened it to an equivalent bare digit ("7"), restore the source word (preserving casing)
+            // so numeric protection doesn't reject genuine grammar fixes elsewhere in the sentence.
+            foreach (var kv in DigitToEnglishCardinal)
+            {
+                string digit = kv.Key;
+                string word = kv.Value;
+                var digitRegex = new Regex(@"\b" + Regex.Escape(digit) + @"\b");
+                if (digitRegex.Matches(updated).Count <= digitRegex.Matches(source).Count) continue;
+                var wordRegex = new Regex(@"\b" + Regex.Escape(word) + @"\b", RegexOptions.IgnoreCase);
+                var srcWordMatches = wordRegex.Matches(source);
+                if (srcWordMatches.Count > wordRegex.Matches(updated).Count)
+                {
+                    string srcCasedWord = srcWordMatches[0].Value;
+                    updated = digitRegex.Replace(updated, srcCasedWord, 1);
+                }
+            }
             return updated;
         }
 
@@ -391,19 +409,30 @@ namespace ClassroomAi.Core.Feedback
                     else if (i < n && cost[i, j] == 1 + cost[i + 1, j]) i++;
                     else j++;
                 }
-                // Include a following word whose capitalization changed after a sentence-boundary punctuation fix (e.g. ", we" -> ". We").
-                if (i < n && j < m && j > target && x[i] == y[j] && a[i].Value != b[j].Value &&
-                    (b[j - 1].Value == "." || b[j - 1].Value == "?" || b[j - 1].Value == "!"))
+                // Include a following word whose capitalization changed after a sentence-boundary punctuation fix
+                // (both ", we" -> ". We" and ". Because" -> ", because" / " because").
+                if (i < n && j < m && x[i] == y[j] && a[i].Value != b[j].Value &&
+                    ((j > target && (b[j - 1].Value == "." || b[j - 1].Value == "?" || b[j - 1].Value == "!")) ||
+                     (i > start && (a[i - 1].Value == "." || a[i - 1].Value == "?" || a[i - 1].Value == "!"))))
                 {
                     i++;
                     j++;
                 }
                 string[] spanBefore = x.Skip(start).Take(i - start).ToArray();
                 string[] spanAfter = y.Skip(target).Take(j - target).ToArray();
+                // Reject deleting a sentence-ending period when the following word stays capitalized mid-sentence
+                // (e.g. "more happy. Because" -> "more happy Because").
+                bool danglingCapitalAfterPeriodDrop =
+                    spanBefore.Length == 1 && spanAfter.Length == 0 &&
+                    (spanBefore[0] == "." || spanBefore[0] == "?" || spanBefore[0] == "!") &&
+                    i < n && j < m && x[i] == y[j] && a[i].Value == b[j].Value &&
+                    b[j].Value.Length >= 2 && char.IsUpper(b[j].Value[0]) && b[j].Value.Skip(1).All(char.IsLower) &&
+                    !KnownProperCapitalizedWords.Contains(y[j]);
                 bool isUnsafe = HasHardUnsafeSpanChange(a, start, i - start, b, target, j - target, spanBefore, spanAfter);
                 if (isUnsafe)
                     return none;
-                bool isPlausible = (i - start <= 7 && j - target <= 7) &&
+                bool isPlausible = !danglingCapitalAfterPeriodDrop &&
+                    (i - start <= 7 && j - target <= 7) &&
                     Plausible(a, start, i - start, b, target, j - target, spanBefore, spanAfter);
                 rawSpans.Add(new RawDiffSpan
                 {
@@ -454,6 +483,16 @@ namespace ClassroomAi.Core.Feedback
                 {
                     start--;
                     target--;
+                }
+                // Symmetric guard on the right when replacing punctuation attached to the following word/digit with a word token
+                // (e.g. "8:40-9:45" -> "8:40 to 9:45" instead of "8:40 to9:45").
+                if (i < n && j < m && x[i] == y[j] &&
+                    a[i - 1].Index + a[i - 1].Length < source.Length &&
+                    !char.IsWhiteSpace(source[a[i - 1].Index + a[i - 1].Length]) &&
+                    char.IsLetterOrDigit(b[j - 1].Value[b[j - 1].Value.Length - 1]))
+                {
+                    i++;
+                    j++;
                 }
                 lastSourceEnd = Math.Max(lastSourceEnd, i);
                 int offset = a[start].Index;
@@ -639,7 +678,12 @@ namespace ClassroomAi.Core.Feedback
                     !ClosedClassWord.IsMatch(before[0]) && !ClosedClassWord.IsMatch(after[0]))
                 {
                     int propDist = EditDistance(before[0], after[0]);
-                    if (propDist > 1 || Math.Min(before[0].Length, after[0].Length) < 5)
+                    int commonPrefix = 0;
+                    int minPropLen = Math.Min(before[0].Length, after[0].Length);
+                    while (commonPrefix < minPropLen && before[0][commonPrefix] == after[0][commonPrefix]) commonPrefix++;
+                    // Only hard-reject the entire sentence when swapping to an unrelated proper noun (e.g. "Tom" -> "Bob").
+                    // Same-stem morphological shifts like "Canada" -> "Canadian" (prefix >= 4) are handled per-span by Plausible().
+                    if ((propDist > 1 || minPropLen < 5) && commonPrefix < 4)
                         return true;
                 }
             }
@@ -666,10 +710,46 @@ namespace ClassroomAi.Core.Feedback
             if (HasHardUnsafeSpanChange(srcMatches, srcStart, srcLen, dstMatches, dstStart, dstLen, before, after))
                 return false;
 
-            // Allow pure reorder (e.g. "I and my sister" -> "my sister and I", inversion, adverb placement).
-            if (before.Length == after.Length && before.Length >= 2 &&
-                before.OrderBy(w => w).SequenceEqual(after.OrderBy(w => w)))
-                return true;
+            // Skip isolated mid-sentence proper-noun morphological shifts (e.g. "Canada" -> "Canadian") per-span
+            // without hard-rejecting unrelated valid grammar fixes in the same sentence.
+            if (srcLen == 1 && dstLen == 1 && srcStart > 0 && dstStart > 0)
+            {
+                string rawBefore = srcMatches[srcStart].Value;
+                string rawAfter = dstMatches[dstStart].Value;
+                bool beforeProp = rawBefore.Length >= 2 && char.IsUpper(rawBefore[0]) && rawBefore.Skip(1).All(char.IsLower);
+                bool afterProp = rawAfter.Length >= 2 && char.IsUpper(rawAfter[0]) && rawAfter.Skip(1).All(char.IsLower);
+                if (beforeProp && afterProp && !ClosedClassWord.IsMatch(before[0]) && !ClosedClassWord.IsMatch(after[0]) &&
+                    EditDistance(before[0], after[0]) > 1)
+                {
+                    return false;
+                }
+            }
+
+            // Allow pure reorder (e.g. "I and my sister" -> "my sister and I", inversion, adverb placement),
+            // and narrowly allow possessive-strip reorder ONLY for "<noun>'s <verb-ing>" nominalization fixes
+            // (e.g. "international cooperation's increasing" -> "increasing international cooperation") so ordinary
+            // possessive noun flips ("The manager's assistant" -> "The assistant manager") remain blocked.
+            if (before.Length == after.Length && before.Length >= 2)
+            {
+                if (before.OrderBy(w => w).SequenceEqual(after.OrderBy(w => w)))
+                    return true;
+                bool hasPossessiveGerund = false;
+                for (int idx = 0; idx + 1 < before.Length; idx++)
+                {
+                    if (before[idx].EndsWith("'s", StringComparison.Ordinal) && before[idx].Length > 2 &&
+                        before[idx + 1].EndsWith("ing", StringComparison.Ordinal) && before[idx + 1].Length >= 5)
+                    {
+                        hasPossessiveGerund = true;
+                        break;
+                    }
+                }
+                if (hasPossessiveGerund)
+                {
+                    string StripPoss(string w) => w.EndsWith("'s", StringComparison.Ordinal) && w.Length > 2 ? w.Substring(0, w.Length - 2) : w;
+                    if (before.Select(StripPoss).OrderBy(w => w).SequenceEqual(after.Select(StripPoss).OrderBy(w => w)))
+                        return true;
+                }
+            }
 
             // Strip closed-class words and punctuation; if no open-class content word changed, always allow.
             var left = before.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
@@ -695,6 +775,16 @@ namespace ClassroomAi.Core.Feedback
             // or a common grammatical auxiliary/verb-phrase completion, while blocking wholesale clause rewriting.
             if (left.Length != right.Length)
             {
+                // Allow inserting a missing semi-auxiliary verb before an infinitive "to"
+                // (e.g. "didn't to talk" -> "didn't want to talk", "because I tell you" -> "because I want to tell you").
+                if (left.Length == 0 && right.Length == 1 &&
+                    (right[0] == "want" || right[0] == "wants" || right[0] == "wanted" || right[0] == "need" || right[0] == "needs" || right[0] == "needed"))
+                {
+                    bool hasToAfter = after.Contains("to") ||
+                        (dstStart + dstLen < dstMatches.Length && Key(dstMatches[dstStart + dstLen].Value) == "to");
+                    if (hasToAfter)
+                        return true;
+                }
                 // Allow fixing a misspelled closed-class word adjacent to another edit (e.g. "in ths" -> "this", "teh" -> "the").
                 if (left.Length == 1 && right.Length == 0 &&
                     after.Any(w => ClosedClassWord.IsMatch(w) && (EditDistance(left[0], w) <= 1 || IsSingleTransposition(left[0], w))))

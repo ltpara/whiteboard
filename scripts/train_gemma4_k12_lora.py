@@ -407,8 +407,12 @@ def main() -> None:
     p.add_argument("--grad-accum", type=int, default=4)
     p.add_argument("--lora-r", type=int, default=16)
     p.add_argument("--lora-alpha", type=int, default=32)
+    default_s2 = DATA_ROOT / "stage2_k12_targeted.jsonl"
+    if not default_s2.exists():
+        default_s2 = DATA_ROOT / "stage2_k12_refine.jsonl"
     p.add_argument("--stage1-file", type=pathlib.Path, default=DATA_ROOT / "stage1_broad_train.jsonl")
-    p.add_argument("--stage2-file", type=pathlib.Path, default=DATA_ROOT / "stage2_k12_refine.jsonl")
+    p.add_argument("--stage2-file", type=pathlib.Path, default=default_s2)
+    p.add_argument("--stage2-epochs", type=float, default=1.0)
     p.add_argument("--eval-steps", type=int, default=0)
     p.add_argument("--bf16-full", action="store_true", help="Disable 4-bit QLoRA and train BF16 LoRA directly")
     p.add_argument("--smoke", action="store_true", help="Run a 20-step verification smoke test")
@@ -452,7 +456,7 @@ def main() -> None:
             val_file=DATA_ROOT / "val_holdout.jsonl",
             stage_out_dir=s2_dir,
             init_adapter_dir=init_adapter,
-            epochs=2.0,
+            epochs=args.stage2_epochs,
             lr=5e-5,
             batch_size=args.batch_size,
             grad_accum=args.grad_accum,

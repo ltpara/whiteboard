@@ -534,14 +534,21 @@ namespace ClassroomAi.Llm
                 // Stage-3 frequently introduces typos or corrupted proper nouns (e.g. "gentleest", "Valencia") and doubles latency.
                 if (!string.IsNullOrWhiteSpace(context))
                 {
-                    var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
-                    var legacy = ParseGrammarCorrections(source, response);
-                    var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
-                    string proposed = GrammarCorrectionValidator.Apply(source, combined);
-                    if (proposed != strict.CorrectedText && GrammarSentenceEdits.Align(source, proposed).Count > 0)
+                    try
                     {
-                        Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed={1} outcome=stage3_context final={2}", strict.Corrections.Count, stage2Changed, combined.Count);
-                        return combined;
+                        var response = await GenerateGrammarJsonAsync(strict.CorrectedText, context, token).ConfigureAwait(false);
+                        var legacy = ParseGrammarCorrections(source, response);
+                        var combined = GrammarCorrectionValidator.Merge(source, strict.Corrections, legacy);
+                        string proposed = GrammarCorrectionValidator.Apply(source, combined);
+                        if (proposed != strict.CorrectedText && GrammarSentenceEdits.Align(source, proposed).Count > 0)
+                        {
+                            Trace.TraceInformation("GrammarTrace: strict={0} stage2Changed={1} outcome=stage3_context final={2}", strict.Corrections.Count, stage2Changed, combined.Count);
+                            return combined;
+                        }
+                    }
+                    catch (JsonException ex)
+                    {
+                        Trace.TraceWarning("Stage-3 context JSON parse skipped: {0}", ex.Message);
                     }
                 }
 
