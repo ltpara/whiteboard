@@ -187,6 +187,20 @@ internal static partial class Program
             "With the increasing international cooperation, we must study.", 1);
         Check("Not every book can you read in one day.", "Not every book can read in one day.", 0);
         Check("The manager's assistant called.", "The assistant manager called.", 0);
+        // Step-1 gate de-confliction regressions (light-verb collocations before ClosedClassWord strip,
+        // stray mid-sentence capitalization, anaphoric repeated-noun replacement, compound verb-form merge, independent inflection preservation):
+        Check("She is able to do such beautiful jewellery.", "She is able to make such beautiful jewellery.", 1);
+        Check("There are many colourful sweaters are 30 yuan.", "There are many colourful sweaters that cost 30 yuan.", 1);
+        Check("Cars bring us mass of conveniences.", "Cars bring us a lot of conveniences.", 1);
+        Check("Last but not least, we should care for animals, protect animals.", "Last but not least, we should care for animals and protect them.", 2);
+        Check("After supper, She watches TV.", "After supper, she watches TV.", 1);
+        Check("In my point of view, Cycling contributes to improving spirit.", "In my point of view, cycling contributes to improving spirit.", 1);
+        Check("Grandma gave me a night off by baby sitting.", "Grandma gave me a night off to babysit.", 1);
+        Equal("Snowboarding is the best sport for everyone who wants to come to other thoughts.",
+            GrammarCorrectionValidator.Apply("Snowboarding is the best sport for everyone who want to come to other thoughts.",
+                GrammarSentenceEdits.Align("Snowboarding is the best sport for everyone who want to come to other thoughts.",
+                    "Snowboarding is the best sport for everyone who wants to get away from other thoughts.")),
+            "independent verb inflection must not be dropped by adjacent skipped paraphrase");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),

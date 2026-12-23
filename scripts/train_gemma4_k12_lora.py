@@ -95,23 +95,44 @@ class AssistantOnlyCollator:
 
 
 class JsonlSftDataset(Dataset):
-    """Lightweight on-the-fly tokenized JSONL dataset (zero Arrow/pandas cache overhead)."""
+    """Lightweight on-the-fly tokenized JSONL dataset with strict 0-truncation guard."""
 
     def __init__(self, jsonl_path: pathlib.Path, tokenizer, max_seq_len: int, limit: Optional[int] = None):
         self.tokenizer = tokenizer
         self.max_seq_len = max_seq_len
         self.bos_id = tokenizer.bos_token_id
+        self.model_turn_ids = tokenizer.encode("<|turn>model\n", add_special_tokens=False)
         self.samples: List[tuple[str, str]] = []
+        skipped_overlong = 0
+        max_seen_len = 0
         with jsonl_path.open("r", encoding="utf-8") as f:
             for line in f:
                 if not line.strip():
                     continue
                 obj = json.loads(line)
                 prompt, target = format_gemma4_prompt_and_target(obj["messages"])
-                if target:
-                    self.samples.append((prompt, target))
+                if not target:
+                    continue
+                p_ids = tokenizer.encode(prompt, add_special_tokens=False)
+                t_ids = tokenizer.encode(target, add_special_tokens=False)
+                total_len = (1 if self.bos_id is not None else 0) + len(p_ids) + len(t_ids)
+                if total_len > max_seen_len:
+                    max_seen_len = total_len
+                if total_len > max_seq_len:
+                    skipped_overlong += 1
+                    continue
+                self.samples.append((prompt, target))
                 if limit is not None and len(self.samples) >= limit:
                     break
+        print(
+            f"Dataset {jsonl_path.name}: kept={len(self.samples):,}, skipped_over_{max_seq_len}={skipped_overlong}, max_seen_tok={max_seen_len}",
+            flush=True,
+        )
+        if skipped_overlong > 0 and skipped_overlong > max(10, int(len(self.samples) * 0.01)):
+            raise ValueError(
+                f"Too many samples ({skipped_overlong}) exceed max_seq_len={max_seq_len} (max_seen={max_seen_len}). "
+                f"Raise --max-seq-len instead of truncating user prompts!"
+            )
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -122,11 +143,12 @@ class JsonlSftDataset(Dataset):
         t_ids = self.tokenizer.encode(target, add_special_tokens=False)
         if self.bos_id is not None:
             p_ids = [self.bos_id] + p_ids
-        # Keep full target by trimming prompt head if needed (never lose assistant labels)
-        if len(p_ids) + len(t_ids) > self.max_seq_len:
-            keep_p = max(16, self.max_seq_len - len(t_ids))
-            p_ids = p_ids[:keep_p]
-            t_ids = t_ids[: max(1, self.max_seq_len - len(p_ids))]
+        assert len(p_ids) + len(t_ids) <= self.max_seq_len, (
+            f"Sample {idx} exceeds max_seq_len={self.max_seq_len} ({len(p_ids)}+{len(t_ids)})"
+        )
+        assert p_ids[-len(self.model_turn_ids):] == self.model_turn_ids, (
+            f"Sample {idx} prompt lost <|turn>model boundary!"
+        )
         ids = p_ids + t_ids
         labs = [-100] * len(p_ids) + t_ids
         return {"input_ids": ids, "attention_mask": [1] * len(ids), "labels": labs}
@@ -402,7 +424,7 @@ def main() -> None:
     p.add_argument("--model-id", default=default_model)
     p.add_argument("--stage", choices=["stage1", "stage2", "both", "merge"], default="both")
     p.add_argument("--output-root", type=pathlib.Path, default=DEFAULT_OUT)
-    p.add_argument("--max-seq-len", type=int, default=640)
+    p.add_argument("--max-seq-len", type=int, default=832)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=4)
     p.add_argument("--lora-r", type=int, default=16)

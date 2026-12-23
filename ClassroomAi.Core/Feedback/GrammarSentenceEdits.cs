@@ -85,6 +85,9 @@ namespace ClassroomAi.Core.Feedback
             ("give", "offer"), ("gave", "offered"), ("put", "place"), ("get", "become"), ("got", "became"),
             ("large", "big"), ("big", "large"), ("little", "small"), ("small", "little"),
             ("do", "take"), ("did", "took"), ("make", "build"), ("have", "take"), ("had", "took"),
+            ("did", "made"), ("does", "makes"), ("doing", "making"),
+            ("is", "costs"), ("are", "cost"), ("was", "cost"), ("were", "cost"),
+            ("mass", "lot"), ("bellow", "shouting"), ("bellow", "shout"),
             ("sit", "seat"), ("sat", "seated"), ("cost", "pay"), ("pay", "cost"), ("paid", "cost")
         };
         private static string Key(string value) => value.Replace('’', '\'').ToLowerInvariant();
@@ -174,10 +177,17 @@ namespace ClassroomAi.Core.Feedback
                 return true;
 
             // Allow inserting a missing possessive determiner (e.g. "Linda is helping mother" -> "Linda is helping her mother")
+            // or replacing a repeated content noun with an anaphoric 3rd-person pronoun (e.g. "care for animals, protect animals" -> "care for animals and protect them")
             // without changing any existing pronoun's person/gender identity.
             if (p.Length > s.Length && p.Length <= s.Length + 2)
             {
                 var propMatches = ProtectedPronoun.Matches(proposal).Cast<Match>().ToArray();
+                var srcContentCounts = Tokens.Matches(source).Cast<Match>()
+                    .Select(m => Key(m.Value))
+                    .Where(w => w.Length >= 3 && !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w))
+                    .GroupBy(w => w)
+                    .ToDictionary(g => g.Key, g => g.Count());
+                bool hasRepeatedSrcNoun = srcContentCounts.Values.Any(cnt => cnt >= 2);
                 int idxS = 0;
                 int extraAllowed = 0;
                 bool typoIInSource = Regex.IsMatch(source, @"\b(?:iI|Ii|l)\b");
@@ -193,7 +203,8 @@ namespace ClassroomAi.Core.Feedback
                     string rawP = Key(propMatches[idxP].Value);
                     bool isPossessiveDet = rawP == "my" || rawP == "your" || rawP == "his" || rawP == "her" || rawP == "our" || rawP == "their";
                     bool isTypoIFix = rawP == "i" && typoIInSource;
-                    if (isPossessiveDet || isTypoIFix || pGroup == "P3N")
+                    bool isAnaphoricObject = hasRepeatedSrcNoun && (rawP == "them" || rawP == "it");
+                    if (isPossessiveDet || isTypoIFix || isAnaphoricObject || pGroup == "P3N")
                     {
                         extraAllowed++;
                     }
@@ -334,6 +345,24 @@ namespace ClassroomAi.Core.Feedback
                     return true;
             }
 
+            // 5. Stray mid-sentence capitalization lowered (e.g. "After supper, She watches", "lead to Some misunderstanding",
+            // "In my point of view, Cycling contributes"), while strictly avoiding multi-word capitalized titles/names
+            // like "Contemporary Art" (adjacent to another capitalized word) or known proper nouns.
+            bool origTitle = origToken.Length >= 2 && char.IsUpper(origToken[0]) && origToken.Skip(1).All(c => !char.IsLetter(c) || char.IsLower(c));
+            bool propAllLower = propToken.All(c => !char.IsLetter(c) || char.IsLower(c));
+            if (origTitle && propAllLower && !isSentenceStart && srcIndex > 0 && !KnownProperCapitalizedWords.Contains(lower))
+            {
+                string prevVal = srcMatches[srcIndex - 1].Value;
+                bool afterPunctStarter = prevVal == ":" || prevVal == "\"" || prevVal == "'" || prevVal == "“" || prevVal == "‘";
+                bool prevIsCapWord = char.IsUpper(prevVal[0]);
+                bool nextIsCapWord = srcIndex + 1 < srcMatches.Length && char.IsUpper(srcMatches[srcIndex + 1].Value[0]);
+                if (!afterPunctStarter && !prevIsCapWord && !nextIsCapWord)
+                {
+                    if (ClosedClassWord.IsMatch(lower) || prevVal == ",")
+                        return true;
+                }
+            }
+
             return false;
         }
 
@@ -443,16 +472,31 @@ namespace ClassroomAi.Core.Feedback
             if (rawSpans.Count == 0) return none;
 
             // Prevent coupled half-span corruption (e.g. "take control of inflation" -> "control inflation" where
-            // skipping "take -> ''" while keeping "control of -> control" would produce ungrammatical "take control inflation").
+            // skipping "take -> ''" while keeping "control of -> control" would produce ungrammatical "take control inflation"),
+            // without suppressing independent single-word inflection/spelling fixes (e.g. "want" -> "wants", "America" -> "American")
+            // that merely sit 1 token away from a skipped paraphrase.
+            bool IsIndependentWordFix(RawDiffSpan sp)
+            {
+                if (sp.IsCaseOnly) return true;
+                if (sp.End - sp.Start != 1 || sp.TargetEnd - sp.Target != 1) return false;
+                string w1 = x[sp.Start], w2 = y[sp.Target];
+                if (RuleBasedGrammarFeedbackService.AreVerbForms(w1, w2) ||
+                    RuleBasedGrammarFeedbackService.AreIrregularWordForms(w1, w2))
+                    return true;
+                int minL = Math.Min(w1.Length, w2.Length);
+                int cp = 0;
+                while (cp < minL && w1[cp] == w2[cp]) cp++;
+                return cp >= 4 && Math.Abs(w1.Length - w2.Length) <= 3;
+            }
             var skipSpan = new bool[rawSpans.Count];
             for (int k = 0; k < rawSpans.Count; k++)
             {
                 if (!rawSpans[k].IsPlausible)
                 {
                     skipSpan[k] = true;
-                    if (k > 0 && !rawSpans[k - 1].IsCaseOnly && rawSpans[k].Start - rawSpans[k - 1].End <= 1)
+                    if (k > 0 && !IsIndependentWordFix(rawSpans[k - 1]) && rawSpans[k].Start - rawSpans[k - 1].End <= 1)
                         skipSpan[k - 1] = true;
-                    if (k + 1 < rawSpans.Count && !rawSpans[k + 1].IsCaseOnly && rawSpans[k + 1].Start - rawSpans[k].End <= 1)
+                    if (k + 1 < rawSpans.Count && !IsIndependentWordFix(rawSpans[k + 1]) && rawSpans[k + 1].Start - rawSpans[k].End <= 1)
                         skipSpan[k + 1] = true;
                 }
             }
@@ -751,10 +795,40 @@ namespace ClassroomAi.Core.Feedback
                 }
             }
 
+            // Check explicit K12 confusable word pairs BEFORE stripping ClosedClassWord,
+            // so light-verb & quantifier collocation fixes (e.g. "do"->"make", "have"->"take", "are"->"cost", "mass"->"lot")
+            // are not mistakenly discarded as open-class insertions/deletions.
+            var beforeWords = before.Where(w => !PunctuationOnly.IsMatch(w)).ToArray();
+            var afterWords = after.Where(w => !PunctuationOnly.IsMatch(w)).ToArray();
+            if (beforeWords.Length == 1 && afterWords.Length == 1 &&
+                ConfusableWordPairs.Contains((beforeWords[0], afterWords[0])))
+                return true;
+            if (beforeWords.Length == 1 && afterWords.Length == 2 &&
+                ((ClosedClassWord.IsMatch(afterWords[0]) && ConfusableWordPairs.Contains((beforeWords[0], afterWords[1]))) ||
+                 (ClosedClassWord.IsMatch(afterWords[1]) && ConfusableWordPairs.Contains((beforeWords[0], afterWords[0])))))
+                return true;
+            if (beforeWords.Length == 2 && afterWords.Length == 1 &&
+                ((ClosedClassWord.IsMatch(beforeWords[0]) && ConfusableWordPairs.Contains((beforeWords[1], afterWords[0]))) ||
+                 (ClosedClassWord.IsMatch(beforeWords[1]) && ConfusableWordPairs.Contains((beforeWords[0], afterWords[0])))))
+                return true;
+
             // Strip closed-class words and punctuation; if no open-class content word changed, always allow.
             var left = before.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
             var right = after.Where(w => !ClosedClassWord.IsMatch(w) && !PunctuationOnly.IsMatch(w)).ToArray();
             if (left.Length == 0 && right.Length == 0) return true;
+
+            // Allow replacing a repeated open-class noun with an anaphoric 3rd-person pronoun
+            // (e.g. "care for animals, protect animals" -> "care for animals and protect them").
+            if (left.Length == 1 && right.Length == 0 &&
+                afterWords.Any(w => w == "them" || w == "it"))
+            {
+                string targetNoun = left[0];
+                int nounOcc = 0;
+                for (int idx = 0; idx < srcMatches.Length; idx++)
+                    if (Key(srcMatches[idx].Value) == targetNoun) nounOcc++;
+                if (nounOcc >= 2)
+                    return true;
+            }
 
             // Allow deleting redundant learner filler words (e.g. "in order to" -> "to", "not doubt it is" -> "it is").
             if (left.Length == 1 && right.Length == 0 && RedundantDeletableWords.Contains(left[0]))
@@ -795,11 +869,17 @@ namespace ClassroomAi.Core.Feedback
                 if (right.Length == 1 && left.Length == 0 &&
                     (before.Length > 0 && (right[0].StartsWith(before[0], StringComparison.Ordinal) || right[0].EndsWith(before[before.Length - 1], StringComparison.Ordinal))))
                     return true;
-                // Allow single-word open-class split/merge (e.g. "NewZealand" -> "New Zealand", "every day" <-> "everyday")
-                // even when adjacent to closed-class edits (e.g. "NewZealand have a" -> "New Zealand has").
+                // Allow single-word open-class split/merge (e.g. "NewZealand" -> "New Zealand", "every day" <-> "everyday",
+                // "baby sitting" -> "babysit") even when adjacent to closed-class edits.
                 string leftOpenJoined = string.Concat(left);
                 string rightOpenJoined = string.Concat(right);
-                if (leftOpenJoined.Length > 0 && rightOpenJoined.Length > 0 && EditDistance(leftOpenJoined, rightOpenJoined) <= 2)
+                if (leftOpenJoined.Length > 0 && rightOpenJoined.Length > 0 &&
+                    (EditDistance(leftOpenJoined, rightOpenJoined) <= 2 ||
+                     RuleBasedGrammarFeedbackService.AreVerbForms(leftOpenJoined, rightOpenJoined) ||
+                     (Math.Min(leftOpenJoined.Length, rightOpenJoined.Length) >= 5 &&
+                      (leftOpenJoined.StartsWith(rightOpenJoined, StringComparison.Ordinal) ||
+                       rightOpenJoined.StartsWith(leftOpenJoined, StringComparison.Ordinal)) &&
+                      Math.Abs(leftOpenJoined.Length - rightOpenJoined.Length) <= 4)))
                     return true;
                 string leftJoined = string.Concat(before.Where(w => !PunctuationOnly.IsMatch(w)));
                 string rightJoined = string.Concat(after.Where(w => !PunctuationOnly.IsMatch(w)));
