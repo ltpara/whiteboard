@@ -217,6 +217,7 @@ namespace Whiteboard.App
                         name.Equals("exp", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("ln", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("log", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("lg", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("floor", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("ceil", StringComparison.OrdinalIgnoreCase))
                         return name;

@@ -60,6 +60,7 @@ namespace FunctionGraph.Core.MathEngine
         public string GeneralCoreFactor { get; set; }
         public double GeneralInitialScale { get; set; }
         public double GeneralInitialConstant { get; set; }
+        public string GeneralLinearParamName { get; set; }
     }
 
     /// <summary>
@@ -172,6 +173,32 @@ namespace FunctionGraph.Core.MathEngine
                 {
                     AddCubicControlHandles(handles, curve, viewport, spanX, spanY, ca, cb, cc, cd);
                 }
+                else if (curve.Parameters != null && curve.Parameters.Count > 0)
+                {
+                    // For single-parameter general curves (e.g. y = k/x, y = a/(x^2+1), y = a*sin(x)+x),
+                    // expose a direct parameter handle if f(x, p) is linear in p.
+                    if (curve.Parameters.Count == 1 &&
+                        MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression genExpr))
+                    {
+                        FunctionParameterSpec singleParam = curve.Parameters[0];
+                        double[] candidateXs = { 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 1.5, -1.5 };
+                        foreach (double cx in candidateXs)
+                        {
+                            if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
+                            if (!TryCheckLinearInParam(genExpr, singleParam.Name, cx, out _, out double slope) ||
+                                Math.Abs(slope) < 0.05)
+                                continue;
+                            double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
+                            if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
+                            if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
+                            {
+                                string sym = string.IsNullOrWhiteSpace(singleParam.DisplaySymbol) ? singleParam.Name : singleParam.DisplaySymbol;
+                                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, cx, cy, "参数 " + sym));
+                                break;
+                            }
+                        }
+                    }
+                }
                 else
                 {
                     double y0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
@@ -253,6 +280,13 @@ namespace FunctionGraph.Core.MathEngine
                     session.CubicB = b;
                     session.CubicC = c;
                     session.CubicD = d;
+                }
+                else if (curve.Parameters != null && curve.Parameters.Count > 0)
+                {
+                    if (curve.Parameters.Count == 1)
+                    {
+                        session.GeneralLinearParamName = curve.Parameters[0].Name;
+                    }
                 }
                 else
                 {
@@ -414,9 +448,15 @@ namespace FunctionGraph.Core.MathEngine
                     return "调节一次项系数 c";
                 }
                 case CurveDragHandleKind.GeneralScale:
-                    return TryGetCubicCoefficients(curve, out double ca, out _, out _, out _)
-                        ? $"调节三次项系数 a = {FormatPlain(ca)}"
-                        : "调节未知数首项系数";
+                    if (TryGetCubicCoefficients(curve, out double ca, out _, out _, out _))
+                        return $"调节三次项系数 a = {FormatPlain(ca)}";
+                    if (curve.Parameters != null && curve.Parameters.Count == 1)
+                    {
+                        FunctionParameterSpec sp = curve.Parameters[0];
+                        string sym = string.IsNullOrWhiteSpace(sp.DisplaySymbol) ? sp.Name : sp.DisplaySymbol;
+                        return $"调节参数 {sym} = {FormatPlain(sp.Value)}";
+                    }
+                    return "调节未知数首项系数";
                 case CurveDragHandleKind.GeneralIntercept:
                     return TryGetCubicCoefficients(curve, out _, out _, out _, out double cd2)
                         ? $"平移常数项 d = {FormatPlain(cd2)}"
@@ -706,6 +746,24 @@ namespace FunctionGraph.Core.MathEngine
                 return true;
             }
 
+            if (!string.IsNullOrWhiteSpace(session.GeneralLinearParamName))
+            {
+                if (!MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression paramExpr))
+                    return false;
+                double evalX = Math.Abs(curX) < 0.25 ? (curX >= 0 ? 0.25 : -0.25) : curX;
+                if (!TryCheckLinearInParam(paramExpr, session.GeneralLinearParamName, evalX, out double f0, out double slope) ||
+                    Math.Abs(slope) < 0.05)
+                    return false;
+                double initVal = session.InitialSnapshot.GetParam(session.GeneralLinearParamName, 1.0);
+                double limit = DynamicDragLimit(initVal, 100.0);
+                double rawP = (curY - f0) / slope;
+                double pNew = ClampAndRound(rawP, -limit, limit, 0.1);
+                return SetIfChanged(curve, session.GeneralLinearParamName, pNew);
+            }
+
+            if (curve.Parameters != null && curve.Parameters.Count > 0)
+                return false;
+
             if (string.IsNullOrWhiteSpace(session.GeneralBaseExpression))
                 return false;
 
@@ -992,6 +1050,36 @@ namespace FunctionGraph.Core.MathEngine
             return baseExpr + constant.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
+        private static bool TryCheckLinearInParam(
+            MathFunctionExpression expr,
+            string paramName,
+            double x,
+            out double f0,
+            out double slope)
+        {
+            f0 = 0;
+            slope = 0;
+            if (expr == null || string.IsNullOrWhiteSpace(paramName)) return false;
+            var map = new Dictionary<string, double>(StringComparer.Ordinal);
+            map[paramName] = 0.0;
+            double y0 = expr.Evaluate(x, map);
+            map[paramName] = 1.0;
+            double y1 = expr.Evaluate(x, map);
+            map[paramName] = 2.0;
+            double y2 = expr.Evaluate(x, map);
+            if (double.IsNaN(y0) || double.IsInfinity(y0) ||
+                double.IsNaN(y1) || double.IsInfinity(y1) ||
+                double.IsNaN(y2) || double.IsInfinity(y2))
+                return false;
+            double d1 = y1 - y0;
+            double d2 = y2 - y1;
+            if (Math.Abs(d2 - d1) > 1e-5 * Math.Max(1.0, Math.Abs(d1)))
+                return false;
+            f0 = y0;
+            slope = d1;
+            return true;
+        }
+
         private static void SplitGeneralConstant(string expression, out string baseExpr, out double constant)
         {
             string s = (expression ?? string.Empty).Replace(" ", string.Empty);
@@ -1000,13 +1088,17 @@ namespace FunctionGraph.Core.MathEngine
                 double.TryParse(m.Groups["num"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
             {
                 string candidateBase = m.Groups["base"].Value;
+                char prevChar = candidateBase.Length > 0 ? candidateBase[candidateBase.Length - 1] : '\0';
+                bool isUnaryAfterOperator = prevChar == '^' || prevChar == '*' || prevChar == '/' || prevChar == '(';
+                bool isScientificNotation = (prevChar == 'e' || prevChar == 'E') &&
+                    candidateBase.Length >= 2 && char.IsDigit(candidateBase[candidateBase.Length - 2]);
                 int depth = 0;
                 foreach (char ch in candidateBase)
                 {
                     if (ch == '(') depth++;
                     else if (ch == ')') depth--;
                 }
-                if (depth == 0)
+                if (depth == 0 && !isUnaryAfterOperator && !isScientificNotation)
                 {
                     baseExpr = candidateBase;
                     constant = m.Groups["sign"].Value == "-" ? -val : val;
@@ -1032,7 +1124,8 @@ namespace FunctionGraph.Core.MathEngine
                 double.TryParse(m.Groups["coeff"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double c))
             {
                 string rest = m.Groups["core"].Value;
-                if (!HasTopLevelAddSub(rest))
+                // Never strip the base of an exponential (e.g. "2^x") or numerator of a fraction (e.g. "1/x") as a leading multiplier.
+                if (!string.IsNullOrEmpty(rest) && rest[0] != '^' && rest[0] != '/' && !HasTopLevelAddSub(rest))
                 {
                     scale = c;
                     coreFactor = rest;

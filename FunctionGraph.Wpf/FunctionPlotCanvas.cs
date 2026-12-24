@@ -180,8 +180,8 @@ namespace FunctionGraph.Wpf
 
         public void ZoomAround(double worldX, double worldY, double factor)
         {
-            double spanX = Math.Max(0.4, Math.Min(400.0, (_viewport.XMax - _viewport.XMin) * factor));
-            double spanY = Math.Max(0.4, Math.Min(400.0, (_viewport.YMax - _viewport.YMin) * factor));
+            double spanX = Math.Max(0.02, Math.Min(200000.0, (_viewport.XMax - _viewport.XMin) * factor));
+            double spanY = Math.Max(0.02, Math.Min(200000.0, (_viewport.YMax - _viewport.YMin) * factor));
             double rx = (worldX - _viewport.XMin) / Math.Max(1e-9, _viewport.XMax - _viewport.XMin);
             double ry = (worldY - _viewport.YMin) / Math.Max(1e-9, _viewport.YMax - _viewport.YMin);
             _viewport.XMin = worldX - spanX * rx;
@@ -468,12 +468,13 @@ namespace FunctionGraph.Wpf
                 bool hasOpenFigure = false;
                 double prevY = double.NaN;
 
+                double maxAbsY = Math.Max(1e6, ySpan * 100.0);
                 for (int i = 0; i <= samples; i++)
                 {
                     double wx = xMin + i * dx;
                     double wy = evaluate(wx);
 
-                    bool valid = !double.IsNaN(wy) && !double.IsInfinity(wy) && Math.Abs(wy) < 1e6;
+                    bool valid = !double.IsNaN(wy) && !double.IsInfinity(wy) && Math.Abs(wy) < maxAbsY;
                     if (valid && hasOpenFigure && Math.Abs(wy - prevY) > jumpLimit)
                     {
                         // Asymptote / steep discontinuity (e.g. tan(x)) -> break figure
@@ -785,18 +786,19 @@ namespace FunctionGraph.Wpf
                 ActiveCurveSelected?.Invoke(hitId);
             }
 
+            if (!CaptureMouse()) return;
             _isPanning = true;
             _panStartPoint = pos;
             _panStartXMin = _viewport.XMin;
             _panStartXMax = _viewport.XMax;
             _panStartYMin = _viewport.YMin;
             _panStartYMax = _viewport.YMax;
-            CaptureMouse();
             e.Handled = true;
         }
 
         private void BeginCurveDrag(FunctionCurveState active, CurveDragHandleKind handleKind, Point screenPos)
         {
+            if (!CaptureMouse()) return;
             (double wx, double wy) = ScreenToWorld(screenPos);
             _activeDragSession = FunctionCurveDragEngine.BeginDrag(active, handleKind, wx, wy, _viewport);
             _activeDragScreenPoint = screenPos;
@@ -805,7 +807,6 @@ namespace FunctionGraph.Wpf
                 : _activeDragSession.HandleKind;
             _isHoveringCurve = _activeDragSession.HandleKind == CurveDragHandleKind.CurveBody;
             Cursor = Cursors.SizeAll;
-            CaptureMouse();
             InvalidateVisual();
         }
 
@@ -813,6 +814,16 @@ namespace FunctionGraph.Wpf
         {
             if (ActualWidth <= 4 || ActualHeight <= 4) return;
             Point cur = e.GetPosition(this);
+
+            if ((_activeDragSession != null || _isPanning) && e.LeftButton != MouseButtonState.Pressed)
+            {
+                bool hadDrag = _activeDragSession != null;
+                _activeDragSession = null;
+                _isPanning = false;
+                if (IsMouseCaptured) ReleaseMouseCapture();
+                if (hadDrag) InvalidateVisual();
+                return;
+            }
 
             if (_activeDragSession != null)
             {
@@ -869,7 +880,7 @@ namespace FunctionGraph.Wpf
             if (_activeDragSession != null)
             {
                 _activeDragSession = null;
-                ReleaseMouseCapture();
+                if (IsMouseCaptured) ReleaseMouseCapture();
                 InvalidateVisual();
                 e.Handled = true;
                 return;
@@ -877,7 +888,7 @@ namespace FunctionGraph.Wpf
 
             if (!_isPanning) return;
             _isPanning = false;
-            ReleaseMouseCapture();
+            if (IsMouseCaptured) ReleaseMouseCapture();
             e.Handled = true;
         }
 
@@ -994,7 +1005,9 @@ namespace FunctionGraph.Wpf
             if (span <= Math.PI * 2.5) return Math.PI / 4.0;
             if (span <= Math.PI * 6.5) return Math.PI / 2.0;
             if (span <= Math.PI * 14.0) return Math.PI;
-            return Math.PI * 2.0;
+            double piSpan = span / Math.PI;
+            double nicePiMultiple = ChooseNiceStep(piSpan, 6);
+            return Math.Max(2.0, Math.Round(nicePiMultiple)) * Math.PI;
         }
 
         private static string FormatPiTick(double x)

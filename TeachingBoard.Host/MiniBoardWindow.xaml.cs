@@ -88,8 +88,11 @@ namespace TeachingBoard.Host
         private TutorWindow _tutorWindow;
         private StandaloneTutorServiceFactory _tutorFactory;
         private Task<TutorWindowServices> _tutorInitializationTask;
+        private Task _pendingShutdownCleanupTask;
         private volatile bool _tutorUiConsumerActive;
         private bool _hostClosed;
+
+        internal Task PendingShutdownCleanupTask => _pendingShutdownCleanupTask;
 
         private TeachingModuleMode _currentMode = TeachingModuleMode.SolidGeometry;
         private CanvasToolMode _currentTool = CanvasToolMode.Select;
@@ -1429,7 +1432,6 @@ namespace TeachingBoard.Host
 
         private void OpenFunctionToolButton_Click(object sender, RoutedEventArgs e)
         {
-            _editingFunctionCard = null;
             OpenEmbeddedFunctionWorkspace();
         }
 
@@ -1439,9 +1441,10 @@ namespace TeachingBoard.Host
             FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
         }
 
-        private void OpenEmbeddedFunctionWorkspace(FunctionCurveState initialCurve = null, FunctionViewportState initialViewport = null)
+        private void OpenEmbeddedFunctionWorkspace(FunctionCurveState initialCurve = null, FunctionViewportState initialViewport = null, MiniBoardFunctionCard editingCard = null)
         {
             ApplyCanvasTool(CanvasToolMode.Select);
+            _editingFunctionCard = editingCard;
             CloseBoxRecognizeMode();
             SolidSketchOverlay.Visibility = Visibility.Collapsed;
             EnsureOnnxMathFormulaRecognizerRegistered();
@@ -1462,8 +1465,7 @@ namespace TeachingBoard.Host
 
             item.AddActionButton("调参", "在函数工作台中重新编辑表达式与参数", () =>
             {
-                _editingFunctionCard = fnCard;
-                OpenEmbeddedFunctionWorkspace(fnCard.Curve, fnCard.Viewport);
+                OpenEmbeddedFunctionWorkspace(fnCard.Curve, fnCard.Viewport, editingCard: fnCard);
             }, isPrimary: true, insertFirst: true);
 
             item.CloneRequested += src =>
@@ -1529,10 +1531,19 @@ namespace TeachingBoard.Host
                 Task<TutorWindowServices> initializationTask = RunOnStaThread(() => factory.CreateServices(
                     classroomTopic: classroomTopic,
                     hasActiveUiConsumer: () => _tutorUiConsumerActive,
-                    insertSummaryToBoard: doc => uiDispatcher.BeginInvoke(new Action(() => InsertTutorSummaryCard(doc))),
-                    insertWordFlashcardToBoard: data => uiDispatcher.BeginInvoke(new Action(() => InsertWordFlashcardCard(data))),
+                    insertSummaryToBoard: doc => uiDispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_hostClosed) return;
+                        InsertTutorSummaryCard(doc);
+                    })),
+                    insertWordFlashcardToBoard: data => uiDispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_hostClosed) return;
+                        InsertWordFlashcardCard(data);
+                    })),
                     onMinimizedToOrb: () => uiDispatcher.BeginInvoke(new Action(() =>
                     {
+                        if (_hostClosed) return;
                         _tutorWasMinimizedToOrb = true;
                         if (_currentMode == TeachingModuleMode.AiTutor)
                         {
@@ -2097,7 +2108,7 @@ namespace TeachingBoard.Host
             StandaloneTutorServiceFactory factory = _tutorFactory;
             _tutorFactory = null;
             if (initializationTask != null)
-                _ = DisposeTutorFactoryAfterInitializationAsync(initializationTask, factory);
+                _pendingShutdownCleanupTask = DisposeTutorFactoryAfterInitializationAsync(initializationTask, factory);
             else
                 factory?.Dispose();
         }

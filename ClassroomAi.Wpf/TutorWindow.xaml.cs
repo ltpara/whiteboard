@@ -825,7 +825,6 @@ namespace ClassroomAi.Wpf
         private void UpdateReplyHintChips(string tutorReply, string lastStudentText = null, bool deferDynamicHint = false)
         {
             _replyHintCancellation?.Cancel();
-            _replyHintCancellation?.Dispose();
             _replyHintCancellation = null;
 
             ScenarioOption scenario = ScenarioSelector.SelectedItem as ScenarioOption;
@@ -856,13 +855,14 @@ namespace ClassroomAi.Wpf
         private void StartDynamicReplyHints(string tutorReply, string lastStudentText, string[] fallbacks,
             CancellationToken turnToken = default(CancellationToken))
         {
-            if (_closing || turnToken.IsCancellationRequested || string.IsNullOrWhiteSpace(tutorReply) || !(_services.Conversation is IReplyHintService hintService))
+            if (_closing || _sessionCancellation.IsCancellationRequested || turnToken.IsCancellationRequested ||
+                string.IsNullOrWhiteSpace(tutorReply) || !(_services.Conversation is IReplyHintService hintService))
                 return;
 
             _replyHintCancellation?.Cancel();
-            _replyHintCancellation?.Dispose();
             var hintCts = LinkBackgroundTurnToSession(turnToken);
             _replyHintCancellation = hintCts;
+            CancellationToken hintToken = hintCts.Token;
             Guid sessionId = _sessionId;
             IReadOnlyList<ConversationMessage> recentHistory = BuildConversationHistory();
             var request = new ReplyHintRequest(tutorReply, lastStudentText, CurrentTopic, _difficulty, recentHistory);
@@ -872,27 +872,38 @@ namespace ClassroomAi.Wpf
                 IReadOnlyList<string> dynamicHints = null;
                 try
                 {
-                    dynamicHints = await hintService.SuggestRepliesAsync(request, hintCts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    ClassroomAiLog.Error("Dynamic reply hint generation failed; falling back to local heuristic.", ex);
-                }
+                    try
+                    {
+                        dynamicHints = await hintService.SuggestRepliesAsync(request, hintToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        ClassroomAiLog.Error("Dynamic reply hint generation failed; falling back to local heuristic.", ex);
+                    }
 
-                if (_closing || hintCts.IsCancellationRequested || !IsCurrentSession(sessionId))
-                    return;
+                    if (_closing || hintToken.IsCancellationRequested ||
+                        !ReferenceEquals(_replyHintCancellation, hintCts) ||
+                        !IsCurrentSession(sessionId))
+                        return;
 
-                if (dynamicHints != null && dynamicHints.Count > 0)
-                {
-                    RenderReplyHintChips(dynamicHints);
+                    if (dynamicHints != null && dynamicHints.Count > 0)
+                    {
+                        RenderReplyHintChips(dynamicHints);
+                    }
+                    else
+                    {
+                        RenderReplyHintChips(TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty));
+                    }
                 }
-                else
+                finally
                 {
-                    RenderReplyHintChips(TutorK12Helpers.GenerateReplyHints(tutorReply, fallbacks, _difficulty));
+                    if (ReferenceEquals(_replyHintCancellation, hintCts))
+                        _replyHintCancellation = null;
+                    hintCts.Dispose();
                 }
             });
         }
@@ -3816,7 +3827,6 @@ namespace ClassroomAi.Wpf
                 _previewCancellation = null;
                 _translationToggleCancellation?.Dispose();
                 _translationToggleCancellation = null;
-                _replyHintCancellation?.Dispose();
                 _replyHintCancellation = null;
                 _sessionId = Guid.NewGuid();
                 _previewTask = Task.CompletedTask;
@@ -4072,7 +4082,7 @@ namespace ClassroomAi.Wpf
             {
                 _previewCancellation?.Dispose();
                 _translationToggleCancellation?.Dispose();
-                _replyHintCancellation?.Dispose();
+                _replyHintCancellation = null;
                 _sessionCancellation.Dispose();
                 _windowCancellation.Dispose();
             }
@@ -4485,11 +4495,7 @@ namespace ClassroomAi.Wpf
             // because the conversation history used to generate them is being changed.
             CancellationTokenSource replyHintCancellation = _replyHintCancellation;
             _replyHintCancellation = null;
-            if (replyHintCancellation != null)
-            {
-                replyHintCancellation.Cancel();
-                replyHintCancellation.Dispose();
-            }
+            replyHintCancellation?.Cancel();
             _latestHints = Array.Empty<string>();
             HintChipsPanel.Children.Clear();
             if (HintChipsBar != null) HintChipsBar.Visibility = Visibility.Collapsed;

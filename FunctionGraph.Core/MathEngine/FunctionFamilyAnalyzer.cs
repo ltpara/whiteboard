@@ -49,12 +49,11 @@ namespace FunctionGraph.Core.MathEngine
 
             if (!string.IsNullOrEmpty(trigFn))
             {
-                string fnLower = trigFn.ToLowerInvariant();
                 if (TryExtractConcreteTrigParams(cleaned, out string extractedFn, out double amp, out double omega, out double phi, out double shift))
                     return BuildTrigonometricCurve(extractedFn, amp, omega, phi, shift, color);
 
-                if (expr.ParametersUsed.Count > 0 && TrigNameCallRegex.Matches(cleaned).Count == 1)
-                    return BuildTrigonometricCurve(fnLower, 1.0, 1.0, 0.0, 0.0, color);
+                if (TryExtractSymbolicTrigParams(cleaned, expr, out string symFn, out double sAmp, out double sOmega, out double sPhi, out double sShift))
+                    return BuildTrigonometricCurve(symFn, sAmp, sOmega, sPhi, sShift, color);
             }
 
             // 2. Concrete expression (no symbolic parameters): detect exact Linear, Quadratic, or Cubic polynomial numerically
@@ -74,22 +73,16 @@ namespace FunctionGraph.Core.MathEngine
                 }
             }
 
-            // 3. Symbolic Quadratic (e.g. ax^2 + bx + c; ONLY when symbolic parameters exist and no higher power/reciprocal)
-            if (expr.ParametersUsed.Count > 0 &&
-                cleaned.IndexOf("^2", StringComparison.Ordinal) >= 0 &&
-                cleaned.IndexOf("^3", StringComparison.Ordinal) < 0 &&
-                cleaned.IndexOf("^4", StringComparison.Ordinal) < 0 &&
-                cleaned.IndexOf("/x", StringComparison.OrdinalIgnoreCase) < 0 &&
-                expr.FunctionsUsed.Count == 0)
+            // 3. Symbolic Quadratic (only when expression is an exact polynomial in {a, b, c}, preserving concrete terms)
+            if (TryExtractSymbolicQuadratic(expr, out double qa, out double qb, out double qc))
             {
-                return BuildQuadraticCurve(1.0, 0.0, 0.0, color);
+                return BuildQuadraticCurve(qa, qb, qc, color);
             }
 
-            // 4. Symbolic Linear (e.g. kx + b, ax + b)
-            if (expr.FunctionsUsed.Count == 0 &&
-                (expr.ParametersUsed.Contains("k") || (expr.ParametersUsed.Contains("a") && expr.ParametersUsed.Contains("b") && cleaned.IndexOf('^') < 0)))
+            // 4. Symbolic Linear (only when expression is an exact linear function in {k, b} or {a, b}; never captures k/x or k*x^3)
+            if (TryExtractSymbolicLinear(expr, out double lk, out double lb))
             {
-                return BuildLinearCurve(1.0, 0.0, color);
+                return BuildLinearCurve(lk, lb, color);
             }
 
             // 5. Fallback General Function (preserve original expression and any detected parameters)
@@ -480,14 +473,21 @@ namespace FunctionGraph.Core.MathEngine
                 return sb.ToString();
             }
 
-            string pretty = (curve.TemplateExpression ?? string.Empty)
-                .Replace("*", string.Empty)
+            string templateText = curve.TemplateExpression ?? string.Empty;
+            if (curve.Parameters != null && curve.Parameters.Count > 0)
+            {
+                Dictionary<string, double> values = curve.BuildParameterMap();
+                templateText = SubstituteGeneralParametersForDisplay(templateText, values);
+            }
+
+            string pretty = Regex.Replace(templateText, @"\*(?=[A-Za-z(π])", string.Empty);
+            pretty = pretty.Replace("*", "·")
                 .Replace("^2", "²")
                 .Replace("^3", "³")
                 .Replace("^4", "⁴")
                 .Replace("pi", "π");
-            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-])\s*\+\s*", " + ");
-            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-])\s*-\s*", " − ");
+            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*\+\s*", " + ");
+            pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*-\s*", " − ");
             pretty = pretty.Replace("-", "−");
             return "y = " + pretty;
         }
@@ -569,14 +569,55 @@ namespace FunctionGraph.Core.MathEngine
             return points;
         }
 
+        private static string SubstituteGeneralParametersForDisplay(string template, Dictionary<string, double> values)
+        {
+            if (string.IsNullOrWhiteSpace(template) || values == null || values.Count == 0)
+                return template ?? string.Empty;
+
+            string substituted = Regex.Replace(template, @"(?<![A-Za-z0-9_])([A-Za-z])(?![A-Za-z0-9_])", match =>
+            {
+                string name = match.Groups[1].Value;
+                if (!values.TryGetValue(name, out double val))
+                    return name;
+
+                string numText = FormatNumPlain(val);
+                int idx = match.Index;
+                int after = idx + match.Length;
+                char prev = idx > 0 ? template[idx - 1] : '\0';
+                char next = after < template.Length ? template[after] : '\0';
+
+                // Clean unit multiplication prefix (e.g. 1*x -> x, -1*x -> -x) when multiplying directly
+                if ((next == '*' || next == 'x' || next == 'X' || next == '(') &&
+                    (prev == '\0' || prev == '+' || prev == '-' || prev == '('))
+                {
+                    if (Math.Abs(val - 1.0) < 1e-6 && next != '*') return string.Empty;
+                    if (Math.Abs(val + 1.0) < 1e-6 && next != '*') return "-";
+                }
+
+                bool needsParens = val < 0 && (prev == '^' || prev == '*' || prev == '/' || prev == '+' || prev == '-');
+                return needsParens ? "(" + numText + ")" : numText;
+            });
+
+            // Clean up "+(-n)" -> "-n", "--n" -> "+n", "1*x" -> "x"
+            substituted = Regex.Replace(substituted, @"\+\(-(\d+(?:\.\d+)?)\)", "-$1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])1\*(?=[A-Za-z(])", string.Empty);
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])-1\*(?=[A-Za-z(])", "-");
+            return substituted;
+        }
+
         private static bool TryExtractPolynomial(MathFunctionExpression expr, out double a, out double b, out double c)
+        {
+            return TryExtractPolynomial(x => expr.Evaluate(x), out a, out b, out c);
+        }
+
+        private static bool TryExtractPolynomial(Func<double, double> evaluate, out double a, out double b, out double c)
         {
             a = b = c = 0;
             double[] xs = { -2.0, -1.0, 0.0, 1.0, 2.0, 3.0 };
             double[] ys = new double[xs.Length];
             for (int i = 0; i < xs.Length; i++)
             {
-                ys[i] = expr.Evaluate(xs[i]);
+                ys[i] = evaluate(xs[i]);
                 if (double.IsNaN(ys[i]) || double.IsInfinity(ys[i])) return false;
             }
 
@@ -590,7 +631,7 @@ namespace FunctionGraph.Core.MathEngine
             foreach (double x in checkXs)
             {
                 double expected = candA * x * x + candB * x + candC;
-                double actual = expr.Evaluate(x);
+                double actual = evaluate(x);
                 if (double.IsNaN(actual) || Math.Abs(expected - actual) > 1e-5)
                     return false;
             }
@@ -598,6 +639,200 @@ namespace FunctionGraph.Core.MathEngine
             a = Math.Abs(candA) < 1e-7 ? 0 : candA;
             b = Math.Abs(candB) < 1e-7 ? 0 : candB;
             c = Math.Abs(candC) < 1e-7 ? 0 : candC;
+            return true;
+        }
+
+        private static bool TryExtractLinearWithParams(
+            MathFunctionExpression expr,
+            string slopeParam,
+            string interceptParam,
+            double defaultSlope,
+            double defaultIntercept,
+            out double slope,
+            out double intercept)
+        {
+            slope = defaultSlope;
+            intercept = defaultIntercept;
+            if (expr == null || expr.FunctionsUsed.Count > 0) return false;
+            foreach (string p in expr.ParametersUsed)
+            {
+                if (!string.Equals(p, slopeParam, StringComparison.Ordinal) &&
+                    !string.Equals(p, interceptParam, StringComparison.Ordinal))
+                    return false;
+            }
+
+            bool hasSlope = expr.ParametersUsed.Contains(slopeParam);
+            bool hasIntercept = expr.ParametersUsed.Contains(interceptParam);
+
+            var map1 = new Dictionary<string, double>(StringComparer.Ordinal)
+            {
+                [slopeParam] = 2.3,
+                [interceptParam] = -1.7
+            };
+            var map2 = new Dictionary<string, double>(StringComparer.Ordinal)
+            {
+                [slopeParam] = -1.1,
+                [interceptParam] = 3.5
+            };
+
+            if (!TryExtractPolynomial(x => expr.Evaluate(x, map1), out double a1, out double k1, out double b1) ||
+                !TryExtractPolynomial(x => expr.Evaluate(x, map2), out double a2, out double k2, out double b2))
+                return false;
+
+            if (Math.Abs(a1) > 1e-6 || Math.Abs(a2) > 1e-6)
+                return false;
+
+            if (hasSlope)
+            {
+                if (Math.Abs(k1 - map1[slopeParam]) > 1e-5 || Math.Abs(k2 - map2[slopeParam]) > 1e-5)
+                    return false;
+                slope = defaultSlope;
+            }
+            else
+            {
+                if (Math.Abs(k1 - k2) > 1e-5 || Math.Abs(k1) < 1e-6)
+                    return false;
+                slope = k1;
+            }
+
+            if (hasIntercept)
+            {
+                if (Math.Abs(b1 - map1[interceptParam]) > 1e-5 || Math.Abs(b2 - map2[interceptParam]) > 1e-5)
+                    return false;
+                intercept = defaultIntercept;
+            }
+            else
+            {
+                if (Math.Abs(b1 - b2) > 1e-5)
+                    return false;
+                intercept = b1;
+            }
+
+            return true;
+        }
+
+        private static bool TryExtractSymbolicLinear(MathFunctionExpression expr, out double k, out double b)
+        {
+            k = 1.0;
+            b = 0.0;
+            if (expr == null || expr.FunctionsUsed.Count > 0 || expr.ParametersUsed.Count == 0)
+                return false;
+
+            if (TryExtractLinearWithParams(expr, "k", "b", 1.0, 0.0, out k, out b))
+                return true;
+
+            if (expr.ParametersUsed.Contains("a") && expr.ParametersUsed.Contains("b") &&
+                TryExtractLinearWithParams(expr, "a", "b", 1.0, 0.0, out k, out b))
+                return true;
+
+            return false;
+        }
+
+        private static bool TryExtractSymbolicQuadratic(MathFunctionExpression expr, out double a, out double b, out double c)
+        {
+            a = 1.0; b = 0.0; c = 0.0;
+            if (expr == null || expr.FunctionsUsed.Count > 0 || expr.ParametersUsed.Count == 0)
+                return false;
+
+            foreach (string p in expr.ParametersUsed)
+            {
+                if (p != "a" && p != "b" && p != "c")
+                    return false;
+            }
+
+            var map1 = new Dictionary<string, double>(StringComparer.Ordinal) { ["a"] = 1.7, ["b"] = -2.3, ["c"] = 0.9 };
+            var map2 = new Dictionary<string, double>(StringComparer.Ordinal) { ["a"] = -0.8, ["b"] = 1.4, ["c"] = -3.1 };
+
+            if (!TryExtractPolynomial(x => expr.Evaluate(x, map1), out double a1, out double b1, out double c1) ||
+                !TryExtractPolynomial(x => expr.Evaluate(x, map2), out double a2, out double b2, out double c2))
+                return false;
+
+            bool hasA = expr.ParametersUsed.Contains("a");
+            bool hasB = expr.ParametersUsed.Contains("b");
+            bool hasC = expr.ParametersUsed.Contains("c");
+
+            if (hasA)
+            {
+                if (Math.Abs(a1 - map1["a"]) > 1e-5 || Math.Abs(a2 - map2["a"]) > 1e-5)
+                    return false;
+                a = 1.0;
+            }
+            else
+            {
+                if (Math.Abs(a1 - a2) > 1e-5 || Math.Abs(a1) < 1e-6)
+                    return false;
+                a = a1;
+            }
+
+            if (hasB)
+            {
+                if (Math.Abs(b1 - map1["b"]) > 1e-5 || Math.Abs(b2 - map2["b"]) > 1e-5)
+                    return false;
+                b = 0.0;
+            }
+            else
+            {
+                if (Math.Abs(b1 - b2) > 1e-5)
+                    return false;
+                b = b1;
+            }
+
+            if (hasC)
+            {
+                if (Math.Abs(c1 - map1["c"]) > 1e-5 || Math.Abs(c2 - map2["c"]) > 1e-5)
+                    return false;
+                c = 0.0;
+            }
+            else
+            {
+                if (Math.Abs(c1 - c2) > 1e-5)
+                    return false;
+                c = c1;
+            }
+
+            return true;
+        }
+
+        private static bool TryExtractSymbolicTrigParams(
+            string cleaned,
+            MathFunctionExpression expr,
+            out string trigFn,
+            out double amp,
+            out double omega,
+            out double phi,
+            out double shift)
+        {
+            trigFn = "sin"; amp = 1; omega = 1; phi = 0; shift = 0;
+            if (string.IsNullOrWhiteSpace(cleaned) || expr == null ||
+                expr.ParametersUsed.Count == 0 || expr.FunctionsUsed.Count != 1)
+                return false;
+
+            MatchCollection matches = TrigNameCallRegex.Matches(cleaned);
+            if (matches.Count != 1) return false;
+
+            Match m = matches[0];
+            trigFn = m.Groups["fn"].Value.ToLowerInvariant();
+            int openParen = m.Index + m.Length - 1;
+            int closeParen = FindMatchingCloseParen(cleaned, openParen);
+            if (closeParen < 0) return false;
+
+            string inner = cleaned.Substring(openParen + 1, closeParen - openParen - 1);
+            if (!MathFunctionExpression.TryParse(inner, out MathFunctionExpression innerExpr))
+                return false;
+            if (!TryExtractLinearWithParams(innerExpr, "w", "p", 1.0, 0.0, out omega, out phi))
+                return false;
+
+            string prefix = cleaned.Substring(0, m.Index);
+            string suffix = cleaned.Substring(closeParen + 1);
+            if (ContainsVariableX(prefix) || ContainsVariableX(suffix))
+                return false;
+
+            string outerSource = prefix + "(x)" + suffix;
+            if (!MathFunctionExpression.TryParse(outerSource, out MathFunctionExpression outerExpr))
+                return false;
+            if (!TryExtractLinearWithParams(outerExpr, "A", "k", 1.0, 0.0, out amp, out shift))
+                return false;
+
             return true;
         }
 
@@ -724,16 +959,24 @@ namespace FunctionGraph.Core.MathEngine
 
         private static string FormatNumber(double value)
         {
-            double rounded = Math.Round(value, 2);
-            if (Math.Abs(rounded) < 1e-6) return "0";
-            return rounded.ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");
+            if (Math.Abs(value) < 1e-9) return "0";
+            double abs = Math.Abs(value);
+            int digits = abs >= 0.05 ? 3 : (abs >= 0.001 ? 4 : 6);
+            double rounded = Math.Round(value, digits);
+            if (Math.Abs(rounded) < 1e-9) return "0";
+            string fmt = digits == 3 ? "0.###" : (digits == 4 ? "0.####" : "0.######");
+            return rounded.ToString(fmt, CultureInfo.InvariantCulture).Replace("-", "−");
         }
 
         private static string FormatNumPlain(double value)
         {
-            double rounded = Math.Round(value, 2);
-            if (Math.Abs(rounded) < 1e-6) return "0";
-            return rounded.ToString("0.##", CultureInfo.InvariantCulture);
+            if (Math.Abs(value) < 1e-9) return "0";
+            double abs = Math.Abs(value);
+            int digits = abs >= 0.05 ? 3 : (abs >= 0.001 ? 4 : 6);
+            double rounded = Math.Round(value, digits);
+            if (Math.Abs(rounded) < 1e-9) return "0";
+            string fmt = digits == 3 ? "0.###" : (digits == 4 ? "0.####" : "0.######");
+            return rounded.ToString(fmt, CultureInfo.InvariantCulture);
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MathFunctionExpression> ExpressionCache =
@@ -849,8 +1092,8 @@ namespace FunctionGraph.Core.MathEngine
 
         private static double RoundParam(double value)
         {
-            double r = Math.Round(value, 2);
-            return Math.Abs(r) < 1e-6 ? 0.0 : r;
+            double r = Math.Round(value, 6);
+            return Math.Abs(r) < 1e-9 ? 0.0 : r;
         }
 
         private static bool TryExtractCubicPolynomial(MathFunctionExpression expr, out double a, out double b, out double c, out double d)

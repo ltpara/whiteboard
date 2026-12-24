@@ -1135,12 +1135,12 @@ namespace FunctionGraph.Wpf
         private void OnWorkspaceUnloaded(object sender, RoutedEventArgs e)
         {
             _autoRecognizeTimer.Stop();
-            if (_recognizeCts != null)
+            CancellationTokenSource existing = _recognizeCts;
+            _recognizeCts = null;
+            if (existing != null)
             {
-                try { _recognizeCts.Cancel(); }
+                try { existing.Cancel(); }
                 catch { }
-                _recognizeCts.Dispose();
-                _recognizeCts = null;
             }
         }
 
@@ -1153,14 +1153,13 @@ namespace FunctionGraph.Wpf
         private async void TriggerHandwritingRecognitionAsync()
         {
             _autoRecognizeTimer.Stop();
-            if (_recognizeCts != null)
+            CancellationTokenSource previous = _recognizeCts;
+            _recognizeCts = null;
+            if (previous != null)
             {
-                try { _recognizeCts.Cancel(); }
+                try { previous.Cancel(); }
                 catch { }
-                _recognizeCts.Dispose();
             }
-            _recognizeCts = new CancellationTokenSource();
-            CancellationToken token = _recognizeCts.Token;
 
             List<HandwritingStroke2D> strokes = ExtractHandwritingStrokes();
             if (strokes.Count == 0)
@@ -1169,11 +1168,15 @@ namespace FunctionGraph.Wpf
                 return;
             }
 
+            var cts = new CancellationTokenSource();
+            _recognizeCts = cts;
+            CancellationToken token = cts.Token;
+
             _recognitionStatusText.Text = "正在离线识别并绘制图像…";
             try
             {
                 FunctionRecognitionResult result = await _recognizer.RecognizeStrokesAsync(strokes, token);
-                if (token.IsCancellationRequested) return;
+                if (token.IsCancellationRequested || !ReferenceEquals(_recognizeCts, cts)) return;
                 ApplyRecognitionResult(result);
             }
             catch (OperationCanceledException)
@@ -1181,7 +1184,14 @@ namespace FunctionGraph.Wpf
             }
             catch (Exception ex)
             {
-                _recognitionStatusText.Text = "识别过程异常：" + ex.Message;
+                if (!token.IsCancellationRequested && ReferenceEquals(_recognizeCts, cts))
+                    _recognitionStatusText.Text = "识别过程异常：" + ex.Message;
+            }
+            finally
+            {
+                if (ReferenceEquals(_recognizeCts, cts))
+                    _recognizeCts = null;
+                cts.Dispose();
             }
         }
 
@@ -1261,12 +1271,12 @@ namespace FunctionGraph.Wpf
         {
             string raw = _manualFormulaBox.Text;
             if (string.IsNullOrWhiteSpace(raw)) return false;
-            FunctionRecognitionResult res = MathHandwritingNormalizer.BuildCandidates(new[] { raw });
-            if (res.Success && res.Best != null)
+            FunctionRecognitionCandidate direct = BuildCandidateFromExpression(raw);
+            if (direct != null)
             {
                 _selectedGalleryExpr = null;
                 UpdateGallerySelectionVisuals();
-                PresentCandidate(res.Best, "已应用表达式并绘图");
+                PresentCandidate(direct, "已应用表达式并绘图");
                 return true;
             }
             else
@@ -1995,6 +2005,21 @@ namespace FunctionGraph.Wpf
         private static FunctionRecognitionCandidate BuildCandidateFromExpression(string expr)
         {
             if (string.IsNullOrWhiteSpace(expr)) return null;
+            // Parse typed / preset / history formulas directly first so handwriting OCR heuristics
+            // (e.g. turning multiplication '×' into 'x' or '|' into '1') never corrupt exact math syntax.
+            if (MathFunctionExpression.TryParse(expr, out MathFunctionExpression parsed))
+            {
+                try
+                {
+                    FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(expr);
+                    string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
+                    return new FunctionRecognitionCandidate(
+                        expr, parsed.CanonicalSource, printed, curve.Family, 1.0, curve);
+                }
+                catch
+                {
+                }
+            }
             FunctionRecognitionResult res = MathHandwritingNormalizer.BuildCandidates(new[] { expr });
             return res.Best;
         }

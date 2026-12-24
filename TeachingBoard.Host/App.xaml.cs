@@ -75,6 +75,12 @@ namespace TeachingBoard.Host
 
         private void Application_Exit(object sender, ExitEventArgs e)
         {
+            try
+            {
+                var pendingCleanup = _mainWindow?.PendingShutdownCleanupTask;
+                pendingCleanup?.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch { }
             try { _ipc?.Dispose(); } catch { }
         }
     }

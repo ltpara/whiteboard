@@ -86,6 +86,11 @@ namespace FunctionGraph.Wpf
                 view.RebuildInlines();
         }
 
+        private static readonly string[] UprightFunctions =
+        {
+            "floor", "sqrt", "asin", "acos", "atan", "ceil", "sin", "cos", "tan", "abs", "exp", "log", "ln", "lg"
+        };
+
         private void RebuildInlines()
         {
             _textBlock.Inlines.Clear();
@@ -109,14 +114,10 @@ namespace FunctionGraph.Wpf
             while (i < formula.Length)
             {
                 // Upright trigonometric & standard function names
-                if (MatchKeyword(formula, i, "sin") || MatchKeyword(formula, i, "cos") ||
-                    MatchKeyword(formula, i, "tan") || MatchKeyword(formula, i, "abs") ||
-                    MatchKeyword(formula, i, "sqrt") || MatchKeyword(formula, i, "ln") ||
-                    MatchKeyword(formula, i, "log"))
+                int matchedFnLen = MatchUprightFunctionLength(formula, i);
+                if (matchedFnLen > 0)
                 {
-                    int len = MatchKeyword(formula, i, "sqrt") ? 4 :
-                              MatchKeyword(formula, i, "ln") ? 2 : 3;
-                    _textBlock.Inlines.Add(new Run(formula.Substring(i, len))
+                    _textBlock.Inlines.Add(new Run(formula.Substring(i, matchedFnLen))
                     {
                         FontFamily = MathSerifFont,
                         FontSize = baseSize,
@@ -124,16 +125,16 @@ namespace FunctionGraph.Wpf
                         FontWeight = FontWeights.SemiBold,
                         Foreground = accent
                     });
-                    i += len;
+                    i += matchedFnLen;
                     continue;
                 }
 
                 char c = formula[i];
 
-                // Unicode superscripts or ^n -> crisp raised superscript run
-                if (c == '²' || c == '³')
+                // Unicode superscripts or ^expr -> crisp raised superscript run
+                if (c == '²' || c == '³' || c == '⁴')
                 {
-                    string digit = c == '²' ? "2" : "3";
+                    string digit = c == '²' ? "2" : (c == '³' ? "3" : "4");
                     _textBlock.Inlines.Add(CreateSuperscriptRun(digit, baseSize, fg));
                     i++;
                     continue;
@@ -142,10 +143,33 @@ namespace FunctionGraph.Wpf
                 if (c == '^' && i + 1 < formula.Length)
                 {
                     i++;
-                    int start = i;
-                    if (formula[i] == '-') i++;
-                    while (i < formula.Length && (char.IsDigit(formula[i]) || formula[i] == '.')) i++;
-                    string expText = formula.Substring(start, Math.Max(1, i - start));
+                    string expText;
+                    if (formula[i] == '(')
+                    {
+                        int closeIdx = FindMatchingCloseParen(formula, i);
+                        if (closeIdx > i)
+                        {
+                            expText = formula.Substring(i + 1, closeIdx - i - 1);
+                            i = closeIdx + 1;
+                        }
+                        else
+                        {
+                            expText = formula.Substring(i, 1);
+                            i++;
+                        }
+                    }
+                    else
+                    {
+                        int start = i;
+                        if (formula[i] == '-' || formula[i] == '−' || formula[i] == '+')
+                            i++;
+                        int numStart = i;
+                        while (i < formula.Length && (char.IsDigit(formula[i]) || formula[i] == '.'))
+                            i++;
+                        if (i == numStart && i < formula.Length)
+                            i++; // Single variable/symbol exponent such as 2^x or e^-x
+                        expText = formula.Substring(start, i - start);
+                    }
                     _textBlock.Inlines.Add(CreateSuperscriptRun(expText, baseSize, fg));
                     continue;
                 }
@@ -178,10 +202,34 @@ namespace FunctionGraph.Wpf
             }
         }
 
-        private static bool MatchKeyword(string s, int index, string kw)
+        private static int MatchUprightFunctionLength(string s, int index)
         {
-            if (index + kw.Length > s.Length) return false;
-            return string.Compare(s, index, kw, 0, kw.Length, StringComparison.OrdinalIgnoreCase) == 0;
+            foreach (string kw in UprightFunctions)
+            {
+                if (index + kw.Length > s.Length) continue;
+                if (string.Compare(s, index, kw, 0, kw.Length, StringComparison.OrdinalIgnoreCase) != 0)
+                    continue;
+                if ((kw == "asin" || kw == "acos" || kw == "atan") &&
+                    s[index] == 'A' && char.IsLower(s[index + 1]))
+                    continue;
+                return kw.Length;
+            }
+            return 0;
+        }
+
+        private static int FindMatchingCloseParen(string s, int openIndex)
+        {
+            int depth = 0;
+            for (int k = openIndex; k < s.Length; k++)
+            {
+                if (s[k] == '(') depth++;
+                else if (s[k] == ')')
+                {
+                    depth--;
+                    if (depth == 0) return k;
+                }
+            }
+            return -1;
         }
 
         private static Run CreateSuperscriptRun(string text, double baseSize, Brush fg)

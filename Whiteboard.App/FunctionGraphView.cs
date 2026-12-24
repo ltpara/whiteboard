@@ -286,11 +286,12 @@ namespace Whiteboard.App
                 bool hasOpenFigure = false;
                 double prevY = double.NaN;
 
+                double maxAbsY = Math.Max(1e6, ySpan * 100.0);
                 for (int index = 0; index <= count; index++)
                 {
                     double x = _graph.XMinimum + xSpan * index / count;
                     double y = evaluate(x);
-                    bool valid = !double.IsNaN(y) && !double.IsInfinity(y) && Math.Abs(y) < 1e6;
+                    bool valid = !double.IsNaN(y) && !double.IsInfinity(y) && Math.Abs(y) < maxAbsY;
                     if (valid && hasOpenFigure && Math.Abs(y - prevY) > jumpLimit)
                         hasOpenFigure = false;
 
@@ -421,7 +422,9 @@ namespace Whiteboard.App
             {
                 if (span / s <= 8) return s;
             }
-            return 4 * Math.PI;
+            double piSpan = span / Math.PI;
+            double nicePiMultiple = ChooseNiceStep(piSpan, 6);
+            return Math.Max(4.0, Math.Round(nicePiMultiple)) * Math.PI;
         }
 
         private static string FormatPiTick(double x)

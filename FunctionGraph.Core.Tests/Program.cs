@@ -40,6 +40,8 @@ namespace FunctionGraph.Core.Tests
             OpeningDragAtHighZoomPreservesContinuity();
             Console.WriteLine("11. FrequencyAndLargeCoefficientDragsStayInRange...");
             FrequencyAndLargeCoefficientDragsStayInRange();
+            Console.WriteLine("12. SymbolicClassificationAsinLgPrecisionAndGeneralDrag...");
+            SymbolicClassificationAsinLgPrecisionAndGeneralDrag();
 
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
@@ -390,6 +392,82 @@ namespace FunctionGraph.Core.Tests
             Assert(FunctionCurveDragEngine.ApplyDrag(cubic, scaleDrag, scaleHandle.X, targetY),
                 "A small cubic scale adjustment did not move the coefficient.");
             AssertNear(cubic.GetParam("a"), targetA, "Small adjustment to a high cubic coefficient");
+        }
+
+        private static void SymbolicClassificationAsinLgPrecisionAndGeneralDrag()
+        {
+            // 1. Symbolic inverse proportional y = k/x, rational y = a/(x^2+1), and compound trig y = a*sin(x)+x must NOT be overwritten
+            FunctionCurveState inv = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = k/x");
+            Assert(inv.Family == FunctionFamily.General && inv.TemplateExpression == "k/x" && inv.Parameters.Count == 1 && inv.Parameters[0].Name == "k",
+                "y = k/x should remain General with parameter k.");
+            inv.SetParam("k", 3.0);
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(inv, 2.0), 1.5, "k/x at x=2 with k=3");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(inv) == "y = 3/x",
+                "General curve printed formula should reflect parameter k=3, got: " + FunctionFamilyAnalyzer.FormatPrintedFormula(inv));
+
+            // Dragging y = k/x directly adjusts parameter k instead of corrupting TemplateExpression
+            var invVp = new FunctionViewportState { XMin = -6, XMax = 6, YMin = -6, YMax = 6 };
+            CurveDragHandle invHandle = FunctionCurveDragEngine.GetControlHandles(inv, invVp)
+                .Single(h => h.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession invDrag = FunctionCurveDragEngine.BeginDrag(inv, invHandle.Kind, invHandle.X, invHandle.Y, invVp);
+            Assert(FunctionCurveDragEngine.ApplyDrag(inv, invDrag, 1.0, 4.0), "Dragging k/x did not update k.");
+            AssertNear(inv.GetParam("k"), 4.0, "Dragging k/x to (1,4) should set k=4");
+            Assert(inv.TemplateExpression == "k/x", "Dragging k/x should preserve TemplateExpression.");
+
+            FunctionCurveState rat = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a/(x^2 + 1)");
+            Assert(rat.Family == FunctionFamily.General && rat.Parameters.Count == 1 && rat.Parameters[0].Name == "a",
+                "y = a/(x^2+1) must not be misclassified as Quadratic.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(rat, 1.0), 0.5, "a/(x^2+1) at x=1 with a=1");
+
+            FunctionCurveState compTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a*sin(x) + x");
+            Assert(compTrig.Family == FunctionFamily.General && compTrig.Parameters.Count == 1 && compTrig.Parameters[0].Name == "a",
+                "y = a*sin(x)+x must not be misclassified as pure Trigonometric.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(compTrig, Math.PI / 2), 1.0 + Math.PI / 2, "a*sin(x)+x at pi/2");
+
+            // Concrete terms in partially symbolic linear/quadratic/trig must be preserved
+            FunctionCurveState partialQuad = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2*x^2 + b*x + 1");
+            Assert(partialQuad.Family == FunctionFamily.Quadratic, "2x^2+bx+1 should be Quadratic.");
+            AssertNear(partialQuad.GetParam("a"), 2.0, "Partial quad a=2");
+            AssertNear(partialQuad.GetParam("c"), 1.0, "Partial quad c=1");
+
+            FunctionCurveState partialLin = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = k*x + 3");
+            Assert(partialLin.Family == FunctionFamily.Linear, "kx+3 should be Linear.");
+            AssertNear(partialLin.GetParam("k"), 1.0, "Partial linear k=1");
+            AssertNear(partialLin.GetParam("b"), 3.0, "Partial linear b=3");
+
+            // 2. Textbook Asin(wx+p)+k must parse as A * sin(w*x+p) + k, NOT arcsin(...)
+            FunctionCurveState symTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = Asin(wx+p)+k");
+            Assert(symTrig.Family == FunctionFamily.Trigonometric && symTrig.TrigKind == "sin",
+                "Asin(wx+p)+k must be parsed as Trigonometric sin, got " + symTrig.Family);
+            MathFunctionExpression asinExpr = MathFunctionExpression.Parse("asin(x)");
+            AssertNear(asinExpr.Evaluate(0.5), Math.Asin(0.5), "Lowercase asin(x) remains arcsin");
+
+            // 3. Common log lg(x) = log10(x)
+            FunctionCurveState lgCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = lg(x)");
+            Assert(lgCurve.Family == FunctionFamily.General && lgCurve.Parameters.Count == 0,
+                "lg(x) must parse as built-in log10 without stray l/g parameters.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(lgCurve, 100.0), 2.0, "lg(100) = 2");
+
+            // 4. Small coefficients must not be rounded away to 0
+            FunctionCurveState tinyQuad = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 0.004x^2");
+            Assert(tinyQuad.Family == FunctionFamily.Quadratic, "0.004x^2 should remain Quadratic.");
+            AssertNear(tinyQuad.GetParam("a"), 0.004, "0.004x^2 coefficient preserved");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(tinyQuad) == "y = 0.004x²",
+                "0.004x^2 printed formula: " + FunctionFamilyAnalyzer.FormatPrintedFormula(tinyQuad));
+
+            // 5. General drag on 2^x (exponential) and x^-2 (negative power) must not split base/exponent
+            FunctionCurveState expCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2^x");
+            var expDrag = FunctionCurveDragEngine.BeginDrag(expCurve, CurveDragHandleKind.GeneralScale, 1.0, 2.0);
+            Assert(FunctionCurveDragEngine.ApplyDrag(expCurve, expDrag, 1.0, 4.0), "Dragging 2^x wings should scale cleanly.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(expCurve, 1.0), 4.0, "Scaled 2^x at x=1");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(expCurve) == "y = 2·2^x",
+                "Scaled 2^x printed formula should keep multiplication dot, got: " + FunctionFamilyAnalyzer.FormatPrintedFormula(expCurve));
+
+            FunctionCurveState negPow = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^-2");
+            var negPowDrag = FunctionCurveDragEngine.BeginDrag(negPow, CurveDragHandleKind.GeneralIntercept, 0.0, 0.0);
+            Assert(FunctionCurveDragEngine.ApplyDrag(negPow, negPowDrag, 0.0, 2.0), "Dragging x^-2 vertically should add constant.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(negPow, 1.0), 3.0, "x^-2 + 2 at x=1");
+            Assert(negPow.TemplateExpression == "x^-2+2", "x^-2 vertical drag corrupted exponent: " + negPow.TemplateExpression);
         }
 
         private static void Assert(bool condition, string message)

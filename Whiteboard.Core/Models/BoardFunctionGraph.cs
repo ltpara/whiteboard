@@ -181,7 +181,8 @@ namespace Whiteboard.Core.Models
                     case "abs": return Math.Abs(value);
                     case "exp": return Math.Exp(value);
                     case "ln": return Math.Log(value);
-                    case "log": return Math.Log10(value);
+                    case "log":
+                    case "lg": return Math.Log10(value);
                     case "floor": return Math.Floor(value);
                     case "ceil": return Math.Ceiling(value);
                     default: throw new InvalidOperationException("Unknown function.");
@@ -191,7 +192,7 @@ namespace Whiteboard.Core.Models
 
         private sealed class Parser
         {
-            private static readonly string[] Functions = { "asin", "acos", "atan", "sqrt", "floor", "ceil", "sin", "cos", "tan", "abs", "exp", "ln", "log" };
+            private static readonly string[] Functions = { "asin", "acos", "atan", "sqrt", "floor", "ceil", "sin", "cos", "tan", "abs", "exp", "ln", "log", "lg" };
             private readonly string _source;
             private int _position, _depth, _nodes;
             private readonly HashSet<string> _parametersUsed = new HashSet<string>(StringComparer.Ordinal);

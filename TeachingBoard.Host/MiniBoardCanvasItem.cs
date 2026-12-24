@@ -215,13 +215,14 @@ namespace TeachingBoard.Host
             if (Parent is Canvas canvas)
             {
                 Selected?.Invoke(this);
+                var handle = (UIElement)sender;
+                if (!handle.CaptureMouse()) return;
                 _isDragging = true;
                 _dragStartOnCanvas = e.GetPosition(canvas);
                 _startLeft = Canvas.GetLeft(this);
                 _startTop = Canvas.GetTop(this);
                 if (double.IsNaN(_startLeft)) _startLeft = 0;
                 if (double.IsNaN(_startTop)) _startTop = 0;
-                ((UIElement)sender).CaptureMouse();
                 e.Handled = true;
             }
         }
@@ -229,6 +230,13 @@ namespace TeachingBoard.Host
         private void DragHandle_MouseMove(object sender, MouseEventArgs e)
         {
             if (!_isDragging || !(Parent is Canvas canvas)) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                _isDragging = false;
+                if (sender is UIElement handle && handle.IsMouseCaptured)
+                    handle.ReleaseMouseCapture();
+                return;
+            }
             Point pos = e.GetPosition(canvas);
             double dx = pos.X - _dragStartOnCanvas.X;
             double dy = pos.Y - _dragStartOnCanvas.Y;
@@ -261,7 +269,8 @@ namespace TeachingBoard.Host
         {
             if (!_isDragging) return;
             _isDragging = false;
-            ((UIElement)sender).ReleaseMouseCapture();
+            if (sender is UIElement handle && handle.IsMouseCaptured)
+                handle.ReleaseMouseCapture();
             e.Handled = true;
         }
 

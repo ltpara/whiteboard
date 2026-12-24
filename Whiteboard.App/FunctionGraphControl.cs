@@ -48,6 +48,8 @@ namespace Whiteboard.App
         private double _canvasScale = 1.0;
         private bool _placeToolbarBelow = true;
         private bool _suppressSliderEvents;
+        private readonly HashSet<TextBox> _editedValueBoxes = new HashSet<TextBox>();
+        private readonly HashSet<TextBox> _programmaticValueBoxUpdates = new HashSet<TextBox>();
 
         internal bool CurveStateLoadFailed => _curveStateLoadFailed;
 
@@ -764,18 +766,26 @@ namespace Whiteboard.App
                 ToolTip = "点击输入任意数值，超范围自动扩界"
             };
 
+            valueBox.TextChanged += (sender, args) =>
+            {
+                if (!_programmaticValueBoxUpdates.Contains(valueBox))
+                    _editedValueBoxes.Add(valueBox);
+            };
+
             Action commitBox = () =>
             {
-                if (!enabled) return;
+                if (!enabled || !_editedValueBoxes.Remove(valueBox)) return;
                 if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                 {
+                    string displayedCurrent = Format(ReadCoefficient(name));
+                    if (string.Equals(valueBox.Text.Trim(), displayedCurrent, StringComparison.Ordinal)) return;
                     double clamped = Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude,
                         Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, parsed));
                     ApplyDirectParameterValue(name, clamped, slider, valueBox);
                 }
                 else
                 {
-                    valueBox.Text = Format(ReadCoefficient(name));
+                    SetValueBoxText(valueBox, Format(ReadCoefficient(name)));
                 }
             };
 
@@ -802,7 +812,7 @@ namespace Whiteboard.App
                 }
                 else if (args.Key == Key.Escape)
                 {
-                    valueBox.Text = Format(ReadCoefficient(name));
+                    SetValueBoxText(valueBox, Format(ReadCoefficient(name)));
                     Keyboard.ClearFocus();
                     args.Handled = true;
                 }
@@ -813,12 +823,26 @@ namespace Whiteboard.App
             return row;
         }
 
+        private void SetValueBoxText(TextBox valueBox, string text)
+        {
+            _editedValueBoxes.Remove(valueBox);
+            _programmaticValueBoxUpdates.Add(valueBox);
+            try
+            {
+                valueBox.Text = text;
+            }
+            finally
+            {
+                _programmaticValueBoxUpdates.Remove(valueBox);
+            }
+        }
+
         private void ApplyDirectParameterValue(string name, double value, Slider slider, TextBox valueBox)
         {
             double current = ReadCoefficient(name);
             if (Math.Abs(current - value) < 1e-6)
             {
-                valueBox.Text = Format(current);
+                SetValueBoxText(valueBox, Format(current));
                 return;
             }
             BeginParameterAdjustment(name);
@@ -848,7 +872,7 @@ namespace Whiteboard.App
             {
                 _suppressSliderEvents = false;
             }
-            valueBox.Text = Format(actual);
+            SetValueBoxText(valueBox, Format(actual));
             if (_formulaText != null) _formulaText.Text = FormatCurrentFormula();
             _plot.SetGraph(_graph);
             ParametersPreviewChanged?.Invoke(this, new FunctionGraphParameterChangedEventArgs(
@@ -868,7 +892,7 @@ namespace Whiteboard.App
             WriteCoefficient(name, snapped);
             var row = slider.Parent as Grid;
             var valueBox = row?.Children.OfType<TextBox>().FirstOrDefault(item => (item.Tag as string) == "value:" + name);
-            if (valueBox != null) valueBox.Text = Format(snapped);
+            if (valueBox != null) SetValueBoxText(valueBox, Format(snapped));
             if (_formulaText != null) _formulaText.Text = FormatCurrentFormula();
             _plot.SetGraph(_graph);
             ParametersPreviewChanged?.Invoke(this, new FunctionGraphParameterChangedEventArgs(

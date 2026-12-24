@@ -44,6 +44,13 @@ namespace Whiteboard.App.Tests
                 editor.ResultGraph.CoefficientA == 2 && editor.ResultGraph.XMinimum == -6.28 &&
                 editor.ResultGraph.XTick == 1.57,
                 "Function editor did not retain adjustable coefficient values.");
+
+            var hiddenGridDraft = new BoardFunctionGraph { Expression = "x^2", ShowGrid = false, ShowAxisTicks = false };
+            var editor2 = new FunctionGraphEditorWindow(hiddenGridDraft);
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => editor2.SaveGraphButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
+            Assert(editor2.ShowDialog() == true && !editor2.ResultGraph.ShowGrid && !editor2.ResultGraph.ShowAxisTicks,
+                "Function editor reset ShowGrid/ShowAxisTicks back to true.");
         }
 
         private static void FunctionGraphObjectsEditCopyRenderAndUndo()
@@ -438,6 +445,33 @@ namespace Whiteboard.App.Tests
             Assert(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(ws.ActiveCurve).Contains("π/4"),
                 "Rounded π/4 (0.79) should still format as π/4.");
             ws.SetActiveParameter("p", Math.PI / 2.0);
+
+            // ②-D Verify exact formula loading, MathPrintedFormulaView non-numeric exponents, and large-span zoom
+            ws.LoadFormula("y = 2 × x", autoPlot: true);
+            Assert(ws.ActiveCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear &&
+                   Math.Abs(ws.ActiveCurve.GetParam("k") - 2.0) < 1e-6,
+                "Exact formula with multiplication symbol '×' was corrupted: " + ws.CurrentRecognizedCandidate?.PrintedFormula);
+            ws.LoadFormula("y = | x - 1 |", autoPlot: true);
+            Assert(ws.ActiveCurve.Family == FunctionGraph.Core.Models.FunctionFamily.General &&
+                   Math.Abs(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.EvaluateCurve(ws.ActiveCurve, -2.0) - 3.0) < 1e-6,
+                "Exact formula with spaced pipe absolute value was corrupted.");
+            ws.LoadFormula("y = 1000sin(x)", autoPlot: true);
+            double largeSpanBefore = ws.PlotCanvas.Viewport.YMax - ws.PlotCanvas.Viewport.YMin;
+            ws.PlotCanvas.ZoomBy(1.2);
+            double largeSpanAfter = ws.PlotCanvas.Viewport.YMax - ws.PlotCanvas.Viewport.YMin;
+            Assert(largeSpanAfter > largeSpanBefore * 1.1,
+                $"Zooming out on large-amplitude curve collapsed span from {largeSpanBefore} to {largeSpanAfter}.");
+
+            var formulaView = new FunctionGraph.Wpf.MathPrintedFormulaView { Formula = "y = 2^x" };
+            var tb = (TextBlock)formulaView.Content;
+            string renderedText = string.Concat(tb.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
+            Assert(renderedText == "y = 2x", "MathPrintedFormulaView duplicated exponent character for 2^x: " + renderedText);
+            formulaView.Formula = "y = e^(−x)";
+            renderedText = string.Concat(tb.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
+            Assert(renderedText == "y = e−x", "MathPrintedFormulaView failed parenthesized exponent for e^(−x): " + renderedText);
+
+            // Reload trig curve for subsequent whiteboard insertion checks
+            ws.LoadFormula("y = 3sin(x + pi/2) + 1", autoPlot: true);
 
             // ③ Insert interactive trigonometric curve onto whiteboard canvas & test on-canvas sliders, zoom, grid/ticks toggles + Undo/Redo + .wboard persistence
             BoardElement inserted = main.InsertFunctionCurveToBoard(ws.ActiveCurve.Clone());

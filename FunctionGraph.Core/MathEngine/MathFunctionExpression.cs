@@ -52,8 +52,8 @@ namespace FunctionGraph.Core.MathEngine
             // Convert classroom absolute-value bars |expr| into abs(expr)
             if (s.IndexOf('|') >= 0)
                 s = ConvertPipeAbsoluteValue(s);
-            // Handle "sin x" / "cos 2x" without parentheses by wrapping simple monomial arguments
-            s = Regex.Replace(s, @"\b(sin|cos|tan)\s+([+-]?(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
+            // Handle "sin x" / "cos 2x" / "lg x" without parentheses by wrapping simple monomial arguments
+            s = Regex.Replace(s, @"\b(sin|cos|tan|lg|ln|log)\s+([+-]?(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
             return s;
         }
 
@@ -239,7 +239,8 @@ namespace FunctionGraph.Core.MathEngine
                     case "abs": return Math.Abs(v);
                     case "exp": return Math.Exp(v);
                     case "ln": return Math.Log(v);
-                    case "log": return Math.Log10(v);
+                    case "log":
+                    case "lg": return Math.Log10(v);
                     case "floor": return Math.Floor(v);
                     case "ceil": return Math.Ceiling(v);
                     default: throw new InvalidOperationException("Unknown function: " + _name);
@@ -251,7 +252,7 @@ namespace FunctionGraph.Core.MathEngine
         {
             private static readonly string[] KnownFunctions =
             {
-                "asin", "acos", "atan", "sqrt", "floor", "ceil", "sin", "cos", "tan", "abs", "exp", "ln", "log"
+                "asin", "acos", "atan", "sqrt", "floor", "ceil", "sin", "cos", "tan", "abs", "exp", "ln", "log", "lg"
             };
 
             private readonly string _source;
@@ -406,6 +407,13 @@ namespace FunctionGraph.Core.MathEngine
                 if (_pos + keyword.Length > _source.Length) return false;
                 if (!string.Equals(_source.Substring(_pos, keyword.Length), keyword, StringComparison.OrdinalIgnoreCase))
                     return false;
+                // Keep textbook "Asin(wx+p)+k" / "Acos(...)" / "Atan(...)" as parameter A * sin/cos/tan(...),
+                // while lowercase "asin(...)" or all-caps "ASIN(...)" remain inverse trig functions.
+                if ((keyword == "asin" || keyword == "acos" || keyword == "atan") &&
+                    _source[_pos] == 'A' && char.IsLower(_source[_pos + 1]))
+                {
+                    return false;
+                }
                 int after = _pos + keyword.Length;
                 // Allow "sinx" or "sin(x)" or "pix" -> for functions, allow '(' or space or 'x' or digit; avoid matching "a" inside "abs"
                 if (keyword == "pi")
