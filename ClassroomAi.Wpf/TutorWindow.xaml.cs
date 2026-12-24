@@ -2213,20 +2213,20 @@ namespace ClassroomAi.Wpf
                                 StartOperation(async () =>
                                 {
                                     try { await tutorTranslationTask; } catch { }
-                                    if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                    if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || !_cards.Contains(card)) return;
 
                                     if (Interlocked.Exchange(ref grammarReviewStarted, 1) == 0)
                                     {
                                         try { await ReviewInBackgroundAsync(card, sessionId, token); } catch { }
                                     }
-                                    if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                    if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || !_cards.Contains(card)) return;
 
                                     if (ShowTranslationsCheckBox.IsChecked == true)
                                     {
                                         card.TranslationExpanded = true;
                                         await TranslateCardSafelyAsync(card, sessionId, token, language);
                                     }
-                                    if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                    if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || !_cards.Contains(tutorCard)) return;
 
                                     if (!string.IsNullOrWhiteSpace(tutorCard.SourceTextBox.Text))
                                     {
@@ -2403,7 +2403,8 @@ namespace ClassroomAi.Wpf
 
         private async Task ReviewInBackgroundAsync(MessageCard card, Guid sessionId, CancellationToken token)
         {
-            using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token))
+            if (!IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+            using (var cancellation = LinkBackgroundTurnToSession(token))
             {
                 _grammarCancellation = cancellation;
                 try { await ReviewGrammarAsync(card, sessionId, cancellation.Token); }
@@ -2414,10 +2415,14 @@ namespace ClassroomAi.Wpf
             }
         }
 
+        // Background work can outlive ProcessIncomingAsync and its linked turn source.
+        private CancellationTokenSource LinkBackgroundTurnToSession(CancellationToken token) =>
+            CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token, token);
+
         private async Task TranslateCardAsync(MessageCard card, Guid sessionId, CancellationToken token,
             SpeechLanguage? language = null)
         {
-            if (card == null || !_cards.Contains(card)) return;
+            if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || card == null || !_cards.Contains(card)) return;
             string text = card.SourceTextBox.Text.Trim();
             if (text.Length == 0) return;
             long revision = ++card.Revision;
@@ -2425,7 +2430,7 @@ namespace ClassroomAi.Wpf
             var request = new TranslationRequest(text, direction, sessionId, card.TurnId, revision);
             CancellationTokenSource previousCancellation = card.TranslationCancellation;
             previousCancellation?.Cancel();
-            var translationCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var translationCancellation = LinkBackgroundTurnToSession(token);
             card.TranslationCancellation = translationCancellation;
 
             card.TranslationStatusText.Text = "正在翻译…";
@@ -4447,8 +4452,23 @@ namespace ClassroomAi.Wpf
             {
                 _turnCancellation?.Cancel();
                 _grammarCancellation?.Cancel();
-                _replyHintCancellation?.Cancel();
             }
+
+            // Reply hints are generated after a turn has finished, so the active student card
+            // may already be cleared when that turn is removed. Invalidate them on every removal
+            // because the conversation history used to generate them is being changed.
+            CancellationTokenSource replyHintCancellation = _replyHintCancellation;
+            _replyHintCancellation = null;
+            if (replyHintCancellation != null)
+            {
+                replyHintCancellation.Cancel();
+                replyHintCancellation.Dispose();
+            }
+            _latestHints = Array.Empty<string>();
+            HintChipsPanel.Children.Clear();
+            if (HintChipsBar != null) HintChipsBar.Visibility = Visibility.Collapsed;
+            if (ShowHintsPillButton != null) ShowHintsPillButton.Visibility = Visibility.Collapsed;
+
             RemoveHistoryFromTurn(turnId, retainedCard: null);
             for (int index = _cards.Count - 1; index >= 0; index--)
             {

@@ -844,6 +844,31 @@ namespace SolidGeometry.Core.Tests
             Assert(edgeFreeSection.IsValid && edgeFreeState.SectionAnchors.Count == 0,
                 "A valid non-cube plane without cube anchors was rejected.");
 
+            var bounds = new Rect2D(0, 0, 640, 480);
+            Assert(SolidSceneBuilder.Build(edgeFreeState, bounds, includeInteractiveHandles: true).NormalHandle == null,
+                "A non-cube section showed a handle while controls were hidden.");
+            edgeFreeState.ShowSectionHandles = true;
+            SolidRenderScene scene = SolidSceneBuilder.Build(edgeFreeState, bounds, includeInteractiveHandles: true);
+            Assert(scene.NormalHandle != null && scene.AnchorHandles.Count == 0,
+                "A non-cube section did not show its normal handle independently of cube anchors.");
+
+            var (minOffset, maxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(edgeFreeState);
+            Assert(minOffset < -0.1 && maxOffset > minOffset, "The plane could not be translated inside the cuboid.");
+            edgeFreeState.SetSectionNormalOffset(-0.1);
+            SolidMesh cuboid = SolidMeshCatalog.CreateMesh(edgeFreeState);
+            CrossSectionResult translated = CrossSectionSolver.ComputeSection(edgeFreeState, cuboid);
+            Assert(translated.IsValid && Math.Abs(translated.PlaneOffset - (edgeFreeSection.PlaneOffset - 0.1)) < 1e-6,
+                "Normal translation did not move the persisted plane.");
+            Assert(CrossSectionSolver.TryRotateArbitrarySectionPlane(edgeFreeState, 0, 12,
+                out Vec3 rotatedNormal, out double rotatedOffset, out List<SolidEdgeAnchor> rotatedAnchors),
+                "A valid non-cube plane could not be tilted without anchors.");
+            edgeFreeState.SetArbitrarySectionPlane(rotatedNormal, rotatedOffset, 0, rotatedAnchors);
+            CrossSectionResult rotated = CrossSectionSolver.ComputeSection(edgeFreeState, cuboid);
+            Assert(rotated.IsValid && edgeFreeState.SectionAnchors.Count == 0 &&
+                Math.Abs(Vec3.Dot(rotated.PlaneNormal, translated.PlaneNormal)) < 0.99 &&
+                Math.Abs(Vec3.Dot(rotated.PlaneNormal, translated.Centroid) - rotated.PlaneOffset) < 1e-6,
+                "Tilting a translated plane did not rotate it around its current centroid.");
+
             restored.SetKind(SolidGeometryKind.Cylinder);
             Assert(restored.SectionMode == SolidSectionMode.Horizontal &&
                 restored.SectionPlaneNormal == null && restored.SectionAnchors.Count == 0,

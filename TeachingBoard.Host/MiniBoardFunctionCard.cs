@@ -21,9 +21,13 @@ namespace TeachingBoard.Host
         private readonly TextBlock _formulaText;
         private readonly StackPanel _slidersPanel;
         private readonly Border _sideBorder;
+        private TextBlock _emptyParametersText;
         private readonly Button _curveDragToggleButton;
         private readonly Dictionary<string, Slider> _sliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
         private readonly Dictionary<string, TextBox> _valueBoxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
+        private readonly Dictionary<string, TextBlock> _parameterLabels = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
+        private readonly HashSet<TextBox> _editedValueBoxes = new HashSet<TextBox>();
+        private readonly HashSet<TextBox> _programmaticValueBoxUpdates = new HashSet<TextBox>();
         private FunctionCurveState _curve;
         private bool _isDark;
         private bool _suppressSliderEvents;
@@ -179,6 +183,22 @@ namespace TeachingBoard.Host
             _formulaText.Foreground = isDark
                 ? new SolidColorBrush(Color.FromRgb(125, 211, 252))
                 : new SolidColorBrush(Color.FromRgb(29, 78, 216));
+            foreach (TextBox valueBox in _valueBoxes.Values)
+            {
+                valueBox.Foreground = isDark ? new SolidColorBrush(Color.FromRgb(186, 230, 253)) : new SolidColorBrush(Color.FromRgb(37, 99, 235));
+                valueBox.Background = isDark ? new SolidColorBrush(Color.FromRgb(30, 41, 59)) : new SolidColorBrush(Color.FromRgb(248, 250, 252));
+                valueBox.BorderBrush = isDark ? new SolidColorBrush(Color.FromRgb(71, 85, 105)) : new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            }
+            foreach (Slider slider in _sliders.Values)
+                slider.Foreground = isDark
+                    ? new SolidColorBrush(Color.FromRgb(203, 213, 225))
+                    : new SolidColorBrush(Color.FromRgb(51, 65, 85));
+            foreach (TextBlock label in _parameterLabels.Values)
+                label.Foreground = isDark ? Brushes.White : new SolidColorBrush(Color.FromRgb(51, 65, 85));
+            if (_emptyParametersText != null)
+                _emptyParametersText.Foreground = isDark
+                    ? new SolidColorBrush(Color.FromRgb(203, 213, 225))
+                    : new SolidColorBrush(Color.FromRgb(100, 116, 139));
         }
 
         private void RebuildSliders()
@@ -186,16 +206,21 @@ namespace TeachingBoard.Host
             _slidersPanel.Children.Clear();
             _sliders.Clear();
             _valueBoxes.Clear();
+            _parameterLabels.Clear();
+            _emptyParametersText = null;
+            _editedValueBoxes.Clear();
+            _programmaticValueBoxUpdates.Clear();
             List<FunctionParameterSpec> parameters = _curve.Parameters;
             if (parameters == null || parameters.Count == 0)
             {
-                _slidersPanel.Children.Add(new TextBlock
+                _emptyParametersText = new TextBlock
                 {
                     Text = "点击下方「调参」可在函数工作台中编辑表达式",
                     FontSize = 11.5,
                     Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                     TextWrapping = TextWrapping.Wrap
-                });
+                };
+                _slidersPanel.Children.Add(_emptyParametersText);
                 return;
             }
 
@@ -225,14 +250,16 @@ namespace TeachingBoard.Host
                 };
                 DockPanel.SetDock(valueBox, Dock.Right);
                 labelDock.Children.Add(valueBox);
-                labelDock.Children.Add(new TextBlock
+                var parameterLabel = new TextBlock
                 {
                     Text = string.IsNullOrWhiteSpace(param.DisplaySymbol) ? key : param.DisplaySymbol,
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center,
                     Foreground = _isDark ? Brushes.White : new SolidColorBrush(Color.FromRgb(51, 65, 85))
-                });
+                };
+                _parameterLabels[key] = parameterLabel;
+                labelDock.Children.Add(parameterLabel);
                 row.Children.Add(labelDock);
 
                 double min = param.Minimum < param.Maximum ? param.Minimum : -FunctionParameterSpec.DefaultBound;
@@ -256,21 +283,28 @@ namespace TeachingBoard.Host
                 };
                 _sliders[key] = slider;
                 _valueBoxes[key] = valueBox;
+                valueBox.TextChanged += (s, e) =>
+                {
+                    if (!_programmaticValueBoxUpdates.Contains(valueBox)) _editedValueBoxes.Add(valueBox);
+                };
                 slider.ValueChanged += (s, e) =>
                 {
                     if (_suppressSliderEvents) return;
                     double v = Math.Round(e.NewValue / step) * step;
                     if (Math.Abs(v) < 1e-6) v = 0;
                     _curve.SetParamExpanding(key, v);
-                    valueBox.Text = v.ToString("0.##", CultureInfo.InvariantCulture);
+                    SetValueBoxText(valueBox, v.ToString("0.##", CultureInfo.InvariantCulture));
                     _plot.RefreshPlot();
                     UpdateFormulaLabel();
                 };
 
                 Action commitBox = () =>
                 {
+                    if (!_editedValueBoxes.Remove(valueBox)) return;
                     if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                     {
+                        string displayedCurrent = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
+                        if (string.Equals(valueBox.Text.Trim(), displayedCurrent, StringComparison.Ordinal)) return;
                         _curve.SetParamExpanding(key, parsed);
                         double actual = _curve.GetParam(key, parsed);
                         _suppressSliderEvents = true;
@@ -286,13 +320,13 @@ namespace TeachingBoard.Host
                         {
                             _suppressSliderEvents = false;
                         }
-                        valueBox.Text = actual.ToString("0.##", CultureInfo.InvariantCulture);
+                        SetValueBoxText(valueBox, actual.ToString("0.##", CultureInfo.InvariantCulture));
                         _plot.RefreshPlot();
                         UpdateFormulaLabel();
                     }
                     else
                     {
-                        valueBox.Text = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
+                        SetValueBoxText(valueBox, _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture));
                     }
                 };
 
@@ -317,7 +351,7 @@ namespace TeachingBoard.Host
                     }
                     else if (e.Key == Key.Escape)
                     {
-                        valueBox.Text = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
+                        SetValueBoxText(valueBox, _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture));
                         Keyboard.ClearFocus();
                         e.Handled = true;
                     }
@@ -352,7 +386,7 @@ namespace TeachingBoard.Host
                         }
                         if (_valueBoxes.TryGetValue(spec.Name, out TextBox box))
                         {
-                            box.Text = spec.Value.ToString("0.##", CultureInfo.InvariantCulture);
+                            SetValueBoxText(box, spec.Value.ToString("0.##", CultureInfo.InvariantCulture));
                         }
                     }
                 }
@@ -362,6 +396,17 @@ namespace TeachingBoard.Host
                 _suppressSliderEvents = false;
             }
             UpdateFormulaLabel();
+        }
+
+        private void SetValueBoxText(TextBox valueBox, string text)
+        {
+            _programmaticValueBoxUpdates.Add(valueBox);
+            try { valueBox.Text = text; }
+            finally
+            {
+                _programmaticValueBoxUpdates.Remove(valueBox);
+                _editedValueBoxes.Remove(valueBox);
+            }
         }
 
         private void UpdateCurveDragToggleVisual()

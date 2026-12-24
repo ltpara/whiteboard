@@ -102,6 +102,7 @@ namespace TeachingBoard.Host
             _headerBorder.MouseLeftButtonDown += Header_MouseLeftButtonDown;
             _headerBorder.MouseMove += Header_MouseMove;
             _headerBorder.MouseLeftButtonUp += Header_MouseLeftButtonUp;
+            _headerBorder.LostMouseCapture += Header_LostMouseCapture;
             Grid.SetRow(_headerBorder, 0);
             rootGrid.Children.Add(_headerBorder);
 
@@ -222,6 +223,11 @@ namespace TeachingBoard.Host
             if (!_isDragging) return;
             _isDragging = false;
             _headerBorder.ReleaseMouseCapture();
+        }
+
+        private void Header_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            _isDragging = false;
         }
     }
 }

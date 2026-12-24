@@ -365,9 +365,13 @@ namespace ClassroomAi.Wpf
 
         private async Task ScoreSpokenConversationCardAsync(MessageCard card, Guid sessionId, System.Threading.CancellationToken token)
         {
-            if (card == null || card.Role != ClassroomRole.Student || card.RecordedPracticeAudio == null ||
+            if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || card == null || !_cards.Contains(card) ||
+                card.Role != ClassroomRole.Student || card.RecordedPracticeAudio == null ||
                 _services.PronunciationAssessment == null)
                 return;
+
+            using var cancellation = LinkBackgroundTurnToSession(token);
+            token = cancellation.Token;
 
             string text = card.SourceTextBox.Text.Trim();
             if (!ContainsEnglishWord(text))

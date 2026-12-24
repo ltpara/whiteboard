@@ -217,7 +217,34 @@ namespace ThirdPartyWhiteboard.Integration
 
         private static string QuoteArg(string value)
         {
-            return "\"" + value.Replace("\"", "\\\"") + "\"";
+            value = value ?? string.Empty;
+            var result = new System.Text.StringBuilder(value.Length + 2).Append('"');
+            int backslashes = 0;
+            foreach (char character in value)
+            {
+                if (character == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+
+                if (character == '"')
+                {
+                    result.Append('\\', backslashes * 2 + 1).Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+
+                if (backslashes > 0)
+                {
+                    result.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                result.Append(character);
+            }
+
+            if (backslashes > 0) result.Append('\\', backslashes * 2);
+            return result.Append('"').ToString();
         }
     }
 }

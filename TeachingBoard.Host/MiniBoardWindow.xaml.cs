@@ -98,6 +98,7 @@ namespace TeachingBoard.Host
         private int _zCounter = 10;
         private string _currentTopic = string.Empty;
         private string _customModelsDir;
+        private bool _customModelsDirLocked;
         private IntPtr _externalOwnerHwnd = IntPtr.Zero;
         private HostLaunchArgs _pendingLaunchArgs;
 
@@ -105,7 +106,8 @@ namespace TeachingBoard.Host
         {
             InitializeComponent();
             _pendingLaunchArgs = initialArgs ?? new HostLaunchArgs();
-            _customModelsDir = _pendingLaunchArgs.ModelsDirectory;
+            _customModelsDir = TryNormalizeExistingModelDirectory(_pendingLaunchArgs.ModelsDirectory);
+            _customModelsDirLocked = _customModelsDir != null;
             AnnotationInkCanvas.Strokes = CurrentBoardState.InkStrokes;
 
             AnnotationInkCanvas.PreviewMouseLeftButtonDown += (s, e) =>
@@ -168,8 +170,15 @@ namespace TeachingBoard.Host
             if (!string.IsNullOrWhiteSpace(args.Topic))
                 _currentTopic = args.Topic;
 
-            if (!string.IsNullOrWhiteSpace(args.ModelsDirectory) && _tutorFactory == null)
-                _customModelsDir = args.ModelsDirectory;
+            if (!_customModelsDirLocked && _tutorFactory == null)
+            {
+                string modelsDirectory = TryNormalizeExistingModelDirectory(args.ModelsDirectory);
+                if (modelsDirectory != null)
+                {
+                    _customModelsDir = modelsDirectory;
+                    _customModelsDirLocked = true;
+                }
+            }
 
             if (args.OwnerHwnd != 0)
             {
@@ -180,6 +189,17 @@ namespace TeachingBoard.Host
 
             Win32OwnerHelper.BringToFront(this);
             ActivateModuleMode(args.ParsedMode);
+        }
+
+        private static string TryNormalizeExistingModelDirectory(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            try { return Directory.Exists(path) ? System.IO.Path.GetFullPath(path) : null; }
+            catch (Exception ex)
+            {
+                ClassroomAiLog.Info("Ignoring an invalid models directory in the launch command: " + ex.Message);
+                return null;
+            }
         }
 
         private void ActivateModuleMode(TeachingModuleMode mode)
@@ -206,7 +226,7 @@ namespace TeachingBoard.Host
                     AiTutorFloatingOrb.Visibility = Visibility.Collapsed;
                     if (_tutorWindow != null && _tutorWindow.IsVisible)
                     {
-                        _tutorUiConsumerActive = false;
+                        SetTutorUiConsumerActive(false);
                         _tutorWindow.Hide();
                     }
                 }
@@ -1483,7 +1503,7 @@ namespace TeachingBoard.Host
             if (_tutorWindow != null)
             {
                 if (!_tutorWindow.IsVisible) _tutorWindow.Show();
-                _tutorUiConsumerActive = true;
+                SetTutorUiConsumerActive(true);
                 if (_tutorWindow.WindowState == WindowState.Minimized)
                     _tutorWindow.WindowState = WindowState.Normal;
                 if (dockRight)
@@ -1536,50 +1556,90 @@ namespace TeachingBoard.Host
 
         private async Task FinishTutorInitializationAsync(Task<TutorWindowServices> initializationTask, bool dockRight)
         {
+            TutorWindowServices services = null;
+            TutorWindow tutor = null;
             try
             {
-                TutorWindowServices services = await initializationTask;
+                TutorWindowServices prepared = await initializationTask;
+                // Closing the host transfers cleanup of the outstanding initialization to Window_Closed.
                 if (!ReferenceEquals(_tutorInitializationTask, initializationTask)) return;
                 _tutorInitializationTask = null;
+                services = prepared;
 
                 // The user may have switched away while services were loading. Keep the
                 // prepared factory for the next visit, but do not unexpectedly open a
                 // window over another active module.
-                if (_hostClosed || _currentMode != TeachingModuleMode.AiTutor)
+                if (_hostClosed || !IsVisible || _currentMode != TeachingModuleMode.AiTutor)
                     return;
 
-                var tutor = new TutorWindow(services) { Owner = this };
+                tutor = new TutorWindow(services);
+                services = null; // The window disposes its services when closed.
+                tutor.Owner = this;
                 _tutorWindow = tutor;
                 tutor.Closed += (s, e) =>
                 {
                     if (ReferenceEquals(_tutorWindow, tutor))
                         _tutorWindow = null;
-                    _tutorUiConsumerActive = false;
+                    SetTutorUiConsumerActive(false);
                     _tutorWasMinimizedToOrb = false;
                     AiTutorFloatingOrb.Visibility = Visibility.Collapsed;
-                    _tutorFactory?.NotifyUiConsumersChanged();
                 };
                 if (dockRight)
                     tutor.SetDockMode(CompanionDockMode.DockedRight);
-                _tutorUiConsumerActive = true;
+                SetTutorUiConsumerActive(true);
                 tutor.Show();
                 StatusHintText.Text = "右侧外教实时互动，单词闪卡与课堂总结直接贴板";
             }
             catch (Exception ex)
             {
+                if (tutor != null)
+                {
+                    try { tutor.Close(); }
+                    catch (Exception closeError) { ClassroomAiLog.Error("Unable to close the failed tutor window.", closeError); }
+                }
                 if (ReferenceEquals(_tutorInitializationTask, initializationTask))
                     _tutorInitializationTask = null;
-                if (_hostClosed || _currentMode != TeachingModuleMode.AiTutor) return;
+                if (_hostClosed || !IsVisible || _currentMode != TeachingModuleMode.AiTutor) return;
 
                 StatusHintText.Text = "AI 外教启动失败：" + ex.Message;
                 MessageBox.Show(this, "AI 英语外教暂时无法启动，请检查本地模型目录与音频设备。\n\n" + ex.Message,
                     "AI 外教", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+            finally
+            {
+                if (services != null)
+                    await DisposeUnusedTutorServicesAsync(services);
+            }
+        }
+
+        private void SetTutorUiConsumerActive(bool active)
+        {
+            if (_tutorUiConsumerActive == active) return;
+            _tutorUiConsumerActive = active;
+            _tutorFactory?.NotifyUiConsumersChanged();
+        }
+
+        private static async Task DisposeUnusedTutorServicesAsync(TutorWindowServices services)
+        {
+            try { await services.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception ex) { ClassroomAiLog.Error("Unable to release unused tutor services.", ex); }
+        }
+
+        private static async Task DisposeTutorFactoryAfterInitializationAsync(
+            Task<TutorWindowServices> initializationTask, StandaloneTutorServiceFactory factory)
+        {
+            try
+            {
+                TutorWindowServices services = await initializationTask.ConfigureAwait(false);
+                await DisposeUnusedTutorServicesAsync(services).ConfigureAwait(false);
+            }
+            catch (Exception ex) { ClassroomAiLog.Error("Tutor initialization failed while closing the host.", ex); }
+            finally { factory?.Dispose(); }
         }
 
         private static Task<T> RunOnStaThread<T>(Func<T> work)
         {
-            var completion = new TaskCompletionSource<T>();
+            var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
                 try
@@ -1705,7 +1765,8 @@ namespace TeachingBoard.Host
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(14)
+                Padding = new Thickness(14),
+                Background = Brushes.White
             };
             scroll.Content = new TextBlock
             {
@@ -2008,7 +2069,7 @@ namespace TeachingBoard.Host
             SolidCandidateBar.Hide();
             if (_tutorWindow != null && _tutorWindow.IsVisible)
             {
-                _tutorUiConsumerActive = false;
+                SetTutorUiConsumerActive(false);
                 _tutorWindow.Hide();
             }
             Hide();
@@ -2017,7 +2078,7 @@ namespace TeachingBoard.Host
         private void Window_Closed(object sender, EventArgs e)
         {
             _hostClosed = true;
-            _tutorUiConsumerActive = false;
+            SetTutorUiConsumerActive(false);
             try { CloseBoxRecognizeMode(); } catch { }
             try
             {
@@ -2031,7 +2092,14 @@ namespace TeachingBoard.Host
             catch { }
             try { _onnxSketchClassifier?.Dispose(); } catch { }
             try { _tutorWindow?.Close(); } catch { }
-            try { _tutorFactory?.Dispose(); } catch { }
+            Task<TutorWindowServices> initializationTask = _tutorInitializationTask;
+            _tutorInitializationTask = null;
+            StandaloneTutorServiceFactory factory = _tutorFactory;
+            _tutorFactory = null;
+            if (initializationTask != null)
+                _ = DisposeTutorFactoryAfterInitializationAsync(initializationTask, factory);
+            else
+                factory?.Dispose();
         }
     }
 }

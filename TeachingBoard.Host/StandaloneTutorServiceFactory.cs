@@ -20,6 +20,7 @@ namespace TeachingBoard.Host
     internal sealed class StandaloneTutorServiceFactory : IDisposable
     {
         private readonly string _modelRoot;
+        private readonly string _tutorModelDirectory;
         private readonly string _settingsDir;
         private TutorProcessService _sharedLocalTutor;
         private ISpeechRecognitionService _sharedAsr;
@@ -33,11 +34,30 @@ namespace TeachingBoard.Host
         {
             string localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             _modelRoot = ResolveModelRoot(customModelRoot, localData);
+            _tutorModelDirectory = ResolveTutorModelDirectory(_modelRoot);
             _settingsDir = Path.Combine(localData, "ltpara", "TeachingBoardHost", "AIClassroom");
             Directory.CreateDirectory(_settingsDir);
         }
 
         public string ModelRoot => _modelRoot;
+        internal string TutorModelDirectory => _tutorModelDirectory;
+
+        internal static string ResolveTutorModelDirectory(string modelRoot)
+        {
+            if (string.IsNullOrWhiteSpace(modelRoot)) return modelRoot;
+            string root = Path.GetFullPath(modelRoot);
+            string tutorSubdirectory = Path.Combine(root, "Tutor");
+            bool rootIsTutorDirectory = string.Equals(
+                Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                "Tutor", StringComparison.OrdinalIgnoreCase);
+
+            if (rootIsTutorDirectory && Directory.Exists(root)) return root;
+            if (Directory.Exists(tutorSubdirectory) &&
+                !string.IsNullOrWhiteSpace(TutorProcessService.FindTutorModelFile(tutorSubdirectory)))
+                return tutorSubdirectory;
+            if (!string.IsNullOrWhiteSpace(TutorProcessService.FindTutorModelFile(root))) return root;
+            return Directory.Exists(tutorSubdirectory) ? tutorSubdirectory : root;
+        }
 
         public static string ResolveModelRoot(string customModelRoot, string localAppData)
         {
@@ -61,7 +81,7 @@ namespace TeachingBoard.Host
             if (_sharedLocalTutor == null)
             {
                 _sharedLocalTutor = new TutorProcessService(
-                    _modelRoot,
+                    _tutorModelDirectory,
                     isDedicatedTranslatorEnabled: () => false,
                     hasActiveUiConsumer: hasActiveUiConsumer);
             }
@@ -72,7 +92,6 @@ namespace TeachingBoard.Host
             EnsureSpeechRecognition();
             EnsureSpeechSynthesis();
 
-            ITranslationService translation = CreateTranslationService();
             var audioPlayback = new WindowsAudioPlaybackService();
             string alignmentDir = Path.Combine(_modelRoot, "Alignment");
             var forcedAlignment = new SherpaForcedAlignmentService(
@@ -104,44 +123,60 @@ namespace TeachingBoard.Host
             };
 
             var profiles = new FileAudioQualityProfileStore(Path.Combine(_settingsDir, "audio-profiles.json"));
+            ITranslationService translation = CreateTranslationService();
 
-            return new TutorWindowServices(
-                translation: translation,
-                speechRecognition: _sharedAsr,
-                conversation: _sharedLocalTutor,
-                grammarFeedback: _sharedLocalTutor,
-                speechSynthesis: _sharedTts,
-                audioPlayback: audioPlayback,
-                forcedAlignment: forcedAlignment,
-                pronunciationAssessment: pronunciation,
-                audioProfiles: profiles,
-                createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
-                    new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
-                classroomTopic: classroomTopic ?? string.Empty,
-                modelDirectory: _modelRoot,
-                hasEnglishSpeechVoice: _hasEnglishVoice,
-                ownsConversation: false,
-                openTranslationSettings: null,
-                describeTranslationBackend: () => "本地离线翻译",
-                hasNeuralSpeechModel: _hasNeuralSpeech,
-                voiceSettings: _voiceSettings,
-                hasDedicatedChineseSpeechModel: _hasDedicatedChineseSpeech,
-                isOnlineApiEnabled: () => false,
-                pronunciationSettings: pronunciationSettings,
-                describePronunciationBackend: describePronunciation,
-                insertSummaryToWhiteboard: insertSummaryToBoard,
-                ownsSpeechRecognition: false,
-                ownsSpeechSynthesis: false,
-                getClassRosterNames: () => Array.Empty<string>(),
-                openTranslationWindow: null,
-                onMinimizedToOrb: onMinimizedToOrb,
-                openClassroomPreflight: null,
-                insertWordFlashcard: insertWordFlashcardToBoard,
-                setOnlineMode: null,
-                getCoursewareContext: null,
-                getCoursewareStatus: null,
-                warmUpLocalTutor: () => _sharedLocalTutor.WarmUpTutorInBackground(),
-                dictionaryProvider: new StandaloneDictionaryProvider());
+            try
+            {
+                return new TutorWindowServices(
+                    translation: translation,
+                    speechRecognition: _sharedAsr,
+                    conversation: _sharedLocalTutor,
+                    grammarFeedback: _sharedLocalTutor,
+                    speechSynthesis: _sharedTts,
+                    audioPlayback: audioPlayback,
+                    forcedAlignment: forcedAlignment,
+                    pronunciationAssessment: pronunciation,
+                    audioProfiles: profiles,
+                    createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
+                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                    classroomTopic: classroomTopic ?? string.Empty,
+                    modelDirectory: _modelRoot,
+                    hasEnglishSpeechVoice: _hasEnglishVoice,
+                    ownsConversation: false,
+                    openTranslationSettings: null,
+                    describeTranslationBackend: () => "本地离线翻译",
+                    hasNeuralSpeechModel: _hasNeuralSpeech,
+                    voiceSettings: _voiceSettings,
+                    hasDedicatedChineseSpeechModel: _hasDedicatedChineseSpeech,
+                    isOnlineApiEnabled: () => false,
+                    pronunciationSettings: pronunciationSettings,
+                    describePronunciationBackend: describePronunciation,
+                    insertSummaryToWhiteboard: insertSummaryToBoard,
+                    ownsSpeechRecognition: false,
+                    ownsSpeechSynthesis: false,
+                    getClassRosterNames: () => Array.Empty<string>(),
+                    openTranslationWindow: null,
+                    onMinimizedToOrb: onMinimizedToOrb,
+                    openClassroomPreflight: null,
+                    insertWordFlashcard: insertWordFlashcardToBoard,
+                    setOnlineMode: null,
+                    getCoursewareContext: null,
+                    getCoursewareStatus: null,
+                    warmUpLocalTutor: () => _sharedLocalTutor.WarmUpTutorInBackground(),
+                    dictionaryProvider: new StandaloneDictionaryProvider(),
+                    ownsTranslation: !ReferenceEquals(translation, _sharedLocalTutor));
+            }
+            catch
+            {
+                try { pronunciation?.Dispose(); } catch { }
+                try { forcedAlignment?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
+                try { audioPlayback?.Dispose(); } catch { }
+                if (!ReferenceEquals(translation, _sharedLocalTutor))
+                {
+                    try { translation?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
+                }
+                throw;
+            }
         }
 
         public void NotifyUiConsumersChanged()
@@ -154,9 +189,10 @@ namespace TeachingBoard.Host
             string translationDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation");
             if (Directory.Exists(translationDir))
             {
+                MarianTranslationService marian = null;
                 try
                 {
-                    var marian = new MarianTranslationService(new MarianTranslationOptions(translationDir));
+                    marian = new MarianTranslationService(new MarianTranslationOptions(translationDir));
                     return new FallbackTranslationService(
                         new[]
                         {
@@ -167,6 +203,7 @@ namespace TeachingBoard.Host
                 }
                 catch (Exception ex)
                 {
+                    try { marian?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
                     ClassroomAiLog.Error("Unable to initialize MarianTranslationService.", ex);
                 }
             }

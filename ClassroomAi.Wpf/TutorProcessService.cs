@@ -197,14 +197,14 @@ namespace ClassroomAi.Wpf
             _modelDirectory = modelDirectory;
             _isDedicatedTranslatorEnabled = isDedicatedTranslatorEnabled;
             _tutorChannel = new WorkerChannel(
-                () => "--tutor \"" + _modelDirectory + "\" --no-translator",
+                () => "--tutor " + QuoteWindowsArgument(_modelDirectory) + " --no-translator",
                 "本地外教进程",
                 cancelKillTimeoutMs: 30000,
                 hasActiveUiConsumer: hasActiveUiConsumer,
                 idleTimeoutClosed: DefaultIdleTimeoutWhenWindowsClosed,
                 idleTimeoutOpen: DefaultIdleTimeoutWhenWindowOpen);
             _translatorChannel = new WorkerChannel(
-                () => "--translator \"" + GetTranslatorDirectory() + "\"",
+                () => "--translator " + QuoteWindowsArgument(GetTranslatorDirectory()),
                 "本地翻译进程",
                 cancelKillTimeoutMs: 12000,
                 hasActiveUiConsumer: hasActiveUiConsumer,
@@ -214,10 +214,22 @@ namespace ClassroomAi.Wpf
 
         private string GetTranslatorDirectory()
         {
-            if (string.IsNullOrWhiteSpace(_modelDirectory)) return string.Empty;
+            return ResolveTranslatorDirectory(_modelDirectory);
+        }
+
+        internal static string ResolveTranslatorDirectory(string modelDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(modelDirectory)) return string.Empty;
             try
             {
-                string parentDir = Path.GetDirectoryName(Path.GetFullPath(_modelDirectory));
+                string fullPath = Path.GetFullPath(modelDirectory);
+                string root = Path.GetPathRoot(fullPath);
+                string trimmedPath = fullPath;
+                while (trimmedPath.Length > (root?.Length ?? 0) &&
+                       (trimmedPath.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ||
+                        trimmedPath.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal)))
+                    trimmedPath = trimmedPath.Substring(0, trimmedPath.Length - 1);
+                string parentDir = Path.GetDirectoryName(trimmedPath);
                 return string.IsNullOrWhiteSpace(parentDir) ? string.Empty : Path.Combine(parentDir, "Translator");
             }
             catch
@@ -231,6 +243,38 @@ namespace ClassroomAi.Wpf
         internal static bool HasTutorModelFile(string directory) => !string.IsNullOrWhiteSpace(FindTutorModelFile(directory));
 
         internal static string FindTutorModelFile(string directory) => TutorModelLocator.FindModelFile(directory);
+
+        internal static string QuoteWindowsArgument(string value)
+        {
+            value = value ?? string.Empty;
+            var result = new StringBuilder(value.Length + 2).Append('"');
+            int backslashes = 0;
+            foreach (char character in value)
+            {
+                if (character == '\\')
+                {
+                    backslashes++;
+                    continue;
+                }
+
+                if (character == '"')
+                {
+                    result.Append('\\', backslashes * 2 + 1).Append('"');
+                    backslashes = 0;
+                    continue;
+                }
+
+                if (backslashes > 0)
+                {
+                    result.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                result.Append(character);
+            }
+
+            if (backslashes > 0) result.Append('\\', backslashes * 2);
+            return result.Append('"').ToString();
+        }
 
         public bool IsDedicatedTranslatorAvailable
         {

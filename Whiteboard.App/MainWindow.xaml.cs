@@ -6105,6 +6105,18 @@ namespace Whiteboard.App
                         foreach (double qv in element.SolidGeometry.OrientationQuaternion) Number(qv);
                     Number(element.SolidGeometry.SectionEnabled ? 1 : 0); Number(element.SolidGeometry.SectionPosition);
                     Number((int)element.SolidGeometry.SectionMode);
+                    if (element.SolidGeometry.SectionPlaneNormal == null)
+                    {
+                        Number(-1);
+                    }
+                    else
+                    {
+                        Number(1);
+                        Number(element.SolidGeometry.SectionPlaneNormal.Length);
+                        foreach (double component in element.SolidGeometry.SectionPlaneNormal) Number(component);
+                    }
+                    Number(element.SolidGeometry.SectionPlaneBaseOffset);
+                    Number(element.SolidGeometry.ShowSectionHandles ? 1 : 0);
                     Number(element.SolidGeometry.SectionNormalOffset); Number(element.SolidGeometry.SectionSplitGap);
                     Text(element.SolidGeometry.SectionColorHex);
                     if (element.SolidGeometry.SectionAnchors != null)

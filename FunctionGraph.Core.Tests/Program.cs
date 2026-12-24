@@ -36,6 +36,10 @@ namespace FunctionGraph.Core.Tests
             ParameterRangeExpansionAndReset();
             Console.WriteLine("9. AllSupportedFunctionOperatorsCompileAndSample...");
             AllSupportedFunctionOperatorsCompileAndSample();
+            Console.WriteLine("10. OpeningDragAtHighZoomPreservesContinuity...");
+            OpeningDragAtHighZoomPreservesContinuity();
+            Console.WriteLine("11. FrequencyAndLargeCoefficientDragsStayInRange...");
+            FrequencyAndLargeCoefficientDragsStayInRange();
 
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
@@ -308,6 +312,56 @@ namespace FunctionGraph.Core.Tests
                 Assert(curve.Family == pair.Value,
                     $"Expected {pair.Value} for {pair.Key}, got {curve.Family}.");
             }
+        }
+
+        private static void OpeningDragAtHighZoomPreservesContinuity()
+        {
+            var viewport = new FunctionViewportState { XMin = -2, XMax = 2, YMin = -1, YMax = 1 };
+            foreach (double a in new[] { 50.0, -50.0, 100.0 })
+            {
+                var curve = FunctionFamilyAnalyzer.BuildQuadraticCurve(a, 0, 0);
+                CurveDragHandle handle = FunctionCurveDragEngine.GetControlHandles(curve, viewport)
+                    .Single(h => h.Kind == CurveDragHandleKind.QuadraticOpening);
+                Assert(Math.Abs(handle.X) < 0.35 && Math.Abs(handle.Y) < 1, "Expected a visible handle near the vertex.");
+
+                // Start slightly outside the dot, as can happen with the pointer hit area.
+                double grabY = handle.Y + 0.01;
+                CurveDragSession drag = FunctionCurveDragEngine.BeginDrag(curve, handle.Kind, handle.X, grabY, viewport);
+                Assert(!FunctionCurveDragEngine.ApplyDrag(curve, drag, handle.X, grabY),
+                    "Grabbing the handle changed the opening without movement.");
+                double targetA = a - Math.Sign(a) * 0.1;
+                double endY = grabY + (targetA - a) * handle.X * handle.X;
+                Assert(FunctionCurveDragEngine.ApplyDrag(curve, drag, handle.X, endY), "Small opening drag had no effect.");
+                AssertNear(curve.GetParam("a"), targetA, "Small opening drag at high zoom");
+            }
+        }
+
+        private static void FrequencyAndLargeCoefficientDragsStayInRange()
+        {
+            FunctionCurveState trig = FunctionFamilyAnalyzer.BuildTrigonometricCurve("sin", 1, 0.05, 0, 0);
+            var viewport = new FunctionViewportState { XMin = -100, XMax = 100, YMin = -5, YMax = 5 };
+            CurveDragHandle frequencyHandle = FunctionCurveDragEngine.GetControlHandles(trig, viewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.TrigFrequency);
+            CurveDragSession frequencyDrag = FunctionCurveDragEngine.BeginDrag(
+                trig, frequencyHandle.Kind, frequencyHandle.X, frequencyHandle.Y, viewport);
+            double farX = frequencyDrag.AnchorX + frequencyDrag.ReferenceDeltaAngle / 0.01;
+            FunctionCurveDragEngine.ApplyDrag(trig, frequencyDrag, farX, frequencyHandle.Y);
+            AssertNear(trig.GetParam("w"), 0.05, "Positive minimum frequency after rounding");
+
+            FunctionCurveState cubic = FunctionFamilyAnalyzer.BuildCubicCurve(500, 0, 0, 0);
+            var cubicViewport = new FunctionViewportState { XMin = -5, XMax = 5, YMin = -10000, YMax = 10000 };
+            CurveDragHandle scaleHandle = FunctionCurveDragEngine.GetControlHandles(cubic, cubicViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession scaleDrag = FunctionCurveDragEngine.BeginDrag(
+                cubic, scaleHandle.Kind, scaleHandle.X, scaleHandle.Y, cubicViewport);
+            Assert(!FunctionCurveDragEngine.ApplyDrag(cubic, scaleDrag, scaleHandle.X, scaleHandle.Y),
+                "Grabbing a high-coefficient cubic scale handle changed its coefficient.");
+            AssertNear(cubic.GetParam("a"), 500, "Cubic coefficient preserved when starting drag");
+            double targetA = 500.1;
+            double targetY = scaleHandle.Y + (targetA - 500.0) * scaleHandle.X * scaleHandle.X * scaleHandle.X;
+            Assert(FunctionCurveDragEngine.ApplyDrag(cubic, scaleDrag, scaleHandle.X, targetY),
+                "A small cubic scale adjustment did not move the coefficient.");
+            AssertNear(cubic.GetParam("a"), targetA, "Small adjustment to a high cubic coefficient");
         }
 
         private static void Assert(bool condition, string message)

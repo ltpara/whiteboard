@@ -20,6 +20,23 @@ namespace Whiteboard.App.Tests
 {
     internal static partial class Program
     {
+        private static void WindowsArgumentQuotingPreservesTrailingBackslashes()
+        {
+            string argument = ClassroomAi.Wpf.TutorProcessService.QuoteWindowsArgument(@"D:\models\Tutor\");
+            string expected = "\"" + @"D:\models\Tutor" + new string('\\', 2) + "\"";
+            Assert(argument == expected,
+                "Windows argv quoting did not double trailing backslashes before the closing quote.");
+
+            string embeddedQuote = ClassroomAi.Wpf.TutorProcessService.QuoteWindowsArgument("path\\\"quoted\\");
+            string embeddedExpected = "\"path" + new string('\\', 3) + "\"quoted" + new string('\\', 2) + "\"";
+            Assert(embeddedQuote == embeddedExpected,
+                "Windows argv quoting did not escape embedded quotes and trailing backslashes.");
+
+            string translatorDirectory = ClassroomAi.Wpf.TutorProcessService.ResolveTranslatorDirectory(@"D:\models\ClassroomAi\");
+            Assert(string.Equals(translatorDirectory, @"D:\models\Translator", StringComparison.OrdinalIgnoreCase),
+                "A trailing separator changed the resolved translator directory.");
+        }
+
         private static void AiEnglishRegressionChecks()
         {
             HiddenAiWindowsAreClosedOnReset();
@@ -31,7 +48,39 @@ namespace Whiteboard.App.Tests
             VoicePreviewRetriesFailureAndChecksSafety();
             HostLiveTranslationPreviewRequiresFastMarian();
             QueueStateNotificationRespectsSessionAndRevision();
+            RemovingCompletedTurnCancelsPendingReplyHints();
+            TutorServicesDisposeOnlyOwnedTranslation();
             Console.WriteLine("AI English regression checks passed.");
+        }
+
+        private static void TutorServicesDisposeOnlyOwnedTranslation()
+        {
+            foreach (bool ownsTranslation in new[] { false, true })
+            {
+                var translation = new AiRegressionTranslation();
+                var services = new TutorWindowServices(
+                    translation,
+                    new AiRegressionRecognition(),
+                    new AiRegressionConversation(),
+                    new RuleBasedGrammarFeedbackService(),
+                    new StubPhase3SpeechSynthesisService(),
+                    new StubPhase3AudioPlaybackService(),
+                    null,
+                    null,
+                    new FileAudioQualityProfileStore(Path.Combine(_directory, "owned-translation-profiles.json")),
+                    _ => new AiRegressionCapture(),
+                    "Ownership test",
+                    _directory,
+                    false,
+                    ownsConversation: false,
+                    ownsSpeechRecognition: false,
+                    ownsSpeechSynthesis: false,
+                    ownsTranslation: ownsTranslation);
+
+                WaitForTask(services.DisposeAsync());
+                Assert(translation.Disposed == ownsTranslation,
+                    "Tutor window service disposal did not respect translation service ownership.");
+            }
         }
 
         private static TranslationWindow CreateAiTranslationWindow(
@@ -44,10 +93,11 @@ namespace Whiteboard.App.Tests
                 ownsVoiceServices: false));
         }
 
-        private static TutorWindow CreateAiTutorWindow(AiRegressionTranslation translator)
+        private static TutorWindow CreateAiTutorWindow(AiRegressionTranslation translator,
+            ILocalConversationService conversation = null)
         {
             return new TutorWindow(new TutorWindowServices(translator,
-                new AiRegressionRecognition(), new AiRegressionConversation(),
+                new AiRegressionRecognition(), conversation ?? new AiRegressionConversation(),
                 new RuleBasedGrammarFeedbackService(), new StubPhase3SpeechSynthesisService(),
                 new StubPhase3AudioPlaybackService(), null, null,
                 new FileAudioQualityProfileStore(Path.Combine(_directory, "ai-regression-profiles.json")),
@@ -223,6 +273,43 @@ namespace Whiteboard.App.Tests
             }
         }
 
+        private static void RemovingCompletedTurnCancelsPendingReplyHints()
+        {
+            var conversation = new AiDelayedReplyHintConversation();
+            var tutor = CreateAiTutorWindow(new AiRegressionTranslation(), conversation);
+            tutor.Show();
+            tutor.Hide();
+            try
+            {
+                object card = Call(tutor, "AddMessageCard", ClassroomRole.Student, "An old answer.",
+                    true, null, SpeechLanguage.English);
+                Guid turnId = AiCardProperty<Guid>(card, "TurnId");
+                Call(tutor, "ShowReplyHintLoadingState");
+                Call(tutor, "StartDynamicReplyHints", "What do you think?", "An old answer.",
+                    Array.Empty<string>(), CancellationToken.None);
+                Assert(conversation.PendingToken.CanBeCanceled,
+                    "Delayed reply hint request did not start.");
+
+                // Removing a completed turn happens after the active-turn card has been cleared.
+                SetAiField(tutor, "_activeTurnStudentCard", null);
+                Call(tutor, "RemoveTurnCompletely", turnId);
+                Assert(conversation.PendingToken.IsCancellationRequested,
+                    "Removing a completed turn did not cancel its pending reply hints.");
+                Assert(Get<Panel>(tutor, "HintChipsPanel").Children.Count == 0 &&
+                    Get<string[]>(tutor, "_latestHints").Length == 0 &&
+                    Get<FrameworkElement>(tutor, "HintChipsBar").Visibility == Visibility.Collapsed,
+                    "Removing a turn left stale reply hints or a loading indicator visible.");
+
+                // This fake ignores cancellation and completes late. The UI must reject its result.
+                conversation.CompleteHints("A stale suggestion.");
+                WaitAiBackground(tutor);
+                Assert(Get<Panel>(tutor, "HintChipsPanel").Children.Count == 0 &&
+                    Get<string[]>(tutor, "_latestHints").Length == 0,
+                    "A late reply-hint result repopulated the UI after turn removal.");
+            }
+            finally { tutor.Close(); }
+        }
+
         private static void VoicePreviewUsesPrimaryTranslatorAndKeepsFinalResult()
         {
             foreach (bool delayed in new[] { false, true })
@@ -391,6 +478,7 @@ namespace Whiteboard.App.Tests
         {
             public bool Delay;
             public int FailuresRemaining;
+            public bool Disposed { get; private set; }
             public sealed class PendingRequest
             {
                 public TranslationRequest Request;
@@ -413,8 +501,12 @@ namespace Whiteboard.App.Tests
             public void Complete(int index, string text) => Pending[index].Completion.SetResult(
                 new TranslationResult(Pending[index].Request, text, TranslationDirection.EnglishToChinese,
                     TranslationStatus.Translated, TimeSpan.Zero));
-            public void Dispose() { }
-            public Task DisposeAsync() => Task.CompletedTask;
+            public void Dispose() => Disposed = true;
+            public Task DisposeAsync()
+            {
+                Disposed = true;
+                return Task.CompletedTask;
+            }
         }
 
         private sealed class AiRegressionRecognition : ISpeechRecognitionService
@@ -462,6 +554,30 @@ namespace Whiteboard.App.Tests
             public void CompleteStop() => _stop.SetResult(Clip);
             public void CancelRecording() => IsRecording = false;
             public void Dispose() { Disposed = true; IsRecording = false; }
+        }
+
+        private sealed class AiDelayedReplyHintConversation : ILocalConversationService, IReplyHintService
+        {
+            private readonly TaskCompletionSource<IReadOnlyList<string>> _pendingHints =
+                new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public CancellationToken PendingToken { get; private set; }
+
+            public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken token) =>
+                Task.FromResult(new TutorReply(request, "Hello.", TimeSpan.Zero));
+
+            public Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> progress, CancellationToken token) =>
+                ReplyAsync(request, token);
+
+            public Task<IReadOnlyList<string>> SuggestRepliesAsync(ReplyHintRequest request, CancellationToken cancellationToken)
+            {
+                PendingToken = cancellationToken;
+                return _pendingHints.Task;
+            }
+
+            public void CompleteHints(params string[] hints) => _pendingHints.TrySetResult(hints);
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
         }
 
         private sealed class AiRegressionConversation : ILocalConversationService

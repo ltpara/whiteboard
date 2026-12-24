@@ -43,8 +43,20 @@ namespace Whiteboard.App.Tests
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try
             {
+                int hostTestIndex = Array.IndexOf(args, "--teaching-board-host-only");
+                if (hostTestIndex >= 0)
+                {
+                    if (hostTestIndex + 1 >= args.Length)
+                        throw new ArgumentException("Supply the path to the built TeachingBoard.Host.exe.");
+                    ConversationScoringCancelsAfterTurnEnds();
+                    WindowsArgumentQuotingPreservesTrailingBackslashes();
+                    HostDisposesTutorServicesWhenInitializationIsAbandoned(args[hostTestIndex + 1]);
+                    Console.WriteLine("Tutor session and teaching board host lifecycle checks passed.");
+                    return 0;
+                }
                 if (args.Contains("--ai-only"))
                 {
+                    WindowsArgumentQuotingPreservesTrailingBackslashes();
                     RunAiEnglishVerificationSuite();
                     return 0;
                 }
@@ -113,6 +125,7 @@ namespace Whiteboard.App.Tests
                     FunctionGraphEditorPreviewsAndValidates();
                     FunctionGraphObjectsEditCopyRenderAndUndo();
                     FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
+                    FunctionParameterTextFormattingPreservesPrecision();
                     FunctionGraphLegacyFallbackAndCorruptionGuard();
                     AllSupportedFunctionExpressionsRender();
                     Console.WriteLine("Function graph checks passed.");
@@ -127,6 +140,7 @@ namespace Whiteboard.App.Tests
                 if (args.Contains("--solid-geometry-only"))
                 {
                     SolidGeometryObjectsEditCopyRenderAndUndo();
+                    SectionPlaneEditsInvalidatePagePreviewKey();
                     EverySolidKindRendersToPixels();
                     Console.WriteLine("Solid geometry checks passed.");
                     return 0;

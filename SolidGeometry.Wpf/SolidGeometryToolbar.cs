@@ -926,11 +926,9 @@ namespace SolidGeometry.Wpf
             btn.Padding = new Thickness(4, 0, 4, 0);
             btn.Click += (s, e) =>
             {
-                if (_state.SectionMode != SolidSectionMode.Arbitrary) return;
-                var rotated = CrossSectionSolver.RotateArbitrarySectionPlane(
-                    _state.SectionAnchors, _state.SectionNormalOffset, deltaPitchDeg, deltaYawDeg, _state.Kind);
-                if (rotated == null || rotated.Count != 3) return;
-                ApplyDiscreteEdit("微调切面倾角", st => st.SetArbitrarySection(rotated, 0.0));
+                if (!CrossSectionSolver.TryRotateArbitrarySectionPlane(_state, deltaPitchDeg, deltaYawDeg,
+                    out Vec3 normal, out double offset, out List<SolidEdgeAnchor> anchors)) return;
+                ApplyDiscreteEdit("微调切面倾角", st => st.SetArbitrarySectionPlane(normal, offset, 0.0, anchors));
             };
             container.Children.Add(btn);
         }
@@ -1042,11 +1040,11 @@ namespace SolidGeometry.Wpf
             _pick3SectionBtn.IsEnabled = _interactive && isCube;
             RebuildSectionPresetButtons(_state.Kind);
             bool hasArbitrary = _state.SectionEnabled && _state.SectionMode == SolidSectionMode.Arbitrary;
-            if (hasArbitrary && _state.SectionAnchors != null && _state.SectionAnchors.Count == 3)
+            if (hasArbitrary)
             {
                 var (minOff, maxOff) = CrossSectionSolver.GetValidNormalOffsetRange(_state);
                 _normalOffsetSlider.Minimum = minOff;
-                _normalOffsetSlider.Maximum = Math.Max(minOff + 0.01, maxOff);
+                _normalOffsetSlider.Maximum = maxOff;
                 _normalOffsetSlider.Value = SolidGeometryState.Clamp(_state.SectionNormalOffset, minOff, maxOff);
             }
             else

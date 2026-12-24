@@ -438,13 +438,15 @@ namespace FunctionGraph.Core.MathEngine
             FunctionCurveState init = session.InitialSnapshot;
             double dx = curWorldX - session.StartWorldX;
             double dy = curWorldY - session.StartWorldY;
+            if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9)
+                return false;
 
             switch (curve.Family)
             {
                 case FunctionFamily.Linear:
                     return ApplyLinearDrag(curve, init, session.HandleKind, curWorldX, curWorldY, dx, dy);
                 case FunctionFamily.Quadratic:
-                    return ApplyQuadraticDrag(curve, init, session.HandleKind, curWorldX, curWorldY, dx, dy);
+                    return ApplyQuadraticDrag(curve, session, curWorldX, curWorldY, dx, dy);
                 case FunctionFamily.Trigonometric:
                     return ApplyTrigDrag(curve, init, session, curWorldX, curWorldY, dx, dy);
                 default:
@@ -466,7 +468,8 @@ namespace FunctionGraph.Core.MathEngine
 
             if (kind == CurveDragHandleKind.LinearIntercept)
             {
-                double bNew = ClampAndRound(curY, -500.0, 500.0, 0.1);
+                double limit = DynamicDragLimit(b0, 500.0);
+                double bNew = ClampAndRound(curY, -limit, limit, 0.1);
                 return SetIfChanged(curve, "b", bNew);
             }
 
@@ -475,24 +478,27 @@ namespace FunctionGraph.Core.MathEngine
                 double denom = curX;
                 if (Math.Abs(denom) < 0.35)
                     denom = denom >= 0 ? 0.35 : -0.35;
-                double kNew = ClampAndRound((curY - b0) / denom, -100.0, 100.0, 0.1);
+                double limit = DynamicDragLimit(k0, 100.0);
+                double kNew = ClampAndRound((curY - b0) / denom, -limit, limit, 0.1);
                 return SetIfChanged(curve, "k", kNew);
             }
 
             // Whole-line drag near y-intercept: keep slope fixed, shift intercept so grabbed point follows cursor
-            double bShift = ClampAndRound(b0 + dy - k0 * dx, -500.0, 500.0, 0.1);
+            double shiftLimit = DynamicDragLimit(b0, 500.0);
+            double bShift = ClampAndRound(b0 + dy - k0 * dx, -shiftLimit, shiftLimit, 0.1);
             return SetIfChanged(curve, "b", bShift);
         }
 
         private static bool ApplyQuadraticDrag(
             FunctionCurveState curve,
-            FunctionCurveState init,
-            CurveDragHandleKind kind,
+            CurveDragSession session,
             double curX,
             double curY,
             double dx,
             double dy)
         {
+            FunctionCurveState init = session.InitialSnapshot;
+            CurveDragHandleKind kind = session.HandleKind;
             double a0 = init.GetParam("a", 1.0);
             double b0 = init.GetParam("b", 0.0);
             double c0 = init.GetParam("c", 0.0);
@@ -503,17 +509,22 @@ namespace FunctionGraph.Core.MathEngine
 
             if (kind == CurveDragHandleKind.QuadraticOpening)
             {
-                double dxFromV = curX - vx0;
-                if (Math.Abs(dxFromV) < 0.35)
-                    dxFromV = dxFromV >= 0 ? 0.35 : -0.35;
+                // Start on the original curve even when the pointer grabs just outside the dot.
+                // A visible handle can be closer than 0.35 units to the vertex at high zoom.
+                double startDistance = Math.Max(0.005, Math.Abs(session.StartWorldX - vx0));
+                double minimumDistance = Math.Max(0.005, Math.Min(0.35, startDistance * 0.25));
+                double distance = Math.Max(minimumDistance, Math.Abs(curX - vx0));
+                double height = a0 * startDistance * startDistance + dy;
+                double rawA = height / (distance * distance);
+                double limit = Math.Max(50.0, Math.Abs(a0));
+                double boundedA = Math.Max(-limit, Math.Min(limit, rawA));
+                double aNew = a0 + RoundClean(boundedA - a0, 0.1);
+                aNew = Math.Max(-limit, Math.Min(limit, aNew));
+                if (aNew != a0 && Math.Abs(aNew) < 0.1)
+                    aNew = height >= 0 ? 0.1 : -0.1;
 
-                double rawA = (curY - vy0) / (dxFromV * dxFromV);
-                double aNew = ClampAndRound(rawA, -50.0, 50.0, 0.1);
-                if (Math.Abs(aNew) < 0.1)
-                    aNew = curY >= vy0 ? 0.1 : -0.1;
-
-                double bNew = RoundClean(-2.0 * aNew * vx0, 0.05);
-                double cNew = RoundClean(aNew * vx0 * vx0 + vy0, 0.05);
+                double bNew = aNew == a0 ? b0 : -2.0 * aNew * vx0;
+                double cNew = aNew == a0 ? c0 : aNew * vx0 * vx0 + vy0;
                 bool changed = SetIfChanged(curve, "a", aNew);
                 changed |= SetIfChanged(curve, "b", bNew);
                 changed |= SetIfChanged(curve, "c", cNew);
@@ -521,12 +532,14 @@ namespace FunctionGraph.Core.MathEngine
             }
 
             // Vertex or center-bowl drag: translate entire parabola rigidly so vertex follows pointer (updates b and c)
+            double xLimit = DynamicDragLimit(vx0, 300.0);
+            double yLimit = DynamicDragLimit(vy0, 500.0);
             double vxNew = kind == CurveDragHandleKind.QuadraticVertex
-                ? ClampAndRound(curX, -300.0, 300.0, 0.1)
-                : ClampAndRound(vx0 + dx, -300.0, 300.0, 0.1);
+                ? ClampAndRound(curX, -xLimit, xLimit, 0.1)
+                : ClampAndRound(vx0 + dx, -xLimit, xLimit, 0.1);
             double vyNew = kind == CurveDragHandleKind.QuadraticVertex
-                ? ClampAndRound(curY, -500.0, 500.0, 0.1)
-                : ClampAndRound(vy0 + dy, -500.0, 500.0, 0.1);
+                ? ClampAndRound(curY, -yLimit, yLimit, 0.1)
+                : ClampAndRound(vy0 + dy, -yLimit, yLimit, 0.1);
 
             double bTrans = RoundClean(-2.0 * a0 * vxNew, 0.05);
             double cTrans = RoundClean(a0 * vxNew * vxNew + vyNew, 0.05);
@@ -556,7 +569,8 @@ namespace FunctionGraph.Core.MathEngine
                 // Preserve sign relative to whether user grabbed a peak (+1) or trough (-1)
                 double grabSign = session.StartWorldY >= k0 ? 1.0 : -1.0;
                 double rawAmp = (curY - k0) * grabSign * (a0 >= 0 ? 1.0 : -1.0);
-                double aNew = ClampAndRound(rawAmp, -100.0, 100.0, 0.1);
+                double amplitudeLimit = DynamicDragLimit(a0, 100.0);
+                double aNew = ClampAndRound(rawAmp, -amplitudeLimit, amplitudeLimit, 0.1);
                 if (Math.Abs(aNew) < 0.1)
                     aNew = rawAmp >= 0 ? 0.1 : -0.1;
                 return SetIfChanged(curve, "A", aNew);
@@ -568,7 +582,9 @@ namespace FunctionGraph.Core.MathEngine
                 double sign = session.ReferenceDeltaAngle >= 0 ? 1.0 : -1.0;
                 if (dist * sign < 0.25)
                     dist = sign * 0.25;
-                double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.05, 20.0, 0.1);
+                double frequencyLimit = DynamicDragLimit(w0, 20.0);
+                double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.05, frequencyLimit, 0.1);
+                if (w0 < 0) wNew = -wNew;
                 double pNew = WrapPhase(session.AnchorAngle - wNew * session.AnchorX);
                 pNew = SnapPhase(pNew);
 
@@ -578,7 +594,8 @@ namespace FunctionGraph.Core.MathEngine
             }
 
             // Whole-wave translation: vertical shift -> k, horizontal shift -> phase φ
-            double kNew = ClampAndRound(k0 + dy, -300.0, 300.0, 0.1);
+            double shiftLimit = DynamicDragLimit(k0, 300.0);
+            double kNew = ClampAndRound(k0 + dy, -shiftLimit, shiftLimit, 0.1);
             double pShift = SnapPhase(WrapPhase(p0 - w0 * dx));
             bool moved = SetIfChanged(curve, "k", kNew);
             moved |= SetIfChanged(curve, "p", pShift);
@@ -607,7 +624,8 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = b * x * x + c * x + d;
                     double rawA = (curY - rest) / (x * x * x);
-                    a = ClampAndRound(rawA, -50.0, 50.0, 0.1);
+                    double limit = DynamicDragLimit(session.CubicA, 50.0);
+                    a = ClampAndRound(rawA, -limit, limit, 0.1);
                     if (Math.Abs(a) < 0.1)
                         a = rawA >= 0 ? 0.1 : -0.1;
                 }
@@ -618,7 +636,8 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = a * x * x * x + c * x + d;
                     double rawB = (curY - rest) / (x * x);
-                    b = ClampAndRound(rawB, -100.0, 100.0, 0.1);
+                    double limit = DynamicDragLimit(session.CubicB, 100.0);
+                    b = ClampAndRound(rawB, -limit, limit, 0.1);
                 }
                 else if (session.HandleKind == CurveDragHandleKind.CubicLinear)
                 {
@@ -627,7 +646,8 @@ namespace FunctionGraph.Core.MathEngine
                         x = x >= 0 ? 0.45 : -0.45;
                     double rest = a * x * x * x + b * x * x + d;
                     double rawC = (curY - rest) / x;
-                    c = ClampAndRound(rawC, -100.0, 100.0, 0.1);
+                    double limit = DynamicDragLimit(session.CubicC, 100.0);
+                    c = ClampAndRound(rawC, -limit, limit, 0.1);
                 }
                 else if (session.HandleKind == CurveDragHandleKind.CubicTranslate)
                 {
@@ -640,13 +660,17 @@ namespace FunctionGraph.Core.MathEngine
                     double cNew = RoundClean(c + 3.0 * a * h * h - 2.0 * b * h, 0.05);
                     double dNew = RoundClean(d - a * h * h * h + b * h * h - c * h + vShift, 0.05);
 
-                    b = Math.Max(-500.0, Math.Min(500.0, bNew));
-                    c = Math.Max(-500.0, Math.Min(500.0, cNew));
-                    d = Math.Max(-1000.0, Math.Min(1000.0, dNew));
+                    double bLimit = DynamicDragLimit(session.CubicB, 500.0);
+                    double cLimit = DynamicDragLimit(session.CubicC, 500.0);
+                    double dLimit = DynamicDragLimit(session.CubicD, 1000.0);
+                    b = Math.Max(-bLimit, Math.Min(bLimit, bNew));
+                    c = Math.Max(-cLimit, Math.Min(cLimit, cNew));
+                    d = Math.Max(-dLimit, Math.Min(dLimit, dNew));
                 }
                 else
                 {
-                    d = ClampAndRound(session.CubicD + dy, -500.0, 500.0, 0.1);
+                    double limit = DynamicDragLimit(session.CubicD, 500.0);
+                    d = ClampAndRound(session.CubicD + dy, -limit, limit, 0.1);
                 }
 
                 if (FunctionFamilyAnalyzer.IsParameterizedCubic(curve))
@@ -692,7 +716,8 @@ namespace FunctionGraph.Core.MathEngine
                     return false;
 
                 double rawScale = (curY - session.GeneralInitialConstant) / coreVal;
-                double newScale = ClampAndRound(rawScale, -12.0, 12.0, 0.1);
+                double scaleLimit = DynamicDragLimit(session.GeneralInitialScale, 12.0);
+                double newScale = ClampAndRound(rawScale, -scaleLimit, scaleLimit, 0.1);
                 if (Math.Abs(newScale) < 0.1)
                     newScale = rawScale >= 0 ? 0.1 : -0.1;
 
@@ -705,7 +730,8 @@ namespace FunctionGraph.Core.MathEngine
             }
             else
             {
-                double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -500.0, 500.0, 0.1);
+                double constantLimit = DynamicDragLimit(session.GeneralInitialConstant, 500.0);
+                double newConst = ClampAndRound(session.GeneralInitialConstant + dy, -constantLimit, constantLimit, 0.1);
                 nextExpr = AppendConstant(session.GeneralBaseExpression, newConst);
             }
 
@@ -1046,12 +1072,19 @@ namespace FunctionGraph.Core.MathEngine
             return x;
         }
 
+        private static double DynamicDragLimit(double initialValue, double minimumLimit)
+        {
+            return Math.Min(FunctionParameterSpec.MaximumParameterMagnitude,
+                Math.Max(minimumLimit, Math.Abs(initialValue) * 1.5));
+        }
+
         private static double ClampAndRound(double value, double min, double max, double step)
         {
             double clamped = Math.Max(min, Math.Min(max, value));
             double rounded = Math.Round(clamped / step) * step;
             rounded = Math.Round(rounded, 4);
-            return Math.Abs(rounded) < 1e-6 ? 0.0 : rounded;
+            rounded = Math.Max(min, Math.Min(max, rounded));
+            return min <= 0.0 && max >= 0.0 && Math.Abs(rounded) < 1e-6 ? 0.0 : rounded;
         }
 
         private static double RoundClean(double value, double step)

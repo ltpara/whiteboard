@@ -430,6 +430,32 @@ namespace Whiteboard.App.Tests
             }
         }
 
+        private static void SectionPlaneEditsInvalidatePagePreviewKey()
+        {
+            var document = BoardDocument.CreateNew("section preview key");
+            BoardPage page = document.Pages[0];
+            var state = SolidGeometry.Core.Models.SolidGeometryState.CreateDefault(SolidGeometry.Core.Models.SolidGeometryKind.Cube);
+            state.SetArbitrarySectionPlane(new Vec3(1, 1, 1), 0.25);
+            page.Elements.Add(new BoardElement
+            {
+                Type = BoardElementType.SolidGeometry,
+                SolidGeometry = BoardSolidGeometry.FromCoreState(state)
+            });
+            MainWindow main = CreateWindow(document, new RecoveryStore(Path.Combine(_directory, "section-preview-key")),
+                () => MessageBoxResult.Cancel);
+
+            string initialKey = (string)Call(main, "GetPagePreviewKey", page);
+            state.SectionPlaneNormal = new[] { 1.0, -1.0, 1.0 };
+            state.SectionPlaneBaseOffset = 0.5;
+            state.ShowSectionHandles = true;
+            page.Elements[0].SolidGeometry = BoardSolidGeometry.FromCoreState(state);
+            string changedKey = (string)Call(main, "GetPagePreviewKey", page);
+
+            Assert(!string.Equals(initialKey, changedKey, StringComparison.Ordinal),
+                "Editing arbitrary section-plane fields did not invalidate the page preview cache key.");
+            main.Close();
+        }
+
         private static void EverySolidKindRendersToPixels()
         {
             foreach (SolidGeometry.Core.Models.SolidGeometryKind kind in

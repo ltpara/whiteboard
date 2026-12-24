@@ -548,10 +548,9 @@ namespace SolidGeometry.Core.Rendering
             });
 
             if (includeInteractiveHandles && state.ShowSectionHandles && state.SectionMode == SolidSectionMode.Arbitrary &&
-                state.SectionAnchors != null && state.SectionAnchors.Count == 3 &&
                 state.SectionSplitGap <= 1e-4)
             {
-                if (state.Kind == SolidGeometryKind.Cube)
+                if (state.Kind == SolidGeometryKind.Cube && state.SectionAnchors?.Count == 3)
                 {
                     RgbaColor[] handleColors =
                     {

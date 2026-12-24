@@ -981,8 +981,9 @@ namespace SolidGeometry.Wpf
             Vec2 vEnd = _lastScene.Camera.ScreenToView2D(new Vec2(end.X, end.Y));
             bool hasPlane = CrossSectionSolver.TryBuildPlaneFromViewCutLine(
                 _lastScene.Camera.Orientation, vStart, vEnd, out Vec3 worldNormal, out double planeOffset);
-            List<SolidEdgeAnchor> anchors = CrossSectionSolver.BuildAnchorsFromViewCutLine(
-                _lastScene.Camera.Orientation, vStart, vEnd);
+            List<SolidEdgeAnchor> anchors = hasPlane && _state.Kind == SolidGeometryKind.Cube
+                ? CrossSectionSolver.BuildAnchorsFromViewCutLine(_lastScene.Camera.Orientation, vStart, vEnd)
+                : null;
             if (!hasPlane || (_state.Kind == SolidGeometryKind.Cube && (anchors == null || anchors.Count != 3)))
             {
                 _transientHint = "未切中立方体，请重新划过模型内部";

@@ -8,6 +8,8 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Speech;
@@ -65,7 +67,7 @@ namespace Whiteboard.App.Tests
         }
 
         private static TutorWindow CreateCoverageTutor(CoverageRecognition recognition, CoverageCapture capture,
-            CoveragePronunciation pronunciation = null, CoverageConversation conversation = null)
+            IPronunciationAssessmentService pronunciation = null, CoverageConversation conversation = null)
         {
             var tutor = new TutorWindow(new TutorWindowServices(new AiRegressionTranslation(), recognition,
                 conversation ?? new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
@@ -291,6 +293,139 @@ namespace Whiteboard.App.Tests
             finally { tutor.Close(); }
         }
 
+        private static void ConversationScoringCancelsAfterTurnEnds()
+        {
+            var pronunciation = new LifecyclePronunciation();
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), pronunciation);
+            try
+            {
+                var session = Get<Guid>(tutor, "_sessionId");
+                var card = Call(tutor, "AddMessageCard", ClassroomRole.Student, "I have three books.", true, null, SpeechLanguage.English);
+                card.GetType().GetProperty("RecordedPracticeAudio").SetValue(card, CoverageCapture.Clip);
+                WaitForTask((Task)Call(tutor, "ProcessIncomingAsync", card, SpeechLanguage.English, session));
+                Assert(pronunciation.Started && !pronunciation.PendingTask.IsCompleted && Get<CancellationTokenSource>(tutor, "_turnCancellation") == null,
+                    "Expected pronunciation scoring to remain pending after the turn ended.");
+
+                Task reset = (Task)Call(tutor, "RestartSessionAsync", (Task)null);
+                Assert(pronunciation.PendingTask.IsCanceled, "Session reset did not cancel pronunciation scoring after the turn ended.");
+                WaitForTask(reset);
+                Assert(Get<Guid>(tutor, "_sessionId") != session && !Get<IEnumerable>(tutor, "_cards").Cast<object>().Any(),
+                    "The tutor could not start a fresh session after cancellation.");
+            }
+            finally
+            {
+                pronunciation.Cancel();
+                tutor.Close();
+            }
+        }
+
+        private static void HostDisposesTutorServicesWhenInitializationIsAbandoned(string hostPath)
+        {
+            // Load the host only for this suite. Its WPF controls share names with app controls.
+            Assembly hostAssembly = Assembly.LoadFrom(Path.GetFullPath(hostPath));
+            Type hostType = hostAssembly.GetType("TeachingBoard.Host.MiniBoardWindow", throwOnError: true);
+            Type argsType = hostAssembly.GetType("TeachingBoard.Host.HostLaunchArgs", throwOnError: true);
+            Type factoryType = hostAssembly.GetType("TeachingBoard.Host.StandaloneTutorServiceFactory", throwOnError: true);
+            Type functionCardType = hostAssembly.GetType("TeachingBoard.Host.MiniBoardFunctionCard", throwOnError: true);
+            MethodInfo resolveTutorDirectory = factoryType.GetMethod("ResolveTutorModelDirectory", BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo applyCommand = hostType.GetMethod("ApplyLaunchCommand");
+
+            FunctionGraph.Core.Models.FunctionCurveState themeCurve =
+                FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildLinearCurve(2, 1);
+            object functionCard = Activator.CreateInstance(functionCardType, new object[] { themeCurve, null, false });
+            functionCardType.GetMethod("ApplyTheme").Invoke(functionCard, new object[] { true });
+            IDictionary valueBoxes = Get<IDictionary>(functionCard, "_valueBoxes");
+            IDictionary parameterLabels = Get<IDictionary>(functionCard, "_parameterLabels");
+            var valueForeground = ((TextBox)valueBoxes["k"]).Foreground as SolidColorBrush;
+            var labelForeground = ((TextBlock)parameterLabels["k"]).Foreground as SolidColorBrush;
+            Assert(valueForeground?.Color == Color.FromRgb(186, 230, 253) &&
+                   labelForeground?.Color == Colors.White,
+                "Function parameter controls did not switch to readable dark-board colors.");
+            object CreateCommand(string mode, string modelsDirectory = null)
+            {
+                object command = Activator.CreateInstance(argsType);
+                argsType.GetProperty("Mode").SetValue(command, mode);
+                argsType.GetProperty("ModelsDirectory").SetValue(command, modelsDirectory ?? string.Empty);
+                return command;
+            }
+
+            string modelsRoot = Path.Combine(_directory, "host-model-root");
+            string tutorDirectory = Path.Combine(modelsRoot, "Tutor");
+            Directory.CreateDirectory(tutorDirectory);
+            string resolvedTutorDirectory = (string)resolveTutorDirectory.Invoke(null, new object[] { modelsRoot });
+            Assert(string.Equals(Path.GetFullPath(tutorDirectory), resolvedTutorDirectory, StringComparison.OrdinalIgnoreCase),
+                "The standalone tutor factory did not resolve the Tutor model subdirectory.");
+
+            object oversizedCommand = CreateCommand("solid");
+            argsType.GetProperty("Topic").SetValue(oversizedCommand, new string('x', 20 * 1024));
+            Type ipcType = hostAssembly.GetType("TeachingBoard.Host.SingleInstanceIpc", throwOnError: true);
+            MethodInfo trySend = ipcType.GetMethod("TrySendToRunningInstance", BindingFlags.Static | BindingFlags.Public);
+            bool oversizedSent = (bool)trySend.Invoke(null, new[] { oversizedCommand, (object)1 });
+            Assert(!oversizedSent, "The IPC client accepted an oversized command payload.");
+
+            MethodInfo createPipeSecurity = ipcType.GetMethod("CreatePipeSecurity", BindingFlags.Static | BindingFlags.NonPublic);
+            var pipeSecurity = (System.IO.Pipes.PipeSecurity)createPipeSecurity.Invoke(null, null);
+            System.Security.Principal.SecurityIdentifier currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            Assert(pipeSecurity.AreAccessRulesProtected, "The IPC pipe ACL still inherits broad access rules.");
+            foreach (System.Security.AccessControl.AuthorizationRule rule in
+                pipeSecurity.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+            {
+                Assert(rule.IdentityReference == currentUser &&
+                    ((System.Security.AccessControl.AccessRule)rule).AccessControlType == System.Security.AccessControl.AccessControlType.Allow,
+                    "The IPC pipe ACL contains access for a principal other than the current user.");
+            }
+
+            string firstModelsRoot = Path.Combine(_directory, "first-model-root");
+            string secondModelsRoot = Path.Combine(_directory, "second-model-root");
+            Directory.CreateDirectory(firstModelsRoot);
+            Directory.CreateDirectory(secondModelsRoot);
+            object initialCommand = CreateCommand("solid");
+            argsType.GetProperty("ModelsDirectory").SetValue(initialCommand, firstModelsRoot);
+            var rootHost = (Window)Activator.CreateInstance(hostType, initialCommand);
+            try
+            {
+                rootHost.Show();
+                applyCommand.Invoke(rootHost, new[] { CreateCommand("solid", secondModelsRoot) });
+                Assert(string.Equals(Path.GetFullPath(firstModelsRoot), Get<string>(rootHost, "_customModelsDir"), StringComparison.OrdinalIgnoreCase),
+                    "A later IPC command replaced the host's locked model root.");
+            }
+            finally { rootHost.Close(); }
+
+            foreach (bool closeHost in new[] { false, true })
+            {
+                var host = (Window)Activator.CreateInstance(hostType, CreateCommand("solid"));
+                var pronunciation = new LifecyclePronunciation();
+                var services = new TutorWindowServices(new AiRegressionTranslation(), new CoverageRecognition(),
+                    new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
+                    new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, pronunciation,
+                    new FileAudioQualityProfileStore(Path.Combine(_directory, "coverage-profiles.json")),
+                    _ => new CoverageCapture(), "Coverage", _directory, false);
+                var pending = new TaskCompletionSource<TutorWindowServices>(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    host.Show();
+                    SetAiField(host, "_tutorInitializationTask", pending.Task);
+                    applyCommand.Invoke(host, new[] { CreateCommand("tutor") });
+                    Task finish = (Task)Call(host, "FinishTutorInitializationAsync", pending.Task, true);
+                    if (closeHost)
+                        host.Close();
+                    else
+                        applyCommand.Invoke(host, new[] { CreateCommand("solid") });
+
+                    pending.SetResult(services);
+                    WaitForTask(Task.WhenAll(finish, pronunciation.Disposed));
+                    Assert(Get<TutorWindow>(host, "_tutorWindow") == null,
+                        "Abandoned initialization unexpectedly opened the tutor window.");
+                }
+                finally
+                {
+                    pending.TrySetResult(services);
+                    if (host.IsVisible) host.Close();
+                    WaitForTask(services.DisposeAsync());
+                }
+            }
+        }
+
         private static void PkKeepsBestAttemptsAndResets()
         {
             var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture());
@@ -448,6 +583,25 @@ namespace Whiteboard.App.Tests
             private static SpeechRecognitionResult Result(SpeechRecognitionRequest request, string text) => new SpeechRecognitionResult(request, text, SpeechLanguage.English, null, TimeSpan.Zero);
             public void Dispose() { }
             public Task DisposeAsync() => Task.CompletedTask;
+        }
+
+        private sealed class LifecyclePronunciation : IPronunciationAssessmentService
+        {
+            private readonly TaskCompletionSource<PronunciationAssessmentResult> _pending =
+                new TaskCompletionSource<PronunciationAssessmentResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _disposed =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public bool Started { get; private set; }
+            public Task PendingTask => _pending.Task;
+            public Task Disposed => _disposed.Task;
+            public async Task<PronunciationAssessmentResult> AssessAsync(PronunciationAssessmentRequest request, CancellationToken token)
+            {
+                Started = true;
+                using (token.Register(Cancel)) return await _pending.Task;
+            }
+            public void Cancel() => _pending.TrySetCanceled();
+            public void Dispose() => _disposed.TrySetResult(true);
+            public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
         }
 
         private sealed class CoveragePronunciation : IPronunciationAssessmentService

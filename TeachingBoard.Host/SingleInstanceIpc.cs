@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.Serialization.Json;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +18,8 @@ namespace TeachingBoard.Host
     {
         public const string MutexName = @"Local\TeachingBoard.Host.SingleInstance.v1";
         public const string PipeName = "TeachingBoard.Host.Ipc.v1";
+        private const int MaximumPayloadBytes = 16 * 1024;
+        private static readonly TimeSpan PayloadReadTimeout = TimeSpan.FromSeconds(2);
 
         private static readonly DataContractJsonSerializer Serializer =
             new DataContractJsonSerializer(typeof(HostLaunchArgs));
@@ -44,10 +48,11 @@ namespace TeachingBoard.Host
         {
             try
             {
+                byte[] payload = Serialize(args ?? new HostLaunchArgs());
+                if (payload.Length > MaximumPayloadBytes) return false;
                 using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
                 {
                     client.Connect(timeoutMs);
-                    byte[] payload = Serialize(args ?? new HostLaunchArgs());
                     client.Write(payload, 0, payload.Length);
                     client.Flush();
                     return true;
@@ -65,15 +70,39 @@ namespace TeachingBoard.Host
             {
                 try
                 {
-                    using (var server = new NamedPipeServerStream(
-                        PipeName, PipeDirection.In, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+                    using (var server = CreateServer())
                     {
                         await WaitForConnectionAsync(server, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested) break;
 
                         using (var ms = new MemoryStream())
                         {
-                            await server.CopyToAsync(ms, 4096, token).ConfigureAwait(false);
+                            try
+                            {
+                                using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                                using (readCts.Token.Register(() =>
+                                {
+                                    try { server.Dispose(); } catch { }
+                                }))
+                                {
+                                    readCts.CancelAfter(PayloadReadTimeout);
+                                    byte[] buffer = new byte[4096];
+                                    while (true)
+                                    {
+                                        int read = await server.ReadAsync(buffer, 0, buffer.Length, readCts.Token)
+                                            .ConfigureAwait(false);
+                                        if (read == 0) break;
+                                        if (ms.Length + read > MaximumPayloadBytes)
+                                            throw new InvalidDataException("IPC command payload is too large.");
+                                        ms.Write(buffer, 0, read);
+                                    }
+                                }
+                            }
+                            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                            {
+                                // Drop an incomplete client command and keep accepting later commands.
+                                continue;
+                            }
                             HostLaunchArgs cmd = Deserialize(ms.ToArray());
                             if (cmd != null)
                                 CommandReceived?.Invoke(cmd);
@@ -90,6 +119,27 @@ namespace TeachingBoard.Host
                     catch { break; }
                 }
             }
+        }
+
+        private static NamedPipeServerStream CreateServer()
+        {
+            PipeSecurity security = CreatePipeSecurity();
+            return new NamedPipeServerStream(
+                PipeName, PipeDirection.In, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
+                4096, 4096, security);
+        }
+
+        internal static PipeSecurity CreatePipeSecurity()
+        {
+            SecurityIdentifier currentUser = WindowsIdentity.GetCurrent().User;
+            if (currentUser == null)
+                throw new InvalidOperationException("Unable to determine the current user for IPC pipe security.");
+
+            var security = new PipeSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+            security.SetOwner(currentUser);
+            security.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.FullControl, AccessControlType.Allow));
+            return security;
         }
 
         private static Task WaitForConnectionAsync(NamedPipeServerStream server, CancellationToken token)
@@ -128,6 +178,8 @@ namespace TeachingBoard.Host
             using (var ms = new MemoryStream())
             {
                 Serializer.WriteObject(ms, args);
+                if (ms.Length > MaximumPayloadBytes)
+                    throw new InvalidDataException("IPC command payload is too large.");
                 return ms.ToArray();
             }
         }

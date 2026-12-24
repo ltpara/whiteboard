@@ -587,6 +587,31 @@ namespace SolidGeometry.Core.Math3D
             return minOffset <= maxOffset ? (minOffset, maxOffset) : ((minOffset + maxOffset) * 0.5, (minOffset + maxOffset) * 0.5);
         }
 
+        public static bool TryRotateArbitrarySectionPlane(SolidGeometryState state,
+            double deltaPitchDeg, double deltaYawDeg, out Vec3 normal, out double offset,
+            out List<SolidEdgeAnchor> cubeAnchors)
+        {
+            normal = Vec3.Zero;
+            offset = 0;
+            cubeAnchors = null;
+            if (state == null || state.SectionMode != SolidSectionMode.Arbitrary) return false;
+
+            SolidMesh mesh = SolidMeshCatalog.CreateMesh(state);
+            CrossSectionResult current = ComputeSection(state, mesh);
+            if (!current.IsValid) return false;
+
+            normal = RotateSectionNormal(current.PlaneNormal, deltaPitchDeg, deltaYawDeg);
+            offset = Vec3.Dot(normal, current.Centroid);
+            if (!ComputePlaneSectionByEquation(mesh, normal, offset, state.Kind).IsValid) return false;
+
+            if (state.Kind == SolidGeometryKind.Cube)
+            {
+                cubeAnchors = PickThreeBestEdgeAnchorsOnPlane(normal, offset);
+                if (cubeAnchors == null) return false;
+            }
+            return true;
+        }
+
         /// <summary>
         /// Rotates an existing arbitrary cutting plane around its current centroid by delta pitch/yaw degrees
         /// and re-materializes 3 well-spaced cube edge anchors on the rotated plane.
@@ -613,13 +638,7 @@ namespace SolidGeometry.Core.Math3D
                 if (!current.IsValid) return null;
             }
 
-            Quat qYaw = Quat.FromAxisAngle(Vec3.UnitZ, deltaYawDeg * Math.PI / 180.0);
-            Quat qPitch = Quat.FromAxisAngle(Vec3.UnitX, deltaPitchDeg * Math.PI / 180.0);
-            Vec3 newNormal = (qYaw * qPitch).Rotate(current.PlaneNormal).Normalized();
-            if (newNormal.Z < -1e-4 || (Math.Abs(newNormal.Z) <= 1e-4 && newNormal.Y < -1e-4) ||
-                (Math.Abs(newNormal.Z) <= 1e-4 && Math.Abs(newNormal.Y) <= 1e-4 && newNormal.X < 0))
-                newNormal = -newNormal;
-
+            Vec3 newNormal = RotateSectionNormal(current.PlaneNormal, deltaPitchDeg, deltaYawDeg);
             double newD = Vec3.Dot(newNormal, current.Centroid);
             double cubeSupport = Math.Abs(newNormal.X) + Math.Abs(newNormal.Y) + Math.Abs(newNormal.Z);
             double minD = -cubeSupport + 0.08;
@@ -660,6 +679,17 @@ namespace SolidGeometry.Core.Math3D
 
             newD = SolidGeometryState.Clamp(newD, minD, maxD);
             return PickThreeBestEdgeAnchorsOnPlane(newNormal, newD);
+        }
+
+        private static Vec3 RotateSectionNormal(Vec3 normal, double deltaPitchDeg, double deltaYawDeg)
+        {
+            Quat yaw = Quat.FromAxisAngle(Vec3.UnitZ, deltaYawDeg * Math.PI / 180.0);
+            Quat pitch = Quat.FromAxisAngle(Vec3.UnitX, deltaPitchDeg * Math.PI / 180.0);
+            Vec3 rotated = (yaw * pitch).Rotate(normal).Normalized();
+            if (rotated.Z < -1e-4 || (Math.Abs(rotated.Z) <= 1e-4 && rotated.Y < -1e-4) ||
+                (Math.Abs(rotated.Z) <= 1e-4 && Math.Abs(rotated.Y) <= 1e-4 && rotated.X < 0))
+                rotated = -rotated;
+            return rotated;
         }
 
         /// <summary>

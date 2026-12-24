@@ -46,6 +46,8 @@ namespace FunctionGraph.Wpf
         private readonly List<(Button Tile, string Expr)> _galleryTiles = new List<(Button, string)>();
         private readonly Dictionary<string, Slider> _paramSliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
         private readonly Dictionary<string, TextBox> _paramValueBoxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
+        private readonly HashSet<TextBox> _editedParameterValueBoxes = new HashSet<TextBox>();
+        private readonly HashSet<TextBox> _programmaticParameterValueBoxUpdates = new HashSet<TextBox>();
 
         private InkCanvas _inkCanvas;
         private TextBlock _inkPlaceholderText;
@@ -238,7 +240,7 @@ namespace FunctionGraph.Wpf
                 }
             }
             if (_paramValueBoxes.TryGetValue(parameterName, out TextBox box))
-                box.Text = FormatParamValue(parameterName, actual);
+                SetParameterValueBoxText(box, FormatParamValue(parameterName, actual));
 
             UpdateParameterRangeButtonLabel();
             UpdateLiveCurveVisuals();
@@ -1498,6 +1500,8 @@ namespace FunctionGraph.Wpf
             _parameterRowsPanel.Children.Clear();
             _paramSliders.Clear();
             _paramValueBoxes.Clear();
+            _editedParameterValueBoxes.Clear();
+            _programmaticParameterValueBoxUpdates.Clear();
 
             if (_activeCurve == null)
             {
@@ -1636,6 +1640,11 @@ namespace FunctionGraph.Wpf
 
             _paramSliders[spec.Name] = slider;
             _paramValueBoxes[spec.Name] = valueBox;
+            valueBox.TextChanged += (s, e) =>
+            {
+                if (!_programmaticParameterValueBoxUpdates.Contains(valueBox))
+                    _editedParameterValueBoxes.Add(valueBox);
+            };
 
             string pName = spec.Name;
             slider.ValueChanged += (s, e) =>
@@ -1644,20 +1653,23 @@ namespace FunctionGraph.Wpf
                 double v = Math.Round(e.NewValue / step) * step;
                 if (Math.Abs(v) < 1e-6) v = 0;
                 _activeCurve.SetParamExpanding(pName, v);
-                valueBox.Text = FormatParamValue(pName, v);
+                SetParameterValueBoxText(valueBox, FormatParamValue(pName, v));
                 UpdateLiveCurveVisuals();
             };
 
             Action commitBoxValue = () =>
             {
+                if (!_editedParameterValueBoxes.Remove(valueBox)) return;
                 if (_activeCurve == null) return;
                 if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                 {
+                    string displayedCurrent = FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue));
+                    if (string.Equals(valueBox.Text.Trim(), displayedCurrent, StringComparison.Ordinal)) return;
                     SetActiveParameter(pName, parsed);
                 }
                 else
                 {
-                    valueBox.Text = FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue));
+                    SetParameterValueBoxText(valueBox, FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue)));
                 }
             };
 
@@ -1683,7 +1695,7 @@ namespace FunctionGraph.Wpf
                 else if (e.Key == Key.Escape)
                 {
                     if (_activeCurve != null)
-                        valueBox.Text = FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue));
+                        SetParameterValueBoxText(valueBox, FormatParamValue(pName, _activeCurve.GetParam(pName, spec.DefaultValue)));
                     Keyboard.ClearFocus();
                     e.Handled = true;
                 }
@@ -1791,7 +1803,7 @@ namespace FunctionGraph.Wpf
                         }
                         if (_paramValueBoxes.TryGetValue(spec.Name, out TextBox box))
                         {
-                            box.Text = FormatParamValue(spec.Name, val);
+                            SetParameterValueBoxText(box, FormatParamValue(spec.Name, val));
                         }
                     }
                 }
@@ -1816,6 +1828,17 @@ namespace FunctionGraph.Wpf
 
             _mathInsightText.Text = BuildMathInsightSummary(curve);
             _headerStatusText.Text = "拖线联动中：" + printed;
+        }
+
+        private void SetParameterValueBoxText(TextBox box, string text)
+        {
+            _programmaticParameterValueBoxUpdates.Add(box);
+            try { box.Text = text; }
+            finally
+            {
+                _programmaticParameterValueBoxUpdates.Remove(box);
+                _editedParameterValueBoxes.Remove(box);
+            }
         }
 
         private void UpdateLiveCurveVisuals()

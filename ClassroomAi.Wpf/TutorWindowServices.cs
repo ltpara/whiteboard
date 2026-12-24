@@ -13,6 +13,7 @@ namespace ClassroomAi.Wpf
         private readonly bool _ownsConversation;
         private readonly bool _ownsSpeechRecognition;
         private readonly bool _ownsSpeechSynthesis;
+        private readonly bool _ownsTranslation;
         private Task _disposeTask;
 
         public ITranslationService Translation { get; }
@@ -76,7 +77,8 @@ namespace ClassroomAi.Wpf
             Func<string, bool, CoursewareContextResult> getCoursewareContext = null,
             Func<(int ActivePageNumber, int PageCount, string Title)> getCoursewareStatus = null,
             Action warmUpLocalTutor = null,
-            ITutorDictionaryProvider dictionaryProvider = null)
+            ITutorDictionaryProvider dictionaryProvider = null,
+            bool ownsTranslation = false)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -97,6 +99,7 @@ namespace ClassroomAi.Wpf
             _ownsConversation = ownsConversation;
             _ownsSpeechRecognition = ownsSpeechRecognition;
             _ownsSpeechSynthesis = ownsSpeechSynthesis;
+            _ownsTranslation = ownsTranslation;
             OpenTranslationSettings = openTranslationSettings;
             DescribeTranslationBackend = describeTranslationBackend;
             DescribePronunciationBackend = describePronunciationBackend;
@@ -134,6 +137,9 @@ namespace ClassroomAi.Wpf
                 .ConfigureAwait(false);
             await DisposeServiceAsync(ForcedAlignment, service => service.DisposeAsync(), error => firstError ??= error)
                 .ConfigureAwait(false);
+            if (_ownsTranslation)
+                await DisposeServiceAsync(Translation, service => service.DisposeAsync(), error => firstError ??= error)
+                    .ConfigureAwait(false);
             if (_ownsSpeechRecognition)
                 await DisposeServiceAsync(SpeechRecognition, service => service.DisposeAsync(), error => firstError ??= error)
                     .ConfigureAwait(false);

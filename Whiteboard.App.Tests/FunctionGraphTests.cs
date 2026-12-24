@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -722,6 +723,22 @@ namespace Whiteboard.App.Tests
                 Assert(liveRes.Success && liveRes.Best.PrintedFormula == "y = 2x + 1",
                     "Live Windows Ink recognition did not recognize handwritten 'y = 2x + 1', got: " + liveRes.Best?.PrintedFormula);
             }
+        }
+
+        private static void FunctionParameterTextFormattingPreservesPrecision()
+        {
+            var workspace = new FunctionGraph.Wpf.FunctionToolWorkspace();
+            workspace.LoadCurveState(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildLinearCurve(1.0, 0));
+            workspace.ActiveCurve.SetParamExpanding("k", 1.234);
+            var boxes = Get<Dictionary<string, TextBox>>(workspace, "_paramValueBoxes");
+            TextBox slopeBox = boxes["k"];
+
+            slopeBox.Text = "1.24";
+            slopeBox.Text = "1.23";
+            slopeBox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, slopeBox));
+
+            Assert(Math.Abs(workspace.ActiveCurve.GetParam("k") - 1.234) < 1e-9,
+                "A formatted two-decimal value overwrote the underlying higher-precision parameter on blur.");
         }
 
         private static void FunctionGraphLegacyFallbackAndCorruptionGuard()
