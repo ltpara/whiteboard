@@ -511,12 +511,39 @@ namespace ClassroomAi.Core.Feedback
                     lastSourceEnd = Math.Max(lastSourceEnd, sp.End);
                     continue;
                 }
+                if (sp.Start < lastSourceEnd)
+                {
+                    continue;
+                }
+                bool CanAbsorbRight(int nextSourceIndex, int nextTargetIndex)
+                {
+                    if (nextSourceIndex >= n || nextTargetIndex >= m || x[nextSourceIndex] != y[nextTargetIndex])
+                        return false;
+                    for (int mIdx = k + 1; mIdx < rawSpans.Count; mIdx++)
+                    {
+                        var next = rawSpans[mIdx];
+                        bool touchesSource =
+                            (next.Start == nextSourceIndex && next.End == nextSourceIndex) ||
+                            (next.Start <= nextSourceIndex && nextSourceIndex < next.End);
+                        bool touchesTarget =
+                            (next.Target == nextTargetIndex && next.TargetEnd == nextTargetIndex) ||
+                            (next.Target <= nextTargetIndex && nextTargetIndex < next.TargetEnd);
+                        if (!touchesSource && !touchesTarget) continue;
+
+                        // The only later edit that may be folded into this range is the exact one-token
+                        // case-only correction for the same aligned source/target token.
+                        return !skipSpan[mIdx] && next.IsCaseOnly &&
+                            next.Start == nextSourceIndex && next.End == nextSourceIndex + 1 &&
+                            next.Target == nextTargetIndex && next.TargetEnd == nextTargetIndex + 1;
+                    }
+                    return true;
+                }
                 int start = sp.Start, i = sp.End, target = sp.Target, j = sp.TargetEnd;
                 // The UI requires nonempty source and replacement spans. Anchor gaps to an unchanged word without overlapping the prior edit.
                 if (start == i || target == j)
                 {
                     if (start > lastSourceEnd && target > 0 && x[start - 1] == y[target - 1]) { start--; target--; }
-                    else if (i < n && j < m) { i++; j++; }
+                    else if (i < n && j < m && CanAbsorbRight(i, j)) { i++; j++; }
                     else { lastSourceEnd = Math.Max(lastSourceEnd, i); continue; }
                 }
                 // Prevent word-glue corruption when replacing punctuation attached to the prior word with a word token
@@ -530,7 +557,7 @@ namespace ClassroomAi.Core.Feedback
                 }
                 // Symmetric guard on the right when replacing punctuation attached to the following word/digit with a word token
                 // (e.g. "8:40-9:45" -> "8:40 to 9:45" instead of "8:40 to9:45").
-                if (i < n && j < m && x[i] == y[j] &&
+                if (i < n && j < m && CanAbsorbRight(i, j) &&
                     a[i - 1].Index + a[i - 1].Length < source.Length &&
                     !char.IsWhiteSpace(source[a[i - 1].Index + a[i - 1].Length]) &&
                     char.IsLetterOrDigit(b[j - 1].Value[b[j - 1].Value.Length - 1]))

@@ -1,0 +1,42 @@
+{
+  "policy": "LOCKED BLIND TEST & NON-REGRESSION SUITE. NEVER tune gating rules or mine training samples from these files.",
+  "forbidden_keys_checked": 397940,
+  "leakage_count": 0,
+  "files": {
+    "BlindGrammar_Locked.jsonl": {
+      "count": 180,
+      "sha256": "BB7B6D1D5062057F564F51977B70768984EE86A5D2C30B0B7F6975C071AA8F59",
+      "groups": {
+        "JFLEG-真实多参考错句": 80,
+        "JFLEG-真实正确守门": 25,
+        "课堂盲测-多句段落错句": 25,
+        "课堂盲测-OCR与口语噪声": 20,
+        "课堂盲测-困难正确句守门": 30
+      }
+    },
+    "BlindTranslation_Locked.jsonl": {
+      "count": 140,
+      "sha256": "0B28FBA5C399678CD786846786868CFB93CD5FBFD2A2F08D0C1B423263AB0284",
+      "groups": {
+        "WMT24pp-英译中-literary": 10,
+        "WMT24pp-英译中-speech": 10,
+        "WMT24pp-英译中-news": 10,
+        "WMT24pp-英译中-social": 10,
+        "WMT19-中译英通用新闻": 40,
+        "K12跨学科盲测-英译中": 30,
+        "K12跨学科盲测-中译英": 30
+      }
+    },
+    "NonRegression_TutorAndHints.jsonl": {
+      "count": 50,
+      "sha256": "12F6FE52F5274057B18B1464BE518FD060C19A605EA6D9A90CA83D806B96E013",
+      "groups": {
+        "防退化-中文语法讲解与造句": 15,
+        "防退化-白板课件阅读问答": 10,
+        "防退化-全英文课堂沉浸对话": 10,
+        "防退化-中英混排与边界对话": 5,
+        "防退化-学生回复提示生成": 10
+      }
+    }
+  }
+}

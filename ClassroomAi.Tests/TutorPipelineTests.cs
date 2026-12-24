@@ -201,6 +201,19 @@ internal static partial class Program
                 GrammarSentenceEdits.Align("Snowboarding is the best sport for everyone who want to come to other thoughts.",
                     "Snowboarding is the best sport for everyone who wants to get away from other thoughts.")),
             "independent verb inflection must not be dropped by adjacent skipped paraphrase");
+        // Right-extension absorbing a following single-token case-only span must never emit overlapping GrammarCorrections:
+        foreach (var (src, prop) in new[]
+        {
+            ("8:40-Math", "8:40 to math"),
+            ("8:40-china", "8:40 to China"),
+            ("8:40-She", "8:40 to she"),
+            ("8:40-tv", "8:40 to TV"),
+        })
+        {
+            var aligned = GrammarSentenceEdits.Align(src, prop);
+            Equal(1, aligned.Count, $"right-absorbed case fix should produce 1 non-overlapping edit: {src} -> {prop}");
+            Equal(prop, GrammarCorrectionValidator.Apply(src, aligned), $"right-absorbed case fix should apply cleanly: {src} -> {prop}");
+        }
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("The first computer was invented in the 1940s.", null),
             "Ordinary date/decade sentence should use clean minimal translation prompt");
         True(!LocalEnglishTutorService.NeedsStrictStructuredTranslationPrompt("Before I could say goodbye, the high-speed train had already pulled out of the station.", null),

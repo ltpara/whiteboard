@@ -247,14 +247,75 @@ class SelectiveLmHeadTrainer(Trainer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.args.n_gpu > 1 or self.accelerator.num_processes > 1:
+            raise RuntimeError(
+                "SelectiveLmHeadTrainer currently requires one GPU and one process. "
+                "Its memory-saving forward calls Gemma's inner text model directly, "
+                "which bypasses DataParallel/DDP forward hooks."
+            )
+        # Always let Trainer compute global shifted-label token count (num_items_in_batch) across the full
+        # gradient-accumulation window so compute_loss weights every valid assistant token equally and scales
+        # properly regardless of base model class (leave loss_is_scaled_for_ga=None so Trainer skips /grad_accum
+        # iff num_items_in_batch is provided, and still divides by grad_accum if num_items_in_batch is None).
+        self.model_accepts_loss_kwargs = True
+        self.loss_is_scaled_for_ga = None
+        self._loss_shifts_labels = True
+        self._collecting_eval_token_loss = False
+        self._eval_seen_labels = False
+        self._eval_token_loss_sum = None
+        self._eval_token_count = None
         offload_unused_and_ple(self.model)
+
+    def evaluation_loop(
+        self,
+        dataloader,
+        description,
+        prediction_loss_only=None,
+        ignore_keys=None,
+        metric_key_prefix="eval",
+    ):
+        """Report validation loss as total token CE divided by total valid labels."""
+        self._eval_token_loss_sum = torch.zeros((), dtype=torch.float64, device=self.args.device)
+        self._eval_token_count = torch.zeros((), dtype=torch.float64, device=self.args.device)
+        self._eval_seen_labels = False
+        self._collecting_eval_token_loss = True
+        try:
+            output = super().evaluation_loop(
+                dataloader,
+                description,
+                prediction_loss_only=prediction_loss_only,
+                ignore_keys=ignore_keys,
+                metric_key_prefix=metric_key_prefix,
+            )
+
+            totals = torch.stack((self._eval_token_loss_sum, self._eval_token_count))
+            valid_tokens = int(round(totals[1].item()))
+            if valid_tokens <= 0:
+                if self._eval_seen_labels:
+                    raise RuntimeError("Token-weighted eval_loss has no valid shifted labels to score.")
+                return output
+            output.metrics[f"{metric_key_prefix}_loss"] = totals[0].item() / valid_tokens
+            output.metrics[f"{metric_key_prefix}_valid_label_tokens"] = valid_tokens
+            return output
+        finally:
+            self._collecting_eval_token_loss = False
+
+    def _record_eval_token_stats(self, per_example_loss_sum, per_example_token_count):
+        gathered_stats = self.accelerator.gather_for_metrics(
+            torch.stack((per_example_loss_sum, per_example_token_count), dim=1)
+        )
+        self._eval_token_loss_sum += gathered_stats[:, 0].sum().to(self._eval_token_loss_sum.device)
+        self._eval_token_count += gathered_stats[:, 1].sum().to(self._eval_token_count.device)
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         labels = inputs.get("labels")
+        if labels is not None and self._collecting_eval_token_loss and not model.training:
+            self._eval_seen_labels = True
         if labels is None:
             return super().compute_loss(model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch)
 
-        base = model.get_base_model() if hasattr(model, "get_base_model") else model
+        base = self.accelerator.unwrap_model(model)
+        base = base.get_base_model() if hasattr(base, "get_base_model") else base
         inner = getattr(base, "model", None)
         lm_head = getattr(base, "lm_head", None)
         if inner is None or lm_head is None:
@@ -269,6 +330,11 @@ class SelectiveLmHeadTrainer(Trainer):
         shift_labels = labels[:, 1:]               # [B, T-1]
         valid_mask = shift_labels != -100
         if not valid_mask.any():
+            if self._collecting_eval_token_loss and not model.training:
+                empty_stats = torch.zeros(
+                    valid_mask.shape[0], dtype=torch.float64, device=valid_mask.device
+                )
+                self._record_eval_token_stats(empty_stats, empty_stats.clone())
             zero = hidden.sum() * 0.0
             return (zero, {"loss": zero}) if return_outputs else zero
 
@@ -280,7 +346,34 @@ class SelectiveLmHeadTrainer(Trainer):
         if softcap is not None and softcap > 0:
             logits = torch.tanh(logits / softcap) * softcap
 
-        loss = torch.nn.functional.cross_entropy(logits, selected_labels, reduction="mean")
+        if self._collecting_eval_token_loss and not model.training:
+            token_losses = torch.nn.functional.cross_entropy(logits, selected_labels, reduction="none")
+            row_indices = valid_mask.nonzero(as_tuple=True)[0]
+            per_example_loss_sum = torch.zeros(
+                valid_mask.shape[0], dtype=torch.float64, device=logits.device
+            )
+            per_example_loss_sum.scatter_add_(0, row_indices, token_losses.detach().to(dtype=torch.float64))
+            per_example_token_count = valid_mask.sum(dim=1).to(dtype=torch.float64)
+            self._record_eval_token_stats(per_example_loss_sum, per_example_token_count)
+            loss_sum = token_losses.sum()
+        else:
+            loss_sum = torch.nn.functional.cross_entropy(logits, selected_labels, reduction="sum")
+
+        if num_items_in_batch is not None:
+            denom = (
+                num_items_in_batch.to(device=logits.device, dtype=logits.dtype)
+                if torch.is_tensor(num_items_in_batch)
+                else float(num_items_in_batch)
+            )
+            loss = loss_sum / denom
+            if getattr(self.args, "average_tokens_across_devices", False) and (
+                self.model_accepts_loss_kwargs or self.compute_loss_func
+            ):
+                tp_size = self.get_tp_size() if hasattr(self, "get_tp_size") else 1
+                loss_scale = self.accelerator.num_processes // max(1, tp_size)
+                loss = loss * (loss_scale if self.args.n_gpu <= 1 else self.args.n_gpu)
+        else:
+            loss = loss_sum / selected_labels.numel()
         return (loss, {"loss": loss.detach()}) if return_outputs else loss
 
 
