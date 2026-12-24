@@ -413,6 +413,15 @@ namespace FunctionGraph.Core.Tests
             Assert(FunctionCurveDragEngine.ApplyDrag(inv, invDrag, 1.0, 4.0), "Dragging k/x did not update k.");
             AssertNear(inv.GetParam("k"), 4.0, "Dragging k/x to (1,4) should set k=4");
             Assert(inv.TemplateExpression == "k/x", "Dragging k/x should preserve TemplateExpression.");
+            CurveDragSession invNearAxis = FunctionCurveDragEngine.BeginDrag(inv, CurveDragHandleKind.CurveBody, 0.3, 13.3, invVp);
+            Assert(invNearAxis.HandleKind == CurveDragHandleKind.GeneralScale &&
+                   FunctionCurveDragEngine.GetActiveDragLabel(inv, invNearAxis.HandleKind).Contains("参数 k"),
+                "Single-parameter general curve body drag near y-axis should report parameter k.");
+
+            FunctionCurveState spacedGen = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^4 + a");
+            spacedGen.SetParam("a", -2.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(spacedGen) == "y = x⁴ − 2",
+                "Spaced general curve with negative param formatted unexpectedly: " + FunctionFamilyAnalyzer.FormatPrintedFormula(spacedGen));
 
             FunctionCurveState rat = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a/(x^2 + 1)");
             Assert(rat.Family == FunctionFamily.General && rat.Parameters.Count == 1 && rat.Parameters[0].Name == "a",

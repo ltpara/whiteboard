@@ -583,8 +583,16 @@ namespace FunctionGraph.Core.MathEngine
                 string numText = FormatNumPlain(val);
                 int idx = match.Index;
                 int after = idx + match.Length;
-                char prev = idx > 0 ? template[idx - 1] : '\0';
-                char next = after < template.Length ? template[after] : '\0';
+                char prev = '\0';
+                for (int j = idx - 1; j >= 0; j--)
+                {
+                    if (!char.IsWhiteSpace(template[j])) { prev = template[j]; break; }
+                }
+                char next = '\0';
+                for (int j = after; j < template.Length; j++)
+                {
+                    if (!char.IsWhiteSpace(template[j])) { next = template[j]; break; }
+                }
 
                 // Clean unit multiplication prefix (e.g. 1*x -> x, -1*x -> -x) when multiplying directly
                 if ((next == '*' || next == 'x' || next == 'X' || next == '(') &&
@@ -598,10 +606,10 @@ namespace FunctionGraph.Core.MathEngine
                 return needsParens ? "(" + numText + ")" : numText;
             });
 
-            // Clean up "+(-n)" -> "-n", "--n" -> "+n", "1*x" -> "x"
-            substituted = Regex.Replace(substituted, @"\+\(-(\d+(?:\.\d+)?)\)", "-$1");
-            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])1\*(?=[A-Za-z(])", string.Empty);
-            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])-1\*(?=[A-Za-z(])", "-");
+            // Clean up "+ (-n)" -> "- n", "1*x" -> "x"
+            substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)", "- $1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*1\s*\*\s*(?=[A-Za-z(])", string.Empty);
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
             return substituted;
         }
 

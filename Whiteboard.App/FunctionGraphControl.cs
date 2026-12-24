@@ -473,13 +473,15 @@ namespace Whiteboard.App
 
             double cx = (_graph.XMinimum + _graph.XMaximum) * 0.5;
             double cy = (_graph.YMinimum + _graph.YMaximum) * 0.5;
-            double spanX = Math.Max(1.0, Math.Min(400.0, (_graph.XMaximum - _graph.XMinimum) * factor));
-            double spanY = Math.Max(1.0, Math.Min(400.0, (_graph.YMaximum - _graph.YMinimum) * factor));
+            double spanX = Math.Max(0.2, Math.Min(200000.0, (_graph.XMaximum - _graph.XMinimum) * factor));
+            double spanY = Math.Max(0.2, Math.Min(200000.0, (_graph.YMaximum - _graph.YMinimum) * factor));
 
-            _graph.XMinimum = Math.Round(cx - spanX * 0.5, 4);
-            _graph.XMaximum = Math.Round(cx + spanX * 0.5, 4);
-            _graph.YMinimum = Math.Round(cy - spanY * 0.5, 4);
-            _graph.YMaximum = Math.Round(cy + spanY * 0.5, 4);
+            double nextXMin = Math.Max(-900000.0, Math.Min(900000.0 - spanX, Math.Round(cx - spanX * 0.5, 4)));
+            double nextYMin = Math.Max(-900000.0, Math.Min(900000.0 - spanY, Math.Round(cy - spanY * 0.5, 4)));
+            _graph.XMinimum = nextXMin;
+            _graph.XMaximum = Math.Round(nextXMin + spanX, 4);
+            _graph.YMinimum = nextYMin;
+            _graph.YMaximum = Math.Round(nextYMin + spanY, 4);
             _graph.XTick = Math.Max(ChooseSafeTick(spanX, 10), spanX / 40.0);
             _graph.YTick = Math.Max(ChooseSafeTick(spanY, 10), spanY / 40.0);
             _graph.Validate();
@@ -555,6 +557,7 @@ namespace Whiteboard.App
 
         private void BeginPlotPan(Point startPos)
         {
+            if (!_plotHost.CaptureMouse()) return;
             _isPanningPlot = true;
             _panStartPoint = startPos;
             _panStartXMin = _graph.XMinimum;
@@ -562,7 +565,6 @@ namespace Whiteboard.App
             _panStartYMin = _graph.YMinimum;
             _panStartYMax = _graph.YMaximum;
             _panStartGraph = _graph.Clone();
-            _plotHost.CaptureMouse();
             _plotHost.Cursor = Cursors.ScrollAll;
         }
 

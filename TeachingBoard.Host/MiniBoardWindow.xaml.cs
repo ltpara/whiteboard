@@ -1401,15 +1401,16 @@ namespace TeachingBoard.Host
             {
                 if (curve != null)
                 {
+                    FunctionViewportState workspaceViewport = EmbeddedFunctionWorkspace.PlotCanvas?.Viewport;
                     if (_editingFunctionCard != null)
                     {
-                        _editingFunctionCard.UpdateCurve(curve);
+                        _editingFunctionCard.UpdateCurve(curve, workspaceViewport);
                         _editingFunctionCard = null;
                         StatusHintText.Text = "已更新函数图像与参数";
                     }
                     else
                     {
-                        InsertFunctionCurveItem(curve);
+                        InsertFunctionCurveItem(curve, workspaceViewport);
                     }
                     FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
                 }

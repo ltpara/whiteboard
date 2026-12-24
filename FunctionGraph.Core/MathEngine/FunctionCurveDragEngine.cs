@@ -391,6 +391,9 @@ namespace FunctionGraph.Core.MathEngine
                     return CurveDragHandleKind.GeneralScale;
                 }
 
+                if (curve.Parameters != null && curve.Parameters.Count == 1)
+                    return CurveDragHandleKind.GeneralScale;
+
                 // Near y-axis -> shift constant term; on left/right wings -> adjust leading x coefficient!
                 double centerBand = Math.Max(0.55, Math.Min(1.1, spanX * 0.08));
                 return Math.Abs(startWorldX) > centerBand
