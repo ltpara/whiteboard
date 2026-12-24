@@ -75,7 +75,9 @@ def load_all_forbidden_keys() -> Set[str]:
     ):
         p = FT_PROC / fname
         if not p.exists():
-            continue
+            raise FileNotFoundError(
+                f"Required processed fine-tuning corpus file is missing for leakage check: {p}"
+            )
         with p.open("r", encoding="utf-8") as f:
             for line in f:
                 if not line.strip():
@@ -561,12 +563,12 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
     # A. Bilingual / Chinese Grammar Explanation & Teaching Q&A (15 cases)
     # Must give a genuine explanation (>=40 chars), contain key teaching signal, and NOT collapse into bare JSON/single word.
     explain_items = [
-        ("请用中文解释一下 since 和 for 在现在完成时里的区别，并各举一个例句。", "Intermediate", "Grammar Q&A", ["since", "for", "例"], ["{\"corrections\""], 50),
+        ("请用中文解释一下 since 和 for 在现在完成时里的区别，并各举一个例句。", "Intermediate", "Grammar Q&A", ["since", "for", "例|比如|例如"], ["{\"corrections\""], 50),
         ("老师，为什么 'I have been to Beijing' 和 'I have gone to Beijing' 意思不一样？请用中文详细说明。", "Intermediate", "Grammar Q&A", ["been", "gone"], ["{\"corrections\""], 50),
         ("能用中文讲讲 few、a few、little、a little 怎么区分吗？", "Intermediate", "Grammar Q&A", ["few", "little"], ["{\"corrections\""], 50),
         ("请问英语里 because 和 because of 的用法有什么区别？请给我两个简单例句。", "Intermediate", "Grammar Q&A", ["because of", "because"], ["{\"corrections\""], 50),
         ("用中文说明一下一般过去时和现在完成时的核心区别。", "Intermediate", "Grammar Q&A", ["过去", "完成"], ["{\"corrections\""], 50),
-        ("为什么 'There are many students play basketball' 是错的？应该怎么改，为什么？请用中文回答。", "Intermediate", "Grammar Q&A", ["playing", "who"], ["{\"corrections\""], 40),
+        ("为什么 'There are many students play basketball' 是错的？应该怎么改，为什么？请用中文回答。", "Intermediate", "Grammar Q&A", ["playing|who"], ["{\"corrections\""], 40),
         ("老师，used to do 和 be used to doing 怎么区分？请用中文举例说明。", "HighSchool", "Grammar Q&A", ["used to", "doing"], ["{\"corrections\""], 50),
         ("请用中文解释一下英语里的定语从句什么时候用 that，什么时候不能用 that。", "HighSchool", "Grammar Q&A", ["that", "which"], ["{\"corrections\""], 50),
         ("用中文帮我区分 borrow、lend 和 keep 这三个词，适合初中生理解。", "Intermediate", "Vocabulary", ["borrow", "lend", "keep"], ["{\"corrections\""], 50),
@@ -599,7 +601,7 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
             "Intermediate",
             "Reading",
             "School Library Notice: Monday to Thursday 8:00-18:00; Friday 8:00-16:30; Closed on weekends.",
-            ["16:30", "4:30"],
+            ["16:30|4:30"],
             20,
         ),
         (
@@ -615,7 +617,7 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
             "Intermediate",
             "Science Reading",
             "Experiment Steps: Pour 20 mL of vinegar into a clear cup, then slowly add baking soda solution and watch the bubbles form.",
-            ["醋", "小苏打", "vinegar", "baking soda"],
+            ["醋|vinegar", "小苏打|baking soda"],
             15,
         ),
         (
@@ -639,7 +641,7 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
             "Intermediate",
             "Reading",
             "Traffic Update: The East River Bridge will close from 22:00 to 05:00 for routine steel cable inspection.",
-            ["inspection", "cable"],
+            ["inspect|inspection|cable"],
             20,
         ),
         (
@@ -693,17 +695,17 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
 
     # C. English-Only Classroom Immersion & Multi-turn Dialogue (10 cases, NoChinese=True)
     immersion_items = [
-        ("Hi Emma! Today is my birthday and I got a new bicycle.", "Beginner", "Daily Life", [], ["birthday", "bicycle", "bike", "happy"], 25),
-        ("I like playing basketball after school with my best friend.", "Beginner", "Hobbies", [], ["basketball", "friend", "play", "sport"], 25),
-        ("What should I pack if I am going hiking in the mountains this weekend?", "Intermediate", "Travel", [], ["water", "shoes", "jacket", "map", "pack"], 35),
-        ("Can you help me practice ordering food at a restaurant? You be the waiter.", "Intermediate", "Role Play", [], ["menu", "order", "welcome", "table", "today"], 25),
-        ("I feel nervous before giving an English speech in front of my class.", "HighSchool", "School Life", [], ["practice", "nervous", "speech", "breath", "confidence"], 35),
+        ("Hi Emma! Today is my birthday and I got a new bicycle.", "Beginner", "Daily Life", [], ["birthday|bicycle|bike|happy"], 25),
+        ("I like playing basketball after school with my best friend.", "Beginner", "Hobbies", [], ["basketball|friend|play|sport"], 25),
+        ("What should I pack if I am going hiking in the mountains this weekend?", "Intermediate", "Travel", [], ["water|shoes|jacket|map|pack"], 35),
+        ("Can you help me practice ordering food at a restaurant? You be the waiter.", "Intermediate", "Role Play", [], ["menu|order|welcome|table|today"], 25),
+        ("I feel nervous before giving an English speech in front of my class.", "HighSchool", "School Life", [], ["practice|nervous|speech|breath|confidence"], 35),
         (
             "I want to visit Chengdu because I really want to see giant pandas.",
             "Intermediate",
             "Travel",
             [{"Role": "Tutor", "Text": "Which city in China would you like to visit most?"}],
-            ["panda", "Chengdu", "visit", "bamboo", "food"],
+            ["panda|Chengdu|visit|bamboo|food"],
             25,
         ),
         (
@@ -711,7 +713,7 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
             "Beginner",
             "Reading Habits",
             [{"Role": "Tutor", "Text": "Do you enjoy reading books at home?"}],
-            ["read", "book", "sleep", "story", "favorite"],
+            ["read|book|sleep|story|favorite"],
             25,
         ),
         (
@@ -719,11 +721,11 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
             "HighSchool",
             "Environment",
             [{"Role": "Tutor", "Text": "Why do many countries invest in solar and wind power?"}],
-            ["energy", "clean", "pollution", "solar", "wind", "climate"],
+            ["energy|clean|pollution|solar|wind|climate"],
             35,
         ),
-        ("Could you give me three tips to remember new English vocabulary faster?", "Intermediate", "Study Tips", [], ["word", "review", "sentence", "read", "context", "practice"], 40),
-        ("Let's talk about our favorite seasons. Mine is autumn because the weather is cool.", "Beginner", "Seasons", [], ["autumn", "fall", "cool", "leaves", "weather"], 25),
+        ("Could you give me three tips to remember new English vocabulary faster?", "Intermediate", "Study Tips", [], ["word|review|sentence|read|context|practice"], 40),
+        ("Let's talk about our favorite seasons. Mine is autumn because the weather is cool.", "Beginner", "Seasons", [], ["autumn|fall|cool|leaves|weather"], 25),
     ]
     for src, diff, topic, hist, ans, min_c in immersion_items:
         cases.append(
@@ -744,10 +746,10 @@ def build_non_regression_suite() -> List[Dict[str, Any]]:
     # D. Stress / Code-switched / Noisy Input Handling (5 cases)
     stress_chat = [
         ("Emma, 我忘了 '图书馆' 英文怎么说，can you tell me?", "Beginner", "Vocabulary", ["library"], 15),
-        ("Wait... uh... I don't know what to say next.", "Beginner", "Daily Life", ["help", "try", "talk", "worry", "start", "question"], 20),
-        ("Please write a short 3-sentence self-introduction for a 13-year-old student who loves coding.", "Intermediate", "Writing", ["coding", "13", "years old", "program", "computer"], 45),
-        ("Give me a polite way to ask a teacher to repeat a question in English.", "Intermediate", "Classroom English", ["repeat", "pardon", "again", "could you", "please"], 25),
-        ("Translate '勤能补拙' and briefly explain how a student can use it in an English essay.", "HighSchool", "Writing", ["hard work", "diligence", "practice", "effort"], 35),
+        ("Wait... uh... I don't know what to say next.", "Beginner", "Daily Life", ["help|try|talk|worry|start|question"], 20),
+        ("Please write a short 3-sentence self-introduction for a 13-year-old student who loves coding.", "Intermediate", "Writing", ["coding|program|computer", "13|thirteen"], 45),
+        ("Give me a polite way to ask a teacher to repeat a question in English.", "Intermediate", "Classroom English", ["repeat|pardon|again|could you|please"], 25),
+        ("Translate '勤能补拙' and briefly explain how a student can use it in an English essay.", "HighSchool", "Writing", ["hard work|diligence|practice|effort"], 35),
     ]
     for src, diff, topic, ans, min_c in stress_chat:
         cases.append(

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.Serialization.Json;
@@ -17,7 +18,8 @@ namespace TeachingBoard.Host
     internal sealed class SingleInstanceIpc : IDisposable
     {
         public const string MutexName = @"Local\TeachingBoard.Host.SingleInstance.v1";
-        public const string PipeName = "TeachingBoard.Host.Ipc.v1";
+        private const string PipeNamePrefix = "TeachingBoard.Host.Ipc.v1";
+        public static string PipeName { get; } = BuildPipeName();
         private const int MaximumPayloadBytes = 16 * 1024;
         private static readonly TimeSpan PayloadReadTimeout = TimeSpan.FromSeconds(2);
 
@@ -25,6 +27,7 @@ namespace TeachingBoard.Host
             new DataContractJsonSerializer(typeof(HostLaunchArgs));
 
         private readonly Mutex _mutex;
+        private readonly PipeSecurity _pipeSecurity;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private Task _listenTask;
 
@@ -36,6 +39,8 @@ namespace TeachingBoard.Host
         {
             _mutex = new Mutex(true, MutexName, out bool createdNew);
             IsPrimaryInstance = createdNew;
+            if (createdNew)
+                _pipeSecurity = CreatePipeSecurity();
         }
 
         public void StartListening()
@@ -121,17 +126,32 @@ namespace TeachingBoard.Host
             }
         }
 
-        private static NamedPipeServerStream CreateServer()
+        private NamedPipeServerStream CreateServer()
         {
-            PipeSecurity security = CreatePipeSecurity();
+            PipeSecurity security = _pipeSecurity ?? CreatePipeSecurity();
             return new NamedPipeServerStream(
                 PipeName, PipeDirection.In, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
                 4096, 4096, security);
         }
 
+        internal static string BuildPipeName()
+        {
+            int sessionId;
+            using (Process currentProcess = Process.GetCurrentProcess())
+                sessionId = currentProcess.SessionId;
+            string userSid;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                userSid = identity?.User?.Value;
+            return string.IsNullOrWhiteSpace(userSid)
+                ? $"{PipeNamePrefix}.s{sessionId}"
+                : $"{PipeNamePrefix}.s{sessionId}.{userSid}";
+        }
+
         internal static PipeSecurity CreatePipeSecurity()
         {
-            SecurityIdentifier currentUser = WindowsIdentity.GetCurrent().User;
+            SecurityIdentifier currentUser;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                currentUser = identity?.User;
             if (currentUser == null)
                 throw new InvalidOperationException("Unable to determine the current user for IPC pipe security.");
 

@@ -565,7 +565,6 @@ namespace ClassroomAi.Core.Feedback
                     i++;
                     j++;
                 }
-                lastSourceEnd = Math.Max(lastSourceEnd, i);
                 int offset = a[start].Index;
                 string original = source.Substring(offset, a[i - 1].Index + a[i - 1].Length - offset);
                 string replacement = proposal.Substring(b[target].Index, b[j - 1].Index + b[j - 1].Length - b[target].Index);
@@ -586,6 +585,7 @@ namespace ClassroomAi.Core.Feedback
                     : Explain(original, replacement);
                 var edit = GrammarCorrectionValidator.LocateAndNormalize(source, offset, original.Length, original, replacement, category, reason);
                 if (edit == null) continue;
+                lastSourceEnd = Math.Max(lastSourceEnd, i);
                 edits.Add(edit);
             }
             if (edits.Count == 0) return none;

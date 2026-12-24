@@ -333,6 +333,11 @@ namespace FunctionGraph.Core.Tests
                 double endY = grabY + (targetA - a) * handle.X * handle.X;
                 Assert(FunctionCurveDragEngine.ApplyDrag(curve, drag, handle.X, endY), "Small opening drag had no effect.");
                 AssertNear(curve.GetParam("a"), targetA, "Small opening drag at high zoom");
+
+                double steeperA = a + Math.Sign(a) * 5.0;
+                double steeperY = grabY + (steeperA - a) * handle.X * handle.X;
+                Assert(FunctionCurveDragEngine.ApplyDrag(curve, drag, handle.X, steeperY), "Steepening opening drag above |a0| had no effect.");
+                AssertNear(curve.GetParam("a"), steeperA, "Opening drag above |a0| should expand dynamically");
             }
         }
 
@@ -347,6 +352,29 @@ namespace FunctionGraph.Core.Tests
             double farX = frequencyDrag.AnchorX + frequencyDrag.ReferenceDeltaAngle / 0.01;
             FunctionCurveDragEngine.ApplyDrag(trig, frequencyDrag, farX, frequencyHandle.Y);
             AssertNear(trig.GetParam("w"), 0.05, "Positive minimum frequency after rounding");
+
+            // Negative frequency handle must preserve sign and drag smoothly without snapping to -6.3.
+            FunctionCurveState negTrig = FunctionFamilyAnalyzer.BuildTrigonometricCurve("sin", 1, -2.0, 0, 0);
+            var trigViewport = new FunctionViewportState { XMin = -6, XMax = 6, YMin = -3, YMax = 3 };
+            CurveDragHandle negHandle = FunctionCurveDragEngine.GetControlHandles(negTrig, trigViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.TrigFrequency);
+            CurveDragSession negDrag = FunctionCurveDragEngine.BeginDrag(
+                negTrig, negHandle.Kind, negHandle.X, negHandle.Y, trigViewport);
+            double negSide = negHandle.X >= negDrag.AnchorX ? 1.0 : -1.0;
+            FunctionCurveDragEngine.ApplyDrag(negTrig, negDrag, negHandle.X + negSide * 0.05, negHandle.Y);
+            Assert(negTrig.GetParam("w") < 0 && Math.Abs(negTrig.GetParam("w") - (-2.0)) < 0.5,
+                $"Negative trig frequency jumped unexpectedly: {negTrig.GetParam("w")}");
+
+            // High-frequency trig handle (|w0| > 6.3) must not collapse to 6.3 on small drags.
+            FunctionCurveState highTrig = FunctionFamilyAnalyzer.BuildTrigonometricCurve("sin", 1, 10.0, 0, 0);
+            CurveDragHandle highHandle = FunctionCurveDragEngine.GetControlHandles(highTrig, trigViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.TrigFrequency);
+            CurveDragSession highDrag = FunctionCurveDragEngine.BeginDrag(
+                highTrig, highHandle.Kind, highHandle.X, highHandle.Y, trigViewport);
+            double highSide = highHandle.X >= highDrag.AnchorX ? 1.0 : -1.0;
+            FunctionCurveDragEngine.ApplyDrag(highTrig, highDrag, highHandle.X + highSide * 0.002, highHandle.Y);
+            Assert(Math.Abs(highTrig.GetParam("w") - 10.0) <= 0.3,
+                $"High-frequency trig collapsed unexpectedly: {highTrig.GetParam("w")}");
 
             FunctionCurveState cubic = FunctionFamilyAnalyzer.BuildCubicCurve(500, 0, 0, 0);
             var cubicViewport = new FunctionViewportState { XMin = -5, XMax = 5, YMin = -10000, YMax = 10000 };

@@ -516,7 +516,7 @@ namespace FunctionGraph.Core.MathEngine
                 double distance = Math.Max(minimumDistance, Math.Abs(curX - vx0));
                 double height = a0 * startDistance * startDistance + dy;
                 double rawA = height / (distance * distance);
-                double limit = Math.Max(50.0, Math.Abs(a0));
+                double limit = DynamicDragLimit(a0, 50.0);
                 double boundedA = Math.Max(-limit, Math.Min(limit, rawA));
                 double aNew = a0 + RoundClean(boundedA - a0, 0.1);
                 aNew = Math.Max(-limit, Math.Min(limit, aNew));
@@ -578,11 +578,16 @@ namespace FunctionGraph.Core.MathEngine
 
             if (session.HandleKind == CurveDragHandleKind.TrigFrequency)
             {
-                double dist = curX - session.AnchorX;
-                double sign = session.ReferenceDeltaAngle >= 0 ? 1.0 : -1.0;
-                if (dist * sign < 0.25)
-                    dist = sign * 0.25;
                 double frequencyLimit = DynamicDragLimit(w0, 20.0);
+                double dist = curX - session.AnchorX;
+                double startOffset = session.StartWorldX - session.AnchorX;
+                double sign = Math.Abs(startOffset) >= 1e-9
+                    ? (startOffset >= 0 ? 1.0 : -1.0)
+                    : (session.ReferenceDeltaAngle * w0 >= 0 ? 1.0 : -1.0);
+                double minDist = Math.Min(0.25, Math.Abs(session.ReferenceDeltaAngle) / frequencyLimit);
+                if (minDist < 1e-4) minDist = 1e-4;
+                if (dist * sign < minDist)
+                    dist = sign * minDist;
                 double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.05, frequencyLimit, 0.1);
                 if (w0 < 0) wNew = -wNew;
                 double pNew = WrapPhase(session.AnchorAngle - wNew * session.AnchorX);

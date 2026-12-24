@@ -92,41 +92,48 @@ namespace TeachingBoard.Host
             EnsureSpeechRecognition();
             EnsureSpeechSynthesis();
 
-            var audioPlayback = new WindowsAudioPlaybackService();
-            string alignmentDir = Path.Combine(_modelRoot, "Alignment");
-            var forcedAlignment = new SherpaForcedAlignmentService(
-                new ForcedAlignmentOptions(alignmentDir, expectedSampleRate: 16000));
-
-            string pronunciationDir = Path.Combine(_modelRoot, "Pronunciation");
-            string ttsEnDir = Path.Combine(_modelRoot, "TTS", "en");
-            var pronunciationSettings = new PronunciationApiSettingsStore(
-                Path.Combine(_settingsDir, "pronunciation-api.json"));
-            var azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
-            var localPronunciation = new LocalAcousticPronunciationService(
-                new LocalPronunciationOptions(pronunciationDir, ttsEnDir),
-                fallbackIpaLookup: StandaloneDictionaryProvider.TryGetNormalizedIpa,
-                preferBritishProvider: () => KokoroEnglishPhonemizer.IsBritishSpeaker(_voiceSettings.Load().SpeakerId));
-
-            IPronunciationAssessmentService pronunciation = new FallbackPronunciationAssessmentService(
-                azurePronunciation,
-                localPronunciation,
-                canUsePrimary: () => azurePronunciation.IsAvailable,
-                onPrimaryFailure: err => ClassroomAiLog.Error("Azure pronunciation API failed; falling back to local.", err));
-
-            Func<string> describePronunciation = () =>
-            {
-                AzurePronunciationOptions azure = pronunciationSettings.Load();
-                if (azure != null && azure.IsConfigured) return "online";
-                return LocalPronunciationOptions.IsModelAvailable(pronunciationDir)
-                    ? "本地声学评测 (Wav2Vec2-GOP)"
-                    : string.Empty;
-            };
-
-            var profiles = new FileAudioQualityProfileStore(Path.Combine(_settingsDir, "audio-profiles.json"));
-            ITranslationService translation = CreateTranslationService();
+            WindowsAudioPlaybackService audioPlayback = null;
+            SherpaForcedAlignmentService forcedAlignment = null;
+            AzurePronunciationAssessmentService azurePronunciation = null;
+            LocalAcousticPronunciationService localPronunciation = null;
+            IPronunciationAssessmentService pronunciation = null;
+            ITranslationService translation = null;
 
             try
             {
+                audioPlayback = new WindowsAudioPlaybackService();
+                string alignmentDir = Path.Combine(_modelRoot, "Alignment");
+                forcedAlignment = new SherpaForcedAlignmentService(
+                    new ForcedAlignmentOptions(alignmentDir, expectedSampleRate: 16000));
+
+                string pronunciationDir = Path.Combine(_modelRoot, "Pronunciation");
+                string ttsEnDir = Path.Combine(_modelRoot, "TTS", "en");
+                var pronunciationSettings = new PronunciationApiSettingsStore(
+                    Path.Combine(_settingsDir, "pronunciation-api.json"));
+                azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
+                localPronunciation = new LocalAcousticPronunciationService(
+                    new LocalPronunciationOptions(pronunciationDir, ttsEnDir),
+                    fallbackIpaLookup: StandaloneDictionaryProvider.TryGetNormalizedIpa,
+                    preferBritishProvider: () => KokoroEnglishPhonemizer.IsBritishSpeaker(_voiceSettings.Load().SpeakerId));
+
+                pronunciation = new FallbackPronunciationAssessmentService(
+                    azurePronunciation,
+                    localPronunciation,
+                    canUsePrimary: () => azurePronunciation.IsAvailable,
+                    onPrimaryFailure: err => ClassroomAiLog.Error("Azure pronunciation API failed; falling back to local.", err));
+
+                Func<string> describePronunciation = () =>
+                {
+                    AzurePronunciationOptions azure = pronunciationSettings.Load();
+                    if (azure != null && azure.IsConfigured) return "online";
+                    return LocalPronunciationOptions.IsModelAvailable(pronunciationDir)
+                        ? "本地声学评测 (Wav2Vec2-GOP)"
+                        : string.Empty;
+                };
+
+                var profiles = new FileAudioQualityProfileStore(Path.Combine(_settingsDir, "audio-profiles.json"));
+                translation = CreateTranslationService();
+
                 return new TutorWindowServices(
                     translation: translation,
                     speechRecognition: _sharedAsr,
@@ -168,7 +175,15 @@ namespace TeachingBoard.Host
             }
             catch
             {
-                try { pronunciation?.Dispose(); } catch { }
+                if (pronunciation != null)
+                {
+                    try { pronunciation.Dispose(); } catch { }
+                }
+                else
+                {
+                    try { localPronunciation?.Dispose(); } catch { }
+                    try { azurePronunciation?.Dispose(); } catch { }
+                }
                 try { forcedAlignment?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
                 try { audioPlayback?.Dispose(); } catch { }
                 if (!ReferenceEquals(translation, _sharedLocalTutor))

@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Interop;
 
@@ -26,7 +27,9 @@ namespace ThirdPartyWhiteboard.Integration
     /// </summary>
     public sealed class TeachingBoardLauncher
     {
-        private const string HostPipeName = "TeachingBoard.Host.Ipc.v1";
+        private const string HostPipeNamePrefix = "TeachingBoard.Host.Ipc.v1";
+        private static readonly string HostPipeName = BuildHostPipeName();
+        private const int MaximumPayloadBytes = 16 * 1024;
         private const int RunningHostConnectTimeoutMs = 120;
 
         private readonly string _hostExePath;
@@ -163,14 +166,28 @@ namespace ThirdPartyWhiteboard.Integration
             }
         }
 
+        private static string BuildHostPipeName()
+        {
+            int sessionId;
+            using (Process currentProcess = Process.GetCurrentProcess())
+                sessionId = currentProcess.SessionId;
+            string userSid;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                userSid = identity?.User?.Value;
+            return string.IsNullOrWhiteSpace(userSid)
+                ? $"{HostPipeNamePrefix}.s{sessionId}"
+                : $"{HostPipeNamePrefix}.s{sessionId}.{userSid}";
+        }
+
         private static bool TrySendToRunningHost(HostCommand command, int timeoutMs)
         {
             try
             {
+                byte[] payload = Serialize(command);
+                if (payload.Length > MaximumPayloadBytes) return false;
                 using (var client = new NamedPipeClientStream(".", HostPipeName, PipeDirection.Out))
                 {
                     client.Connect(timeoutMs);
-                    byte[] payload = Serialize(command);
                     client.Write(payload, 0, payload.Length);
                     client.Flush();
                     return true;

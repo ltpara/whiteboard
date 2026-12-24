@@ -198,19 +198,25 @@ namespace TeachingBoard.Host
         {
             BringToFrontRequested?.Invoke(this);
             if (!(Parent is Canvas canvas)) return;
+            if (!_headerBorder.CaptureMouse()) return;
             _isDragging = true;
             _dragStartOnCanvas = e.GetPosition(canvas);
             _startLeft = Canvas.GetLeft(this);
             if (double.IsNaN(_startLeft)) _startLeft = 0;
             _startTop = Canvas.GetTop(this);
             if (double.IsNaN(_startTop)) _startTop = 0;
-            _headerBorder.CaptureMouse();
             e.Handled = true;
         }
 
         private void Header_MouseMove(object sender, MouseEventArgs e)
         {
             if (!_isDragging || !(Parent is Canvas canvas)) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                _isDragging = false;
+                if (_headerBorder.IsMouseCaptured) _headerBorder.ReleaseMouseCapture();
+                return;
+            }
             Point current = e.GetPosition(canvas);
             double nextLeft = Math.Max(0, _startLeft + (current.X - _dragStartOnCanvas.X));
             double nextTop = Math.Max(56, _startTop + (current.Y - _dragStartOnCanvas.Y));

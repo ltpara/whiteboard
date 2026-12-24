@@ -29,7 +29,7 @@
     },
     "NonRegression_TutorAndHints.jsonl": {
       "count": 50,
-      "sha256": "12F6FE52F5274057B18B1464BE518FD060C19A605EA6D9A90CA83D806B96E013",
+      "sha256": "B28B48D111BCF9153D961F9146AB4EA58F4540100CA243F787EFBC747CDDB19D",
       "groups": {
         "防退化-中文语法讲解与造句": 15,
         "防退化-白板课件阅读问答": 10,

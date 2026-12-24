@@ -309,8 +309,6 @@ class SelectiveLmHeadTrainer(Trainer):
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         labels = inputs.get("labels")
-        if labels is not None and self._collecting_eval_token_loss and not model.training:
-            self._eval_seen_labels = True
         if labels is None:
             return super().compute_loss(model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch)
 
@@ -320,6 +318,8 @@ class SelectiveLmHeadTrainer(Trainer):
         lm_head = getattr(base, "lm_head", None)
         if inner is None or lm_head is None:
             return super().compute_loss(model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch)
+        if self._collecting_eval_token_loss and not model.training:
+            self._eval_seen_labels = True
 
         out = inner(
             input_ids=inputs["input_ids"],

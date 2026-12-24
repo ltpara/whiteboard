@@ -363,9 +363,19 @@ namespace Whiteboard.App.Tests
             bool oversizedSent = (bool)trySend.Invoke(null, new[] { oversizedCommand, (object)1 });
             Assert(!oversizedSent, "The IPC client accepted an oversized command payload.");
 
+            string ipcPipeName = (string)ipcType.GetProperty("PipeName", BindingFlags.Static | BindingFlags.Public).GetValue(null);
+            Type launcherType = hostAssembly.GetType("ThirdPartyWhiteboard.Integration.TeachingBoardLauncher", throwOnError: true);
+            string launcherPipeName = (string)launcherType.GetField("HostPipeName", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            Assert(string.Equals(ipcPipeName, launcherPipeName, StringComparison.Ordinal),
+                "SingleInstanceIpc and TeachingBoardLauncher did not agree on the per-user pipe name.");
+
             MethodInfo createPipeSecurity = ipcType.GetMethod("CreatePipeSecurity", BindingFlags.Static | BindingFlags.NonPublic);
             var pipeSecurity = (System.IO.Pipes.PipeSecurity)createPipeSecurity.Invoke(null, null);
-            System.Security.Principal.SecurityIdentifier currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            System.Security.Principal.SecurityIdentifier currentUser;
+            using (var currentIdentity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                currentUser = currentIdentity.User;
+            Assert(ipcPipeName.IndexOf(currentUser.Value, StringComparison.Ordinal) >= 0,
+                "IPC pipe name is not scoped to the current Windows user SID.");
             Assert(pipeSecurity.AreAccessRulesProtected, "The IPC pipe ACL still inherits broad access rules.");
             foreach (System.Security.AccessControl.AuthorizationRule rule in
                 pipeSecurity.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
@@ -423,6 +433,43 @@ namespace Whiteboard.App.Tests
                     if (host.IsVisible) host.Close();
                     WaitForTask(services.DisposeAsync());
                 }
+            }
+
+            // Verify LinkBackgroundTurnToSession handles disposed turnCts tokens safely on .NET Framework 4.8,
+            // and CheckOptionalModels recognizes a flat .gguf model directory.
+            string flatTutorModelDir = Path.Combine(_directory, "flat-tutor-model");
+            Directory.CreateDirectory(flatTutorModelDir);
+            File.WriteAllText(Path.Combine(flatTutorModelDir, "gemma-test.gguf"), "stub");
+            var flatModelServices = new TutorWindowServices(new AiRegressionTranslation(), new CoverageRecognition(),
+                new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, null,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "flat-model-profiles.json")),
+                _ => new CoverageCapture(), "Coverage", flatTutorModelDir, false);
+            var flatTutorWindow = new TutorWindow(flatModelServices);
+            try
+            {
+                Assert(Get<bool>(flatTutorWindow, "_hasTutorModel"),
+                    "TutorWindow did not detect a .gguf model directly inside ModelDirectory.");
+
+                CancellationToken disposedUncanceledToken;
+                using (var turnCts = new CancellationTokenSource())
+                    disposedUncanceledToken = turnCts.Token;
+                using (var linked = (CancellationTokenSource)Call(flatTutorWindow, "LinkBackgroundTurnToSession", disposedUncanceledToken))
+                    Assert(!linked.IsCancellationRequested, "Disposed uncanceled turn token should remain active when linked to session.");
+
+                CancellationToken disposedCanceledToken;
+                using (var turnCts = new CancellationTokenSource())
+                {
+                    turnCts.Cancel();
+                    disposedCanceledToken = turnCts.Token;
+                }
+                using (var linked = (CancellationTokenSource)Call(flatTutorWindow, "LinkBackgroundTurnToSession", disposedCanceledToken))
+                    Assert(linked.IsCancellationRequested, "Disposed canceled turn token must remain canceled when linked to session.");
+            }
+            finally
+            {
+                flatTutorWindow.Close();
+                WaitForTask(flatModelServices.DisposeAsync());
             }
         }
 

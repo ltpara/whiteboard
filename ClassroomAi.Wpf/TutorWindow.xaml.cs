@@ -96,6 +96,7 @@ namespace ClassroomAi.Wpf
         private CancellationTokenSource _activeSpeechCancellation;
         private CancellationTokenSource _previewCancellation;
         private CancellationTokenSource _grammarCancellation;
+        private Guid _grammarCancellationTurnId;
         private CancellationTokenSource _translationToggleCancellation;
         private CancellationTokenSource _replyHintCancellation;
         private MessageCard _activeTurnStudentCard;
@@ -534,7 +535,8 @@ namespace ClassroomAi.Wpf
             _hasChineseSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "zh"));
             _hasEnglishSpeechModel = HasVoskModel(System.IO.Path.Combine(asrDirectory, "en"));
             string tutorDirectory = System.IO.Path.Combine(_services.ModelDirectory, "Tutor");
-            _hasTutorModel = TutorProcessService.HasTutorModelFile(tutorDirectory);
+            _hasTutorModel = TutorProcessService.HasTutorModelFile(tutorDirectory) ||
+                TutorProcessService.HasTutorModelFile(_services.ModelDirectory);
             CheckPronunciationModel();
         }
 
@@ -854,12 +856,12 @@ namespace ClassroomAi.Wpf
         private void StartDynamicReplyHints(string tutorReply, string lastStudentText, string[] fallbacks,
             CancellationToken turnToken = default(CancellationToken))
         {
-            if (_closing || string.IsNullOrWhiteSpace(tutorReply) || !(_services.Conversation is IReplyHintService hintService))
+            if (_closing || turnToken.IsCancellationRequested || string.IsNullOrWhiteSpace(tutorReply) || !(_services.Conversation is IReplyHintService hintService))
                 return;
 
             _replyHintCancellation?.Cancel();
             _replyHintCancellation?.Dispose();
-            var hintCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token, turnToken);
+            var hintCts = LinkBackgroundTurnToSession(turnToken);
             _replyHintCancellation = hintCts;
             Guid sessionId = _sessionId;
             IReadOnlyList<ConversationMessage> recentHistory = BuildConversationHistory();
@@ -2407,17 +2409,41 @@ namespace ClassroomAi.Wpf
             using (var cancellation = LinkBackgroundTurnToSession(token))
             {
                 _grammarCancellation = cancellation;
+                _grammarCancellationTurnId = card?.TurnId ?? Guid.Empty;
                 try { await ReviewGrammarAsync(card, sessionId, cancellation.Token); }
                 finally
                 {
-                    if (ReferenceEquals(_grammarCancellation, cancellation)) _grammarCancellation = null;
+                    if (ReferenceEquals(_grammarCancellation, cancellation))
+                    {
+                        _grammarCancellation = null;
+                        _grammarCancellationTurnId = Guid.Empty;
+                    }
                 }
             }
         }
 
-        // Background work can outlive ProcessIncomingAsync and its linked turn source.
-        private CancellationTokenSource LinkBackgroundTurnToSession(CancellationToken token) =>
-            CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token, token);
+        // Background work can outlive ProcessIncomingAsync and its using-scoped turnCts.
+        // On .NET Framework 4.8, CreateLinkedTokenSource throws ObjectDisposedException if
+        // a source token has already been disposed, whereas IsCancellationRequested is safe.
+        internal CancellationTokenSource LinkBackgroundTurnToSession(CancellationToken token)
+        {
+            if (!token.CanBeCanceled)
+                return CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+            if (token.IsCancellationRequested)
+            {
+                var canceled = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+                canceled.Cancel();
+                return canceled;
+            }
+            try
+            {
+                return CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token, token);
+            }
+            catch (ObjectDisposedException)
+            {
+                return CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+            }
+        }
 
         private async Task TranslateCardAsync(MessageCard card, Guid sessionId, CancellationToken token,
             SpeechLanguage? language = null)
@@ -4477,6 +4503,11 @@ namespace ClassroomAi.Wpf
                 item.TranslationCancellation?.Cancel();
                 if (item.Container != null) ConversationPanel.Children.Remove(item.Container);
                 _cards.RemoveAt(index);
+            }
+            if (_grammarCancellationTurnId != Guid.Empty &&
+                (_grammarCancellationTurnId == turnId || !_cards.Any(c => c.TurnId == _grammarCancellationTurnId)))
+            {
+                _grammarCancellation?.Cancel();
             }
             if (_cards.Count == 0)
             {
