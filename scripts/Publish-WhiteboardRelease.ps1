@@ -27,8 +27,20 @@ if (-not (Test-Path $exePath)) {
     throw "未找到编译输出：$exePath"
 }
 
-if (Test-Path $OutputDirectory) {
-    Remove-Item -Path $OutputDirectory -Recurse -Force
+foreach ($nativeOutput in @($binDir, (Join-Path $binDir "TutorHost"),
+    (Join-Path $binDir "TeachingBoard"), (Join-Path $binDir "TeachingBoard\TutorHost"))) {
+    & (Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1") -AppOutputDirectory $nativeOutput
+}
+
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+if ($OutputDirectory -eq [IO.Path]::GetPathRoot($OutputDirectory) -or
+    $OutputDirectory -eq [IO.Path]::GetFullPath($repoRoot) -or
+    $OutputDirectory -eq [IO.Path]::GetFullPath($binDir) -or
+    [IO.Path]::GetFullPath($repoRoot).StartsWith($OutputDirectory.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw "发布输出目录不能覆盖源码目录、构建目录或磁盘根目录。"
+}
+if (Test-Path -LiteralPath $OutputDirectory) {
+    Remove-Item -LiteralPath $OutputDirectory -Recurse -Force
 }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
@@ -63,6 +75,7 @@ $readmeContent = @"
 
 一、直接启动
 双击 Whiteboard.App.exe 即可运行（Windows 10/11 x64，内置 .NET Framework 4.8）。
+离线 AI 工作进程随包附带 .NET 运行时，无需额外安装 .NET 10。
 
 二、离线 AI 模型部署路径
 所有离线模型默认存放在：
@@ -79,6 +92,7 @@ $readmeContent = @"
 三、核心校验文件检查
 - Whiteboard.App.exe
 - TutorHost\ClassroomAi.ConsoleHost.exe
+- TeachingBoard\TeachingBoard.Host.exe
 - onnxruntime.dll / sherpa-onnx-c-api.dll / libvosk.dll
 
 四、课前检查与零门槛体验
@@ -96,6 +110,12 @@ $readmeContent = @"
 $requiredPaths = @(
     (Join-Path $OutputDirectory "Whiteboard.App.exe"),
     (Join-Path $OutputDirectory "TutorHost\ClassroomAi.ConsoleHost.exe"),
+    (Join-Path $OutputDirectory "TutorHost\coreclr.dll"),
+    (Join-Path $OutputDirectory "TeachingBoard\TeachingBoard.Host.exe"),
+    (Join-Path $OutputDirectory "TeachingBoard\TutorHost\coreclr.dll"),
+    (Join-Path $OutputDirectory "TeachingBoard\vcruntime140.dll"),
+    (Join-Path $OutputDirectory "TutorHost\vcruntime140.dll"),
+    (Join-Path $OutputDirectory "TeachingBoard\TutorHost\vcruntime140.dll"),
     (Join-Path $OutputDirectory "onnxruntime.dll")
 )
 foreach ($req in $requiredPaths) {

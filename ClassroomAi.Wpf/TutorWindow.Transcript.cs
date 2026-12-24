@@ -385,9 +385,11 @@ namespace ClassroomAi.Wpf
                 return false;
             }
 
-            // Automatically match grade-level difficulty (speed 0.85x / 0.95x / 1.00x + bilingual hints)
+            // Automatically match grade-level difficulty (speed 0.85x / 0.95x / 1.00x / 1.05x + bilingual hints)
             if (descriptor.RecommendedDifficulty == TutorDifficultyLevel.Beginner && DifficultyBeginnerRadio != null)
                 DifficultyBeginnerRadio.IsChecked = true;
+            else if (descriptor.RecommendedDifficulty == TutorDifficultyLevel.HighSchool && DifficultyHighSchoolRadio != null)
+                DifficultyHighSchoolRadio.IsChecked = true;
             else if (descriptor.RecommendedDifficulty == TutorDifficultyLevel.Advanced && DifficultyAdvancedRadio != null)
                 DifficultyAdvancedRadio.IsChecked = true;
             else if (DifficultyIntermediateRadio != null)
@@ -431,7 +433,9 @@ namespace ClassroomAi.Wpf
             ScenarioOption scenario = ScenarioSelector?.SelectedItem as ScenarioOption;
             string difficultyLabel = _difficulty == TutorDifficultyLevel.Beginner
                 ? "启蒙（1-3年级）"
-                : (_difficulty == TutorDifficultyLevel.Advanced ? "初中（7-9年级）" : "进阶（4-6年级）");
+                : (_difficulty == TutorDifficultyLevel.HighSchool
+                    ? "高中（10-12年级）"
+                    : (_difficulty == TutorDifficultyLevel.Advanced ? "初中（7-9年级）" : "进阶（4-6年级）"));
 
             var doc = new TutorTranscriptDocument
             {

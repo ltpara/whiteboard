@@ -396,7 +396,7 @@ namespace Whiteboard.App
             }
             if (word.EndsWith("ing") && word.Length >= 6)
             {
-                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 3), maxDistance: 1, minCandidateLength: 3);
+                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 3), maxDistance: 1, minCandidateLength: 3, verbsOnly: true);
                 if (stemFix != null && rank + 1 < bestRank)
                 {
                     bestWord = (stemFix.EndsWith("e") && !stemFix.EndsWith("ee"))
@@ -407,7 +407,7 @@ namespace Whiteboard.App
             }
             if (word.EndsWith("ed") && word.Length >= 5)
             {
-                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 2), maxDistance: 1, minCandidateLength: 3);
+                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 2), maxDistance: 1, minCandidateLength: 3, verbsOnly: true);
                 if (stemFix != null && rank + 1 < bestRank)
                 {
                     bestWord = stemFix.EndsWith("e") ? stemFix + "d" : stemFix + "ed";
@@ -418,14 +418,14 @@ namespace Whiteboard.App
             return bestWord;
         }
 
-        private static (string Word, int Rank) FindClosestDictionaryWord(string target, int maxDistance, int minCandidateLength = 3)
+        private static (string Word, int Rank) FindClosestDictionaryWord(string target, int maxDistance,
+            int minCandidateLength = 3, bool verbsOnly = false)
         {
             List<EnglishDictionaryEntry> entries = Entries.Value;
             string best = null;
             int bestDist = maxDistance + 1;
             int bestRank = int.MaxValue;
-            char first = target[0];
-            char second = target.Length > 1 ? target[1] : '\0';
+            bool ambiguous = false;
 
             for (int i = 0; i < entries.Count; i++)
             {
@@ -433,11 +433,9 @@ namespace Whiteboard.App
                 if (string.IsNullOrEmpty(candidate) || candidate.Length < minCandidateLength) continue;
                 // Never suggest capitalized proper nouns (e.g. "Anna", "London") as spelling fixes for lowercase words.
                 if (char.IsUpper(candidate[0])) continue;
+                if (verbsOnly && (candidate[0] != target[0] || !IsDictionaryVerb(entries[i].Definition))) continue;
                 int lenDiff = candidate.Length - target.Length;
                 if (lenDiff < -maxDistance || lenDiff > maxDistance) continue;
-
-                char c0 = char.ToLowerInvariant(candidate[0]);
-                if (c0 != first && c0 != second) continue;
 
                 bool allLetters = true;
                 for (int k = 0; k < candidate.Length; k++)
@@ -456,6 +454,10 @@ namespace Whiteboard.App
                 if (dist > maxDistance) continue;
 
                 int rank = ComputeTypoPlausibilityRank(target, lowerCand, dist);
+                if (dist < bestDist)
+                    ambiguous = false;
+                else if (dist == bestDist && !string.Equals(best, lowerCand, StringComparison.Ordinal))
+                    ambiguous = true;
                 if (dist < bestDist || (dist == bestDist && rank < bestRank))
                 {
                     bestDist = dist;
@@ -465,7 +467,15 @@ namespace Whiteboard.App
                         break;
                 }
             }
-            return bestDist <= maxDistance ? (best, bestRank) : (null, int.MaxValue);
+            return bestDist <= maxDistance && (bestRank <= 2 || !ambiguous)
+                ? (best, bestRank) : (null, int.MaxValue);
+        }
+
+        private static bool IsDictionaryVerb(string definition)
+        {
+            string text = definition ?? string.Empty;
+            return text.Contains("v.") || text.Contains("vt.") || text.Contains("vi.") ||
+                text.StartsWith("v ", StringComparison.Ordinal) || text.Contains("\\nv ");
         }
 
         private static int ComputeTypoPlausibilityRank(string typo, string candidate, int dist)

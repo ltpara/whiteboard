@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SolidGeometry.Core.Math3D;
@@ -58,6 +60,7 @@ namespace Whiteboard.App
         private readonly string _modelPath;
         private readonly object _lock = new object();
         private InferenceSession _session;
+        private Task<InferenceSession> _sessionInitialization;
         private bool _loadAttempted;
         private bool _disposed;
 
@@ -113,8 +116,10 @@ namespace Whiteboard.App
             return false;
         }
 
-        public UnifiedSketchRecognitionResult Classify(IReadOnlyList<SketchStroke2D> rawStrokes)
+        public UnifiedSketchRecognitionResult Classify(IReadOnlyList<SketchStroke2D> rawStrokes,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var empty = new UnifiedSketchRecognitionResult { IsRecognized = false };
             if (rawStrokes == null || rawStrokes.Count == 0) return empty;
 
@@ -135,27 +140,41 @@ namespace Whiteboard.App
             var lastStroke = rawStrokes[rawStrokes.Count - 1];
             Vec2 lineEnd = lastStroke.Points[lastStroke.Points.Count - 1];
 
-            InferenceSession session = EnsureSession();
+            InferenceSession session = EnsureSession(cancellationToken);
             if (session == null)
-                return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd);
+                return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd, cancellationToken);
 
-            float[] inputData = Rasterize(rawStrokes);
+            float[] inputData = Rasterize(rawStrokes, cancellationToken);
             var tensor = new DenseTensor<float>(inputData, new[] { 1, 2, Grid, Grid });
             var inputs = new List<NamedOnnxValue> { NamedOnnxValue.CreateFromTensor("input", tensor) };
 
             float[] logits;
-            lock (_lock)
+            EnterClassifierLock(cancellationToken);
+            try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_disposed || _session == null)
-                    return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd);
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs = _session.Run(inputs))
+                    return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd, cancellationToken);
+                using (var options = new RunOptions())
+                using (cancellationToken.Register(() => options.Terminate = true))
                 {
-                    logits = outputs.First().AsEnumerable<float>().ToArray();
+                    try
+                    {
+                        using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs =
+                            _session.Run(inputs, _session.OutputMetadata.Keys.ToArray(), options))
+                            logits = outputs.First().AsEnumerable<float>().ToArray();
+                    }
+                    catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
                 }
             }
+            finally { Monitor.Exit(_lock); }
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (logits.Length < ClassKeys.Length)
-                return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd);
+                return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd, cancellationToken);
 
             double[] probs = Softmax(logits);
             double unknownProb = probs[UnknownClassIndex];
@@ -167,7 +186,7 @@ namespace Whiteboard.App
                 for (int i = 0; i < 8; i++) probs[i] = 0.0;
                 if (rawStrokes.Count == 1)
                 {
-                    var lineRes = SolidSketchRecognizer.Recognize2DPlaneShape(rawStrokes);
+                    var lineRes = SolidSketchRecognizer.Recognize2DPlaneShape(rawStrokes, cancellationToken);
                     if (lineRes.IsRecognized && lineRes.Kind == PlaneShape2DKind.Line)
                     {
                         probs[8] = Math.Max(probs[8], 0.92);
@@ -212,7 +231,8 @@ namespace Whiteboard.App
         /// Channel 0: Anti-aliased stroke lines (radius=1.35px).
         /// Channel 1: Endpoints and sharp turning corners heat map (radius=2.3px).
         /// </summary>
-        internal static float[] Rasterize(IReadOnlyList<SketchStroke2D> strokes)
+        internal static float[] Rasterize(IReadOnlyList<SketchStroke2D> strokes,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
             float[] buffer = new float[2 * Grid * Grid];
             int ch1Offset = Grid * Grid;
@@ -222,6 +242,7 @@ namespace Whiteboard.App
             int totalPts = 0;
             foreach (SketchStroke2D s in strokes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (s?.Points == null || s.Points.Count < 2) continue;
                 foreach (Vec2 p in s.Points)
                 {
@@ -241,6 +262,7 @@ namespace Whiteboard.App
             var mappedStrokes = new List<List<Vec2>>(strokes.Count);
             foreach (SketchStroke2D s in strokes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (s?.Points == null || s.Points.Count < 2) continue;
                 var ms = new List<Vec2>(s.Points.Count);
                 foreach (Vec2 p in s.Points)
@@ -257,6 +279,7 @@ namespace Whiteboard.App
             {
                 for (int i = 0; i < ms.Count - 1; i++)
                 {
+                    if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
                     double u0 = ms[i].X, v0 = ms[i].Y;
                     double u1 = ms[i + 1].X, v1 = ms[i + 1].Y;
                     int x0 = Math.Max(0, (int)Math.Floor(Math.Min(u0, u1) - 2));
@@ -312,6 +335,7 @@ namespace Whiteboard.App
                 double px = ms[0].X, py = ms[0].Y;
                 for (int i = 1; i < ms.Count; i++)
                 {
+                    if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
                     double nx = ms[i].X, ny = ms[i].Y;
                     double seg = Math.Sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py));
                     if (seg < 1e-4) continue;
@@ -374,35 +398,67 @@ namespace Whiteboard.App
             return buffer;
         }
 
-        private InferenceSession EnsureSession()
+        private void EnterClassifierLock(CancellationToken cancellationToken)
         {
+            while (!Monitor.TryEnter(_lock, 50))
+                cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        private InferenceSession EnsureSession(CancellationToken cancellationToken = default(CancellationToken))
+        {
+            Task<InferenceSession> initialization;
+            EnterClassifierLock(cancellationToken);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_disposed || _session != null) return _session;
+                if (!_loadAttempted)
+                {
+                    _loadAttempted = true;
+                    if (!IsModelAvailable) return null;
+                    _sessionInitialization = Task.Run(InitializeSession);
+                }
+                initialization = _sessionInitialization;
+            }
+            finally { Monitor.Exit(_lock); }
+
+            if (initialization == null) return null;
+            initialization.Wait(cancellationToken);
+            return initialization.GetAwaiter().GetResult();
+        }
+
+        private InferenceSession InitializeSession()
+        {
+            InferenceSession session;
+            try
+            {
+                using (var options = new SessionOptions
+                {
+                    GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                    IntraOpNumThreads = 2
+                })
+                    session = new InferenceSession(_modelPath, options);
+            }
+            catch (Exception ex)
+            {
+                ApplicationLog.Error("Failed to initialize ONNX sketch shape classifier; falling back to geometric rules.", ex);
+                return null;
+            }
             lock (_lock)
             {
-                if (_disposed || _session != null || _loadAttempted) return _session;
-                _loadAttempted = true;
-                if (!IsModelAvailable) return null;
-                try
+                if (_disposed)
                 {
-                    using (var opts = new SessionOptions
-                    {
-                        GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
-                        IntraOpNumThreads = 2
-                    })
-                    {
-                        _session = new InferenceSession(_modelPath, opts);
-                    }
+                    session.Dispose();
+                    return null;
                 }
-                catch (Exception ex)
-                {
-                    ApplicationLog.Error("Failed to initialize ONNX sketch shape classifier; falling back to geometric rules.", ex);
-                    _session = null;
-                }
-                return _session;
+                _session = session;
+                return session;
             }
         }
 
         private static UnifiedSketchRecognitionResult ClassifyGeometricFallback(
-            IReadOnlyList<SketchStroke2D> strokes, Rect2D bounds, Vec2 lineStart, Vec2 lineEnd)
+            IReadOnlyList<SketchStroke2D> strokes, Rect2D bounds, Vec2 lineStart, Vec2 lineEnd,
+            CancellationToken cancellationToken)
         {
             var res = new UnifiedSketchRecognitionResult
             {
@@ -412,7 +468,7 @@ namespace Whiteboard.App
                 LineEnd = lineEnd
             };
 
-            SolidRecognitionResult r3d = SolidSketchRecognizer.Recognize(strokes);
+            SolidRecognitionResult r3d = SolidSketchRecognizer.Recognize(strokes, cancellationToken: cancellationToken);
             if (r3d.IsRecognized)
             {
                 foreach (SolidRecognitionCandidate c in r3d.Candidates.Take(4))
@@ -431,7 +487,7 @@ namespace Whiteboard.App
                 return res;
             }
 
-            PlaneShape2DResult r2d = SolidSketchRecognizer.Recognize2DPlaneShape(strokes);
+            PlaneShape2DResult r2d = SolidSketchRecognizer.Recognize2DPlaneShape(strokes, cancellationToken);
             if (r2d.IsRecognized)
             {
                 var cand = new UnifiedSketchCandidate

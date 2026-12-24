@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutputDirectory = "",
     [string]$MsvcRuntimeDirectory = "",
@@ -56,11 +56,14 @@ if ($LASTEXITCODE -ne 0) {
 
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
 $runtimeScript = Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1"
-if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
-    & $runtimeScript -AppOutputDirectory $appOutput
-}
-else {
-    & $runtimeScript -AppOutputDirectory $appOutput -RuntimeDirectory $MsvcRuntimeDirectory
+foreach ($nativeOutput in @($appOutput, (Join-Path $appOutput "TutorHost"),
+    (Join-Path $appOutput "TeachingBoard"), (Join-Path $appOutput "TeachingBoard\TutorHost"))) {
+    if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
+        & $runtimeScript -AppOutputDirectory $nativeOutput
+    }
+    else {
+        & $runtimeScript -AppOutputDirectory $nativeOutput -RuntimeDirectory $MsvcRuntimeDirectory
+    }
 }
 $applicationPath = Join-Path $appOutput "Whiteboard.App.exe"
 $corePath = Join-Path $appOutput "Whiteboard.Core.dll"
@@ -69,9 +72,12 @@ if (-not (Test-Path -LiteralPath $applicationPath -PathType Leaf) -or
     throw "Release 输出缺少应用程序或核心组件。"
 }
 $frameworkSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
+& $frameworkSmokeTest --teaching-board-host-only (Join-Path $appOutput "TeachingBoard\TeachingBoard.Host.exe")
+if ($LASTEXITCODE -ne 0) { throw "Teaching board host verification failed." }
 & $frameworkSmokeTest --translation-model-smoke $translationModelDirectory
 if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
 $requiredAiFiles = @(
+    "TeachingBoard\TeachingBoard.Host.exe", "TeachingBoard\TutorHost\coreclr.dll", "TutorHost\coreclr.dll",
     "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
     "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
     "onnxruntime.dll", "onnxruntime_providers_shared.dll", "hf_tokenizers.dll",
@@ -147,6 +153,7 @@ try {
         $archive.Dispose()
     }
     $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
+        "TeachingBoard/TeachingBoard.Host.exe", "TeachingBoard/TutorHost/coreclr.dll", "TutorHost/coreclr.dll",
         "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
         "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
         "onnxruntime.dll", "hf_tokenizers.dll", "sherpa-onnx-c-api.dll",

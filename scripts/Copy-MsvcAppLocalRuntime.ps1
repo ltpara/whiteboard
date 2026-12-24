@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$AppOutputDirectory,
@@ -17,14 +17,14 @@ if ([string]::IsNullOrWhiteSpace($RuntimeDirectory)) {
         throw "找不到 Visual Studio x64 C++ Redistributable 源目录。"
     }
     $candidates = @(
-        foreach ($instance in (Get-ChildItem -LiteralPath $visualStudioRoot -Directory -ErrorAction SilentlyContinue)) {
+        foreach ($instance in (Get-ChildItem -LiteralPath $visualStudioRoot -Directory -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
             $redistRoot = Join-Path $instance.FullName "VC\Redist\MSVC"
             foreach ($versionDirectory in (Get-ChildItem -LiteralPath $redistRoot -Directory -ErrorAction SilentlyContinue)) {
                 try { $runtimeVersion = [Version]$versionDirectory.Name }
                 catch { continue }
                 $x64Directory = Join-Path $versionDirectory.FullName "x64"
-                foreach ($runtimeDirectory in (Get-ChildItem -LiteralPath $x64Directory -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue)) {
-                    [pscustomobject]@{ Version = $runtimeVersion; Path = $runtimeDirectory.FullName }
+                foreach ($crtDirectory in (Get-ChildItem -LiteralPath $x64Directory -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue)) {
+                    [pscustomobject]@{ Version = $runtimeVersion; Path = $crtDirectory.FullName }
                 }
             }
         })

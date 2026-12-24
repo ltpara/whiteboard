@@ -27,8 +27,58 @@ namespace TeachingBoard.Host
             [DataMember(Order = 3)] public string Translation { get; set; }
         }
 
+        private static readonly Lazy<List<RawEntry>> Entries =
+            new Lazy<List<RawEntry>>(LoadEntries, true);
+
         private static readonly Lazy<Dictionary<string, RawEntry>> ByWord =
-            new Lazy<Dictionary<string, RawEntry>>(LoadByWord, true);
+            new Lazy<Dictionary<string, RawEntry>>(BuildByWord, true);
+
+        private static readonly Dictionary<string, string> InformalExamSlangFixes =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["gonna"] = "going to",
+                ["wanna"] = "want to",
+                ["gotta"] = "have got to",
+                ["kinda"] = "kind of",
+                ["sorta"] = "sort of",
+                ["dunno"] = "don't know"
+            };
+
+        private static readonly HashSet<string> KnownSpokenAndBritishVariants =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "was", "were", "been", "being", "went", "gone", "came", "done", "does", "doing", "had", "has", "having",
+                "said", "says", "made", "making", "took", "taken", "taking", "gave", "given", "giving", "got", "gotten", "getting",
+                "saw", "seen", "knew", "known", "thought", "told", "found", "became", "become", "left", "felt", "brought",
+                "began", "begun", "kept", "held", "wrote", "written", "writing", "stood", "heard", "meant", "met",
+                "ran", "running", "paid", "sat", "sitting", "spoke", "spoken", "laid", "lain", "lying", "led", "grew", "grown",
+                "lost", "fell", "fallen", "sent", "built", "understood", "drew", "drawn", "broke", "broken", "spent", "cutting",
+                "rose", "risen", "drove", "driven", "driving", "bought", "wore", "worn", "chose", "chosen", "ate", "eaten",
+                "drank", "drunk", "drunken", "sang", "sung", "swam", "swum", "swimming", "flew", "flown", "threw", "thrown",
+                "blew", "blown", "taught", "caught", "fought", "slept", "swept", "wept", "crept", "forgot", "forgotten",
+                "forgave", "forgiven", "hid", "hidden", "hiding", "bit", "bitten", "shook", "shaken", "stole", "stolen",
+                "woke", "woken", "froze", "frozen", "rode", "ridden", "riding", "rang", "rung", "sank", "sunk", "sunken",
+                "shrank", "shrunk", "shrunken", "sold", "shone", "shot", "shut", "hung", "dug", "stuck", "struck", "swung",
+                "won", "winning", "fed", "fled", "bled", "bred", "dealt", "lent", "bent", "lit", "slid", "split", "spread",
+                "beaten", "bound", "bore", "born", "borne", "clung", "flung", "forbade", "forbidden", "knelt", "leapt",
+                "mistook", "mistaken", "overcame", "overcome", "proven", "sought", "sewn", "sown", "sawn", "mown", "strewn",
+                "shod", "slain", "slung", "smelt", "sped", "spelt", "spilt", "spun", "spat", "spoilt", "sprang", "sprung",
+                "stung", "stank", "stunk", "strode", "striven", "swore", "sworn", "tore", "torn", "trod", "trodden",
+                "underwent", "undergone", "wove", "woven", "withdrew", "withdrawn", "wrung", "shown", "awoke", "awoken",
+                "arose", "arisen", "rebuilt", "rewrote", "rewritten", "overslept", "outgrew", "outgrown", "upheld",
+                "withstood", "misunderstood", "undid", "undone", "retold", "repaid", "resold", "outdid", "outdone",
+                "overheard", "overtook", "overtaken", "overthrew", "overthrown", "undertook", "undertaken", "wrought",
+                "learnt", "burnt", "dreamt", "dwelt",
+                "children", "people", "women", "teeth", "feet", "mice", "geese", "oxen", "dice",
+                "better", "best", "worse", "worst", "less", "least", "more", "most",
+                "farther", "farthest", "further", "furthest", "elder", "eldest", "cannot",
+                "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
+                "maths", "mum", "grey", "programme", "programmes", "pyjamas", "tyre", "tyres",
+                "cheque", "cheques", "aeroplane", "aeroplanes", "aluminium", "plough", "skeptical", "sceptical",
+                "yeah", "okay",
+                "hotpot", "selfie", "selfies", "emoji", "emojis", "vlog", "vlogs", "podcast", "podcasts",
+                "wifi", "apps", "smoothie", "smoothies"
+            };
 
         public TutorDictionaryEntry LookupWord(string word)
         {
@@ -63,7 +113,56 @@ namespace TeachingBoard.Host
 
         public void AppendOfflineSpellingCorrections(string sourceText, List<GrammarCorrection> targetCorrections)
         {
-            // Local tutor & grammar service already provide full grammar/spelling feedback.
+            AppendOfflineSpellingCorrectionsCore(sourceText, targetCorrections, maxCorrections: 3);
+        }
+
+        internal static void AppendOfflineSpellingCorrectionsCore(
+            string text,
+            List<GrammarCorrection> corrections,
+            int maxCorrections = 3)
+        {
+            if (string.IsNullOrWhiteSpace(text) || corrections == null || maxCorrections <= 0)
+                return;
+
+            int idx = 0;
+            int found = 0;
+            while (idx < text.Length && found < maxCorrections)
+            {
+                while (idx < text.Length && !((text[idx] >= 'A' && text[idx] <= 'Z') || (text[idx] >= 'a' && text[idx] <= 'z')))
+                    idx++;
+                int start = idx;
+                while (idx < text.Length && ((text[idx] >= 'A' && text[idx] <= 'Z') || (text[idx] >= 'a' && text[idx] <= 'z') || text[idx] == '\''))
+                    idx++;
+                int len = idx - start;
+                if (len < 4 || len > 20) continue;
+
+                bool overlapsExisting = corrections.Any(c => start < c.StartIndex + c.Length && start + len > c.StartIndex);
+                if (overlapsExisting) continue;
+
+                string token = text.Substring(start, len);
+                if (InformalExamSlangFixes.TryGetValue(token, out string formalSlang))
+                {
+                    string casedFormal = char.IsUpper(token[0])
+                        ? char.ToUpperInvariant(formalSlang[0]) + formalSlang.Substring(1)
+                        : formalSlang;
+                    corrections.Add(new GrammarCorrection(
+                        start, len, token, casedFormal,
+                        "规范表达", $"「{token}」为非正式口语缩略，中高考与规范英语应使用「{formalSlang}」。"));
+                    found++;
+                    continue;
+                }
+
+                string suggestion = SuggestClosestSpelling(token);
+                if (string.IsNullOrEmpty(suggestion) && IsAtSentenceStart(text, start))
+                    suggestion = SuggestHighConfidenceSentenceStartSpelling(token);
+                if (!string.IsNullOrEmpty(suggestion) && !string.Equals(suggestion, token, StringComparison.OrdinalIgnoreCase))
+                {
+                    corrections.Add(new GrammarCorrection(
+                        start, len, token, suggestion,
+                        "拼写", $"单词「{token}」疑似拼写错误，可能是「{suggestion}」。"));
+                    found++;
+                }
+            }
         }
 
         public static string TryGetNormalizedIpa(string word)
@@ -72,31 +171,408 @@ namespace TeachingBoard.Host
             return ByWord.Value.TryGetValue(word.Trim(), out RawEntry entry) ? entry.Phonetic : null;
         }
 
-        private static Dictionary<string, RawEntry> LoadByWord()
+        private static bool IsAtSentenceStart(string text, int index)
         {
-            var dict = new Dictionary<string, RawEntry>(StringComparer.OrdinalIgnoreCase);
+            int cursor = index - 1;
+            while (cursor >= 0 && char.IsWhiteSpace(text[cursor])) cursor--;
+            if (cursor < 0) return true;
+            char ch = text[cursor];
+            return ch == '.' || ch == '!' || ch == '?' || ch == '。' || ch == '！' || ch == '？';
+        }
+
+        private static bool MatchesBritishVariantInDictionary(string lower, Dictionary<string, RawEntry> dict)
+        {
+            if (lower.Length < 4) return false;
+            if (lower.EndsWith("re") && dict.ContainsKey(lower.Substring(0, lower.Length - 2) + "er"))
+                return true;
+            if (lower.EndsWith("res") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "ers"))
+                return true;
+            int ourIdx = lower.IndexOf("our", StringComparison.Ordinal);
+            if (ourIdx >= 1)
+            {
+                string us = lower.Substring(0, ourIdx) + "or" + lower.Substring(ourIdx + 3);
+                if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                    return true;
+            }
+            foreach (var pair in new[]
+            {
+                ("isation", "ization"), ("isations", "izations"),
+                ("ising", "izing"), ("ised", "ized"), ("ises", "izes"), ("ise", "ize")
+            })
+            {
+                if (lower.EndsWith(pair.Item1) && lower.Length > pair.Item1.Length + 2)
+                {
+                    string us = lower.Substring(0, lower.Length - pair.Item1.Length) + pair.Item2;
+                    if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                        return true;
+                }
+            }
+            foreach (string suf in new[] { "lled", "lling", "ller", "llers" })
+            {
+                if (lower.EndsWith(suf) && lower.Length > suf.Length + 2)
+                {
+                    string us = lower.Substring(0, lower.Length - suf.Length) + suf.Substring(1);
+                    if (dict.ContainsKey(us) || IsDirectInflectionInDict(us, dict))
+                        return true;
+                }
+            }
+            if (lower.EndsWith("ogue") && lower.Length > 5 && dict.ContainsKey(lower.Substring(0, lower.Length - 2)))
+                return true;
+            if (lower.EndsWith("ogues") && lower.Length > 6 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "s"))
+                return true;
+            if (lower.EndsWith("ence") && lower.Length > 5 && dict.ContainsKey(lower.Substring(0, lower.Length - 4) + "ense"))
+                return true;
+            if (lower.EndsWith("ences") && lower.Length > 6 && dict.ContainsKey(lower.Substring(0, lower.Length - 5) + "enses"))
+                return true;
+            return false;
+        }
+
+        private static bool IsDirectInflectionInDict(string lower, Dictionary<string, RawEntry> dict)
+        {
+            if (dict.ContainsKey(lower)) return true;
+            if (lower.EndsWith("s") && lower.Length > 3 && dict.ContainsKey(lower.Substring(0, lower.Length - 1))) return true;
+            if (lower.EndsWith("ed") && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 2);
+                if (dict.ContainsKey(stem) || dict.ContainsKey(stem + "e")) return true;
+            }
+            if (lower.EndsWith("ing") && lower.Length > 5)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(stem) || dict.ContainsKey(stem + "e")) return true;
+            }
+            return false;
+        }
+
+        private static bool IsKnownWordOrInflection(string word)
+        {
+            if (string.IsNullOrWhiteSpace(word)) return true;
+            Dictionary<string, RawEntry> dict = ByWord.Value;
+            if (dict.ContainsKey(word)) return true;
+
+            string lower = word.ToLowerInvariant();
+            if (dict.ContainsKey(lower) || KnownSpokenAndBritishVariants.Contains(lower) ||
+                MatchesBritishVariantInDictionary(lower, dict))
+                return true;
+
+            int apos = lower.IndexOf('\'');
+            if (apos > 0)
+            {
+                string stem = lower.Substring(0, apos);
+                if (dict.ContainsKey(stem) || stem == "isn" || stem == "aren" || stem == "wasn" ||
+                    stem == "weren" || stem == "don" || stem == "doesn" || stem == "didn" ||
+                    stem == "can" || stem == "couldn" || stem == "won" || stem == "wouldn" ||
+                    stem == "shouldn" || stem == "haven" || stem == "hasn" || stem == "hadn" ||
+                    stem == "mustn" || stem == "let" || stem == "that" || stem == "there" ||
+                    stem == "what" || stem == "who" || stem == "where" || stem == "here")
+                    return true;
+            }
+
+            if (lower.Length < 4) return false;
+
+            if (lower.EndsWith("ves") && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(stem + "f") || dict.ContainsKey(stem + "fe"))
+                    return true;
+            }
+            if (lower.EndsWith("ies") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "y"))
+                return true;
+            if (lower.EndsWith("es") && lower.Length > 3 && dict.ContainsKey(lower.Substring(0, lower.Length - 2)))
+                return true;
+            if (lower.EndsWith("s") && !lower.EndsWith("ss") && dict.ContainsKey(lower.Substring(0, lower.Length - 1)))
+                return true;
+
+            if (lower.EndsWith("ied") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "y"))
+                return true;
+            if (lower.EndsWith("ed") && lower.Length > 3)
+            {
+                string noEd = lower.Substring(0, lower.Length - 2);
+                if (dict.ContainsKey(noEd) || dict.ContainsKey(lower.Substring(0, lower.Length - 1)))
+                    return true;
+                if (noEd.Length >= 3 && noEd[noEd.Length - 1] == noEd[noEd.Length - 2] &&
+                    dict.ContainsKey(noEd.Substring(0, noEd.Length - 1)))
+                    return true;
+            }
+
+            if (lower.EndsWith("ing") && lower.Length > 4)
+            {
+                string noIng = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(noIng) || dict.ContainsKey(noIng + "e"))
+                    return true;
+                if (noIng.Length >= 3 && noIng[noIng.Length - 1] == noIng[noIng.Length - 2] &&
+                    dict.ContainsKey(noIng.Substring(0, noIng.Length - 1)))
+                    return true;
+            }
+
+            if (lower.EndsWith("ier") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "y"))
+                return true;
+            if (lower.EndsWith("iest") && lower.Length > 5 && dict.ContainsKey(lower.Substring(0, lower.Length - 4) + "y"))
+                return true;
+            if (lower.EndsWith("er") && lower.Length > 3)
+            {
+                string noEr = lower.Substring(0, lower.Length - 2);
+                if (dict.ContainsKey(noEr) || dict.ContainsKey(noEr + "e")) return true;
+                if (noEr.Length >= 3 && noEr[noEr.Length - 1] == noEr[noEr.Length - 2] &&
+                    dict.ContainsKey(noEr.Substring(0, noEr.Length - 1)))
+                    return true;
+            }
+            if (lower.EndsWith("est") && lower.Length > 4)
+            {
+                string noEst = lower.Substring(0, lower.Length - 3);
+                if (dict.ContainsKey(noEst) || dict.ContainsKey(noEst + "e")) return true;
+                if (noEst.Length >= 3 && noEst[noEst.Length - 1] == noEst[noEst.Length - 2] &&
+                    dict.ContainsKey(noEst.Substring(0, noEst.Length - 1)))
+                    return true;
+            }
+            if (lower.EndsWith("ily") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 3) + "y"))
+                return true;
+            if (lower.EndsWith("ly") && lower.Length > 4 && dict.ContainsKey(lower.Substring(0, lower.Length - 2)))
+                return true;
+
+            return false;
+        }
+
+        private static string SuggestHighConfidenceSentenceStartSpelling(string token)
+        {
+            if (string.IsNullOrWhiteSpace(token) || token.Length < 6 || token.Length > 20)
+                return null;
+            if (token[0] < 'A' || token[0] > 'Z') return null;
+            for (int i = 1; i < token.Length; i++)
+            {
+                if (token[i] < 'a' || token[i] > 'z') return null;
+            }
+            string lower = token.ToLowerInvariant();
+            if (IsKnownWordOrInflection(lower)) return null;
+
+            var (bestWord, bestRank) = FindClosestDictionaryWord(lower, maxDistance: 1, minCandidateLength: 5);
+            if (bestWord == null || bestRank > 2) return null;
+            return char.ToUpperInvariant(bestWord[0]) + bestWord.Substring(1);
+        }
+
+        private static string SuggestClosestSpelling(string word)
+        {
+            if (string.IsNullOrWhiteSpace(word) || word.Length < 4 || word.Length > 20)
+                return null;
+            for (int i = 0; i < word.Length; i++)
+            {
+                char c = word[i];
+                if (c < 'a' || c > 'z') return null;
+            }
+            if (IsKnownWordOrInflection(word)) return null;
+
+            var (bestWord, bestRank) = FindClosestDictionaryWord(word, maxDistance: 1, minCandidateLength: 3);
+
+            if (word.EndsWith("s") && word.Length >= 5)
+            {
+                var (singularFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 1), maxDistance: 1, minCandidateLength: 3);
+                if (singularFix != null && rank + 1 < bestRank)
+                {
+                    bestWord = singularFix + "s";
+                    bestRank = rank + 1;
+                }
+            }
+            if (word.EndsWith("ing") && word.Length >= 6)
+            {
+                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 3), maxDistance: 1, minCandidateLength: 3, verbsOnly: true);
+                if (stemFix != null && rank + 1 < bestRank)
+                {
+                    bestWord = (stemFix.EndsWith("e") && !stemFix.EndsWith("ee"))
+                        ? stemFix.Substring(0, stemFix.Length - 1) + "ing"
+                        : stemFix + "ing";
+                    bestRank = rank + 1;
+                }
+            }
+            if (word.EndsWith("ed") && word.Length >= 5)
+            {
+                var (stemFix, rank) = FindClosestDictionaryWord(word.Substring(0, word.Length - 2), maxDistance: 1, minCandidateLength: 3, verbsOnly: true);
+                if (stemFix != null && rank + 1 < bestRank)
+                {
+                    bestWord = stemFix.EndsWith("e") ? stemFix + "d" : stemFix + "ed";
+                    bestRank = rank + 1;
+                }
+            }
+
+            return bestWord;
+        }
+
+        private static (string Word, int Rank) FindClosestDictionaryWord(string target, int maxDistance,
+            int minCandidateLength = 3, bool verbsOnly = false)
+        {
+            List<RawEntry> entries = Entries.Value;
+            string best = null;
+            int bestDist = maxDistance + 1;
+            int bestRank = int.MaxValue;
+            bool ambiguous = false;
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                string candidate = entries[i].Word;
+                if (string.IsNullOrEmpty(candidate) || candidate.Length < minCandidateLength) continue;
+                if (char.IsUpper(candidate[0])) continue;
+                if (verbsOnly && (candidate[0] != target[0] || !IsDictionaryVerb(entries[i].Definition))) continue;
+                int lenDiff = candidate.Length - target.Length;
+                if (lenDiff < -maxDistance || lenDiff > maxDistance) continue;
+
+                bool allLetters = true;
+                for (int k = 0; k < candidate.Length; k++)
+                {
+                    char ch = candidate[k];
+                    if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')))
+                    {
+                        allLetters = false;
+                        break;
+                    }
+                }
+                if (!allLetters) continue;
+
+                string lowerCand = candidate.ToLowerInvariant();
+                int dist = ComputeDamerauDistance(target, lowerCand, maxDistance);
+                if (dist > maxDistance) continue;
+
+                int rank = ComputeTypoPlausibilityRank(target, lowerCand, dist);
+                if (dist < bestDist)
+                    ambiguous = false;
+                else if (dist == bestDist && !string.Equals(best, lowerCand, StringComparison.Ordinal))
+                    ambiguous = true;
+                if (dist < bestDist || (dist == bestDist && rank < bestRank))
+                {
+                    bestDist = dist;
+                    bestRank = rank;
+                    best = lowerCand;
+                    if (bestDist == 1 && bestRank == 0)
+                        break;
+                }
+            }
+            // Doubled letters and transpositions provide stronger evidence than substitutions.
+            // For other edits, abstain when several words are equally close.
+            return bestDist <= maxDistance && (bestRank <= 2 || !ambiguous)
+                ? (best, bestRank) : (null, int.MaxValue);
+        }
+
+        private static bool IsDictionaryVerb(string definition)
+        {
+            string text = definition ?? string.Empty;
+            return text.Contains("v.") || text.Contains("vt.") || text.Contains("vi.") ||
+                text.StartsWith("v ", StringComparison.Ordinal) || text.Contains("\\nv ");
+        }
+
+        private static int ComputeTypoPlausibilityRank(string typo, string candidate, int dist)
+        {
+            if (dist != 1) return 10;
+            bool sameFirst = typo[0] == candidate[0];
+            int penalty = sameFirst ? 0 : 10;
+
+            if (candidate.Length == typo.Length + 1 && IsSingleDoubledLetterDiff(typo, candidate))
+                return penalty + 0;
+            if (typo.Length == candidate.Length + 1 && IsSingleDoubledLetterDiff(candidate, typo))
+                return penalty + 1;
+            if (candidate.Length == typo.Length && IsAdjacentTransposition(typo, candidate))
+                return penalty + 2;
+            if (candidate.Length == typo.Length)
+                return penalty + 3;
+            if (candidate.Length == typo.Length + 1)
+                return penalty + 4;
+            return penalty + 5;
+        }
+
+        private static bool IsSingleDoubledLetterDiff(string shorter, string longer)
+        {
+            int i = 0, j = 0;
+            bool usedSkip = false;
+            while (i < shorter.Length && j < longer.Length)
+            {
+                if (shorter[i] == longer[j])
+                {
+                    i++;
+                    j++;
+                }
+                else if (!usedSkip && j > 0 && longer[j] == longer[j - 1])
+                {
+                    usedSkip = true;
+                    j++;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            if (!usedSkip && j == longer.Length - 1 && j > 0 && longer[j] == longer[j - 1])
+                return true;
+            return usedSkip && i == shorter.Length && j == longer.Length;
+        }
+
+        private static bool IsAdjacentTransposition(string a, string b)
+        {
+            int diff = -1;
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    if (diff < 0)
+                    {
+                        if (i + 1 >= a.Length || a[i] != b[i + 1] || a[i + 1] != b[i])
+                            return false;
+                        diff = i;
+                        i++;
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+            }
+            return diff >= 0;
+        }
+
+        private static int ComputeDamerauDistance(string a, string b, int maxDist)
+        {
+            int n = a.Length, m = b.Length;
+            if (Math.Abs(n - m) > maxDist) return maxDist + 1;
+            int[,] dp = new int[n + 1, m + 1];
+            for (int i = 0; i <= n; i++) dp[i, 0] = i;
+            for (int j = 0; j <= m; j++) dp[0, j] = j;
+            for (int i = 1; i <= n; i++)
+            {
+                int rowMin = maxDist + 1;
+                for (int j = 1; j <= m; j++)
+                {
+                    int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    int val = Math.Min(Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1), dp[i - 1, j - 1] + cost);
+                    if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                        val = Math.Min(val, dp[i - 2, j - 2] + 1);
+                    dp[i, j] = val;
+                    if (val < rowMin) rowMin = val;
+                }
+                if (rowMin > maxDist) return maxDist + 1;
+            }
+            return dp[n, m];
+        }
+
+        private static List<RawEntry> LoadEntries()
+        {
+            var result = new List<RawEntry>();
             try
             {
                 using (Stream res = typeof(StandaloneDictionaryProvider).Assembly.GetManifestResourceStream(ResourceName))
                 {
-                    if (res == null) return dict;
+                    if (res == null) return result;
                     using (var archive = new ZipArchive(res, ZipArchiveMode.Read))
                     {
                         ZipArchiveEntry entry = archive.GetEntry("dictionary.json");
-                        if (entry == null) return dict;
+                        if (entry == null) return result;
                         using (Stream stream = entry.Open())
                         {
                             var serializer = new DataContractJsonSerializer(
                                 typeof(List<RawEntry>),
                                 new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = 1000000 });
                             var list = serializer.ReadObject(stream) as List<RawEntry>;
-                            if (list == null) return dict;
+                            if (list == null) return result;
                             foreach (RawEntry item in list)
                             {
                                 if (item == null || string.IsNullOrWhiteSpace(item.Word)) continue;
                                 item.Phonetic = NormalizePhoneticToIpa(item.Phonetic);
-                                if (!dict.ContainsKey(item.Word))
-                                    dict[item.Word] = item;
+                                result.Add(item);
                             }
                         }
                     }
@@ -104,6 +580,17 @@ namespace TeachingBoard.Host
             }
             catch
             {
+            }
+            return result;
+        }
+
+        private static Dictionary<string, RawEntry> BuildByWord()
+        {
+            var dict = new Dictionary<string, RawEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (RawEntry item in Entries.Value)
+            {
+                if (!dict.ContainsKey(item.Word))
+                    dict[item.Word] = item;
             }
             return dict;
         }

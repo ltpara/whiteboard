@@ -41,10 +41,12 @@ namespace TeachingBoard.Host
             public List<SolidGeometryWorkspace> SolidWorkspaces { get; } = new List<SolidGeometryWorkspace>();
             public List<MiniBoardFunctionCard> FunctionCards { get; } = new List<MiniBoardFunctionCard>();
             public StrokeCollection InkStrokes { get; } = new StrokeCollection();
-            public Stack<StrokeCollection> InkHistory { get; } = new Stack<StrokeCollection>();
+            public LinkedList<StrokeCollection> InkHistory { get; } = new LinkedList<StrokeCollection>();
             public int CascadeIndex { get; set; }
             public bool HasAutoSeeded { get; set; }
         }
+
+        private const int MaxInkUndoSteps = 50;
 
         private readonly Dictionary<TeachingModuleMode, ModuleBoardState> _boardStates =
             new Dictionary<TeachingModuleMode, ModuleBoardState>
@@ -59,7 +61,7 @@ namespace TeachingBoard.Host
         private List<MiniBoardCanvasItem> _canvasItems => CurrentBoardState.CanvasItems;
         private List<SolidGeometryWorkspace> _solidWorkspaces => CurrentBoardState.SolidWorkspaces;
         private List<MiniBoardFunctionCard> _functionCards => CurrentBoardState.FunctionCards;
-        private Stack<StrokeCollection> _inkHistory => CurrentBoardState.InkHistory;
+        private LinkedList<StrokeCollection> _inkHistory => CurrentBoardState.InkHistory;
         private int _cascadeIndex
         {
             get => CurrentBoardState.CascadeIndex;
@@ -116,12 +118,14 @@ namespace TeachingBoard.Host
             AnnotationInkCanvas.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 if (e.StylusDevice != null) return;
-                if (_currentTool == CanvasToolMode.Pen || _currentTool == CanvasToolMode.Highlighter || _currentTool == CanvasToolMode.Eraser)
+                if (_currentTool == CanvasToolMode.Pen || _currentTool == CanvasToolMode.Highlighter ||
+                    (_currentTool == CanvasToolMode.Eraser && AnnotationInkCanvas.Strokes.Count > 0))
                     PushInkUndoSnapshot();
             };
             AnnotationInkCanvas.PreviewStylusDown += (s, e) =>
             {
-                if (_currentTool == CanvasToolMode.Pen || _currentTool == CanvasToolMode.Highlighter || _currentTool == CanvasToolMode.Eraser)
+                if (_currentTool == CanvasToolMode.Pen || _currentTool == CanvasToolMode.Highlighter ||
+                    (_currentTool == CanvasToolMode.Eraser && AnnotationInkCanvas.Strokes.Count > 0))
                     PushInkUndoSnapshot();
             };
 
@@ -170,8 +174,11 @@ namespace TeachingBoard.Host
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(args.Topic))
+            if (args.Topic != null && (args.ParsedMode == TeachingModuleMode.AiTutor || !string.IsNullOrWhiteSpace(args.Topic)))
+            {
                 _currentTopic = args.Topic;
+                _tutorWindow?.UpdateClassroomTopic(_currentTopic);
+            }
 
             if (!_customModelsDirLocked && _tutorFactory == null)
             {
@@ -774,9 +781,10 @@ namespace TeachingBoard.Host
 
         private static UnifiedSketchRecognitionResult ClassifySketchWithGeometricRescue(
             OnnxSketchShapeClassifier classifier,
-            IReadOnlyList<SketchStroke2D> strokes)
+            IReadOnlyList<SketchStroke2D> strokes,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
-            UnifiedSketchRecognitionResult unified = classifier.Classify(strokes);
+            UnifiedSketchRecognitionResult unified = classifier.Classify(strokes, cancellationToken);
             if (unified != null && unified.IsRecognized && unified.Best != null)
                 return unified;
 
@@ -789,7 +797,7 @@ namespace TeachingBoard.Host
             var bounds = new Rect2D(minX, minY, Math.Max(4.0, maxX - minX), Math.Max(4.0, maxY - minY));
 
             // Rescue 1: deterministic 3D solid recognizer
-            SolidRecognitionResult r3d = SolidSketchRecognizer.Recognize(strokes);
+            SolidRecognitionResult r3d = SolidSketchRecognizer.Recognize(strokes, cancellationToken: cancellationToken);
             if (r3d.IsRecognized)
             {
                 var rescued = new UnifiedSketchRecognitionResult
@@ -813,7 +821,7 @@ namespace TeachingBoard.Host
             }
 
             // Rescue 2: deterministic 2D plane shape recognizer (Square, Rectangle, Circle, Triangle, etc.)
-            PlaneShape2DResult r2d = SolidSketchRecognizer.Recognize2DPlaneShape(strokes);
+            PlaneShape2DResult r2d = SolidSketchRecognizer.Recognize2DPlaneShape(strokes, cancellationToken);
             if (r2d.IsRecognized)
             {
                 var cand = new UnifiedSketchCandidate
@@ -1011,10 +1019,18 @@ namespace TeachingBoard.Host
 
             UnifiedSketchRecognitionResult unified;
             bool isStillActive;
+            bool timedOut = false;
+            bool canceled = false;
             try
             {
                 OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
-                unified = await Task.Run(() => classifier.Classify(sketchStrokes));
+                unified = await Task.Run(() => ClassifySketchWithGeometricRescue(classifier, sketchStrokes, token), token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                timedOut = ReferenceEquals(_boxRecognizeCts, cts);
+                canceled = !timedOut;
+                unified = null;
             }
             catch (Exception ex)
             {
@@ -1034,9 +1050,9 @@ namespace TeachingBoard.Host
                 try { cts.Dispose(); } catch { }
             }
 
-            if (token.IsCancellationRequested || !isStillActive)
+            if (timedOut || canceled || !isStillActive)
             {
-                if (isStillActive)
+                if (timedOut && isStillActive)
                 {
                     SolidBoxRecognizeOverlay.SetBusy(false);
                     SolidBoxRecognizeOverlay.SetStatus("识别超时，请重新框选重试", isWarning: true);
@@ -1505,6 +1521,7 @@ namespace TeachingBoard.Host
 
             if (_tutorWindow != null)
             {
+                _tutorWindow.UpdateClassroomTopic(_currentTopic);
                 if (!_tutorWindow.IsVisible) _tutorWindow.Show();
                 SetTutorUiConsumerActive(true);
                 if (_tutorWindow.WindowState == WindowState.Minimized)
@@ -1586,6 +1603,7 @@ namespace TeachingBoard.Host
 
                 tutor = new TutorWindow(services);
                 services = null; // The window disposes its services when closed.
+                tutor.UpdateClassroomTopic(_currentTopic);
                 tutor.Owner = this;
                 _tutorWindow = tutor;
                 tutor.Closed += (s, e) =>
@@ -1993,13 +2011,16 @@ namespace TeachingBoard.Host
             var snapshot = new StrokeCollection();
             foreach (Stroke st in AnnotationInkCanvas.Strokes)
                 snapshot.Add(st.Clone());
-            _inkHistory.Push(snapshot);
+            _inkHistory.AddLast(snapshot);
+            while (_inkHistory.Count > MaxInkUndoSteps)
+                _inkHistory.RemoveFirst();
         }
 
         private void UndoInkButton_Click(object sender, RoutedEventArgs e)
         {
             if (_inkHistory.Count == 0) return;
-            StrokeCollection prev = _inkHistory.Pop();
+            StrokeCollection prev = _inkHistory.Last.Value;
+            _inkHistory.RemoveLast();
             AnnotationInkCanvas.Strokes.Clear();
             foreach (Stroke st in prev)
                 AnnotationInkCanvas.Strokes.Add(st);
@@ -2079,9 +2100,9 @@ namespace TeachingBoard.Host
             SolidSketchOverlay.Visibility = Visibility.Collapsed;
             CloseBoxRecognizeMode();
             SolidCandidateBar.Hide();
+            SetTutorUiConsumerActive(false);
             if (_tutorWindow != null && _tutorWindow.IsVisible)
             {
-                SetTutorUiConsumerActive(false);
                 _tutorWindow.Hide();
             }
             Hide();

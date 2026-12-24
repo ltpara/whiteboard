@@ -162,13 +162,26 @@ namespace Whiteboard.App
 
             UnifiedSketchRecognitionResult unified;
             bool isStillActive = false;
+            bool timedOut = false;
+            bool canceled = false;
             try
             {
                 // Fast offline visual CNN inference via local ONNX Runtime (< 10ms, pre-warmed in background when opening box mode)
                 OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
-                unified = offloadToBackground
-                    ? await Task.Run(() => classifier.Classify(sketchStrokes))
-                    : classifier.Classify(sketchStrokes);
+                if (offloadToBackground)
+                {
+                    unified = await Task.Run(() => classifier.Classify(sketchStrokes, recognizeToken), recognizeToken);
+                }
+                else
+                {
+                    unified = classifier.Classify(sketchStrokes, recognizeToken);
+                }
+            }
+            catch (OperationCanceledException) when (recognizeToken.IsCancellationRequested)
+            {
+                timedOut = ReferenceEquals(_boxRecognizeCts, cts);
+                canceled = !timedOut;
+                unified = null;
             }
             catch (Exception ex)
             {
@@ -188,9 +201,9 @@ namespace Whiteboard.App
                 try { cts.Dispose(); } catch { }
             }
 
-            if (recognizeToken.IsCancellationRequested)
+            if (timedOut || canceled)
             {
-                if (isStillActive)
+                if (timedOut && isStillActive)
                 {
                     SolidBoxRecognizeOverlay.SetBusy(false);
                     SolidBoxRecognizeOverlay.SetStatus("识别超时，请重新框选重试", isWarning: true);

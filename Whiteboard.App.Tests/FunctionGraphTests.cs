@@ -849,6 +849,44 @@ namespace Whiteboard.App.Tests
                 Assert(pixels.Distinct().Count() > 4,
                     "Function graph rendered a visually empty image for " + expression);
             }
+
+            // Tight zoom (< 0.5 span) and near-boundary viewports must preserve their exact span when inserted onto the board.
+            var tightCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2");
+            var tightViewport = new FunctionGraph.Core.Models.FunctionViewportState
+            {
+                XMin = -0.15,
+                XMax = 0.15,
+                YMin = -0.1,
+                YMax = 0.2,
+                XTick = 0.05,
+                YTick = 0.05
+            };
+            BoardFunctionGraph tightGraph = MainWindow.BuildBoardFunctionGraphFromCurve(tightCurve, tightViewport);
+            Assert(Math.Abs((tightGraph.XMaximum - tightGraph.XMinimum) - 0.3) < 1e-6 &&
+                   Math.Abs((tightGraph.YMaximum - tightGraph.YMinimum) - 0.3) < 1e-6,
+                "Tight zoom span (< 0.5) should be preserved when building a board function graph.");
+            tightViewport.XMin = -0.01;
+            tightViewport.XMax = 0.01;
+            tightViewport.YMin = -0.01;
+            tightViewport.YMax = 0.01;
+            BoardFunctionGraph closestGraph = MainWindow.BuildBoardFunctionGraphFromCurve(tightCurve, tightViewport);
+            Assert(Math.Abs(closestGraph.XMaximum - closestGraph.XMinimum - 0.02) < 1e-8 &&
+                Math.Abs(closestGraph.YMaximum - closestGraph.YMinimum - 0.02) < 1e-8,
+                "Inserting the closest workspace zoom changed its span.");
+
+            var edgeViewport = new FunctionGraph.Core.Models.FunctionViewportState
+            {
+                XMin = 899990.0,
+                XMax = 900010.0,
+                YMin = -10.0,
+                YMax = 10.0,
+                XTick = 2.0,
+                YTick = 2.0
+            };
+            BoardFunctionGraph edgeGraph = MainWindow.BuildBoardFunctionGraphFromCurve(tightCurve, edgeViewport);
+            Assert(Math.Abs((edgeGraph.XMaximum - edgeGraph.XMinimum) - 20.0) < 1e-6 &&
+                   edgeGraph.XMaximum <= 900000.0,
+                "Near-boundary viewport should clamp without collapsing its span.");
         }
 
         private static FunctionGraph.Core.Models.HandwritingStroke2D MakeDensifiedStroke(params (double X, double Y)[] pts)

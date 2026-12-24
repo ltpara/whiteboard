@@ -966,6 +966,9 @@ namespace SolidGeometry.Wpf
         {
             slider.PreviewMouseLeftButtonDown += (s, e) => BeginSliderEdit(operation);
             slider.PreviewMouseLeftButtonUp += (s, e) => EndSliderEdit();
+            slider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((s, e) => EndSliderEdit()));
+            slider.LostMouseCapture += (s, e) => EndSliderEdit();
+            slider.LostKeyboardFocus += (s, e) => EndSliderEdit();
             slider.PreviewKeyDown += (s, e) => BeginSliderEdit(operation);
             slider.PreviewKeyUp += (s, e) => EndSliderEdit();
             slider.ValueChanged += (s, e) =>

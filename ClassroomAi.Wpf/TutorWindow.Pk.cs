@@ -187,7 +187,8 @@ namespace ClassroomAi.Wpf
                 ScenarioLabel = string.IsNullOrWhiteSpace(_practiceReference) ? "同句 PK" : _practiceReference,
                 TutorName = _activeTutorName,
                 DifficultyLabel = _difficulty == TutorDifficultyLevel.Beginner ? "启蒙"
-                    : (_difficulty == TutorDifficultyLevel.Advanced ? "初中" : "进阶"),
+                    : (_difficulty == TutorDifficultyLevel.HighSchool ? "高中"
+                        : (_difficulty == TutorDifficultyLevel.Advanced ? "初中" : "进阶")),
                 EnergyStars = _energyStars,
                 ExportedAt = DateTimeOffset.Now
             };

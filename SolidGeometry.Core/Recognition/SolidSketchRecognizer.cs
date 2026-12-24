@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using SolidGeometry.Core.Math3D;
 using SolidGeometry.Core.Models;
 
@@ -104,8 +105,10 @@ namespace SolidGeometry.Core.Recognition
         }
 
         public static SolidRecognitionResult Recognize(IReadOnlyList<SketchStroke2D> rawStrokes,
-            double confidenceThreshold = DefaultConfidenceThreshold)
+            double confidenceThreshold = DefaultConfidenceThreshold,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var empty = new SolidRecognitionResult { IsRecognized = false };
             if (rawStrokes == null || rawStrokes.Count == 0) return empty;
 
@@ -139,15 +142,17 @@ namespace SolidGeometry.Core.Recognition
             var strokes = new List<AnalyzedStroke>();
             foreach (SketchStroke2D raw in rawStrokes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (raw?.Points == null || raw.Points.Count < 2) continue;
                 var normPts = raw.Points.Select(p => new Vec2((p.X - origin.X) / scale, (p.Y - origin.Y) / scale)).ToList();
-                var resampled = Resample(normPts, 0.025);
+                var resampled = Resample(normPts, 0.025, cancellationToken);
                 if (resampled.Count < 2) continue;
                 strokes.Add(AnalyzeStroke(resampled));
             }
             if (strokes.Count == 0) return empty;
 
             var features = ExtractGlobalFeatures(strokes, width / height, width / scale, height / scale);
+            cancellationToken.ThrowIfCancellationRequested();
 
             // Reject trivial single/empty 2D primitives (single line, 2D circle/oval, plain rectangle/triangle/hexagon with no 3D depth)
             if (IsTrivial2DPrimitive(strokes, features))
@@ -928,18 +933,21 @@ namespace SolidGeometry.Core.Recognition
             return smoothed;
         }
 
-        private static List<Vec2> Resample(List<Vec2> pts, double step)
+        private static List<Vec2> Resample(List<Vec2> pts, double step,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
             var result = new List<Vec2> { pts[0] };
             double accum = 0;
             Vec2 prev = pts[0];
             for (int i = 1; i < pts.Count; i++)
             {
+                if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
                 Vec2 curr = pts[i];
                 double d = Vec2.Distance(prev, curr);
                 if (d < 1e-6) continue;
                 while (accum + d >= step)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     double t = (step - accum) / d;
                     Vec2 np = prev + (curr - prev) * t;
                     result.Add(np);
@@ -1156,8 +1164,10 @@ namespace SolidGeometry.Core.Recognition
         /// Recognizes standard 2D plane geometric figures (circle, ellipse, square, rectangle, triangle,
         /// diamond, parallelogram, trapezoid, pentagon, hexagon, straight line) from single- or multi-stroke sketches.
         /// </summary>
-        public static PlaneShape2DResult Recognize2DPlaneShape(IReadOnlyList<SketchStroke2D> rawStrokes)
+        public static PlaneShape2DResult Recognize2DPlaneShape(IReadOnlyList<SketchStroke2D> rawStrokes,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var empty = new PlaneShape2DResult { IsRecognized = false };
             if (rawStrokes == null || rawStrokes.Count == 0) return empty;
 
@@ -1180,9 +1190,10 @@ namespace SolidGeometry.Core.Recognition
             var strokes = new List<AnalyzedStroke>();
             foreach (SketchStroke2D raw in rawStrokes)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (raw?.Points == null || raw.Points.Count < 2) continue;
                 var normPts = raw.Points.Select(p => new Vec2((p.X - minX) / scale, (p.Y - minY) / scale)).ToList();
-                var resampled = Resample(normPts, 0.025);
+                var resampled = Resample(normPts, 0.025, cancellationToken);
                 if (resampled.Count >= 2) strokes.Add(AnalyzeStroke(resampled));
             }
             if (strokes.Count == 0) return empty;
@@ -1221,6 +1232,7 @@ namespace SolidGeometry.Core.Recognition
 
             // 2. Circle / Ellipse check (single smooth loop OR 2-arc hollow ellipse loop)
             GlobalFeatures features = ExtractGlobalFeatures(strokes, aspect, width / scale, height / scale);
+            cancellationToken.ThrowIfCancellationRequested();
             bool singleCircleOrEllipse = strokes.Count == 1 && (strokes[0].IsCircle || strokes[0].IsFlatEllipse);
             bool smoothEmptyLoop = false;
             if (!singleCircleOrEllipse && ((strokes.Count == 1 && strokes[0].IsSimpleEmptyLoop) || IsCombinedHollow2DEllipse(strokes, features)))

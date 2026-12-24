@@ -68,6 +68,7 @@ namespace TeachingBoard.Host
             DockPanel.SetDock(_actionsPanel, Dock.Right);
 
             var closeBtn = CreateMiniPillButton("×", "移除卡片", isDanger: true);
+            closeBtn.Tag = "danger";
             closeBtn.Click += (s, e) => DeleteRequested?.Invoke(this);
             _actionsPanel.Children.Add(closeBtn);
             headerDock.Children.Add(_actionsPanel);
@@ -143,6 +144,8 @@ namespace TeachingBoard.Host
         public void AddHeaderAction(string text, string toolTip, Action onClick)
         {
             Button btn = CreateMiniPillButton(text, toolTip, isDanger: false);
+            btn.Tag = "action";
+            ApplyActionButtonTheme(btn, _isDark);
             btn.Click += (s, e) => onClick?.Invoke();
             _actionsPanel.Children.Insert(Math.Max(0, _actionsPanel.Children.Count - 1), btn);
         }
@@ -163,6 +166,28 @@ namespace TeachingBoard.Host
             _titleText.Foreground = isDark
                 ? new SolidColorBrush(Color.FromRgb(226, 232, 240))
                 : new SolidColorBrush(Color.FromRgb(30, 41, 59));
+            foreach (UIElement child in _actionsPanel.Children)
+            {
+                if (child is Button btn)
+                    ApplyActionButtonTheme(btn, isDark);
+            }
+        }
+
+        private static void ApplyActionButtonTheme(Button btn, bool isDark)
+        {
+            bool isDanger = string.Equals(btn.Tag as string, "danger", StringComparison.Ordinal);
+            if (isDanger)
+            {
+                btn.Foreground = isDark
+                    ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
+                    : new SolidColorBrush(Color.FromRgb(220, 38, 38));
+            }
+            else
+            {
+                btn.Foreground = isDark
+                    ? new SolidColorBrush(Color.FromRgb(203, 213, 225))
+                    : new SolidColorBrush(Color.FromRgb(71, 85, 105));
+            }
         }
 
         private void ApplyBorderColor()

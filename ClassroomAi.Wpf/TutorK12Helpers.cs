@@ -170,6 +170,23 @@ namespace ClassroomAi.Wpf
                 }
             }
 
+            if (difficulty == TutorDifficultyLevel.HighSchool)
+            {
+                if (lower.Contains("your name") || lower.Contains("who are you"))
+                    return new[] { "My name is Tom, and I'm a senior high school student.",
+                        "You can call me Lily. I'm preparing for university.", "I'm interested in science and learning about other cultures." };
+                if (lower.Contains("why ") || lower.Contains("what makes"))
+                    return new[] { "One reason is that it helps us develop independent thinking.",
+                        "From my perspective, the long-term benefits deserve careful consideration.",
+                        "I would explain my view with a concrete example." };
+                if (lower.Contains("how ") || lower.Contains("what ") || lower.Contains("think") || lower.Contains("opinion"))
+                    return new[] { "In my opinion, we should consider both the benefits and the drawbacks.",
+                        "A practical first step would be to identify the main challenge.",
+                        "I would support my argument with evidence and a relevant example." };
+                return new[] { "I agree to some extent, although there are other factors to consider.",
+                    "Could you explain the reasoning behind that view?", "I would like to explore a different perspective." };
+            }
+
             if (lower.Contains("your name") || lower.Contains("who are you"))
             {
                 return beginner

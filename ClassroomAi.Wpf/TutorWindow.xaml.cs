@@ -107,6 +107,7 @@ namespace ClassroomAi.Wpf
         private Task _previewTask = Task.CompletedTask;
         private Guid _sessionId = Guid.NewGuid();
         private DateTime _recordingStartedUtc;
+        private string _classroomTopic;
         private string _practiceReference;
         private ClassroomRole _recordingRole;
         private SpeechLanguage _recordingLanguage;
@@ -148,7 +149,8 @@ namespace ClassroomAi.Wpf
                 WaveBar0, WaveBar1, WaveBar2, WaveBar3, WaveBar4,
                 WaveBar5, WaveBar6, WaveBar7, WaveBar8
             };
-            _scenarios = BuildScenarios(_services.ClassroomTopic, _difficulty);
+            _classroomTopic = _services.ClassroomTopic ?? string.Empty;
+            _scenarios = BuildScenarios(_classroomTopic, _difficulty);
 
             CheckOptionalModels();
             InitializeSelectors();
@@ -553,7 +555,36 @@ namespace ClassroomAi.Wpf
         private bool HasTutorEngine => _hasTutorModel || (_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled());
 
         private string CurrentTopic =>
-            (ScenarioSelector.SelectedItem as ScenarioOption)?.Topic ?? _services.ClassroomTopic;
+            (ScenarioSelector.SelectedItem as ScenarioOption)?.Topic ?? _classroomTopic;
+
+        public void UpdateClassroomTopic(string topic)
+        {
+            if (_closing) return;
+            string normalized = (topic ?? string.Empty).Trim();
+            if (string.Equals(_classroomTopic ?? string.Empty, normalized, StringComparison.Ordinal))
+                return;
+
+            _classroomTopic = normalized;
+            if (ScenarioSelector == null) return;
+
+            bool prevInit = _isInitializing;
+            _isInitializing = true;
+            try
+            {
+                _scenarios = BuildScenarios(_classroomTopic, _difficulty);
+                ScenarioSelector.ItemsSource = _scenarios;
+                ScenarioSelector.SelectedIndex = 0;
+                UpdateSceneDecoration();
+                _replyHintCancellation?.Cancel();
+                _replyHintCancellation = null;
+                if (_cards.Count == 0)
+                    SetWelcomeState();
+            }
+            finally
+            {
+                _isInitializing = prevInit;
+            }
+        }
 
         internal void RefreshTranslationBackendStatus()
         {
@@ -683,7 +714,7 @@ namespace ClassroomAi.Wpf
             _isInitializing = true;
             try
             {
-                _scenarios = BuildScenarios(_services.ClassroomTopic, _difficulty);
+                _scenarios = BuildScenarios(_classroomTopic, _difficulty);
                 ScenarioSelector.ItemsSource = _scenarios;
                 ScenarioSelector.SelectedIndex = 0;
                 UpdateSceneDecoration();

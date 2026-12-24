@@ -175,8 +175,7 @@ namespace FunctionGraph.Core.MathEngine
                 }
                 else if (curve.Parameters != null && curve.Parameters.Count > 0)
                 {
-                    // For single-parameter general curves (e.g. y = k/x, y = a/(x^2+1), y = a*sin(x)+x),
-                    // expose a direct parameter handle if f(x, p) is linear in p.
+                    // Expose a handle where changing the parameter changes the curve locally.
                     if (curve.Parameters.Count == 1 &&
                         MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression genExpr))
                     {
@@ -185,8 +184,7 @@ namespace FunctionGraph.Core.MathEngine
                         foreach (double cx in candidateXs)
                         {
                             if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
-                            if (!TryCheckLinearInParam(genExpr, singleParam.Name, cx, out _, out double slope) ||
-                                Math.Abs(slope) < 0.05)
+                            if (!HasParameterSensitivity(genExpr, singleParam.Name, cx, singleParam.Value))
                                 continue;
                             double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
                             if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
@@ -753,13 +751,20 @@ namespace FunctionGraph.Core.MathEngine
             {
                 if (!MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression paramExpr))
                     return false;
-                double evalX = Math.Abs(curX) < 0.25 ? (curX >= 0 ? 0.25 : -0.25) : curX;
-                if (!TryCheckLinearInParam(paramExpr, session.GeneralLinearParamName, evalX, out double f0, out double slope) ||
-                    Math.Abs(slope) < 0.05)
-                    return false;
+                double evalX = curX;
                 double initVal = session.InitialSnapshot.GetParam(session.GeneralLinearParamName, 1.0);
                 double limit = DynamicDragLimit(initVal, 100.0);
-                double rawP = (curY - f0) / slope;
+                double rawP = double.NaN;
+                if (TryCheckLinearInParam(paramExpr, session.GeneralLinearParamName, evalX, out double f0, out double slope) &&
+                    Math.Abs(slope) >= 1e-8)
+                    rawP = (curY - f0) / slope;
+                var candidateMap = new Dictionary<string, double>(StringComparer.Ordinal)
+                    { [session.GeneralLinearParamName] = rawP };
+                double candidateY = IsFinite(rawP) ? paramExpr.Evaluate(evalX, candidateMap) : double.NaN;
+                if ((!IsFinite(candidateY) || Math.Abs(candidateY - curY) > 1e-7 * Math.Max(1.0, Math.Abs(curY))) &&
+                    !TrySolveParameter(paramExpr, session.GeneralLinearParamName, evalX, curY, initVal, limit, out rawP))
+                    return false;
+                if (!IsFinite(rawP)) return false;
                 double pNew = ClampAndRound(rawP, -limit, limit, 0.1);
                 return SetIfChanged(curve, session.GeneralLinearParamName, pNew);
             }
@@ -1051,6 +1056,74 @@ namespace FunctionGraph.Core.MathEngine
             if (constant > 0)
                 return baseExpr + "+" + constant.ToString("0.##", CultureInfo.InvariantCulture);
             return baseExpr + constant.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static bool HasParameterSensitivity(MathFunctionExpression expr, string name, double x, double value)
+        {
+            var map = new Dictionary<string, double>(StringComparer.Ordinal) { [name] = value };
+            double center = expr.Evaluate(x, map);
+            double step = Math.Max(0.1, Math.Abs(value) * 0.001);
+            map[name] = value + step;
+            double plus = expr.Evaluate(x, map);
+            map[name] = value - step;
+            double minus = expr.Evaluate(x, map);
+            return IsFinite(center) &&
+                ((IsFinite(plus) && Math.Abs(plus - center) > 1e-8) ||
+                 (IsFinite(minus) && Math.Abs(minus - center) > 1e-8));
+        }
+
+        private static bool TrySolveParameter(MathFunctionExpression expr, string name, double x, double target,
+            double initial, double limit, out double value)
+        {
+            value = initial;
+            if (!IsFinite(x) || !IsFinite(target)) return false;
+            var map = new Dictionary<string, double>(StringComparer.Ordinal);
+            double Evaluate(double p)
+            {
+                map[name] = p;
+                return expr.Evaluate(x, map);
+            }
+
+            double tolerance = 1e-7 * Math.Max(1.0, Math.Abs(target));
+            for (int iteration = 0; iteration < 48; iteration++)
+            {
+                double y = Evaluate(value);
+                if (!IsFinite(y)) return false;
+                double error = y - target;
+                if (Math.Abs(error) <= tolerance) return true;
+                double h = Math.Max(1e-4, Math.Abs(value) * 1e-5);
+                double plus = Evaluate(value + h);
+                double minus = Evaluate(value - h);
+                double derivative = (plus - minus) / (2.0 * h);
+                if (!IsFinite(derivative) || Math.Abs(derivative) < 1e-10)
+                {
+                    // At a stationary point, prefer the branch nearest the initial parameter.
+                    double direction = initial < 0 ? -1.0 : 1.0;
+                    double probe = Math.Max(-limit, Math.Min(limit, value + direction * 0.1));
+                    double probeY = Evaluate(probe);
+                    if (!IsFinite(probeY) || Math.Abs(probeY - target) >= Math.Abs(error)) return false;
+                    value = probe;
+                    continue;
+                }
+
+                double delta = Math.Max(-limit, Math.Min(limit, error / derivative));
+                bool improved = false;
+                for (int attempt = 0; attempt < 24; attempt++, delta *= 0.5)
+                {
+                    double candidate = Math.Max(-limit, Math.Min(limit, value - delta));
+                    double candidateY = Evaluate(candidate);
+                    if (IsFinite(candidateY) && Math.Abs(candidateY - target) < Math.Abs(error))
+                    {
+                        value = candidate;
+                        improved = true;
+                        break;
+                    }
+                }
+                if (!improved) return false;
+            }
+            return Math.Abs(Evaluate(value) - target) <= tolerance;
         }
 
         private static bool TryCheckLinearInParam(

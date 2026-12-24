@@ -32,6 +32,7 @@
     <ProjectReference Include="..\ClassroomAi.SystemSpeech\ClassroomAi.SystemSpeech.csproj" />
     <ProjectReference Include="..\ClassroomAi.Wpf\ClassroomAi.Wpf.csproj" />
     <ProjectReference Include="..\Whiteboard.Core\Whiteboard.Core.csproj" />
+    <ProjectReference Include="..\TeachingBoard.Host\TeachingBoard.Host.csproj" ReferenceOutputAssembly="false" />
     <Compile Include="..\TeachingBoard.Host\Integration\TeachingBoardLauncher.cs" Link="Integration\TeachingBoardLauncher.cs" />
     <EmbeddedResource Include="Data\HanziCharacterSources.zip" />
     <EmbeddedResource Include="Data\EnglishDictionarySources.zip" />
@@ -53,10 +54,19 @@
       <TutorHostDir>../ClassroomAi.ConsoleHost/bin/$(Configuration)/net10.0-windows/win-x64</TutorHostDir>
     </PropertyGroup>
     <ItemGroup>
-      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/ClassroomAi.ConsoleHost.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
+      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/*.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
     </ItemGroup>
     <Copy SourceFiles="@(TutorHostFiles)" DestinationFolder="$(TargetDir)TutorHost/%(RecursiveDir)" SkipUnchangedFiles="true" />
     <Error Condition="!Exists('$(TargetDir)TutorHost/ClassroomAi.ConsoleHost.exe')" Text="Missing local tutor host." />
+    <Error Condition="!Exists('$(TargetDir)TutorHost/coreclr.dll')" Text="Missing self-contained tutor runtime." />
+  </Target>
+  <Target Name="CopyTeachingBoardHost" AfterTargets="Build">
+    <ItemGroup>
+      <TeachingBoardHostFile Include="../TeachingBoard.Host/bin/$(Configuration)/net48/**/*"
+                             Exclude="../TeachingBoard.Host/bin/$(Configuration)/net48/**/*.pdb;../TeachingBoard.Host/bin/$(Configuration)/net48/**/*.xml;../TeachingBoard.Host/bin/$(Configuration)/net48/**/*.lib" />
+    </ItemGroup>
+    <Copy SourceFiles="@(TeachingBoardHostFile)" DestinationFolder="$(TargetDir)TeachingBoard/%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Error Condition="!Exists('$(TargetDir)TeachingBoard/TeachingBoard.Host.exe')" Text="Missing teaching board host." />
   </Target>
   <Target Name="CopyClassroomAiTranslationModels" AfterTargets="Build"
           Condition="Exists('$(ClassroomAiTranslationModelsDirectory)')">

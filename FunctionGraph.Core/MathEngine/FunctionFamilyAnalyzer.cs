@@ -606,8 +606,10 @@ namespace FunctionGraph.Core.MathEngine
                 return needsParens ? "(" + numText + ")" : numText;
             });
 
-            // Clean up "+ (-n)" -> "- n", "1*x" -> "x"
+            // Clean up "+ (-n)" -> "- n", "- (-n)" -> "+ n", "1*x" -> "x"
             substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)", "- $1");
+            substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)])\s*-\s*\(-(\d+(?:\.\d+)?)\)", " + $1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-\s*\(-(\d+(?:\.\d+)?)\)", "$1");
             substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*1\s*\*\s*(?=[A-Za-z(])", string.Empty);
             substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
             return substituted;

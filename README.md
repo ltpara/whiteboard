@@ -69,6 +69,7 @@ See `docs/开发任务清单.md` for the remaining roadmap, including additional
 
 - Windows 10 version 1903 or later, or Windows 11.
 - .NET Framework 4.8 runtime. It is included with supported Windows versions.
+- The offline AI worker includes its .NET runtime in release packages. A separate .NET 10 installation is unnecessary.
 - Visual Studio with the .NET desktop development workload and .NET Framework 4.8 targeting pack to build from source.
 
 ## Build and verify

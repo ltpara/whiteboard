@@ -47,6 +47,7 @@ namespace Whiteboard.App.Tests
                 TutorRecordingReviewAndCaptureLoss, HiddenTutorRecordingStopsOnReset,
                 TutorOldRecognitionCannotChangeNewSession, TutorOldCaptureStopCannotChangeNewSession, PracticeScoringRewardsMatchResult,
                 PracticeScoringRejectsOldSession, PkKeepsBestAttemptsAndResets,
+                TutorTopicUpdatesAndHighSchoolHints,
                 OfflineWavBatchContinuesAfterInvalidFile, OfflineWavBatchRejectsOldSession, ContinuousDialogueSubmitsAfterSpeechAndCancelsListen,
                 WavLoaderRejectsMalformedChunks, WavLoaderAcceptsAdditionalChunks })
             {
@@ -327,6 +328,20 @@ namespace Whiteboard.App.Tests
             Type argsType = hostAssembly.GetType("TeachingBoard.Host.HostLaunchArgs", throwOnError: true);
             Type factoryType = hostAssembly.GetType("TeachingBoard.Host.StandaloneTutorServiceFactory", throwOnError: true);
             Type functionCardType = hostAssembly.GetType("TeachingBoard.Host.MiniBoardFunctionCard", throwOnError: true);
+            var dictionary = (ITutorDictionaryProvider)Activator.CreateInstance(
+                hostAssembly.GetType("TeachingBoard.Host.StandaloneDictionaryProvider", throwOnError: true), true);
+            var spelling = new List<GrammarCorrection>();
+            dictionary.AppendOfflineSpellingCorrections("Tomorow I will eat an aple with my freind.", spelling);
+            Assert(spelling.Count == 3 && spelling[0].SuggestedFragment == "Tomorrow" &&
+                spelling[1].SuggestedFragment == "apple" && spelling[2].SuggestedFragment == "friend",
+                "The standalone host dictionary did not correct common spelling errors.");
+            var ambiguous = new List<GrammarCorrection>();
+            dictionary.AppendOfflineSpellingCorrections("I like scool. The wether is nice.", ambiguous);
+            Assert(ambiguous.All(c => c.SuggestedFragment != "scoop" && c.SuggestedFragment != "wither"),
+                "The standalone host dictionary guessed an unrelated word for an ambiguous typo.");
+            var validSpelling = new List<GrammarCorrection>();
+            dictionary.AppendOfflineSpellingCorrections("I learnt about colourful programmes in London.", validSpelling);
+            Assert(validSpelling.Count == 0, "Standalone spelling rejected standard British English or a proper noun.");
             MethodInfo resolveTutorDirectory = factoryType.GetMethod("ResolveTutorModelDirectory", BindingFlags.Static | BindingFlags.NonPublic);
             MethodInfo applyCommand = hostType.GetMethod("ApplyLaunchCommand");
 
@@ -364,7 +379,7 @@ namespace Whiteboard.App.Tests
             Assert(!oversizedSent, "The IPC client accepted an oversized command payload.");
 
             string ipcPipeName = (string)ipcType.GetProperty("PipeName", BindingFlags.Static | BindingFlags.Public).GetValue(null);
-            Type launcherType = hostAssembly.GetType("ThirdPartyWhiteboard.Integration.TeachingBoardLauncher", throwOnError: true);
+            Type launcherType = typeof(ThirdPartyWhiteboard.Integration.TeachingBoardLauncher);
             string launcherPipeName = (string)launcherType.GetField("HostPipeName", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
             Assert(string.Equals(ipcPipeName, launcherPipeName, StringComparison.Ordinal),
                 "SingleInstanceIpc and TeachingBoardLauncher did not agree on the per-user pipe name.");
@@ -439,7 +454,11 @@ namespace Whiteboard.App.Tests
             // and CheckOptionalModels recognizes a flat .gguf model directory.
             string flatTutorModelDir = Path.Combine(_directory, "flat-tutor-model");
             Directory.CreateDirectory(flatTutorModelDir);
-            File.WriteAllText(Path.Combine(flatTutorModelDir, "gemma-test.gguf"), "stub");
+            string flatModelPath = Path.Combine(flatTutorModelDir, "gemma-test.gguf");
+            File.WriteAllText(flatModelPath, "stub");
+            Assert(!TutorProcessService.HasTutorModelFile(flatTutorModelDir), "A tiny model placeholder was accepted as a tutor model.");
+            using (var modelFile = File.OpenWrite(flatModelPath))
+                modelFile.SetLength(101L * 1024 * 1024);
             var flatModelServices = new TutorWindowServices(new AiRegressionTranslation(), new CoverageRecognition(),
                 new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
                 new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, null,
@@ -471,6 +490,29 @@ namespace Whiteboard.App.Tests
                 flatTutorWindow.Close();
                 WaitForTask(flatModelServices.DisposeAsync());
             }
+        }
+
+        private static void TutorTopicUpdatesAndHighSchoolHints()
+        {
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture());
+            try
+            {
+                tutor.ScenarioSelector.SelectedIndex = 2;
+                tutor.UpdateClassroomTopic("Climate change lesson");
+                Assert(tutor.ScenarioSelector.SelectedIndex == 0 &&
+                    (string)tutor.GetType().GetProperty("CurrentTopic", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tutor)
+                        == "Climate change lesson", "A new lesson topic did not replace the selected scenario.");
+                tutor.UpdateClassroomTopic(string.Empty);
+                Assert((string)tutor.GetType().GetProperty("CurrentTopic", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tutor)
+                    == "everyday English conversation", "Clearing a lesson topic retained the previous lesson.");
+                string[] hints = TutorK12Helpers.GenerateReplyHints("What is your name?", Array.Empty<string>(), TutorDifficultyLevel.HighSchool);
+                Assert(hints.Any(h => h.Contains("senior high")) && hints.All(h => !h.Contains("grade five")),
+                    "High school reply hints used primary school content.");
+                string[] choiceHints = TutorK12Helpers.GenerateReplyHints("Do you prefer tea or coffee?", Array.Empty<string>(), TutorDifficultyLevel.HighSchool);
+                Assert(choiceHints.Any(h => h.Contains("tea")) && choiceHints.Any(h => h.Contains("coffee")),
+                    "High school reply hints lost the choices in the tutor question.");
+            }
+            finally { tutor.Close(); }
         }
 
         private static void PkKeepsBestAttemptsAndResets()

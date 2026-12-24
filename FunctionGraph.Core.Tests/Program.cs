@@ -418,10 +418,42 @@ namespace FunctionGraph.Core.Tests
                    FunctionCurveDragEngine.GetActiveDragLabel(inv, invNearAxis.HandleKind).Contains("参数 k"),
                 "Single-parameter general curve body drag near y-axis should report parameter k.");
 
+            foreach (double initial in new[] { 1.0, -1.0, 0.0 })
+            {
+                FunctionCurveState nonlinear = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a^2*x");
+                nonlinear.SetParam("a", initial);
+                Assert(FunctionCurveDragEngine.GetControlHandles(nonlinear, invVp).Count > 0,
+                    "A nonlinear parameter must expose a visible drag handle.");
+                double startY = FunctionFamilyAnalyzer.EvaluateCurve(nonlinear, 1.0);
+                CurveDragSession drag = FunctionCurveDragEngine.BeginDrag(nonlinear, CurveDragHandleKind.CurveBody, 1.0, startY, invVp);
+                Assert(FunctionCurveDragEngine.ApplyDrag(nonlinear, drag, 1.0, 2.25), "Nonlinear parameter drag failed.");
+                AssertNear(nonlinear.GetParam("a"), initial < 0 ? -1.5 : 1.5, "Nearest nonlinear parameter branch");
+                Assert(nonlinear.TemplateExpression == "a^2*x", "Nonlinear drag changed the expression.");
+                Assert(!FunctionCurveDragEngine.ApplyDrag(nonlinear, drag, 1.0, -1.0), "An unreachable target must preserve the parameter.");
+            }
+            FunctionCurveState nested = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(a*x)+x");
+            CurveDragSession nestedDrag = FunctionCurveDragEngine.BeginDrag(nested, CurveDragHandleKind.CurveBody,
+                1.0, FunctionFamilyAnalyzer.EvaluateCurve(nested, 1.0), invVp);
+            Assert(FunctionCurveDragEngine.ApplyDrag(nested, nestedDrag, 1.0, Math.Sin(1.2) + 1.0), "Nested nonlinear parameter drag failed.");
+            AssertNear(nested.GetParam("a"), 1.2, "Nested nonlinear parameter");
+            FunctionCurveState sampledLinear = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a*(a-1)*(a-2)+a*x");
+            sampledLinear.SetParam("a", 2.0);
+            CurveDragSession sampledDrag = FunctionCurveDragEngine.BeginDrag(sampledLinear, CurveDragHandleKind.CurveBody, 1.0, 2.0, invVp);
+            Assert(FunctionCurveDragEngine.ApplyDrag(sampledLinear, sampledDrag, 1.0, 3.197), "Nonlinear function matching linear sample points failed to drag.");
+            AssertNear(sampledLinear.GetParam("a"), 2.3, "Nonlinear sample alias");
+
             FunctionCurveState spacedGen = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^4 + a");
             spacedGen.SetParam("a", -2.0);
             Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(spacedGen) == "y = x⁴ − 2",
                 "Spaced general curve with negative param formatted unexpectedly: " + FunctionFamilyAnalyzer.FormatPrintedFormula(spacedGen));
+
+            FunctionCurveState minusNegGen = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^4 - a*x");
+            minusNegGen.SetParam("a", -1.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(minusNegGen) == "y = x⁴ + x",
+                "Subtracting negative unit coefficient formatted unexpectedly: " + FunctionFamilyAnalyzer.FormatPrintedFormula(minusNegGen));
+            minusNegGen.SetParam("a", -3.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(minusNegGen) == "y = x⁴ + 3x",
+                "Subtracting negative coefficient formatted unexpectedly: " + FunctionFamilyAnalyzer.FormatPrintedFormula(minusNegGen));
 
             FunctionCurveState rat = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a/(x^2 + 1)");
             Assert(rat.Family == FunctionFamily.General && rat.Parameters.Count == 1 && rat.Parameters[0].Name == "a",

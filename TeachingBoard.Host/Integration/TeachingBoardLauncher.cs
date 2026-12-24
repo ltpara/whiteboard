@@ -134,15 +134,15 @@ namespace ThirdPartyWhiteboard.Integration
         public void Shutdown()
         {
             if (!File.Exists(_hostExePath)) return;
-            if (TrySendToRunningHost(new HostCommand
+            // Only notify an already-running host via IPC; never cold-start TeachingBoard.Host.exe
+            // when the user closed the parent whiteboard without ever opening the mini-board.
+            TrySendToRunningHost(new HostCommand
             {
                 Mode = "solid",
                 Topic = string.Empty,
                 ModelsDirectory = string.Empty,
                 ExitRequested = true
-            }, RunningHostConnectTimeoutMs))
-                return;
-            StartHostProcess("--exit");
+            }, RunningHostConnectTimeoutMs);
         }
 
         private bool StartHostProcess(string arguments)

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$CompilerPath = "",
     [string]$OutputDirectory = "",
@@ -91,14 +91,20 @@ $translationSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Rele
 if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
 
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
+& $translationSmokeTest --teaching-board-host-only (Join-Path $appOutput "TeachingBoard\TeachingBoard.Host.exe")
+if ($LASTEXITCODE -ne 0) { throw "Teaching board host verification failed." }
 $runtimeScript = Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1"
-if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
-    & $runtimeScript -AppOutputDirectory $appOutput
-}
-else {
-    & $runtimeScript -AppOutputDirectory $appOutput -RuntimeDirectory $MsvcRuntimeDirectory
+foreach ($nativeOutput in @($appOutput, (Join-Path $appOutput "TutorHost"),
+    (Join-Path $appOutput "TeachingBoard"), (Join-Path $appOutput "TeachingBoard\TutorHost"))) {
+    if ([string]::IsNullOrWhiteSpace($MsvcRuntimeDirectory)) {
+        & $runtimeScript -AppOutputDirectory $nativeOutput
+    }
+    else {
+        & $runtimeScript -AppOutputDirectory $nativeOutput -RuntimeDirectory $MsvcRuntimeDirectory
+    }
 }
 foreach ($requiredFile in @(
+    "TeachingBoard\TeachingBoard.Host.exe", "TeachingBoard\TutorHost\coreclr.dll", "TutorHost\coreclr.dll",
     "Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
     "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
     "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",

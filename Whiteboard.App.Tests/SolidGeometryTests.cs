@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -290,6 +292,43 @@ namespace Whiteboard.App.Tests
             using (var onnx = new OnnxSketchShapeClassifier())
             {
                 Assert(onnx.IsModelAvailable, "Bundled ONNX sketch_shape_cnn.onnx model file was not found in output directory.");
+
+                object classifierLock = Get<object>(onnx, "_lock");
+                Monitor.Enter(classifierLock);
+                try
+                {
+                    using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
+                    {
+                        Task blocked = Task.Run(() => onnx.Classify(BuildRoundedCuboidStrokes(), cancellation.Token));
+                        bool canceled = false;
+                        try { blocked.GetAwaiter().GetResult(); }
+                        catch (OperationCanceledException) { canceled = true; }
+                        Assert(canceled && blocked.IsCompleted, "Classification waiting for the model lock ignored cancellation.");
+                    }
+                }
+                finally { Monitor.Exit(classifierLock); }
+
+                using (var cancellation = new CancellationTokenSource())
+                {
+                    cancellation.Cancel();
+                    bool canceled = false;
+                    try { OnnxSketchShapeClassifier.Rasterize(BuildRoundedCuboidStrokes(), cancellation.Token); }
+                    catch (OperationCanceledException) { canceled = true; }
+                    Assert(canceled, "Sketch rasterization ignored cancellation.");
+                }
+
+                using (var loadingClassifier = new OnnxSketchShapeClassifier())
+                using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
+                {
+                    var pendingSession = new TaskCompletionSource<Microsoft.ML.OnnxRuntime.InferenceSession>();
+                    loadingClassifier.GetType().GetField("_loadAttempted", PrivateInstance).SetValue(loadingClassifier, true);
+                    loadingClassifier.GetType().GetField("_sessionInitialization", PrivateInstance).SetValue(loadingClassifier, pendingSession.Task);
+                    bool canceled = false;
+                    try { loadingClassifier.Classify(BuildRoundedCuboidStrokes(), cancellation.Token); }
+                    catch (OperationCanceledException) { canceled = true; }
+                    Assert(canceled, "Classification waiting for model initialization ignored cancellation.");
+                    pendingSession.SetResult(null);
+                }
 
                 // Build an elongated wide cuboid with slightly rounded front corners (the exact case that tripped rule heuristics!)
                 var roundedCuboidStrokes = BuildRoundedCuboidStrokes();

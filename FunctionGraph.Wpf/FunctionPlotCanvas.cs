@@ -278,12 +278,15 @@ namespace FunctionGraph.Wpf
             double xStep = _viewport.UsePiTicks ? ChoosePiStep(spanX) : ChooseNiceStep(spanX, 6);
             double yStep = ChooseNiceStep(spanY, 6);
             int subDivs = _viewport.UsePiTicks ? 2 : 5;
+            const int MaxGridIterations = 128;
 
-            if (_viewport.ShowGrid)
+            if (_viewport.ShowGrid && xStep > 0 && yStep > 0)
             {
                 double startX = Math.Floor(xMin / xStep) * xStep;
-                for (double x = startX; x <= xMax + xStep * 0.5; x += xStep)
+                for (int i = 0; i < MaxGridIterations; i++)
                 {
+                    double x = startX + i * xStep;
+                    if (x > xMax + xStep * 0.5) break;
                     double sx = ToScreenX(x);
                     if (sx >= 0 && sx <= width)
                         dc.DrawLine(majorPen, new Point(sx, 0), new Point(sx, height));
@@ -296,8 +299,10 @@ namespace FunctionGraph.Wpf
                 }
 
                 double startY = Math.Floor(yMin / yStep) * yStep;
-                for (double y = startY; y <= yMax + yStep * 0.5; y += yStep)
+                for (int i = 0; i < MaxGridIterations; i++)
                 {
+                    double y = startY + i * yStep;
+                    if (y > yMax + yStep * 0.5) break;
                     double sy = ToScreenY(y);
                     if (sy >= 0 && sy <= height)
                         dc.DrawLine(majorPen, new Point(0, sy), new Point(width, sy));
@@ -340,11 +345,13 @@ namespace FunctionGraph.Wpf
             }
 
             // Tick marks and labels (controlled by ShowAxisTicks)
-            if (_viewport.ShowAxisTicks)
+            if (_viewport.ShowAxisTicks && xStep > 0 && yStep > 0)
             {
                 double firstTickX = Math.Floor(xMin / xStep) * xStep;
-                for (double x = firstTickX; x <= xMax + xStep * 0.5; x += xStep)
+                for (int i = 0; i < MaxGridIterations; i++)
                 {
+                    double x = firstTickX + i * xStep;
+                    if (x > xMax + xStep * 0.5) break;
                     if (originY >= 0 && originY <= height)
                     {
                         for (int s = 1; s < subDivs; s++)
@@ -367,8 +374,10 @@ namespace FunctionGraph.Wpf
                 }
 
                 double firstTickY = Math.Floor(yMin / yStep) * yStep;
-                for (double y = firstTickY; y <= yMax + yStep * 0.5; y += yStep)
+                for (int i = 0; i < MaxGridIterations; i++)
                 {
+                    double y = firstTickY + i * yStep;
+                    if (y > yMax + yStep * 0.5) break;
                     if (originX >= 0 && originX <= width)
                     {
                         for (int s = 1; s < subDivs; s++)
@@ -847,13 +856,17 @@ namespace FunctionGraph.Wpf
 
             if (_isPanning)
             {
-                double dxWorld = (cur.X - _panStartPoint.X) / ActualWidth * (_panStartXMax - _panStartXMin);
-                double dyWorld = (cur.Y - _panStartPoint.Y) / ActualHeight * (_panStartYMax - _panStartYMin);
+                double spanX = Math.Max(0.02, Math.Min(1800000.0, _panStartXMax - _panStartXMin));
+                double spanY = Math.Max(0.02, Math.Min(1800000.0, _panStartYMax - _panStartYMin));
+                double dxWorld = (cur.X - _panStartPoint.X) / ActualWidth * spanX;
+                double dyWorld = (cur.Y - _panStartPoint.Y) / ActualHeight * spanY;
 
-                _viewport.XMin = _panStartXMin - dxWorld;
-                _viewport.XMax = _panStartXMax - dxWorld;
-                _viewport.YMin = _panStartYMin + dyWorld;
-                _viewport.YMax = _panStartYMax + dyWorld;
+                double nextXMin = Math.Max(-900000.0, Math.Min(900000.0 - spanX, _panStartXMin - dxWorld));
+                double nextYMin = Math.Max(-900000.0, Math.Min(900000.0 - spanY, _panStartYMin + dyWorld));
+                _viewport.XMin = nextXMin;
+                _viewport.XMax = nextXMin + spanX;
+                _viewport.YMin = nextYMin;
+                _viewport.YMax = nextYMin + spanY;
                 InvalidateVisual();
                 ViewportChanged?.Invoke();
                 return;

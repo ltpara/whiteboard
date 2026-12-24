@@ -667,6 +667,11 @@ namespace Whiteboard.App.Tests
                    typoList[2].OriginalFragment == "freind" && typoList[2].SuggestedFragment == "friend",
                 $"Expected sentence-start + lowercase typos caught, got: {string.Join(", ", typoList.Select(c => c.OriginalFragment + "->" + c.SuggestedFragment))}");
 
+            var ambiguousTypos = new System.Collections.Generic.List<ClassroomAi.Core.Feedback.GrammarCorrection>();
+            EnglishDictionaryStore.AppendOfflineSpellingCorrections("I like scool. The wether is nice.", ambiguousTypos);
+            Assert(ambiguousTypos.All(c => c.SuggestedFragment != "scoop" && c.SuggestedFragment != "wither"),
+                "Ambiguous typos must not receive unrelated spelling corrections.");
+
             // 7. PriorityAsyncLock scheduling: Interactive jumps ahead of Normal/Background, FIFO within equal priority, cancel-safe, TryEnterImmediate
             var prioLock = new PriorityAsyncLock();
             Assert(prioLock.TryEnterImmediate(), "Unlocked PriorityAsyncLock must allow TryEnterImmediate.");
@@ -796,6 +801,12 @@ namespace Whiteboard.App.Tests
             string advGreeting = TutorWindow.BuildAutoGreetingSentence("George", "🎯 中考情景交际模拟", TutorDifficultyLevel.Advanced);
             Assert(advGreeting.Contains("George") && advGreeting.Contains("oral exam"),
                 "Advanced auto-greeting did not honor character name and exam scenario: " + advGreeting);
+            string hsGreeting = TutorWindow.BuildAutoGreetingSentence("Emma", "🤖 人工智能与科技伦理", TutorDifficultyLevel.HighSchool);
+            Assert(hsGreeting.Contains("Emma") && hsGreeting.Contains("Artificial intelligence"),
+                "HighSchool auto-greeting did not honor character name and AI scenario: " + hsGreeting);
+            string hsExamGreeting = TutorWindow.BuildAutoGreetingSentence("Emma", "🎓 高考听说与观点阐述", TutorDifficultyLevel.HighSchool);
+            Assert(hsExamGreeting.Contains("senior high"),
+                "HighSchool oral exam auto-greeting did not match senior high prompt: " + hsExamGreeting);
 
             // 3d. TranslationWindow -> SendToTutorPractice bridge callback
             string receivedPractice = null;

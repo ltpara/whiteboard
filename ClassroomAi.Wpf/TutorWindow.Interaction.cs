@@ -198,6 +198,19 @@ namespace ClassroomAi.Wpf
                 return $"Hello! I am {name}. Nice to meet you! What is your name?";
             }
 
+            if (difficulty == TutorDifficultyLevel.HighSchool)
+            {
+                if (label.Contains("高考") || label.Contains("观点"))
+                    return $"Welcome to our senior high speaking practice! I am {name}. In your opinion, what makes a study habit truly effective?";
+                if (label.Contains("人工智能") || label.Contains("科技"))
+                    return $"Hello everyone! I am {name}. Artificial intelligence is reshaping classrooms worldwide. How do you think students should use AI responsibly?";
+                if (label.Contains("可持续") || label.Contains("社会"))
+                    return $"Good day, class! I am {name}. Building sustainable cities takes effort from everyone. What practical change could teenagers start with?";
+                if (label.Contains("跨文化") || label.Contains("大学"))
+                    return $"Hi there! I am {name}. Looking ahead to university and global communication, which major or cultural topic interests you most?";
+                return $"Hello everyone! I am {name}. What thought-provoking topic or opinion would you like to explore in English today?";
+            }
+
             if (difficulty == TutorDifficultyLevel.Advanced)
             {
                 if (label.Contains("中考"))

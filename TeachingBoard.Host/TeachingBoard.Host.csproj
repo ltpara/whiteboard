@@ -56,9 +56,10 @@
       <TutorHostDir>../ClassroomAi.ConsoleHost/bin/$(Configuration)/net10.0-windows/win-x64</TutorHostDir>
     </PropertyGroup>
     <ItemGroup>
-      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/ClassroomAi.ConsoleHost.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
+      <TutorHostFiles Include="$(TutorHostDir)/**/*.dll;$(TutorHostDir)/*.exe;$(TutorHostDir)/ClassroomAi.ConsoleHost.*.json" />
     </ItemGroup>
     <Copy SourceFiles="@(TutorHostFiles)" DestinationFolder="$(TargetDir)TutorHost/%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Error Condition="!Exists('$(TargetDir)TutorHost/coreclr.dll')" Text="Missing self-contained tutor runtime." />
   </Target>
   <Target Name="CopyClassroomAiTranslationModels" AfterTargets="Build"
           Condition="Exists('$(ClassroomAiTranslationModelsDirectory)')">

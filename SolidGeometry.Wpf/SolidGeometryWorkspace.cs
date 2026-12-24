@@ -37,7 +37,6 @@ namespace SolidGeometry.Wpf
         private readonly Border _modeActionBar;
         private readonly Button _undoPickBtn;
         private SolidGeometryState _state;
-        private bool _showSectionCard;
         private bool _showSelectionChrome;
 
         public SolidGeometryWorkspace(SolidGeometryState state = null, bool interactive = true)
@@ -126,7 +125,6 @@ namespace SolidGeometry.Wpf
             _sectionCard.CloseRequested += (s, e) =>
             {
                 SolidGeometryState prev = _state.Clone();
-                _showSectionCard = false;
                 _state.ShowSectionCard = false;
                 _toolbar.SetState(_state);
                 RefreshSidePanels();
@@ -167,7 +165,6 @@ namespace SolidGeometry.Wpf
             _toolbar.PaintColorSelected += (s, hex) => _viewport.ActivePaintColorHex = hex;
             _toolbar.ExtractSectionCardToggled += (s, show) =>
             {
-                _showSectionCard = show;
                 _state.ShowSectionCard = show;
                 RefreshSidePanels();
             };

@@ -10,6 +10,9 @@ namespace TeachingBoard.Host
     {
         private const int GwlHwndParent = -8;
         private const int DwmwaExtendedFrameBounds = 9;
+        private const uint SwpNoZOrder = 0x0004;
+        private const uint SwpNoActivate = 0x0010;
+        private const uint DefaultDpi = 96;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RECT
@@ -49,6 +52,14 @@ namespace TeachingBoard.Host
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(
+            IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
         public static void BindExternalOwner(Window window, IntPtr externalOwnerHwnd)
         {
             if (window == null || externalOwnerHwnd == IntPtr.Zero || !IsWindow(externalOwnerHwnd))
@@ -66,6 +77,8 @@ namespace TeachingBoard.Host
 
         /// <summary>
         /// Aligns the frameless mini-board window seamlessly over the external host whiteboard window's exact bounds.
+        /// Uses physical-pixel SetWindowPos when a window handle exists (accurate across mixed-DPI monitors)
+        /// and falls back to the owner window's DPI scale for logical WPF coordinates.
         /// </summary>
         public static bool SyncBoundsToOwner(Window window, IntPtr ownerHwnd)
         {
@@ -82,28 +95,52 @@ namespace TeachingBoard.Host
             if (pixelW < 300 || pixelH < 200)
                 return false;
 
-            Matrix fromDevice = Matrix.Identity;
-            PresentationSource source = PresentationSource.FromVisual(window);
-            if (source?.CompositionTarget != null)
-            {
-                fromDevice = source.CompositionTarget.TransformFromDevice;
-            }
-            else
-            {
-                DpiScale dpi = VisualTreeHelper.GetDpi(window);
-                if (dpi.DpiScaleX > 0 && dpi.DpiScaleY > 0)
-                    fromDevice = new Matrix(1.0 / dpi.DpiScaleX, 0, 0, 1.0 / dpi.DpiScaleY, 0, 0);
-            }
-
-            Point topLeft = fromDevice.Transform(new Point(rect.Left, rect.Top));
-            Point bottomRight = fromDevice.Transform(new Point(rect.Right, rect.Bottom));
+            double ownerDpiScale = GetDpiScaleForOwner(ownerHwnd, window);
+            int minPixelW = (int)Math.Ceiling(window.MinWidth * ownerDpiScale);
+            int minPixelH = (int)Math.Ceiling(window.MinHeight * ownerDpiScale);
+            int targetPixelW = Math.Max(minPixelW, pixelW);
+            int targetPixelH = Math.Max(minPixelH, pixelH);
 
             window.WindowState = WindowState.Normal;
-            window.Left = topLeft.X;
-            window.Top = topLeft.Y;
-            window.Width = Math.Max(window.MinWidth, bottomRight.X - topLeft.X);
-            window.Height = Math.Max(window.MinHeight, bottomRight.Y - topLeft.Y);
+
+            IntPtr childHwnd = new WindowInteropHelper(window).Handle;
+            if (childHwnd != IntPtr.Zero)
+            {
+                // Call twice if moving across monitors with different DPIs so WM_DPICHANGED cannot drift the final bounds.
+                uint flags = SwpNoZOrder | SwpNoActivate;
+                if (!SetWindowPos(childHwnd, IntPtr.Zero, rect.Left, rect.Top, targetPixelW, targetPixelH, flags))
+                    return false;
+                return SetWindowPos(childHwnd, IntPtr.Zero, rect.Left, rect.Top, targetPixelW, targetPixelH, flags);
+            }
+
+            window.Left = rect.Left / ownerDpiScale;
+            window.Top = rect.Top / ownerDpiScale;
+            window.Width = Math.Max(window.MinWidth, targetPixelW / ownerDpiScale);
+            window.Height = Math.Max(window.MinHeight, targetPixelH / ownerDpiScale);
             return true;
+        }
+
+        private static double GetDpiScaleForOwner(IntPtr ownerHwnd, Window fallbackWindow)
+        {
+            try
+            {
+                uint dpi = GetDpiForWindow(ownerHwnd);
+                if (dpi >= 72 && dpi <= 480)
+                    return dpi / (double)DefaultDpi;
+            }
+            catch (EntryPointNotFoundException)
+            {
+            }
+            catch (DllNotFoundException)
+            {
+            }
+
+            PresentationSource source = PresentationSource.FromVisual(fallbackWindow);
+            if (source?.CompositionTarget != null && source.CompositionTarget.TransformToDevice.M11 > 0)
+                return source.CompositionTarget.TransformToDevice.M11;
+
+            DpiScale fallback = VisualTreeHelper.GetDpi(fallbackWindow);
+            return fallback.DpiScaleX > 0 ? fallback.DpiScaleX : 1.0;
         }
 
         public static void BringToFront(Window window)

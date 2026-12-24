@@ -473,8 +473,8 @@ namespace Whiteboard.App
 
             double cx = (_graph.XMinimum + _graph.XMaximum) * 0.5;
             double cy = (_graph.YMinimum + _graph.YMaximum) * 0.5;
-            double spanX = Math.Max(0.2, Math.Min(200000.0, (_graph.XMaximum - _graph.XMinimum) * factor));
-            double spanY = Math.Max(0.2, Math.Min(200000.0, (_graph.YMaximum - _graph.YMinimum) * factor));
+            double spanX = Math.Max(0.02, Math.Min(200000.0, (_graph.XMaximum - _graph.XMinimum) * factor));
+            double spanY = Math.Max(0.02, Math.Min(200000.0, (_graph.YMaximum - _graph.YMinimum) * factor));
 
             double nextXMin = Math.Max(-900000.0, Math.Min(900000.0 - spanX, Math.Round(cx - spanX * 0.5, 4)));
             double nextYMin = Math.Max(-900000.0, Math.Min(900000.0 - spanY, Math.Round(cy - spanY * 0.5, 4)));
@@ -583,10 +583,12 @@ namespace Whiteboard.App
             double dxWorld = (pos.X - _panStartPoint.X) / w * (_panStartXMax - _panStartXMin);
             double dyWorld = (pos.Y - _panStartPoint.Y) / h * (_panStartYMax - _panStartYMin);
 
-            double nextXMin = Math.Max(-500000, Math.Min(500000, Math.Round(_panStartXMin - dxWorld, 4)));
-            double nextXMax = Math.Max(nextXMin + 0.5, Math.Min(500000, Math.Round(_panStartXMax - dxWorld, 4)));
-            double nextYMin = Math.Max(-500000, Math.Min(500000, Math.Round(_panStartYMin + dyWorld, 4)));
-            double nextYMax = Math.Max(nextYMin + 0.5, Math.Min(500000, Math.Round(_panStartYMax + dyWorld, 4)));
+            double spanX = Math.Max(0.02, Math.Min(1800000.0, _panStartXMax - _panStartXMin));
+            double spanY = Math.Max(0.02, Math.Min(1800000.0, _panStartYMax - _panStartYMin));
+            double nextXMin = Math.Max(-900000.0, Math.Min(900000.0 - spanX, Math.Round(_panStartXMin - dxWorld, 4)));
+            double nextXMax = Math.Round(nextXMin + spanX, 4);
+            double nextYMin = Math.Max(-900000.0, Math.Min(900000.0 - spanY, Math.Round(_panStartYMin + dyWorld, 4)));
+            double nextYMax = Math.Round(nextYMin + spanY, 4);
 
             _graph.XMinimum = nextXMin;
             _graph.XMaximum = nextXMax;
