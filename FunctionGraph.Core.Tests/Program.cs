@@ -78,10 +78,41 @@ namespace FunctionGraph.Core.Tests
             AssertNear(MathFunctionExpression.Parse("2e*x").Evaluate(3), 6.0 * Math.E,
                 "Euler's number remains available through implicit multiplication");
 
+            FunctionCurveState scientificCoefficient = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-3*x+a");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(scientificCoefficient) == "y = 0.001x + 1",
+                "A scientific-notation coefficient was displayed as Euler's number and subtraction: " +
+                FunctionFamilyAnalyzer.FormatPrintedFormula(scientificCoefficient));
+
+            FunctionCurveState scientificTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(1.5E+2*x)+a");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(scientificTrig) == "y = sin(150x) + 1",
+                "Scientific notation inside a function call was not expanded for display: " +
+                FunctionFamilyAnalyzer.FormatPrintedFormula(scientificTrig));
+
+            FunctionCurveState scientificExponent = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^(1e-3)");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(scientificExponent) == "y = x^(0.001)",
+                "Scientific notation used as an exponent was not displayed with its parsed value: " +
+                FunctionFamilyAnalyzer.FormatPrintedFormula(scientificExponent));
+
+            FunctionCurveState smallScientificCoefficient = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(1e-20*x)+a");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(smallScientificCoefficient) ==
+                   "y = sin(0.00000000000000000001x) + 1",
+                "A small scientific-notation literal did not round-trip in a general formula: " +
+                FunctionFamilyAnalyzer.FormatPrintedFormula(smallScientificCoefficient));
+
+            const string tinyScientificTrigSource = "sin(1e-300*x)+cos(1e-300*x)";
+            FunctionCurveState tinyScientificTrig = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(tinyScientificTrigSource);
+            string tinyScientificTrigPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(tinyScientificTrig);
+            Assert(MathFunctionExpression.TryParse(tinyScientificTrigPrinted, out MathFunctionExpression tinyScientificTrigParsed),
+                "Formatting a short scientific-notation formula produced text the parser rejected (length " +
+                tinyScientificTrigPrinted.Length + "): " + tinyScientificTrigPrinted);
+            AssertNear(tinyScientificTrigParsed.Evaluate(1.25, tinyScientificTrig.BuildParameterMap()),
+                FunctionFamilyAnalyzer.EvaluateCurve(tinyScientificTrig, 1.25),
+                "A scientific-notation formula changed its value when formatted for display");
+
             FunctionCurveState generalPower = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2.5 + x^20 + x^2 + x^2e3");
             Assert(generalPower.Family == FunctionFamily.General,
                 "Mixed fractional and large powers should remain General.");
-            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(generalPower) == "y = x^2.5 + x^20 + x² + x^(2e3)",
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(generalPower) == "y = x^2.5 + x^20 + x² + x^2000",
                 "Only standalone single-digit powers should use a single superscript digit.");
         }
 

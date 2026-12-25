@@ -871,8 +871,15 @@ namespace ClassroomAi.Wpf
                                 {
                                     cancelKillTimer = new Timer(_ =>
                                     {
-                                        if (Volatile.Read(ref exchangeCompleted) == 0)
-                                            ForceKillWorker(worker);
+                                        // Serialize the active check and kill with exchange completion.
+                                        // Otherwise the callback can observe an active exchange, pause,
+                                        // then kill the worker after the exchange has completed and the
+                                        // next request has already started using the same process.
+                                        lock (cancelTimerLock)
+                                        {
+                                            if (Volatile.Read(ref exchangeCompleted) == 0)
+                                                ForceKillWorker(worker);
+                                        }
                                     }, null, _cancelKillTimeoutMs, Timeout.Infinite);
                                 }
                                 catch { }

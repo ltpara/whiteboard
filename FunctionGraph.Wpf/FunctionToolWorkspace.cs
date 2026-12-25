@@ -42,7 +42,7 @@ namespace FunctionGraph.Wpf
         private readonly WindowsInkMathRecognizer _recognizer = new WindowsInkMathRecognizer();
         private readonly DispatcherTimer _autoRecognizeTimer;
         private readonly List<FunctionCurveState> _curves = new List<FunctionCurveState>();
-        private readonly List<string> _formulaHistory = new List<string>();
+        private readonly List<FunctionCurveState> _formulaHistory = new List<FunctionCurveState>();
         private readonly List<(Button Tile, string Expr)> _galleryTiles = new List<(Button, string)>();
         private readonly Dictionary<string, Slider> _paramSliders = new Dictionary<string, Slider>(StringComparer.Ordinal);
         private readonly Dictionary<string, TextBox> _paramValueBoxes = new Dictionary<string, TextBox>(StringComparer.Ordinal);
@@ -162,7 +162,7 @@ namespace FunctionGraph.Wpf
                 clone.Family,
                 1.0,
                 clone.Clone()), "已载入白板函数，可拖动滑块或曲线实时调参");
-            RecordHistory(FunctionFamilyAnalyzer.FormatPrintedFormula(clone));
+            RecordHistory(clone);
             RebuildParameterStudio();
             SyncToggleButtons();
         }
@@ -199,7 +199,7 @@ namespace FunctionGraph.Wpf
             _plotCanvas.IsCurveEditMode = false;
             _plotCanvas.SetCurves(_curves, _activeCurve.Id);
             _plotCanvas.Viewport = vp;
-            RecordHistory(targetPrinted);
+            RecordHistory(next);
             SyncToggleButtons();
             RebuildParameterStudio();
             _headerStatusText.Text = "已绘制 " + targetPrinted + " · 单击漫游，双击拖线改参";
@@ -1082,11 +1082,14 @@ namespace FunctionGraph.Wpf
             }
         }
 
-        private void RecordHistory(string printedFormula)
+        private void RecordHistory(FunctionCurveState curve)
         {
+            if (curve == null) return;
+            string printedFormula = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
             if (string.IsNullOrWhiteSpace(printedFormula)) return;
-            _formulaHistory.RemoveAll(f => string.Equals(f, printedFormula, StringComparison.Ordinal));
-            _formulaHistory.Insert(0, printedFormula);
+            _formulaHistory.RemoveAll(existing => string.Equals(
+                FunctionFamilyAnalyzer.FormatPrintedFormula(existing), printedFormula, StringComparison.Ordinal));
+            _formulaHistory.Insert(0, curve.Clone());
             if (_formulaHistory.Count > 10)
                 _formulaHistory.RemoveAt(_formulaHistory.Count - 1);
         }
@@ -1115,10 +1118,10 @@ namespace FunctionGraph.Wpf
                 return;
             }
 
-            foreach (string item in _formulaHistory)
+            foreach (FunctionCurveState item in _formulaHistory)
             {
-                string captured = item;
-                Button rowBtn = CreateTinyButton(captured);
+                FunctionCurveState captured = item.Clone();
+                Button rowBtn = CreateTinyButton(FunctionFamilyAnalyzer.FormatPrintedFormula(captured));
                 rowBtn.HorizontalContentAlignment = HorizontalAlignment.Left;
                 rowBtn.FontFamily = new FontFamily("Cambria Math, Georgia, Microsoft YaHei UI");
                 rowBtn.FontSize = 13;
@@ -1126,7 +1129,7 @@ namespace FunctionGraph.Wpf
                 rowBtn.Click += (s, e) =>
                 {
                     _historyPopup.IsOpen = false;
-                    LoadFormula(captured, autoPlot: true);
+                    LoadCurveState(captured);
                 };
                 _historyListPanel.Children.Add(rowBtn);
             }

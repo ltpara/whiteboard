@@ -23,6 +23,9 @@ namespace FunctionGraph.Core.MathEngine
         private static readonly Regex TrigNameCallRegex = new Regex(
             @"(?<fn>sin|cos|tan)\s*\(",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex ScientificLiteralRegex = new Regex(
+            @"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)[eE][+\-]?\d+",
+            RegexOptions.Compiled);
 
         public static string GetFamilyDisplayName(FunctionFamily family)
         {
@@ -473,16 +476,24 @@ namespace FunctionGraph.Core.MathEngine
                 return sb.ToString();
             }
 
-            string templateText = curve.TemplateExpression ?? string.Empty;
-            if (curve.Parameters != null && curve.Parameters.Count > 0)
+            string originalTemplateText = curve.TemplateExpression ?? string.Empty;
+            string templateText = ExpandScientificLiteralsForDisplay(originalTemplateText);
+            Dictionary<string, double> parameterValues = curve.BuildParameterMap();
+            if (parameterValues.Count > 0)
             {
-                Dictionary<string, double> values = curve.BuildParameterMap();
-                templateText = SubstituteGeneralParametersForDisplay(templateText, values);
+                templateText = SubstituteGeneralParametersForDisplay(templateText, parameterValues);
             }
 
-            string pretty = Regex.Replace(templateText, @"\*(?=[A-Za-z(π])", string.Empty);
+            var preservedScientificLiterals = new List<string>();
+            string pretty = ScientificLiteralRegex.Replace(templateText, match =>
+            {
+                string marker = "\uE000" + preservedScientificLiterals.Count.ToString(CultureInfo.InvariantCulture) + "\uE001";
+                preservedScientificLiterals.Add(match.Value);
+                return marker;
+            });
+
+            pretty = Regex.Replace(pretty, @"\*(?=[A-Za-z(π])", string.Empty);
             pretty = pretty.Replace("*", "·");
-            pretty = Regex.Replace(pretty, @"\^([+\-−]?\d+(?:\.\d+)?[eE][+\-−]?\d+)", "^($1)");
             pretty = Regex.Replace(pretty, @"\^2(?![\d.eE(])", "²");
             pretty = Regex.Replace(pretty, @"\^3(?![\d.eE(])", "³");
             pretty = Regex.Replace(pretty, @"\^4(?![\d.eE(])", "⁴");
@@ -490,7 +501,53 @@ namespace FunctionGraph.Core.MathEngine
             pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*\+\s*", " + ");
             pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*-\s*", " − ");
             pretty = pretty.Replace("-", "−");
+
+            pretty = Regex.Replace(pretty, "\\uE000(\\d+)\\uE001", match =>
+                preservedScientificLiterals[int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)]);
+
+            if (pretty.Length > MathFunctionExpression.MaximumLength)
+            {
+                string fallbackText = parameterValues.Count > 0
+                    ? SubstituteGeneralParametersForDisplay(originalTemplateText, parameterValues)
+                    : originalTemplateText;
+                pretty = fallbackText;
+            }
+
             return "y = " + pretty;
+        }
+
+        private static string ExpandScientificLiteralsForDisplay(string expression)
+        {
+            if (string.IsNullOrEmpty(expression)) return expression ?? string.Empty;
+
+            string expanded = ScientificLiteralRegex.Replace(expression,
+                match =>
+                {
+                    if (!double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                        double.IsNaN(value) || double.IsInfinity(value))
+                        return match.Value;
+
+                    string roundTrip = value.ToString("R", CultureInfo.InvariantCulture);
+                    int exponentMarker = roundTrip.IndexOfAny(new[] { 'e', 'E' });
+                    if (exponentMarker < 0) return roundTrip;
+
+                    string mantissa = roundTrip.Substring(0, exponentMarker);
+                    int exponent = int.Parse(roundTrip.Substring(exponentMarker + 1), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture);
+                    int decimalPosition = mantissa.IndexOf('.');
+                    if (decimalPosition < 0) decimalPosition = mantissa.Length;
+                    string digits = mantissa.Replace(".", string.Empty);
+                    int expandedDecimalPosition = decimalPosition + exponent;
+
+                    if (expandedDecimalPosition <= 0)
+                        return "0." + new string('0', -expandedDecimalPosition) + digits;
+                    if (expandedDecimalPosition >= digits.Length)
+                        return digits + new string('0', expandedDecimalPosition - digits.Length);
+                    return digits.Substring(0, expandedDecimalPosition) + "." +
+                        digits.Substring(expandedDecimalPosition);
+                });
+
+            return expanded.Length <= MathFunctionExpression.MaximumLength ? expanded : expression;
         }
 
         public static List<FunctionKeyPoint> ComputeKeyPoints(FunctionCurveState curve, FunctionViewportState viewport)

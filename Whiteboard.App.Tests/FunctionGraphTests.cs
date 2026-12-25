@@ -446,6 +446,24 @@ namespace Whiteboard.App.Tests
                 "Rounded π/4 (0.79) should still format as π/4.");
             ws.SetActiveParameter("p", Math.PI / 2.0);
 
+            const string tinyScientificTrigSource = "sin(1e-300*x)+cos(1e-300*x)";
+            ws.LoadFormula(tinyScientificTrigSource, autoPlot: true);
+            string tinyScientificTrigPrinted = ws.CurrentRecognizedCandidate.PrintedFormula;
+            Assert(FunctionGraph.Core.MathEngine.MathFunctionExpression.TryParse(tinyScientificTrigPrinted, out _),
+                "The printed tiny scientific-notation formula could not be parsed again.");
+            ws.LoadFormula("y = x + 1", autoPlot: true);
+            Call(ws, "RebuildHistoryPopup");
+            StackPanel historyPanel = Get<StackPanel>(ws, "_historyListPanel");
+            Button tinyScientificHistoryButton = historyPanel.Children.OfType<Button>().SingleOrDefault(button =>
+                string.Equals(button.Content as string, tinyScientificTrigPrinted, StringComparison.Ordinal));
+            Assert(tinyScientificHistoryButton != null,
+                "The tiny scientific-notation formula was missing from formula history.");
+            tinyScientificHistoryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(ws.ActiveCurve.TemplateExpression == tinyScientificTrigSource &&
+                   Math.Abs(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.EvaluateCurve(ws.ActiveCurve, 1.25) -
+                            FunctionGraph.Core.MathEngine.MathFunctionExpression.Parse(tinyScientificTrigSource).Evaluate(1.25)) < 1e-12,
+                "Reloading a scientific-notation formula from history changed or lost its original curve.");
+
             // ②-D Verify exact formula loading, MathPrintedFormulaView non-numeric exponents, and large-span zoom
             ws.LoadFormula("y = 2 × x", autoPlot: true);
             Assert(ws.ActiveCurve.Family == FunctionGraph.Core.Models.FunctionFamily.Linear &&
