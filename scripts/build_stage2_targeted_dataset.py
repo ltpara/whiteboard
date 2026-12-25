@@ -234,7 +234,8 @@ def build_stem_latex_plain_pairs(forbidden: Set[str]) -> List[Dict]:
         en_t, zh_t = chem_templates[i % len(chem_templates)]
         src, tgt = en_t.format(**ctx), zh_t.format(**ctx)
         k = base.norm_key(src)
-        if k not in forbidden and k not in seen:
+        tk = base.norm_key(tgt)
+        if k not in forbidden and tk not in forbidden and k not in seen:
             seen.add(k)
             recs.append(base.to_translation_record(src, tgt, "en_zh", "stage2_latex_stem_en_zh", strict=True))
 
@@ -259,7 +260,8 @@ def build_stem_latex_plain_pairs(forbidden: Set[str]) -> List[Dict]:
         zh_t, en_t = zh_en_templates[i % len(zh_en_templates)]
         src, tgt = zh_t.format(**ctx), en_t.format(**ctx)
         k = base.norm_key(src)
-        if k not in forbidden and k not in seen:
+        tk = base.norm_key(tgt)
+        if k not in forbidden and tk not in forbidden and k not in seen:
             seen.add(k)
             recs.append(base.to_translation_record(src, tgt, "zh_en", "stage2_latex_stem_zh_en", strict=True))
 
@@ -273,8 +275,10 @@ def main() -> None:
         with val_path.open("r", encoding="utf-8") as vf:
             for line in vf:
                 if line.strip():
-                    forbidden.add(base.norm_key(extract_user_src(json.loads(line))))
-    print(f"Loaded {len(forbidden)} forbidden eval + val_holdout keys (strict 0-leakage).")
+                    vrec = json.loads(line)
+                    forbidden.add(base.norm_key(extract_user_src(vrec)))
+                    forbidden.add(base.norm_key(extract_assistant_tgt(vrec)))
+    print(f"Loaded {len(forbidden)} forbidden eval + val_holdout keys (source+target, strict 0-leakage).")
 
     # Load keys already trained in Stage 1 curated 35k so we prioritize FRESH samples from the 233k broad pool!
     s1_used_keys: Set[str] = set()
@@ -293,7 +297,10 @@ def main() -> None:
         if not l.strip():
             continue
         rec = json.loads(l)
-        if base.norm_key(extract_user_src(rec)) in forbidden:
+        if (
+            base.norm_key(extract_user_src(rec)) in forbidden
+            or base.norm_key(extract_assistant_tgt(rec)) in forbidden
+        ):
             continue
         s2_base.append(rec)
 
@@ -319,8 +326,10 @@ def main() -> None:
                 continue
             r = json.loads(line)
             src = extract_user_src(r)
+            tgt = extract_assistant_tgt(r)
             k = base.norm_key(src)
-            if k in forbidden or k in seen_s2 or k in s1_used_keys:
+            tk = base.norm_key(tgt)
+            if k in forbidden or tk in forbidden or k in seen_s2 or k in s1_used_keys:
                 continue
             tag = r.get("source_tag", "")
             if not is_grammar_rec(r):
@@ -332,7 +341,6 @@ def main() -> None:
                     seen_s2.add(k)
                 continue
 
-            tgt = extract_assistant_tgt(r)
             if src == tgt or not (24 <= len(src) <= 180):
                 continue
             spans = count_edit_spans(src, tgt)
@@ -455,7 +463,11 @@ def main() -> None:
     out = deduped_out
 
     # Final strict 0-leakage & 0-conflict assertions
-    leaked = [r for r in out if base.norm_key(extract_user_src(r)) in forbidden]
+    leaked = [
+        r for r in out
+        if base.norm_key(extract_user_src(r)) in forbidden
+        or base.norm_key(extract_assistant_tgt(r)) in forbidden
+    ]
     assert not leaked, f"Leakage detected: {len(leaked)}"
     final_tgts: Dict[Tuple[str, str], Set[str]] = {}
     for r in out:

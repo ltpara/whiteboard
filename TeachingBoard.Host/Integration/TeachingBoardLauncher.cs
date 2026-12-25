@@ -31,9 +31,13 @@ namespace ThirdPartyWhiteboard.Integration
         private static readonly string HostPipeName = BuildHostPipeName();
         private const int MaximumPayloadBytes = 16 * 1024;
         private const int RunningHostConnectTimeoutMs = 120;
+        private const int ShutdownRetryConnectTimeoutMs = 250;
+        private const int ShutdownMaxRetryAttempts = 6;
 
         private readonly string _hostExePath;
         private readonly string _modelsDirectory;
+        private readonly object _processLock = new object();
+        private int? _launchedHostPid;
 
         /// <param name="hostExePath">
         /// TeachingBoard.Host.exe 的绝对或相对路径；留空时默认查找：
@@ -133,16 +137,51 @@ namespace ThirdPartyWhiteboard.Integration
         /// </summary>
         public void Shutdown()
         {
-            if (!File.Exists(_hostExePath)) return;
-            // Only notify an already-running host via IPC; never cold-start TeachingBoard.Host.exe
-            // when the user closed the parent whiteboard without ever opening the mini-board.
-            TrySendToRunningHost(new HostCommand
+            int? trackedPid;
+            lock (_processLock)
+                trackedPid = _launchedHostPid;
+
+            if (!File.Exists(_hostExePath) && !trackedPid.HasValue) return;
+
+            var exitCommand = new HostCommand
             {
                 Mode = "solid",
                 Topic = string.Empty,
                 ModelsDirectory = string.Empty,
                 ExitRequested = true
-            }, RunningHostConnectTimeoutMs);
+            };
+
+            // Only notify an already-running host via IPC; never cold-start TeachingBoard.Host.exe
+            // when the user closed the parent whiteboard without ever opening the mini-board.
+            // If we recently launched a host process that may still be creating its IPC pipe,
+            // retry briefly (~1.5s total) before falling back to closing/terminating it cleanly.
+            bool trackedHostAlive = trackedPid.HasValue && IsTrackedHostProcessAlive(trackedPid.Value);
+            int maxAttempts = trackedHostAlive ? ShutdownMaxRetryAttempts : 1;
+            int connectTimeoutMs = trackedHostAlive ? ShutdownRetryConnectTimeoutMs : RunningHostConnectTimeoutMs;
+
+            bool ipcSent = false;
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                if (TrySendToRunningHost(exitCommand, connectTimeoutMs))
+                {
+                    ipcSent = true;
+                    break;
+                }
+                if (trackedPid.HasValue && !IsTrackedHostProcessAlive(trackedPid.Value))
+                    break;
+            }
+
+            if (trackedPid.HasValue)
+            {
+                if (!ipcSent)
+                    TryTerminateTrackedHostProcess(trackedPid.Value);
+
+                lock (_processLock)
+                {
+                    if (_launchedHostPid == trackedPid)
+                        _launchedHostPid = null;
+                }
+            }
         }
 
         private bool StartHostProcess(string arguments)
@@ -156,13 +195,69 @@ namespace ThirdPartyWhiteboard.Integration
                     WorkingDirectory = Path.GetDirectoryName(_hostExePath) ?? AppDomain.CurrentDomain.BaseDirectory,
                     UseShellExecute = false
                 };
-                Process.Start(startInfo);
-                return true;
+                using (Process process = Process.Start(startInfo))
+                {
+                    if (process == null) return false;
+                    lock (_processLock)
+                        _launchedHostPid = process.Id;
+                    return true;
+                }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine("[TeachingBoardLauncher] Failed to launch host: " + ex);
                 return false;
+            }
+        }
+
+        private bool IsTrackedHostProcessAlive(int pid)
+        {
+            try
+            {
+                using (Process proc = Process.GetProcessById(pid))
+                    return !proc.HasExited && IsMatchingHostProcess(proc);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsMatchingHostProcess(Process process)
+        {
+            try
+            {
+                string expectedName = Path.GetFileNameWithoutExtension(_hostExePath);
+                return string.Equals(process.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void TryTerminateTrackedHostProcess(int pid)
+        {
+            try
+            {
+                using (Process proc = Process.GetProcessById(pid))
+                {
+                    if (proc.HasExited || !IsMatchingHostProcess(proc)) return;
+                    try
+                    {
+                        if (proc.CloseMainWindow() && proc.WaitForExit(1000))
+                            return;
+                    }
+                    catch { }
+
+                    if (!proc.HasExited)
+                    {
+                        try { proc.Kill(); } catch { }
+                    }
+                }
+            }
+            catch
+            {
             }
         }
 

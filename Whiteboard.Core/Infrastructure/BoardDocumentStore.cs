@@ -57,13 +57,10 @@ namespace Whiteboard.Core.Infrastructure
             string fullPath = Path.GetFullPath(path);
             string directory = Path.GetDirectoryName(fullPath);
             Directory.CreateDirectory(directory);
-            string temporaryPath = fullPath + ".tmp";
+            string temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
 
             try
             {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
-
                 using (var file = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 using (var archive = new ZipArchive(file, ZipArchiveMode.Create, true))
                 {
@@ -112,7 +109,7 @@ namespace Whiteboard.Core.Infrastructure
 
                 if (File.Exists(fullPath))
                 {
-                    if (protectLegacy && ReadSummary(fullPath).SchemaVersion < BoardDocument.CurrentSchemaVersion)
+                    if (protectLegacy && IsLegacyPackage(fullPath))
                         throw new IOException("为保留旧版课件，不能覆盖此文件。请另选文件名。");
                     File.Replace(temporaryPath, fullPath, null);
                 }
@@ -121,9 +118,21 @@ namespace Whiteboard.Core.Infrastructure
             }
             catch
             {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
+                try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                catch { }
                 throw;
+            }
+        }
+
+        private bool IsLegacyPackage(string fullPath)
+        {
+            try
+            {
+                return ReadSummary(fullPath).SchemaVersion < BoardDocument.CurrentSchemaVersion;
+            }
+            catch (InvalidDataException)
+            {
+                return false;
             }
         }
 
@@ -392,8 +401,9 @@ namespace Whiteboard.Core.Infrastructure
             if (entry.Length < 1 || entry.Length > maximumBytes)
                 throw new InvalidDataException("课件资源大小无效：" + entryName);
 
+            int initialCapacity = (int)Math.Min(entry.Length, 65536);
             using (var input = entry.Open())
-            using (var output = new MemoryStream((int)entry.Length))
+            using (var output = new MemoryStream(initialCapacity))
             {
                 var buffer = new byte[81920];
                 int read;
@@ -409,8 +419,8 @@ namespace Whiteboard.Core.Infrastructure
 
         private static T ReadJson<T>(ZipArchive archive, string entryName, long maximumBytes)
         {
-            var entry = GetJsonEntry(archive, entryName, maximumBytes);
-            using (var stream = entry.Open())
+            byte[] bytes = ReadBytes(archive, entryName, maximumBytes);
+            using (var stream = new MemoryStream(bytes, false))
                 return (T)CreateSerializer(typeof(T)).ReadObject(stream);
         }
 

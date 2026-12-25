@@ -16,8 +16,8 @@ if ([string]::IsNullOrWhiteSpace($ModelDirectory)) {
     $localData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     $ModelDirectory = Join-Path $localData "ltpara\Whiteboard\Models\ClassroomAi\TTS\en"
 }
-$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory)
-$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory)
+$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory).TrimEnd('\')
+$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory).TrimEnd('\')
 
 $filesSpec = @(
     [pscustomobject]@{ Path = "model.int8.onnx";          Size = 114202993L; Sha256 = "75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e" },
@@ -96,11 +96,12 @@ if (-not (Test-Path -LiteralPath $espeakDir -PathType Container)) {
 }
 
 # 2. 解析并补全缓存中任何 Git LFS 指针文件
+$cachePrefix = $CacheDirectory.TrimEnd('\') + '\'
 $lfsPointers = @(Get-ChildItem -LiteralPath $CacheDirectory -Recurse -File | Where-Object { $_.Length -lt 300 } | Where-Object {
     (Get-Content -LiteralPath $_.FullName -TotalCount 1 -ErrorAction SilentlyContinue) -eq "version https://git-lfs.github.com/spec/v1"
 })
 foreach ($ptr in $lfsPointers) {
-    $rel = $ptr.FullName.Substring($CacheDirectory.Length + 1).Replace('\', '/')
+    $rel = $ptr.FullName.Substring($cachePrefix.Length).Replace('\', '/')
     Remove-Item -LiteralPath $ptr.FullName -Force
     Invoke-CurlDownload ($baseResolveUrl + "/" + $rel) $ptr.FullName $Proxy
 }
@@ -111,37 +112,77 @@ foreach ($spec in $filesSpec) {
         $cachedPath = Join-Path $CacheDirectory ($spec.Path -replace '/', '\')
         if (Test-Path -LiteralPath $cachedPath -PathType Leaf) {
             $item = Get-Item -LiteralPath $cachedPath
-            if ($item.Length -gt $spec.Size) { Remove-Item -LiteralPath $cachedPath -Force }
+            if ($item.Length -ge $spec.Size) { Remove-Item -LiteralPath $cachedPath -Force }
         }
         Invoke-CurlDownload ($baseResolveUrl + "/" + $spec.Path) $cachedPath $Proxy
         if (-not (Test-FileIntegrity $CacheDirectory $spec)) {
+            if (Test-Path -LiteralPath $cachedPath -PathType Leaf) { Remove-Item -LiteralPath $cachedPath -Force }
             throw "下载文件校验失败：$cachedPath"
         }
     }
 }
 
-# 4. 部署到目标目录并写入 manifest.json
-if (Test-Path -LiteralPath $ModelDirectory) {
-    Get-ChildItem -LiteralPath $ModelDirectory -Force | Remove-Item -Recurse -Force
-}
-Copy-Item -Path (Join-Path $CacheDirectory "*") -Destination $ModelDirectory -Recurse -Force
-
-$manifestFiles = @($filesSpec | ForEach-Object {
-    [ordered]@{
-        path = $_.Path
-        size = $_.Size
-        sha256 = $_.Sha256
+# 4. 暂存并原子切换到目标目录（失败时自动回滚，避免清空现有可用模型）
+$modelParent = Split-Path -Parent $ModelDirectory
+$modelLeaf = Split-Path -Leaf $ModelDirectory
+New-Item -ItemType Directory -Path $modelParent -Force | Out-Null
+$stagingDirectory = Join-Path $modelParent ($modelLeaf + ".staging-" + [Guid]::NewGuid().ToString("N"))
+$backupDirectory = Join-Path $modelParent ($modelLeaf + ".backup-" + [Guid]::NewGuid().ToString("N"))
+$backupCreated = $false
+try {
+    New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
+    foreach ($entry in (Get-ChildItem -LiteralPath $CacheDirectory -Force)) {
+        Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $stagingDirectory $entry.Name) -Recurse -Force
     }
-})
-$manifest = [ordered]@{
-    schemaVersion = 1
-    modelId = "kokoro-int8-multi-lang-v1_0"
-    modelVersion = "v1.0"
-    source = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0"
-    revision = "main"
-    license = "Apache-2.0"
-    files = $manifestFiles
+
+    $manifestFiles = @($filesSpec | ForEach-Object {
+        [ordered]@{
+            path = $_.Path
+            size = $_.Size
+            sha256 = $_.Sha256
+        }
+    })
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        modelId = "kokoro-int8-multi-lang-v1_0"
+        modelVersion = "v1.0"
+        source = "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0"
+        revision = "main"
+        license = "Apache-2.0"
+        files = $manifestFiles
+    }
+    $manifestPath = Join-Path $stagingDirectory "manifest.json"
+    [System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+
+    foreach ($spec in $filesSpec) {
+        if (-not (Test-FileIntegrity $stagingDirectory $spec)) {
+            throw "暂存目录文件校验失败：$($spec.Path)"
+        }
+    }
+
+    if (Test-Path -LiteralPath $ModelDirectory) {
+        Move-Item -LiteralPath $ModelDirectory -Destination $backupDirectory
+        $backupCreated = $true
+    }
+    try {
+        Move-Item -LiteralPath $stagingDirectory -Destination $ModelDirectory
+    }
+    catch {
+        if ($backupCreated -and -not (Test-Path -LiteralPath $ModelDirectory) -and (Test-Path -LiteralPath $backupDirectory)) {
+            Move-Item -LiteralPath $backupDirectory -Destination $ModelDirectory
+            $backupCreated = $false
+        }
+        throw
+    }
+
+    if ($backupCreated -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
+        try { Remove-Item -LiteralPath $backupDirectory -Recurse -Force }
+        catch { Write-Warning "新模型已安装，旧备份未能删除：$backupDirectory" }
+    }
 }
-$manifestPath = Join-Path $ModelDirectory "manifest.json"
-[System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+finally {
+    if (Test-Path -LiteralPath $stagingDirectory -PathType Container) {
+        Remove-Item -LiteralPath $stagingDirectory -Recurse -Force
+    }
+}
 Write-Output "Kokoro v1.0 INT8 已安装并校验通过：$ModelDirectory"

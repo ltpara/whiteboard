@@ -252,7 +252,7 @@ namespace ClassroomAi.Wpf
             };
             if (dialog.ShowDialog(this) != true || dialog.FileNames.Length == 0) return;
 
-            StartOperation(() => AssessOfflineWavFilesAsync(dialog.FileNames, reference));
+            StartOperation(() => AssessOfflineWavFilesAsync(dialog.FileNames, reference, loadOffUiThread: true));
         }
 
         private string ResolveReferenceSentenceForOfflineGrading()
@@ -267,98 +267,128 @@ namespace ClassroomAi.Wpf
             return string.Empty;
         }
 
-        internal async Task<int> AssessOfflineWavFilesAsync(string[] filePaths, string referenceText)
+        internal Task<int> AssessOfflineWavFilesAsync(string[] filePaths, string referenceText) =>
+            AssessOfflineWavFilesAsync(filePaths, referenceText, loadOffUiThread: false);
+
+        internal async Task<int> AssessOfflineWavFilesAsync(string[] filePaths, string referenceText, bool loadOffUiThread)
         {
-            if (filePaths == null || filePaths.Length == 0 || string.IsNullOrWhiteSpace(referenceText))
+            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating || _isRestarting ||
+                filePaths == null || filePaths.Length == 0 || string.IsNullOrWhiteSpace(referenceText))
                 return 0;
 
             Guid sessionId = _sessionId;
+            CancellationToken sessionToken = _sessionCancellation.Token;
             int gradedCount = 0;
+            _processingTurn = true;
+            SetCaptureControlsEnabled(false);
+            RecordButton.IsEnabled = false;
+            CalibrateButton.IsEnabled = false;
+            ApplyRecordButtonVisual(RecordButtonVisualState.Busy);
             SessionStatusText.Text = $"🎵 正在批量评测 {filePaths.Length} 份离线 WAV 录音…";
 
-            foreach (string path in filePaths)
+            try
             {
-                if (_closing || !IsCurrentSession(sessionId)) break;
-                string studentName = Path.GetFileNameWithoutExtension(path);
-                try
+                foreach (string path in filePaths)
                 {
-                    AudioClip clip = WavAudioClipLoader.LoadFromFile(path);
-                    AudioQualityReport quality = AudioQualityAnalyzer.Analyze(clip, null);
-
-                    string recognizedText = string.Empty;
-                    if (HasAnySpeechModel && _services.SpeechRecognition != null)
-                    {
-                        try
-                        {
-                            SpeechRecognitionResult asr = await _services.SpeechRecognition.TranscribeAsync(
-                                new SpeechRecognitionRequest(clip, SpeechLanguage.English, sessionId, Guid.NewGuid(), 1),
-                                _sessionCancellation.Token);
-                            recognizedText = (asr?.Text ?? string.Empty).Trim();
-                        }
-                        catch
-                        {
-                        }
-                    }
                     if (_closing || !IsCurrentSession(sessionId)) break;
-
-                    var request = new PronunciationAssessmentRequest(
-                        referenceText, clip, quality, sessionId, Guid.NewGuid(), recognizedText, _difficulty);
-                    PronunciationAssessmentResult assessment = await _services.PronunciationAssessment.AssessAsync(
-                        request, _sessionCancellation.Token);
-                    if (_closing || !IsCurrentSession(sessionId)) break;
-
-                    string prevStudent = ActiveStudentTextBox?.Text;
-                    if (ActiveStudentTextBox != null) ActiveStudentTextBox.Text = studentName;
-                    MessageCard card = AddMessageCard(ClassroomRole.Student,
-                        string.IsNullOrWhiteSpace(recognizedText) ? $"[离线作业录音：{Path.GetFileName(path)}]" : recognizedText,
-                        editable: false, rawTranscript: null, SpeechLanguage.English);
-                    if (ActiveStudentTextBox != null) ActiveStudentTextBox.Text = prevStudent;
-
-                    card.StudentName = studentName;
-                    card.PracticeReferenceText = referenceText;
-                    card.RecordedPracticeAudio = clip;
-                    TrimOldPracticeAudioClips();
-
-                    if (assessment.Status == PronunciationAssessmentStatus.Completed && assessment.ScoreSummary != null)
+                    string studentName = Path.GetFileNameWithoutExtension(path);
+                    try
                     {
-                        card.PronunciationSummary = assessment.ScoreSummary;
-                        card.StatusText.Text = $"🎵 离线作业评分 {assessment.ScoreSummary.OverallScore:F0} 分 · {assessment.ScoreSummary.GradeTitle}";
-                        card.FeedbackPanel.Children.Add(BuildPronunciationScoreCard(assessment.ScoreSummary, referenceText, clip));
-                        RecordPkAttempt(studentName, assessment.ScoreSummary);
-                        gradedCount++;
-                    }
-                    else
-                    {
-                        card.StatusText.Text = "🎵 音频未通过评分";
-                        card.FeedbackPanel.Children.Add(new TextBlock
+                        AudioClip clip = loadOffUiThread
+                            ? await Task.Run(() => WavAudioClipLoader.LoadFromFile(path), sessionToken)
+                            : WavAudioClipLoader.LoadFromFile(path);
+                        if (_closing || !IsCurrentSession(sessionId)) break;
+                        AudioQualityReport quality = AudioQualityAnalyzer.Analyze(clip, null);
+
+                        string recognizedText = string.Empty;
+                        if (HasAnySpeechModel && _services.SpeechRecognition != null)
                         {
-                            Text = assessment.StatusMessage,
-                            FontSize = 12,
-                            Foreground = ScoreRedTextBrush,
-                            TextWrapping = TextWrapping.Wrap,
-                            Margin = new Thickness(0, 4, 0, 0)
-                        });
+                            try
+                            {
+                                SpeechRecognitionResult asr = await _services.SpeechRecognition.TranscribeAsync(
+                                    new SpeechRecognitionRequest(clip, SpeechLanguage.English, sessionId, Guid.NewGuid(), 1),
+                                    sessionToken);
+                                recognizedText = (asr?.Text ?? string.Empty).Trim();
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                throw;
+                            }
+                            catch
+                            {
+                            }
+                        }
+                        if (_closing || !IsCurrentSession(sessionId)) break;
+
+                        var request = new PronunciationAssessmentRequest(
+                            referenceText, clip, quality, sessionId, Guid.NewGuid(), recognizedText, _difficulty);
+                        PronunciationAssessmentResult assessment = await _services.PronunciationAssessment.AssessAsync(
+                            request, sessionToken);
+                        if (_closing || !IsCurrentSession(sessionId)) break;
+
+                        string prevStudent = ActiveStudentTextBox?.Text;
+                        if (ActiveStudentTextBox != null) ActiveStudentTextBox.Text = studentName;
+                        MessageCard card = AddMessageCard(ClassroomRole.Student,
+                            string.IsNullOrWhiteSpace(recognizedText) ? $"[离线作业录音：{Path.GetFileName(path)}]" : recognizedText,
+                            editable: false, rawTranscript: null, SpeechLanguage.English);
+                        if (ActiveStudentTextBox != null) ActiveStudentTextBox.Text = prevStudent;
+
+                        card.StudentName = studentName;
+                        card.PracticeReferenceText = referenceText;
+                        card.RecordedPracticeAudio = clip;
+                        TrimOldPracticeAudioClips();
+
+                        if (assessment.Status == PronunciationAssessmentStatus.Completed && assessment.ScoreSummary != null)
+                        {
+                            card.PronunciationSummary = assessment.ScoreSummary;
+                            card.StatusText.Text = $"🎵 离线作业评分 {assessment.ScoreSummary.OverallScore:F0} 分 · {assessment.ScoreSummary.GradeTitle}";
+                            card.FeedbackPanel.Children.Add(BuildPronunciationScoreCard(assessment.ScoreSummary, referenceText, clip));
+                            RecordPkAttempt(studentName, assessment.ScoreSummary);
+                            gradedCount++;
+                        }
+                        else
+                        {
+                            card.StatusText.Text = "🎵 音频未通过评分";
+                            card.FeedbackPanel.Children.Add(new TextBlock
+                            {
+                                Text = assessment.StatusMessage,
+                                FontSize = 12,
+                                Foreground = ScoreRedTextBrush,
+                                TextWrapping = TextWrapping.Wrap,
+                                Margin = new Thickness(0, 4, 0, 0)
+                            });
+                        }
+                    }
+                    catch (OperationCanceledException) when (!IsCurrentSession(sessionId))
+                    {
+                        break;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        ClassroomAiLog.Error($"Offline WAV grading failed for '{path}'.", ex);
                     }
                 }
-                catch (OperationCanceledException)
+
+                if (!_closing && IsCurrentSession(sessionId))
                 {
-                    throw;
+                    ConversationScrollViewer.ScrollToEnd();
+                    SessionStatusText.Text = gradedCount > 0
+                        ? $"✅ 离线录音评测完成（成功 {gradedCount}/{filePaths.Length} 份），点击「📄 记录 → 本课学情复盘」可查看排行榜！"
+                        : "未完成有效评分，请确认 WAV 文件包含清晰英文人声且已安装发音模型。";
                 }
-                catch (Exception ex)
-                {
-                    ClassroomAiLog.Error($"Offline WAV grading failed for '{path}'.", ex);
-                }
+
+                return gradedCount;
             }
-
-            if (!_closing && IsCurrentSession(sessionId))
+            finally
             {
-                ConversationScrollViewer.ScrollToEnd();
-                SessionStatusText.Text = gradedCount > 0
-                    ? $"✅ 离线录音评测完成（成功 {gradedCount}/{filePaths.Length} 份），点击「📄 记录 → 本课学情复盘」可查看排行榜！"
-                    : "未完成有效评分，请确认 WAV 文件包含清晰英文人声且已安装发音模型。";
+                _processingTurn = false;
+                if (!_closing && IsCurrentSession(sessionId))
+                    RestoreRecordControls();
             }
-
-            return gradedCount;
         }
     }
 }

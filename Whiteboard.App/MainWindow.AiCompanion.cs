@@ -29,8 +29,58 @@ namespace Whiteboard.App
         private double _orbStartOffsetY;
         private DateTime _lastOrbToggleUtc = DateTime.MinValue;
         private CancellationTokenSource _canvasSpeakCts;
+        private CancellationTokenSource _imageOcrCts;
+        private bool _isWindowClosing;
         private readonly Dictionary<string, string> _imageOcrCache = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _imageOcrBusy;
+
+        private void CancelImageOcr()
+        {
+            CancellationTokenSource cts = _imageOcrCts;
+            _imageOcrCts = null;
+            _imageOcrBusy = false;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
+        }
+
+        private CancellationTokenSource BeginImageOcrOperation()
+        {
+            CancellationTokenSource previous = _imageOcrCts;
+            var cts = new CancellationTokenSource();
+            _imageOcrCts = cts;
+            _imageOcrBusy = true;
+            if (previous != null)
+            {
+                try { previous.Cancel(); } catch { }
+            }
+            return cts;
+        }
+
+        private void EndImageOcrOperation(CancellationTokenSource cts)
+        {
+            if (ReferenceEquals(_imageOcrCts, cts))
+            {
+                _imageOcrCts = null;
+                _imageOcrBusy = false;
+            }
+            try { cts.Dispose(); } catch { }
+        }
+
+        private bool IsImageOcrContextStillValid(
+            CancellationTokenSource cts,
+            BoardDocument expectedDocument,
+            string expectedPageId,
+            bool expectedTeachingMode)
+        {
+            return !_isWindowClosing &&
+                   !cts.IsCancellationRequested &&
+                   ReferenceEquals(_imageOcrCts, cts) &&
+                   ReferenceEquals(_document, expectedDocument) &&
+                   string.Equals(_activePageId, expectedPageId, StringComparison.Ordinal) &&
+                   _isTeachingMode == expectedTeachingMode;
+        }
 
         // ==================== Floating AI English Companion Orb ====================
 
@@ -291,7 +341,8 @@ namespace Whiteboard.App
                 }
             }
 
-            if (CanvasQuickSpeakButton != null && !(_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying))
+            if (CanvasQuickSpeakButton != null && _canvasSpeakCts == null &&
+                !(_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying))
             {
                 CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : (isFlashcard ? "🔊 读单词" : "🔊 朗读");
                 CanvasQuickSpeakButton.ToolTip = isImage
@@ -384,6 +435,8 @@ namespace Whiteboard.App
             }
 
             string rawText = await WindowsBuiltInOcrService.RecognizeBitmapAsync(bitmap, token);
+            if (token.IsCancellationRequested || _isWindowClosing)
+                return string.Empty;
             if (string.IsNullOrWhiteSpace(rawText))
             {
                 ShowImageOcrNotice("未在选中图片中识别到清晰文字，请放大或截取更清晰的教材图片后重试。");
@@ -431,13 +484,17 @@ namespace Whiteboard.App
 
         private async Task PracticeOcrImageElementAsync(BoardElement imageElement)
         {
-            if (_imageOcrBusy || !CanOcrImageElement(imageElement)) return;
-            _imageOcrBusy = true;
+            if (_isWindowClosing || _imageOcrBusy || !CanOcrImageElement(imageElement)) return;
+            BoardDocument expectedDocument = _document;
+            string expectedPageId = _activePageId;
+            bool expectedTeachingMode = _isTeachingMode;
+            CancellationTokenSource ocrCts = BeginImageOcrOperation();
             object prevLabel = CanvasQuickPracticeButton?.Content;
             if (CanvasQuickPracticeButton != null) CanvasQuickPracticeButton.Content = "🔍 识别中…";
             try
             {
-                string recognized = await RecognizeCanvasImageTextAsync(imageElement, CancellationToken.None);
+                string recognized = await RecognizeCanvasImageTextAsync(imageElement, ocrCts.Token);
+                if (!IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode)) return;
                 if (string.IsNullOrWhiteSpace(recognized)) return;
 
                 List<string> sentences = SplitOcrSentences(recognized);
@@ -453,17 +510,27 @@ namespace Whiteboard.App
                 }
                 RefreshAiCompanionOrbState();
             }
+            catch (OperationCanceledException)
+            {
+            }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Canvas image OCR practice failed.", ex);
-                ShowImageOcrNotice("图片识字跟读失败：" + ex.Message);
+                if (IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode))
+                {
+                    ApplicationLog.Error("Canvas image OCR practice failed.", ex);
+                    ShowImageOcrNotice("图片识字跟读失败：" + ex.Message);
+                }
             }
             finally
             {
-                _imageOcrBusy = false;
-                if (CanvasQuickPracticeButton != null && prevLabel != null)
-                    CanvasQuickPracticeButton.Content = prevLabel;
-                UpdateCanvasTextQuickBar();
+                bool isStillCurrent = ReferenceEquals(_imageOcrCts, ocrCts);
+                EndImageOcrOperation(ocrCts);
+                if (isStillCurrent && !_isWindowClosing)
+                {
+                    if (CanvasQuickPracticeButton != null && prevLabel != null)
+                        CanvasQuickPracticeButton.Content = prevLabel;
+                    UpdateCanvasTextQuickBar();
+                }
             }
         }
 
@@ -475,25 +542,37 @@ namespace Whiteboard.App
                 TranslateSelectedElement_Click(sender, e);
                 return;
             }
-            if (!CanOcrImageElement(element) || _imageOcrBusy) return;
+            if (_isWindowClosing || !CanOcrImageElement(element) || _imageOcrBusy) return;
 
-            _imageOcrBusy = true;
+            BoardDocument expectedDocument = _document;
+            string expectedPageId = _activePageId;
+            bool expectedTeachingMode = _isTeachingMode;
+            CancellationTokenSource ocrCts = BeginImageOcrOperation();
             if (CanvasQuickTranslateButton != null) CanvasQuickTranslateButton.Content = "🔍 识别中…";
             try
             {
-                string recognized = await RecognizeCanvasImageTextAsync(element, CancellationToken.None);
+                string recognized = await RecognizeCanvasImageTextAsync(element, ocrCts.Token);
+                if (!IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode)) return;
                 if (!string.IsNullOrWhiteSpace(recognized))
                     await TranslateRawTextInQuickCardAsync(recognized, "🖼️ 图片识字：");
             }
+            catch (OperationCanceledException)
+            {
+            }
             catch (Exception ex)
             {
-                ApplicationLog.Error("Canvas image OCR translation failed.", ex);
-                ShowImageOcrNotice("图片识字互译失败：" + ex.Message);
+                if (IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode))
+                {
+                    ApplicationLog.Error("Canvas image OCR translation failed.", ex);
+                    ShowImageOcrNotice("图片识字互译失败：" + ex.Message);
+                }
             }
             finally
             {
-                _imageOcrBusy = false;
-                UpdateCanvasTextQuickBar();
+                bool isStillCurrent = ReferenceEquals(_imageOcrCts, ocrCts);
+                EndImageOcrOperation(ocrCts);
+                if (isStillCurrent && !_isWindowClosing)
+                    UpdateCanvasTextQuickBar();
             }
         }
 
@@ -566,33 +645,45 @@ namespace Whiteboard.App
             bool isImage = !isText && CanOcrImageElement(element);
             if (!isText && !isImage) return;
 
-            if (_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying)
+            if (_canvasSpeakCts != null)
             {
-                _canvasSpeakCts?.Cancel();
-                _quickTranslatePlayback.Stop();
-                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
+                CancelAllQuickSpeechPlayback();
                 return;
             }
 
             string text;
             if (isImage)
             {
-                if (_imageOcrBusy) return;
-                _imageOcrBusy = true;
+                if (_isWindowClosing || _imageOcrBusy) return;
+                BoardDocument expectedDocument = _document;
+                string expectedPageId = _activePageId;
+                bool expectedTeachingMode = _isTeachingMode;
+                CancellationTokenSource ocrCts = BeginImageOcrOperation();
                 CanvasQuickSpeakButton.Content = "🔍 识别中…";
                 try
                 {
-                    text = await RecognizeCanvasImageTextAsync(element, CancellationToken.None);
+                    text = await RecognizeCanvasImageTextAsync(element, ocrCts.Token);
+                    if (!IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode)) return;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
                 }
                 catch (Exception ex)
                 {
-                    ApplicationLog.Error("Canvas image OCR speak failed.", ex);
-                    ShowImageOcrNotice("图片识字朗读失败：" + ex.Message);
+                    if (IsImageOcrContextStillValid(ocrCts, expectedDocument, expectedPageId, expectedTeachingMode))
+                    {
+                        ApplicationLog.Error("Canvas image OCR speak failed.", ex);
+                        ShowImageOcrNotice("图片识字朗读失败：" + ex.Message);
+                    }
                     return;
                 }
                 finally
                 {
-                    _imageOcrBusy = false;
+                    bool isStillCurrent = ReferenceEquals(_imageOcrCts, ocrCts);
+                    EndImageOcrOperation(ocrCts);
+                    if (isStillCurrent && !_isWindowClosing && CanvasQuickSpeakButton != null && _canvasSpeakCts == null)
+                        CanvasQuickSpeakButton.Content = "🔊 识字朗读";
                 }
                 if (string.IsNullOrWhiteSpace(text))
                 {
@@ -608,8 +699,7 @@ namespace Whiteboard.App
             EnsureQuickSpeechServices();
             if (_quickTranslateSpeech == null || _quickTranslatePlayback == null) return;
 
-            _canvasSpeakCts?.Cancel();
-            _canvasSpeakCts?.Dispose();
+            CancelAllQuickSpeechPlayback();
             var cts = new CancellationTokenSource();
             _canvasSpeakCts = cts;
             CanvasQuickSpeakButton.Content = "⏹ 停止";
@@ -629,9 +719,15 @@ namespace Whiteboard.App
             }
             finally
             {
-                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : "🔊 朗读";
                 if (ReferenceEquals(_canvasSpeakCts, cts))
+                {
                     _canvasSpeakCts = null;
+                    if (!_isWindowClosing && CanvasQuickSpeakButton != null)
+                    {
+                        bool isFlashcard = !isImage && WordFlashcardHelper.IsFlashcard(element);
+                        CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : (isFlashcard ? "🔊 读单词" : "🔊 朗读");
+                    }
+                }
                 cts.Dispose();
             }
         }

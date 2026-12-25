@@ -846,7 +846,7 @@ namespace ClassroomAi.Llm
 
         public void Dispose()
         {
-            _ = DisposeAsync();
+            DisposeAsync().GetAwaiter().GetResult();
         }
 
         public Task DisposeAsync()
@@ -2678,8 +2678,6 @@ namespace ClassroomAi.Llm
             finally
             {
                 _workQueue.Release();
-                _workQueue.Dispose();
-                _disposeCts.Dispose();
             }
         }
 

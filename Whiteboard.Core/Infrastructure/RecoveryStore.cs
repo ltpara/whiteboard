@@ -64,7 +64,8 @@ namespace Whiteboard.Core.Infrastructure
 
         private static FileStream AcquireLease(string path)
         {
-            return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                4096, FileOptions.DeleteOnClose);
         }
 
         public bool Exists

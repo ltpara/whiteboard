@@ -127,8 +127,9 @@ namespace ClassroomAi.Core.Feedback
         {
             string source = originalText ?? string.Empty;
             string original = (originalFragment ?? string.Empty).Trim();
+            bool isDeletion = suggestedFragment != null && suggestedFragment.Length == 0;
             string suggestion = (suggestedFragment ?? string.Empty).Trim();
-            if (source.Length == 0 || original.Length == 0 || suggestion.Length == 0)
+            if (source.Length == 0 || original.Length == 0 || (!isDeletion && suggestion.Length == 0))
                 return null;
             if (string.Equals(original, suggestion, StringComparison.Ordinal))
                 return null;
@@ -164,34 +165,56 @@ namespace ClassroomAi.Core.Feedback
             if (string.Equals(exactOriginal, suggestion, StringComparison.Ordinal))
                 return null;
 
-            // If a small LLM returned the whole sentence when only 1-3 words actually changed
-            // (e.g. "I am agree with you." -> "I agree with you.", or
-            // "Can you tell me what is happen with the weather." -> "...what is happening..."),
-            // trim identical leading/trailing words to recover the exact minimal diff.
-            string trimmedSource = source.Trim();
-            bool isLongWholeSentence = trimmedSource.Length >= 25 &&
-                                       resolvedLength > trimmedSource.Length * 0.70 &&
-                                       CountWords(exactOriginal) >= 6;
-            bool isShortWholeSentence = !isLongWholeSentence &&
-                                        resolvedLength >= trimmedSource.Length * 0.70 &&
-                                        CountWords(exactOriginal) >= 3;
-
-            if (isLongWholeSentence || isShortWholeSentence)
+            if (isDeletion)
             {
-                if (TryNarrowWholeSentenceCorrection(
-                    exactOriginal, suggestion,
-                    out int deltaStart, out string narrowedOriginal, out string narrowedSuggestion) &&
-                    narrowedOriginal.Length < exactOriginal.Length &&
-                    (!isLongWholeSentence || (CountWords(narrowedOriginal) <= 3 && narrowedOriginal.Length <= trimmedSource.Length * 0.45)))
-                {
-                    resolvedStart += deltaStart;
-                    resolvedLength = narrowedOriginal.Length;
-                    exactOriginal = narrowedOriginal;
-                    suggestion = narrowedSuggestion;
-                }
-                else if (isLongWholeSentence)
-                {
+                if (source.Remove(resolvedStart, resolvedLength).Trim().Length == 0)
                     return null;
+
+                int end = resolvedStart + resolvedLength;
+                bool hasSpaceBefore = resolvedStart > 0 && source[resolvedStart - 1] == ' ';
+                bool hasSpaceAfter = end < source.Length && source[end] == ' ';
+                if (hasSpaceAfter)
+                {
+                    resolvedLength++;
+                }
+                else if (hasSpaceBefore)
+                {
+                    resolvedStart--;
+                    resolvedLength++;
+                }
+                exactOriginal = source.Substring(resolvedStart, resolvedLength);
+            }
+            else
+            {
+                // If a small LLM returned the whole sentence when only 1-3 words actually changed
+                // (e.g. "I am agree with you." -> "I agree with you.", or
+                // "Can you tell me what is happen with the weather." -> "...what is happening..."),
+                // trim identical leading/trailing words to recover the exact minimal diff.
+                string trimmedSource = source.Trim();
+                bool isLongWholeSentence = trimmedSource.Length >= 25 &&
+                                           resolvedLength > trimmedSource.Length * 0.70 &&
+                                           CountWords(exactOriginal) >= 6;
+                bool isShortWholeSentence = !isLongWholeSentence &&
+                                            resolvedLength >= trimmedSource.Length * 0.70 &&
+                                            CountWords(exactOriginal) >= 3;
+
+                if (isLongWholeSentence || isShortWholeSentence)
+                {
+                    if (TryNarrowWholeSentenceCorrection(
+                        exactOriginal, suggestion,
+                        out int deltaStart, out string narrowedOriginal, out string narrowedSuggestion) &&
+                        narrowedOriginal.Length < exactOriginal.Length &&
+                        (!isLongWholeSentence || (CountWords(narrowedOriginal) <= 3 && narrowedOriginal.Length <= trimmedSource.Length * 0.45)))
+                    {
+                        resolvedStart += deltaStart;
+                        resolvedLength = narrowedOriginal.Length;
+                        exactOriginal = narrowedOriginal;
+                        suggestion = narrowedSuggestion;
+                    }
+                    else if (isLongWholeSentence)
+                    {
+                        return null;
+                    }
                 }
             }
 

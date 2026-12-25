@@ -170,10 +170,18 @@ namespace Whiteboard.App
         {
             if (!_isVoiceRecording || _closing || _voiceCapture == null || !_activePreviewTask.IsCompleted)
                 return;
-            _activePreviewTask = RunVoiceSnapshotPreviewAsync();
+            _ = RunVoiceSnapshotPreviewAsync();
         }
 
-        internal async Task RunVoiceSnapshotPreviewAsync()
+        internal Task RunVoiceSnapshotPreviewAsync()
+        {
+            Task task = RunVoiceSnapshotPreviewCoreAsync();
+            _activePreviewTask = task;
+            TrackActiveTask(task);
+            return task;
+        }
+
+        private async Task RunVoiceSnapshotPreviewCoreAsync()
         {
             IAudioCaptureService capture = _voiceCapture;
             CancellationTokenSource sessionCts = _voiceSessionCts;
@@ -183,10 +191,11 @@ namespace Whiteboard.App
                 return;
 
             CancellationTokenSource previewAsrCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
-            _voicePreviewAsrCts?.Cancel();
-            _voicePreviewAsrCts?.Dispose();
+            CancellationTokenSource previousPreviewAsrCts = _voicePreviewAsrCts;
             _voicePreviewAsrCts = previewAsrCts;
+            previousPreviewAsrCts?.Cancel();
 
+            CancellationTokenSource previewCts = null;
             try
             {
                 AudioClip snapshot = await capture.GetSnapshotAsync(previewAsrCts.Token);
@@ -231,10 +240,10 @@ namespace Whiteboard.App
                 }
 
                 // Timer ticks serialize previews and unchanged transcripts do not submit again.
-                _voicePreviewCts?.Cancel();
-                _voicePreviewCts?.Dispose();
-                var previewCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+                previewCts = CancellationTokenSource.CreateLinkedTokenSource(sessionCts.Token);
+                CancellationTokenSource previousPreviewCts = _voicePreviewCts;
                 _voicePreviewCts = previewCts;
+                previousPreviewCts?.Cancel();
 
                 long previewRev = ++_revision;
                 var previewReq = new TranslationRequest(text, _selectedDirection, _sessionId, turnId, previewRev);
@@ -262,9 +271,29 @@ namespace Whiteboard.App
             {
                 ApplicationLog.Error("Live translation voice preview tick failed.", ex);
             }
+            finally
+            {
+                if (ReferenceEquals(_voicePreviewAsrCts, previewAsrCts))
+                    _voicePreviewAsrCts = null;
+                previewAsrCts.Dispose();
+
+                if (previewCts != null)
+                {
+                    if (ReferenceEquals(_voicePreviewCts, previewCts))
+                        _voicePreviewCts = null;
+                    previewCts.Dispose();
+                }
+            }
         }
 
-        internal async Task StopVoiceTranslationAsync()
+        internal Task StopVoiceTranslationAsync()
+        {
+            Task task = StopVoiceTranslationCoreAsync();
+            TrackActiveTask(task);
+            return task;
+        }
+
+        private async Task StopVoiceTranslationCoreAsync()
         {
             if (!_isVoiceRecording || _isFinishingVoice) return;
             _isFinishingVoice = true;
@@ -365,13 +394,14 @@ namespace Whiteboard.App
         }
 
         private bool IsCurrentVoiceResult(CancellationTokenSource sessionCts, Guid turnId, long revision) =>
-            !_closing && sessionCts != null && !sessionCts.IsCancellationRequested &&
-            ReferenceEquals(_voiceSessionCts, sessionCts) && turnId == _turnId && revision == _revision;
+            !_closing && sessionCts != null && ReferenceEquals(_voiceSessionCts, sessionCts) &&
+            !sessionCts.IsCancellationRequested && turnId == _turnId && revision == _revision;
 
         private void CancelVoiceIfActive()
         {
             if (!_isVoiceRecording && !_isFinishingVoice && _voiceCapture == null && _voiceSessionCts == null) return;
             bool wasFinishing = _isFinishingVoice;
+            Task previewTask = _activePreviewTask;
             _isVoiceRecording = false;
             _isFinishingVoice = false;
             _activePreviewTask = Task.CompletedTask;
@@ -383,9 +413,14 @@ namespace Whiteboard.App
             CancellationTokenSource sessionCts = _voiceSessionCts;
             _voiceSessionCts = null;
             sessionCts?.Cancel();
-            // Pending finalization owns its source until completion. A canceled old operation
-            // must not dispose or reset the recording state of a newly started session.
-            if (!wasFinishing) sessionCts?.Dispose();
+            // Pending finalization or an in-flight preview may still inspect sessionCts until completion.
+            if (!wasFinishing && sessionCts != null)
+            {
+                if (previewTask == null || previewTask.IsCompleted)
+                    sessionCts.Dispose();
+                else
+                    _ = previewTask.ContinueWith(_ => { try { sessionCts.Dispose(); } catch { } }, TaskScheduler.Default);
+            }
 
             IAudioCaptureService capture = _voiceCapture;
             _voiceCapture = null;
@@ -455,7 +490,14 @@ namespace Whiteboard.App
             return SpeakSpecificTextAsync(text);
         }
 
-        internal async Task SpeakSpecificTextAsync(string text)
+        internal Task SpeakSpecificTextAsync(string text)
+        {
+            Task task = SpeakSpecificTextCoreAsync(text);
+            TrackActiveTask(task);
+            return task;
+        }
+
+        private async Task SpeakSpecificTextCoreAsync(string text)
         {
             if (_closing || !_services.CanSpeak) return;
             text = (text ?? string.Empty).Trim();
@@ -485,15 +527,17 @@ namespace Whiteboard.App
             }
             finally
             {
-                _isSpeakingTranslation = false;
                 if (ReferenceEquals(_speakCts, cts))
-                    _speakCts = null;
-                cts.Dispose();
-                if (!_closing)
                 {
-                    SpeakTranslationButton.Content = "🔊 朗读译文";
-                    UpdateActionButtonsState();
+                    _isSpeakingTranslation = false;
+                    _speakCts = null;
+                    if (!_closing)
+                    {
+                        SpeakTranslationButton.Content = "🔊 朗读译文";
+                        UpdateActionButtonsState();
+                    }
                 }
+                cts.Dispose();
             }
         }
 
@@ -510,8 +554,9 @@ namespace Whiteboard.App
             }
         }
 
-        private void DisposeVoiceFeatures()
+        private Task DisposeVoiceFeaturesAsync()
         {
+            Task previewTask = _activePreviewTask;
             CancelVoiceIfActive();
             StopTranslationPlayback();
 
@@ -531,21 +576,39 @@ namespace Whiteboard.App
                 _voiceLimitTimer.Tick -= VoiceLimitTimer_Tick;
             }
 
-            _voicePreviewAsrCts?.Dispose();
-            _voicePreviewAsrCts = null;
-            _voicePreviewCts?.Dispose();
-            _voicePreviewCts = null;
-            _voiceSessionCts?.Dispose();
-            _voiceSessionCts = null;
+            var pending = new System.Collections.Generic.List<Task>();
+            if (previewTask != null && !previewTask.IsCompleted)
+                pending.Add(previewTask);
+            foreach (Task activeTask in _activeTasks)
+            {
+                if (activeTask != null && !activeTask.IsCompleted && !pending.Contains(activeTask))
+                    pending.Add(activeTask);
+            }
+            _activeTasks.Clear();
 
-            _ = DisposeServicesSafelyAsync();
+            return CompleteShutdownCleanupAsync(pending.ToArray());
         }
 
-        private async Task DisposeServicesSafelyAsync()
+        private async Task CompleteShutdownCleanupAsync(Task[] pendingTasks)
         {
+            if (pendingTasks != null && pendingTasks.Length > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(pendingTasks).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    ApplicationLog.Error("Pending TranslationWindow operations failed during shutdown.", ex);
+                }
+            }
+
             try
             {
-                await _services.DisposeAsync();
+                await _services.DisposeAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
             {

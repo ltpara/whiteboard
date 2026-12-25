@@ -17,48 +17,71 @@ internal sealed class TutorHost : IProgress<string>
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         LlamaBackendRuntime.EnsureBackendConfigured(LlamaAcceleratorMode.Auto);
-        using var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
-        service.WarmUpInBackground();
-        string parentDir = Path.GetDirectoryName(Path.GetFullPath(modelDirectory));
-        string translatorDir = string.IsNullOrWhiteSpace(parentDir)
-            ? null
-            : Path.Combine(parentDir, "Translator");
-        using var dedicatedTranslator = loadDedicatedTranslator && LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
-            ? new LocalHunyuanTranslationService(translatorDir)
-            : null;
-        dedicatedTranslator?.WarmUpInBackground();
-        var progress = new TutorHost();
-        string line;
-        while ((line = Console.ReadLine()) != null)
+        var service = new LocalEnglishTutorService(new LocalTutorOptions(modelDirectory));
+        LocalHunyuanTranslationService dedicatedTranslator = null;
+        try
         {
-            using var cancellation = new CancellationTokenSource();
-            // Keep stdin responsive during model loading and prompt evaluation.
-            Task current = Task.Run(() => ProcessAsync(service, dedicatedTranslator, progress, line, cancellation.Token));
-            string command = Console.ReadLine();
-            if (command != "done") cancellation.Cancel();
-            await current;
-            if (command == null) break;
+            service.WarmUpInBackground();
+            string parentDir = Path.GetDirectoryName(Path.GetFullPath(modelDirectory));
+            string translatorDir = string.IsNullOrWhiteSpace(parentDir)
+                ? null
+                : Path.Combine(parentDir, "Translator");
+            dedicatedTranslator = loadDedicatedTranslator && LocalHunyuanTranslationService.FindModelFile(translatorDir) != null
+                ? new LocalHunyuanTranslationService(translatorDir)
+                : null;
+            dedicatedTranslator?.WarmUpInBackground();
+            var progress = new TutorHost();
+            string line;
+            while ((line = Console.ReadLine()) != null)
+            {
+                using var cancellation = new CancellationTokenSource();
+                // Keep stdin responsive during model loading and prompt evaluation.
+                Task current = Task.Run(() => ProcessAsync(service, dedicatedTranslator, progress, line, cancellation.Token));
+                string command = Console.ReadLine();
+                if (command != "done") cancellation.Cancel();
+                await current;
+                if (command == null) break;
+            }
+            return 0;
         }
-        return 0;
+        finally
+        {
+            Exception disposeError = null;
+            if (dedicatedTranslator != null)
+            {
+                try { await dedicatedTranslator.DisposeAsync(); }
+                catch (Exception ex) { disposeError = ex; }
+            }
+            try { await service.DisposeAsync(); }
+            catch (Exception ex) { disposeError ??= ex; }
+            if (disposeError != null) throw disposeError;
+        }
     }
 
     public static async Task<int> RunTranslatorOnlyAsync(string translatorDirectory)
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         LlamaBackendRuntime.EnsureBackendConfigured(LlamaAcceleratorMode.Auto);
-        using var dedicatedTranslator = new LocalHunyuanTranslationService(translatorDirectory);
-        dedicatedTranslator.WarmUpInBackground();
-        string line;
-        while ((line = Console.ReadLine()) != null)
+        var dedicatedTranslator = new LocalHunyuanTranslationService(translatorDirectory);
+        try
         {
-            using var cancellation = new CancellationTokenSource();
-            Task current = Task.Run(() => ProcessTranslationOnlyAsync(dedicatedTranslator, line, cancellation.Token));
-            string command = Console.ReadLine();
-            if (command != "done") cancellation.Cancel();
-            await current;
-            if (command == null) break;
+            dedicatedTranslator.WarmUpInBackground();
+            string line;
+            while ((line = Console.ReadLine()) != null)
+            {
+                using var cancellation = new CancellationTokenSource();
+                Task current = Task.Run(() => ProcessTranslationOnlyAsync(dedicatedTranslator, line, cancellation.Token));
+                string command = Console.ReadLine();
+                if (command != "done") cancellation.Cancel();
+                await current;
+                if (command == null) break;
+            }
+            return 0;
         }
-        return 0;
+        finally
+        {
+            await dedicatedTranslator.DisposeAsync();
+        }
     }
 
     private static async Task ProcessTranslationOnlyAsync(

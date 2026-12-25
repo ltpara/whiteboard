@@ -541,6 +541,19 @@ namespace ClassroomAi.Wpf
                 return 0;
 
             ExitPracticeMode();
+            try { _replyHintCancellation?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _replyHintCancellation = null;
+            try { _translationToggleCancellation?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _translationToggleCancellation = null;
+            foreach (MessageCard existingCard in _cards)
+            {
+                try { existingCard.TranslationCancellation?.Cancel(); }
+                catch (ObjectDisposedException) { }
+                CancelCardGrammarReview(existingCard);
+            }
+            _sessionId = Guid.NewGuid();
             _history.Clear();
             _cards.Clear();
             ConversationPanel.Children.Clear();

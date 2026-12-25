@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.Serialization.Json;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -22,6 +24,7 @@ namespace TeachingBoard.Host
         private const string PipeNamePrefix = "TeachingBoard.Host.Ipc.v1";
         public static string PipeName { get; } = BuildPipeName();
         private const int MaximumPayloadBytes = 16 * 1024;
+        private const int MaxConcurrentPipeClients = 4;
         private static readonly TimeSpan PayloadReadTimeout = TimeSpan.FromSeconds(2);
 
         private static readonly DataContractJsonSerializer Serializer =
@@ -30,6 +33,9 @@ namespace TeachingBoard.Host
         private readonly Mutex _mutex;
         private readonly PipeSecurity _pipeSecurity;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        private readonly SemaphoreSlim _clientSlots = new SemaphoreSlim(MaxConcurrentPipeClients, MaxConcurrentPipeClients);
+        private readonly object _clientTasksLock = new object();
+        private readonly List<Task> _activeClientTasks = new List<Task>();
         private Task _listenTask;
         private int _disposed;
 
@@ -75,56 +81,104 @@ namespace TeachingBoard.Host
         {
             while (!token.IsCancellationRequested)
             {
+                NamedPipeServerStream server = null;
+                bool slotAcquired = false;
                 try
                 {
-                    using (var server = CreateServer())
-                    {
-                        await WaitForConnectionAsync(server, token).ConfigureAwait(false);
-                        if (token.IsCancellationRequested) break;
+                    await _clientSlots.WaitAsync(token).ConfigureAwait(false);
+                    slotAcquired = true;
 
-                        using (var ms = new MemoryStream())
-                        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
-                        {
-                            try
-                            {
-                                using (readCts.Token.Register(() =>
-                                {
-                                    try { server.Dispose(); } catch { }
-                                }))
-                                {
-                                    readCts.CancelAfter(PayloadReadTimeout);
-                                    byte[] buffer = new byte[4096];
-                                    while (true)
-                                    {
-                                        int read = await server.ReadAsync(buffer, 0, buffer.Length, readCts.Token)
-                                            .ConfigureAwait(false);
-                                        if (read == 0) break;
-                                        if (ms.Length + read > MaximumPayloadBytes)
-                                            throw new InvalidDataException("IPC command payload is too large.");
-                                        ms.Write(buffer, 0, read);
-                                    }
-                                }
-                            }
-                            catch (Exception) when (readCts.IsCancellationRequested && !token.IsCancellationRequested)
-                            {
-                                // Drop an incomplete client command and keep accepting later commands.
-                                continue;
-                            }
-                            HostLaunchArgs cmd = Deserialize(ms.ToArray());
-                            if (cmd != null)
-                                CommandReceived?.Invoke(cmd);
-                        }
+                    server = CreateServer();
+                    await WaitForConnectionAsync(server, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested)
+                    {
+                        try { server.Dispose(); } catch { }
+                        try { _clientSlots.Release(); } catch { }
+                        break;
                     }
+
+                    // Hand off the connected pipe to a background reader so the listener
+                    // immediately creates the next pipe instance and a slow client cannot block --exit.
+                    NamedPipeServerStream connectedServer = server;
+                    server = null;
+                    slotAcquired = false;
+                    Task clientTask = Task.Run(() => HandleConnectedClientAsync(connectedServer, token));
+                    TrackClientTask(clientTask);
                 }
                 catch (OperationCanceledException)
                 {
+                    if (server != null) try { server.Dispose(); } catch { }
+                    if (slotAcquired) try { _clientSlots.Release(); } catch { }
                     break;
                 }
                 catch
                 {
+                    if (server != null) try { server.Dispose(); } catch { }
+                    if (slotAcquired) try { _clientSlots.Release(); } catch { }
                     try { await Task.Delay(120, token).ConfigureAwait(false); }
                     catch { break; }
                 }
+            }
+        }
+
+        private void TrackClientTask(Task clientTask)
+        {
+            lock (_clientTasksLock)
+            {
+                _activeClientTasks.RemoveAll(t => t == null || t.IsCompleted);
+                _activeClientTasks.Add(clientTask);
+            }
+        }
+
+        private async Task HandleConnectedClientAsync(NamedPipeServerStream server, CancellationToken token)
+        {
+            try
+            {
+                using (server)
+                using (var ms = new MemoryStream())
+                using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    try
+                    {
+                        using (readCts.Token.Register(() =>
+                        {
+                            try { server.Dispose(); } catch { }
+                        }))
+                        {
+                            readCts.CancelAfter(PayloadReadTimeout);
+                            byte[] buffer = new byte[4096];
+                            while (true)
+                            {
+                                int read = await server.ReadAsync(buffer, 0, buffer.Length, readCts.Token)
+                                    .ConfigureAwait(false);
+                                if (read == 0) break;
+                                if (ms.Length + read > MaximumPayloadBytes)
+                                    throw new InvalidDataException("IPC command payload is too large.");
+                                ms.Write(buffer, 0, read);
+                            }
+                        }
+                    }
+                    catch (Exception) when (readCts.IsCancellationRequested && !token.IsCancellationRequested)
+                    {
+                        // Drop an incomplete client command; the listener already accepts later commands.
+                        return;
+                    }
+
+                    if (token.IsCancellationRequested) return;
+                    HostLaunchArgs cmd = Deserialize(ms.ToArray());
+                    if (cmd != null)
+                        CommandReceived?.Invoke(cmd);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch
+            {
+            }
+            finally
+            {
+                try { _clientSlots.Release(); } catch (ObjectDisposedException) { }
             }
         }
 
@@ -132,7 +186,7 @@ namespace TeachingBoard.Host
         {
             PipeSecurity security = _pipeSecurity ?? CreatePipeSecurity();
             return new NamedPipeServerStream(
-                PipeName, PipeDirection.In, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
+                PipeName, PipeDirection.In, MaxConcurrentPipeClients, PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
                 4096, 4096, security);
         }
 
@@ -180,30 +234,43 @@ namespace TeachingBoard.Host
         private static Task WaitForConnectionAsync(NamedPipeServerStream server, CancellationToken token)
         {
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var reg = token.Register(() =>
+            CancellationTokenRegistration reg = token.Register(() =>
             {
                 try { server.Dispose(); } catch { }
                 tcs.TrySetCanceled(token);
             });
 
-            server.BeginWaitForConnection(ar =>
+            try
             {
-                try
+                server.BeginWaitForConnection(ar =>
                 {
-                    reg.Dispose();
-                    if (!token.IsCancellationRequested)
-                        server.EndWaitForConnection(ar);
-                    tcs.TrySetResult(true);
-                }
-                catch (ObjectDisposedException)
-                {
-                    tcs.TrySetCanceled(token);
-                }
-                catch (Exception ex)
-                {
-                    tcs.TrySetException(ex);
-                }
-            }, null);
+                    try
+                    {
+                        reg.Dispose();
+                        if (!token.IsCancellationRequested)
+                            server.EndWaitForConnection(ar);
+                        tcs.TrySetResult(true);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        tcs.TrySetCanceled(token);
+                    }
+                    catch (Exception ex)
+                    {
+                        tcs.TrySetException(ex);
+                    }
+                }, null);
+            }
+            catch (ObjectDisposedException)
+            {
+                reg.Dispose();
+                tcs.TrySetCanceled(token);
+            }
+            catch (Exception ex)
+            {
+                reg.Dispose();
+                tcs.TrySetException(ex);
+            }
 
             return tcs.Task;
         }
@@ -237,23 +304,38 @@ namespace TeachingBoard.Host
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             try { _cts.Cancel(); } catch { }
+            var pendingTasks = new List<Task>();
             Task listenTask = _listenTask;
-            if (listenTask != null)
+            if (listenTask != null) pendingTasks.Add(listenTask);
+            lock (_clientTasksLock)
             {
+                pendingTasks.AddRange(_activeClientTasks.Where(t => t != null && !t.IsCompleted));
+                _activeClientTasks.Clear();
+            }
+
+            if (pendingTasks.Count > 0)
+            {
+                Task allPending = Task.WhenAll(pendingTasks);
                 bool completed = false;
-                try { completed = listenTask.Wait(500); } catch { completed = true; }
+                try { completed = allPending.Wait(500); } catch { completed = true; }
                 if (completed)
                 {
                     try { _cts.Dispose(); } catch { }
+                    try { _clientSlots.Dispose(); } catch { }
                 }
                 else
                 {
-                    listenTask.ContinueWith(_ => { try { _cts.Dispose(); } catch { } }, TaskScheduler.Default);
+                    allPending.ContinueWith(_ =>
+                    {
+                        try { _cts.Dispose(); } catch { }
+                        try { _clientSlots.Dispose(); } catch { }
+                    }, TaskScheduler.Default);
                 }
             }
             else
             {
                 try { _cts.Dispose(); } catch { }
+                try { _clientSlots.Dispose(); } catch { }
             }
             if (IsPrimaryInstance)
             {

@@ -60,6 +60,10 @@ namespace TeachingBoard.Host
         [DllImport("user32.dll")]
         private static extern uint GetDpiForWindow(IntPtr hwnd);
 
+        public static bool IsValidWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && IsWindow(hWnd);
+
+        public static bool IsValidWindow(long hWnd) => hWnd != 0 && IsValidWindow(new IntPtr(hWnd));
+
         public static void BindExternalOwner(Window window, IntPtr externalOwnerHwnd)
         {
             if (window == null || externalOwnerHwnd == IntPtr.Zero || !IsWindow(externalOwnerHwnd))
@@ -103,7 +107,7 @@ namespace TeachingBoard.Host
 
             window.WindowState = WindowState.Normal;
 
-            IntPtr childHwnd = new WindowInteropHelper(window).Handle;
+            IntPtr childHwnd = new WindowInteropHelper(window).EnsureHandle();
             if (childHwnd != IntPtr.Zero)
             {
                 // Call twice if moving across monitors with different DPIs so WM_DPICHANGED cannot drift the final bounds.

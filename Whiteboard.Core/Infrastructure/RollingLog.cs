@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 
@@ -13,6 +15,7 @@ namespace Whiteboard.Core.Infrastructure
         private readonly object _gate = new object();
         private readonly long _maximumFileSizeBytes;
         private readonly int _retainedFileCount;
+        private readonly string _mutexName;
 
         public RollingLog(string directoryPath = null, long maximumFileSizeBytes = 4 * 1024 * 1024,
             int retainedFileCount = 4)
@@ -28,6 +31,7 @@ namespace Whiteboard.Core.Infrastructure
                 : Path.GetFullPath(directoryPath);
             _maximumFileSizeBytes = maximumFileSizeBytes;
             _retainedFileCount = retainedFileCount;
+            _mutexName = BuildMutexName(DirectoryPath);
         }
 
         public string DirectoryPath { get; private set; }
@@ -52,7 +56,7 @@ namespace Whiteboard.Core.Infrastructure
                 entry.AppendLine();
 
                 byte[] bytes = EncodeEntry(entry.ToString());
-                using (var mutex = new Mutex(false, "Local\\Whiteboard.RollingLog"))
+                using (var mutex = new Mutex(false, _mutexName))
                 {
                     bool acquired = false;
                     try
@@ -110,6 +114,9 @@ namespace Whiteboard.Core.Infrastructure
                     high = middle - 1;
             }
 
+            if (low > 0 && char.IsHighSurrogate(entry[low - 1]))
+                low--;
+
             return Utf8.GetBytes(entry.Substring(0, low) + truncationMarker);
         }
 
@@ -125,17 +132,92 @@ namespace Whiteboard.Core.Infrastructure
                 return;
             }
 
+            string rollToken = Guid.NewGuid().ToString("N");
+            string stagedCurrent = CurrentLogPath + ".rolling." + rollToken;
             string oldestArchive = CurrentLogPath + "." + _retainedFileCount;
-            if (File.Exists(oldestArchive)) File.Delete(oldestArchive);
-            for (int index = _retainedFileCount; index > 1; index--)
-            {
-                string source = CurrentLogPath + "." + (index - 1);
-                if (File.Exists(source)) File.Move(source, CurrentLogPath + "." + index);
-            }
+            string backupOldest = null;
+            var movedArchives = new List<Tuple<string, string>>();
 
-            string firstArchive = CurrentLogPath + ".1";
-            if (File.Exists(firstArchive)) File.Delete(firstArchive);
-            File.Move(CurrentLogPath, firstArchive);
+            // Move the active log first so a locked active file never touches existing archives.
+            File.Move(CurrentLogPath, stagedCurrent);
+            try
+            {
+                if (File.Exists(oldestArchive))
+                {
+                    backupOldest = oldestArchive + ".bak." + rollToken;
+                    File.Move(oldestArchive, backupOldest);
+                }
+
+                for (int index = _retainedFileCount; index > 1; index--)
+                {
+                    string source = CurrentLogPath + "." + (index - 1);
+                    string destination = CurrentLogPath + "." + index;
+                    if (File.Exists(source))
+                    {
+                        File.Move(source, destination);
+                        movedArchives.Add(Tuple.Create(source, destination));
+                    }
+                }
+
+                string firstArchive = CurrentLogPath + ".1";
+                File.Move(stagedCurrent, firstArchive);
+                stagedCurrent = null;
+
+                if (backupOldest != null && File.Exists(backupOldest))
+                {
+                    try { File.Delete(backupOldest); }
+                    catch { }
+                }
+            }
+            catch
+            {
+                for (int i = movedArchives.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        if (File.Exists(movedArchives[i].Item2) && !File.Exists(movedArchives[i].Item1))
+                            File.Move(movedArchives[i].Item2, movedArchives[i].Item1);
+                    }
+                    catch { }
+                }
+
+                if (backupOldest != null)
+                {
+                    try
+                    {
+                        if (File.Exists(backupOldest) && !File.Exists(oldestArchive))
+                            File.Move(backupOldest, oldestArchive);
+                    }
+                    catch { }
+                }
+
+                if (stagedCurrent != null)
+                {
+                    try
+                    {
+                        if (File.Exists(stagedCurrent) && !File.Exists(CurrentLogPath))
+                            File.Move(stagedCurrent, CurrentLogPath);
+                    }
+                    catch { }
+                }
+
+                throw;
+            }
+        }
+
+        private static string BuildMutexName(string directoryPath)
+        {
+            string normalized = Path.GetFullPath(directoryPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .ToUpperInvariant();
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
+                var builder = new StringBuilder("Local\\Whiteboard.RollingLog.", 64);
+                for (int i = 0; i < 16; i++)
+                    builder.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                return builder.ToString();
+            }
         }
     }
 }

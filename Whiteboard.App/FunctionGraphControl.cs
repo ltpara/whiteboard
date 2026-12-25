@@ -748,6 +748,8 @@ namespace Whiteboard.App
                 new DragCompletedEventHandler((sender, args) => EndParameterAdjustment()), true);
             slider.PreviewKeyDown += (sender, args) => BeginParameterAdjustment(name);
             slider.PreviewKeyUp += (sender, args) => EndParameterAdjustment();
+            slider.LostMouseCapture += (sender, args) => EndParameterAdjustment();
+            slider.LostKeyboardFocus += (sender, args) => EndParameterAdjustment();
             Grid.SetColumn(slider, 1);
             row.Children.Add(slider);
 
@@ -781,8 +783,12 @@ namespace Whiteboard.App
                 if (!enabled || !_editedValueBoxes.Remove(valueBox)) return;
                 if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                 {
-                    string displayedCurrent = Format(ReadCoefficient(name));
-                    if (string.Equals(valueBox.Text.Trim(), displayedCurrent, StringComparison.Ordinal)) return;
+                    double current = ReadCoefficient(name);
+                    if (Math.Abs(parsed - current) < 1e-9)
+                    {
+                        SetValueBoxText(valueBox, Format(current));
+                        return;
+                    }
                     double clamped = Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude,
                         Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, parsed));
                     ApplyDirectParameterValue(name, clamped, slider, valueBox);
@@ -844,7 +850,7 @@ namespace Whiteboard.App
         private void ApplyDirectParameterValue(string name, double value, Slider slider, TextBox valueBox)
         {
             double current = ReadCoefficient(name);
-            if (Math.Abs(current - value) < 1e-6)
+            if (Math.Abs(current - value) < 1e-9)
             {
                 SetValueBoxText(valueBox, Format(current));
                 return;
@@ -905,7 +911,12 @@ namespace Whiteboard.App
 
         internal void BeginParameterAdjustment(string name)
         {
-            if (_gestureStart != null) return;
+            if (_gestureStart != null)
+            {
+                if (string.Equals(_activeParameter, name, StringComparison.Ordinal))
+                    return;
+                EndParameterAdjustment();
+            }
             _gestureStart = _graph.Clone();
             _activeParameter = name;
         }

@@ -23,7 +23,7 @@ if (-not $SkipBuild) {
 
 $binDir = Join-Path $repoRoot "Whiteboard.App\bin\$Configuration\net48"
 $exePath = Join-Path $binDir "Whiteboard.App.exe"
-if (-not (Test-Path $exePath)) {
+if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
     throw "未找到编译输出：$exePath"
 }
 
@@ -56,10 +56,14 @@ if (Test-Path -LiteralPath $OutputDirectory) {
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 
 Write-Host "正在整理发布文件到：$OutputDirectory" -ForegroundColor Cyan
-Copy-Item -Path (Join-Path $binDir "*") -Destination $OutputDirectory -Recurse -Force
+foreach ($entry in (Get-ChildItem -LiteralPath $binDir -Force)) {
+    Copy-Item -LiteralPath $entry.FullName -Destination (Join-Path $OutputDirectory $entry.Name) -Recurse -Force
+}
 
 # Remove debug symbol/xml noise in Release package
-Get-ChildItem -Path $OutputDirectory -Include "*.pdb" -Recurse -File | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $OutputDirectory -Recurse -File |
+    Where-Object { $_.Extension -ieq ".pdb" } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 
 # Bundle model download & integrity check scripts for classroom IT deployment
 $deployScriptsDir = Join-Path $OutputDirectory "ModelScripts"
@@ -74,8 +78,8 @@ $scriptFiles = @(
 )
 foreach ($sf in $scriptFiles) {
     $srcScript = Join-Path $PSScriptRoot $sf
-    if (Test-Path $srcScript) {
-        Copy-Item -Path $srcScript -Destination (Join-Path $deployScriptsDir $sf) -Force
+    if (Test-Path -LiteralPath $srcScript -PathType Leaf) {
+        Copy-Item -LiteralPath $srcScript -Destination (Join-Path $deployScriptsDir $sf) -Force
     }
 }
 $deployLicensesDir = Join-Path $deployScriptsDir "licenses"
@@ -142,18 +146,52 @@ $requiredPaths = @(
     (Join-Path $OutputDirectory "onnxruntime.dll")
 )
 foreach ($req in $requiredPaths) {
-    if (-not (Test-Path $req)) {
+    if (-not (Test-Path -LiteralPath $req -PathType Leaf)) {
         throw "发布包缺少关键依赖：$req"
     }
 }
 
-$fileCount = (Get-ChildItem -Path $OutputDirectory -Recurse -File).Count
+$fileCount = (Get-ChildItem -LiteralPath $OutputDirectory -Recurse -File).Count
 Write-Host "发布包构建完成！共 $fileCount 个文件：$OutputDirectory" -ForegroundColor Green
 
 if ($CreateZip) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zipPath = "$OutputDirectory.zip"
-    if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
+    $stagedZipPath = $zipPath + ".staging-" + [Guid]::NewGuid().ToString("N")
+    $backupZipPath = $zipPath + ".backup-" + [Guid]::NewGuid().ToString("N")
+    $backupCreated = $false
     Write-Host "正在打包 ZIP：$zipPath" -ForegroundColor Cyan
-    Compress-Archive -Path (Join-Path $OutputDirectory "*") -DestinationPath $zipPath -CompressionLevel Optimal
+    try {
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $OutputDirectory,
+            $stagedZipPath,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+        )
+        if (Test-Path -LiteralPath $zipPath -PathType Leaf) {
+            Move-Item -LiteralPath $zipPath -Destination $backupZipPath -Force
+            $backupCreated = $true
+        }
+        try {
+            Move-Item -LiteralPath $stagedZipPath -Destination $zipPath -Force
+        }
+        catch {
+            if ($backupCreated -and -not (Test-Path -LiteralPath $zipPath) -and (Test-Path -LiteralPath $backupZipPath -PathType Leaf)) {
+                Move-Item -LiteralPath $backupZipPath -Destination $zipPath -Force
+                $backupCreated = $false
+            }
+            throw
+        }
+        if ($backupCreated -and (Test-Path -LiteralPath $backupZipPath -PathType Leaf)) {
+            try { Remove-Item -LiteralPath $backupZipPath -Force }
+            catch { Write-Warning "新 ZIP 已生成，但旧备份未能删除：$backupZipPath" }
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $stagedZipPath -PathType Leaf) {
+            Remove-Item -LiteralPath $stagedZipPath -Force -ErrorAction SilentlyContinue
+        }
+    }
     Write-Host "ZIP 打包完成：$zipPath" -ForegroundColor Green
 }

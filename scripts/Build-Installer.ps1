@@ -86,13 +86,7 @@ if ($LASTEXITCODE -ne 0) { throw "核心验证失败，退出代码：$LASTEXITC
     --configuration Release --no-build
 if ($LASTEXITCODE -ne 0) { throw "应用验证失败，退出代码：$LASTEXITCODE" }
 
-$translationSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
-& $translationSmokeTest --translation-model-smoke $translationModelDirectory
-if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
-
 $appOutput = Join-Path $repositoryRoot "Whiteboard.App\bin\Release\net48"
-& $translationSmokeTest --teaching-board-host-only (Join-Path $appOutput "TeachingBoard\TeachingBoard.Host.exe")
-if ($LASTEXITCODE -ne 0) { throw "Teaching board host verification failed." }
 $runtimeScript = Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1"
 foreach ($nativeOutput in @($appOutput, (Join-Path $appOutput "TutorHost"),
     (Join-Path $appOutput "TeachingBoard"), (Join-Path $appOutput "TeachingBoard\TutorHost"))) {
@@ -103,6 +97,13 @@ foreach ($nativeOutput in @($appOutput, (Join-Path $appOutput "TutorHost"),
         & $runtimeScript -AppOutputDirectory $nativeOutput -RuntimeDirectory $MsvcRuntimeDirectory
     }
 }
+
+$translationSmokeTest = Join-Path $repositoryRoot "Whiteboard.App.Tests\bin\Release\net48\Whiteboard.App.Tests.exe"
+& $translationSmokeTest --translation-model-smoke $translationModelDirectory
+if ($LASTEXITCODE -ne 0) { throw "The .NET Framework x64 translation model smoke test failed." }
+
+& $translationSmokeTest --teaching-board-host-only (Join-Path $appOutput "TeachingBoard\TeachingBoard.Host.exe")
+if ($LASTEXITCODE -ne 0) { throw "Teaching board host verification failed." }
 foreach ($requiredFile in @(
     "TeachingBoard\TeachingBoard.Host.exe", "TeachingBoard\TutorHost\coreclr.dll", "TutorHost\coreclr.dll",
     "Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",

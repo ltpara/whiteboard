@@ -1,3 +1,4 @@
+using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Translation;
 using System;
 using System.Collections.Generic;
@@ -127,7 +128,7 @@ namespace ClassroomAi.Core.Feedback
                             if (!response.IsSuccessStatusCode)
                                 throw new InvalidOperationException($"Online grammar API returned HTTP {(int)response.StatusCode}.");
 
-                            string content = ExtractAssistantContent(responseBody);
+                            string content = TutorPromptPolicy.StripThinkBlocks(ExtractAssistantContent(responseBody));
                             ValidateCorrectionsContent(content);
                             IReadOnlyList<GrammarCorrection> modelCorrections = ParseCorrections(request.OriginalText, content);
                             GrammarFeedbackResult ruleResult = await _ruleChecker.ReviewAsync(request, cancellationToken)
@@ -140,7 +141,7 @@ namespace ClassroomAi.Core.Feedback
                         }
                     }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     throw new TimeoutException($"Online grammar API timed out after {options.Timeout.TotalSeconds:0.#} seconds.");
                 }
@@ -177,6 +178,7 @@ namespace ClassroomAi.Core.Feedback
 
         private static void ValidateCorrectionsContent(string content)
         {
+            content = TutorPromptPolicy.StripThinkBlocks(content);
             int firstBrace = content.IndexOf('{');
             int lastBrace = content.LastIndexOf('}');
             if (firstBrace < 0 || lastBrace <= firstBrace)
@@ -190,13 +192,15 @@ namespace ClassroomAi.Core.Feedback
                 foreach (JsonElement item in array.EnumerateArray())
                     if (item.ValueKind != JsonValueKind.Object ||
                         !TryGetString(item, "original", out string original) || string.IsNullOrWhiteSpace(original) ||
-                        !TryGetString(item, "suggestion", out string suggestion) || string.IsNullOrWhiteSpace(suggestion))
+                        !TryGetString(item, "suggestion", out string suggestion) ||
+                        (suggestion.Length > 0 && string.IsNullOrWhiteSpace(suggestion)))
                         throw new InvalidOperationException("Online grammar API response contained an invalid correction.");
             }
         }
 
         public static IReadOnlyList<GrammarCorrection> ParseCorrections(string source, string content)
         {
+            content = TutorPromptPolicy.StripThinkBlocks(content);
             if (string.IsNullOrWhiteSpace(content)) return Array.Empty<GrammarCorrection>();
 
             int firstBrace = content.IndexOf('{');

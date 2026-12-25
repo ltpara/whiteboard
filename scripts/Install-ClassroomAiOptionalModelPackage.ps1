@@ -61,17 +61,20 @@ function Test-ComponentManifest([string]$Directory) {
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
         throw "模型包缺少 manifest.json：$Directory"
     }
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.schemaVersion -ne 1 -or $manifest.files.Count -eq 0) {
         throw "模型 manifest 格式无效：$manifestPath"
     }
     $directoryPrefix = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+    $expectedPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    [void]$expectedPaths.Add([System.IO.Path]::GetFullPath($manifestPath))
     foreach ($file in $manifest.files) {
-        if ([string]::IsNullOrWhiteSpace($file.path) -or [System.IO.Path]::IsPathRooted($file.path) -or
-            $file.path.Contains(':') -or $file.path.Contains('..')) {
+        $normalizedRel = if ($null -ne $file.path) { $file.path.Replace('\', '/') } else { "" }
+        if ([string]::IsNullOrWhiteSpace($normalizedRel) -or [System.IO.Path]::IsPathRooted($normalizedRel) -or
+            $normalizedRel.Contains(':') -or ($normalizedRel.Split('/') -contains '..')) {
             throw "模型 manifest 包含不安全路径：$($file.path)"
         }
-        $relative = $file.path -replace '/', '\'
+        $relative = $normalizedRel -replace '/', '\'
         $path = [System.IO.Path]::GetFullPath((Join-Path $Directory $relative))
         if (-not $path.StartsWith($directoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
             throw "模型 manifest 路径越出组件目录：$($file.path)"
@@ -85,6 +88,13 @@ function Test-ComponentManifest([string]$Directory) {
         }
         if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $file.sha256) {
             throw "模型文件 SHA-256 不符：$($file.path)"
+        }
+        [void]$expectedPaths.Add($path)
+    }
+    foreach ($existing in (Get-ChildItem -LiteralPath $Directory -File -Recurse)) {
+        $fullExisting = [System.IO.Path]::GetFullPath($existing.FullName)
+        if (-not $expectedPaths.Contains($fullExisting)) {
+            throw "模型目录包含未在 manifest 中声明的额外文件：$($existing.FullName)"
         }
     }
 }
@@ -107,7 +117,7 @@ try {
     foreach ($entry in $entries) {
         $entryName = $entry.FullName.Replace('\', '/')
         if ([string]::IsNullOrWhiteSpace($entryName) -or [System.IO.Path]::IsPathRooted($entryName) -or
-            $entryName.Contains(':') -or $entryName.Contains('../') -or $entryName.StartsWith('../')) {
+            $entryName.Contains(':') -or ($entryName.Split('/') -contains '..')) {
             throw "模型扩展包包含不安全路径：$($entry.FullName)"
         }
         if (-not $entryName.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase) -and
@@ -117,12 +127,16 @@ try {
         if (($entry.ExternalAttributes -band 0xF0000000) -eq 0xA0000000) {
             throw "模型扩展包不允许符号链接：$($entry.FullName)"
         }
+        if ([long]$entry.Length -lt 0 -or [long]$entry.Length -gt ($maxUncompressedBytes - $totalLength)) {
+            throw "模型扩展包超过 $maxUncompressedGiB GiB 解压限制。"
+        }
         $totalLength += [long]$entry.Length
-        if ($totalLength -gt $maxUncompressedBytes) { throw "模型扩展包超过 $maxUncompressedGiB GiB 解压限制。" }
     }
 
     New-Item -ItemType Directory -Path $stagedComponent -Force | Out-Null
     $stagingPrefix = [System.IO.Path]::GetFullPath($staging).TrimEnd('\') + '\'
+    $actualTotalBytes = 0L
+    $buffer = New-Object byte[] 81920
     foreach ($entry in $entries) {
         $entryName = $entry.FullName.Replace('\', '/')
         if ($entryName.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -142,12 +156,28 @@ try {
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         $input = $entry.Open()
-        $output = [System.IO.File]::Create($destination)
-        try { $input.CopyTo($output) }
-        finally { $input.Dispose(); $output.Dispose() }
+        $output = $null
+        try {
+            $output = [System.IO.File]::Create($destination)
+            while (($read = $input.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $actualTotalBytes += [long]$read
+                if ($actualTotalBytes -gt $maxUncompressedBytes) {
+                    throw "模型扩展包实际解压大小超过 $maxUncompressedGiB GiB 限制。"
+                }
+                $output.Write($buffer, 0, $read)
+            }
+        }
+        finally {
+            if ($null -ne $output) { $output.Dispose() }
+            if ($null -ne $input) { $input.Dispose() }
+        }
     }
 
     if ($Component -eq "ASR") {
+        $unexpectedAsrItems = @(Get-ChildItem -LiteralPath $stagedComponent -Force | Where-Object { $_.Name -notin @("en", "zh") })
+        if ($unexpectedAsrItems.Count -gt 0) {
+            throw "ASR 模型包包含未声明的顶层文件或目录：$($unexpectedAsrItems[0].Name)"
+        }
         Test-ComponentManifest (Join-Path $stagedComponent "en")
         Test-ComponentManifest (Join-Path $stagedComponent "zh")
     }

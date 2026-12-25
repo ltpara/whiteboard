@@ -25,6 +25,7 @@ namespace Whiteboard.App
     internal sealed class OnnxMathFormulaRecognizer : IDisposable
     {
         private const int ImageSize = 384;
+        private const int MaxRenderBitmapSide = 2048;
         private const long BosTokenId = 1;
         private const long EosTokenId = 2;
         private const int MaxDecodeTokens = 64;
@@ -33,6 +34,7 @@ namespace Whiteboard.App
         private readonly object _lock = new object();
         private InferenceSession _encoder;
         private InferenceSession _decoder;
+        private Task<bool> _sessionInitialization;
         private string[] _idToToken;
         private string _encoderInputName;
         private string _decoderInputIdsName;
@@ -106,7 +108,7 @@ namespace Whiteboard.App
                 return Array.Empty<string>();
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (!EnsureSessionsLoaded())
+            if (!EnsureSessionsLoaded(cancellationToken))
                 return Array.Empty<string>();
 
             var hypotheses = new List<string>(2);
@@ -128,7 +130,7 @@ namespace Whiteboard.App
         {
             if (bitmap == null || !IsModelAvailable)
                 return string.Empty;
-            if (!EnsureSessionsLoaded())
+            if (!EnsureSessionsLoaded(cancellationToken))
                 return string.Empty;
             return RecognizeBitmapCore(bitmap, cancellationToken);
         }
@@ -142,21 +144,24 @@ namespace Whiteboard.App
             float[] encoderHidden;
             int[] encoderShape;
 
-            lock (_lock)
+            EnterLock(cancellationToken);
+            try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_disposed || _encoder == null || _decoder == null)
                     return string.Empty;
 
-                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> encOut = _encoder.Run(new[]
-                {
-                    NamedOnnxValue.CreateFromTensor(_encoderInputName, pixelTensor)
-                }))
+                using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> encOut = RunSessionWithCancellation(
+                    _encoder,
+                    new[] { NamedOnnxValue.CreateFromTensor(_encoderInputName, pixelTensor) },
+                    cancellationToken))
                 {
                     Tensor<float> hiddenTensor = encOut.First().AsTensor<float>();
                     encoderShape = hiddenTensor.Dimensions.ToArray();
                     encoderHidden = hiddenTensor.ToArray();
                 }
             }
+            finally { Monitor.Exit(_lock); }
 
             var encoderStatesTensor = new DenseTensor<float>(encoderHidden, encoderShape);
             var generatedIds = new List<long>(32) { BosTokenId };
@@ -172,12 +177,15 @@ namespace Whiteboard.App
                 };
 
                 long nextTokenId;
-                lock (_lock)
+                EnterLock(cancellationToken);
+                try
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (_disposed || _decoder == null)
                         return string.Empty;
 
-                    using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> decOut = _decoder.Run(decInputs))
+                    using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> decOut =
+                        RunSessionWithCancellation(_decoder, decInputs, cancellationToken))
                     {
                         Tensor<float> logits = decOut.First().AsTensor<float>();
                         int seqLen = logits.Dimensions[1];
@@ -199,6 +207,7 @@ namespace Whiteboard.App
                         nextTokenId = bestIdx;
                     }
                 }
+                finally { Monitor.Exit(_lock); }
 
                 generatedIds.Add(nextTokenId);
                 if (nextTokenId == EosTokenId)
@@ -210,6 +219,46 @@ namespace Whiteboard.App
             }
 
             return DecodeTokenIds(generatedIds);
+        }
+
+        private static IDisposableReadOnlyCollection<DisposableNamedOnnxValue> RunSessionWithCancellation(
+            InferenceSession session,
+            IReadOnlyCollection<NamedOnnxValue> inputs,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var runOptionsLock = new object();
+            bool runOptionsDisposed = false;
+            var options = new RunOptions();
+            try
+            {
+                using (cancellationToken.Register(() =>
+                {
+                    lock (runOptionsLock)
+                    {
+                        if (!runOptionsDisposed)
+                            options.Terminate = true;
+                    }
+                }))
+                {
+                    try
+                    {
+                        return session.Run(inputs, session.OutputMetadata.Keys.ToArray(), options);
+                    }
+                    catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(cancellationToken);
+                    }
+                }
+            }
+            finally
+            {
+                lock (runOptionsLock)
+                {
+                    runOptionsDisposed = true;
+                    options.Dispose();
+                }
+            }
         }
 
         private static bool IsTrailingRepetitionLoop(List<long> ids)
@@ -254,6 +303,8 @@ namespace Whiteboard.App
                 if (s?.Points == null) continue;
                 foreach (HandwritingPoint2D p in s.Points)
                 {
+                    if (double.IsNaN(p.X) || double.IsInfinity(p.X) || double.IsNaN(p.Y) || double.IsInfinity(p.Y))
+                        continue;
                     if (p.X < minX) minX = p.X;
                     if (p.X > maxX) maxX = p.X;
                     if (p.Y < minY) minY = p.Y;
@@ -287,53 +338,66 @@ namespace Whiteboard.App
                 contentW = rawW + padX * 2.0;
             }
 
-            // Render at clean high resolution before bicubic resize to 384x384
+            // Render at clean high resolution before bicubic resize to 384x384,
+            // scaling down below 1.0 when strokes span huge coordinates to prevent OOM.
+            double maxContentSide = Math.Max(contentW, contentH);
             double targetMaxSide = 560.0;
-            double scale = Math.Min(2.5, Math.Max(1.0, targetMaxSide / Math.Max(contentW, contentH)));
-            int bmpW = Math.Max(64, (int)Math.Ceiling(contentW * scale));
-            int bmpH = Math.Max(64, (int)Math.Ceiling(contentH * scale));
+            double scale = maxContentSide > MaxRenderBitmapSide
+                ? MaxRenderBitmapSide / maxContentSide
+                : Math.Min(2.5, Math.Max(1.0, targetMaxSide / maxContentSide));
+            int bmpW = Math.Max(64, Math.Min(MaxRenderBitmapSide, (int)Math.Ceiling(contentW * scale)));
+            int bmpH = Math.Max(64, Math.Min(MaxRenderBitmapSide, (int)Math.Ceiling(contentH * scale)));
 
             var bmp = new Bitmap(bmpW, bmpH, PixelFormat.Format24bppRgb);
-            using (Graphics g = Graphics.FromImage(bmp))
+            try
             {
-                g.Clear(Color.White);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.CompositingQuality = CompositingQuality.HighQuality;
-
-                // Pen thickness tuned to match natural stylus/blackboard ink weight
-                float penWidth = (float)Math.Max(3.2, Math.Min(8.5, Math.Min(bmpW, bmpH) * 0.022));
-                using (var pen = new Pen(Color.FromArgb(15, 23, 42), penWidth))
-                using (var dotBrush = new SolidBrush(Color.FromArgb(15, 23, 42)))
+                using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    pen.LineJoin = LineJoin.Round;
+                    g.Clear(Color.White);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.CompositingQuality = CompositingQuality.HighQuality;
 
-                    foreach (HandwritingStroke2D s in strokes)
+                    // Pen thickness tuned to match natural stylus/blackboard ink weight
+                    float penWidth = (float)Math.Max(3.2, Math.Min(8.5, Math.Min(bmpW, bmpH) * 0.022));
+                    using (var pen = new Pen(Color.FromArgb(15, 23, 42), penWidth))
+                    using (var dotBrush = new SolidBrush(Color.FromArgb(15, 23, 42)))
                     {
-                        if (s?.Points == null || s.Points.Count == 0) continue;
-                        if (s.Points.Count == 1)
-                        {
-                            float dx = (float)((s.Points[0].X - minX + padX) * scale);
-                            float dy = (float)((s.Points[0].Y - minY + padY) * scale);
-                            float r = Math.Max(2.2f, penWidth * 0.65f);
-                            g.FillEllipse(dotBrush, dx - r, dy - r, r * 2f, r * 2f);
-                            continue;
-                        }
+                        pen.StartCap = LineCap.Round;
+                        pen.EndCap = LineCap.Round;
+                        pen.LineJoin = LineJoin.Round;
 
-                        var pts = new PointF[s.Points.Count];
-                        for (int i = 0; i < s.Points.Count; i++)
+                        foreach (HandwritingStroke2D s in strokes)
                         {
-                            pts[i] = new PointF(
-                                (float)((s.Points[i].X - minX + padX) * scale),
-                                (float)((s.Points[i].Y - minY + padY) * scale));
+                            if (s?.Points == null || s.Points.Count == 0) continue;
+                            var validPts = new List<PointF>(s.Points.Count);
+                            for (int i = 0; i < s.Points.Count; i++)
+                            {
+                                HandwritingPoint2D pt = s.Points[i];
+                                if (double.IsNaN(pt.X) || double.IsInfinity(pt.X) || double.IsNaN(pt.Y) || double.IsInfinity(pt.Y))
+                                    continue;
+                                validPts.Add(new PointF(
+                                    (float)((pt.X - minX + padX) * scale),
+                                    (float)((pt.Y - minY + padY) * scale)));
+                            }
+                            if (validPts.Count == 0) continue;
+                            if (validPts.Count == 1)
+                            {
+                                float r = Math.Max(2.2f, penWidth * 0.65f);
+                                g.FillEllipse(dotBrush, validPts[0].X - r, validPts[0].Y - r, r * 2f, r * 2f);
+                                continue;
+                            }
+                            g.DrawLines(pen, validPts.ToArray());
                         }
-                        g.DrawLines(pen, pts);
                     }
                 }
-            }
 
-            return bmp;
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
         }
 
         private static float[] PreprocessBitmapToNchw(Bitmap source)
@@ -397,43 +461,70 @@ namespace Whiteboard.App
             }
         }
 
-        private bool EnsureSessionsLoaded()
+        private void EnterLock(CancellationToken cancellationToken)
+        {
+            while (!Monitor.TryEnter(_lock, 50))
+                cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        private bool EnsureSessionsLoaded(CancellationToken cancellationToken = default)
         {
             if (_isReady)
                 return true;
 
-            lock (_lock)
+            Task<bool> initialization;
+            EnterLock(cancellationToken);
+            try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_disposed) return false;
-                if (_isReady)
-                    return true;
-                if (_loadAttempted)
-                    return false;
-                _loadAttempted = true;
-
-                if (!IsModelAvailable)
-                    return false;
-
-                InferenceSession encoder = null;
-                InferenceSession decoder = null;
-                try
+                if (_isReady) return true;
+                if (!_loadAttempted)
                 {
-                    string[] vocab = LoadTokenizerVocab(Path.Combine(_modelDirectory, "tokenizer.json"));
-                    using (var options = new SessionOptions())
+                    _loadAttempted = true;
+                    if (!IsModelAvailable) return false;
+                    _sessionInitialization = Task.Run(InitializeSessions);
+                }
+                initialization = _sessionInitialization;
+            }
+            finally { Monitor.Exit(_lock); }
+
+            if (initialization == null) return false;
+            initialization.Wait(cancellationToken);
+            return initialization.GetAwaiter().GetResult();
+        }
+
+        private bool InitializeSessions()
+        {
+            InferenceSession encoder = null;
+            InferenceSession decoder = null;
+            try
+            {
+                string[] vocab = LoadTokenizerVocab(Path.Combine(_modelDirectory, "tokenizer.json"));
+                using (var options = new SessionOptions())
+                {
+                    options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
+                    options.IntraOpNumThreads = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
+                    options.InterOpNumThreads = 1;
+
+                    encoder = new InferenceSession(Path.Combine(_modelDirectory, "encoder_model.onnx"), options);
+                    decoder = new InferenceSession(Path.Combine(_modelDirectory, "decoder_model.onnx"), options);
+                }
+
+                string encIn = encoder.InputMetadata.Keys.First();
+                string decIds = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("input_ids", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? decoder.InputMetadata.Keys.First();
+                string decStates = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("encoder_hidden_states", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ?? decoder.InputMetadata.Keys.Last();
+
+                lock (_lock)
+                {
+                    if (_disposed)
                     {
-                        options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL;
-                        options.IntraOpNumThreads = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
-                        options.InterOpNumThreads = 1;
-
-                        encoder = new InferenceSession(Path.Combine(_modelDirectory, "encoder_model.onnx"), options);
-                        decoder = new InferenceSession(Path.Combine(_modelDirectory, "decoder_model.onnx"), options);
+                        try { encoder.Dispose(); } catch { }
+                        try { decoder.Dispose(); } catch { }
+                        return false;
                     }
-
-                    string encIn = encoder.InputMetadata.Keys.First();
-                    string decIds = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("input_ids", StringComparison.OrdinalIgnoreCase) >= 0)
-                        ?? decoder.InputMetadata.Keys.First();
-                    string decStates = decoder.InputMetadata.Keys.FirstOrDefault(k => k.IndexOf("encoder_hidden_states", StringComparison.OrdinalIgnoreCase) >= 0)
-                        ?? decoder.InputMetadata.Keys.Last();
 
                     _idToToken = vocab;
                     _encoder = encoder;
@@ -442,17 +533,15 @@ namespace Whiteboard.App
                     _decoderInputIdsName = decIds;
                     _decoderEncoderStatesName = decStates;
                     _isReady = true;
-
                     return true;
                 }
-                catch (Exception ex)
-                {
-                    LastError = ex.ToString();
-                    try { encoder?.Dispose(); } catch { }
-                    try { decoder?.Dispose(); } catch { }
-                    DisposeSessionsLocked();
-                    return false;
-                }
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.ToString();
+                try { encoder?.Dispose(); } catch { }
+                try { decoder?.Dispose(); } catch { }
+                return false;
             }
         }
 

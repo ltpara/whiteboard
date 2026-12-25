@@ -12,19 +12,24 @@ if (-not (Test-Path -LiteralPath $AppOutputDirectory -PathType Container)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($RuntimeDirectory)) {
-    $visualStudioRoot = Join-Path $env:ProgramFiles "Microsoft Visual Studio"
-    if (-not (Test-Path -LiteralPath $visualStudioRoot -PathType Container)) {
+    $visualStudioRoots = @(
+        (Join-Path $env:ProgramFiles "Microsoft Visual Studio"),
+        (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio")
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and (Test-Path -LiteralPath $_ -PathType Container) }
+    if ($visualStudioRoots.Count -eq 0) {
         throw "找不到 Visual Studio x64 C++ Redistributable 源目录。"
     }
     $candidates = @(
-        foreach ($instance in (Get-ChildItem -LiteralPath $visualStudioRoot -Directory -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
-            $redistRoot = Join-Path $instance.FullName "VC\Redist\MSVC"
-            foreach ($versionDirectory in (Get-ChildItem -LiteralPath $redistRoot -Directory -ErrorAction SilentlyContinue)) {
-                try { $runtimeVersion = [Version]$versionDirectory.Name }
-                catch { continue }
-                $x64Directory = Join-Path $versionDirectory.FullName "x64"
-                foreach ($crtDirectory in (Get-ChildItem -LiteralPath $x64Directory -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue)) {
-                    [pscustomobject]@{ Version = $runtimeVersion; Path = $crtDirectory.FullName }
+        foreach ($visualStudioRoot in $visualStudioRoots) {
+            foreach ($instance in (Get-ChildItem -LiteralPath $visualStudioRoot -Directory -Recurse -Depth 1 -ErrorAction SilentlyContinue)) {
+                $redistRoot = Join-Path $instance.FullName "VC\Redist\MSVC"
+                foreach ($versionDirectory in (Get-ChildItem -LiteralPath $redistRoot -Directory -ErrorAction SilentlyContinue)) {
+                    try { $runtimeVersion = [Version]$versionDirectory.Name }
+                    catch { continue }
+                    $x64Directory = Join-Path $versionDirectory.FullName "x64"
+                    foreach ($crtDirectory in (Get-ChildItem -LiteralPath $x64Directory -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue)) {
+                        [pscustomobject]@{ Version = $runtimeVersion; Path = $crtDirectory.FullName }
+                    }
                 }
             }
         })

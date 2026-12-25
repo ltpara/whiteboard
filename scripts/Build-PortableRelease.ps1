@@ -113,10 +113,16 @@ if (-not (Test-Path -LiteralPath $quickStartPath -PathType Leaf)) {
     throw "缺少快速开始文档：$quickStartPath"
 }
 
-$commit = (& git -C $repositoryRoot rev-parse --short HEAD 2>$null)
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($commit)) { $commit = "working-tree" }
+$commit = "working-tree"
+$gitCommand = Get-Command git -ErrorAction SilentlyContinue
+if ($gitCommand) {
+    $gitCommit = (& $gitCommand.Source -C $repositoryRoot rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($gitCommit)) {
+        $commit = $gitCommit.Trim()
+    }
+}
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$archivePath = Join-Path $OutputDirectory ("Whiteboard-win-x64-{0}-{1}.zip" -f $commit.Trim(), $timestamp)
+$archivePath = Join-Path $OutputDirectory ("Whiteboard-win-x64-{0}-{1}.zip" -f $commit, $timestamp)
 $stagingRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("Whiteboard-release-" + [Guid]::NewGuid().ToString("N"))
 $stagingFullPath = [System.IO.Path]::GetFullPath($stagingRoot)
 $temporaryRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
@@ -143,32 +149,49 @@ try {
     foreach ($documentName in @("快速开始.md", "版本记录.md", "AI教室模块集成.md")) {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot "docs\$documentName") -Destination $documentationDirectory
     }
-    Compress-Archive -Path (Join-Path $stagingFullPath "*") -DestinationPath $archivePath -CompressionLevel Optimal
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+    $stagedArchivePath = $archivePath + ".staging-" + [Guid]::NewGuid().ToString("N")
     try {
-        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $stagingFullPath,
+            $stagedArchivePath,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+        )
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($stagedArchivePath)
+        try {
+            $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+        }
+        finally {
+            $archive.Dispose()
+        }
+        $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
+            "TeachingBoard/TeachingBoard.Host.exe", "TeachingBoard/TutorHost/coreclr.dll", "TutorHost/coreclr.dll",
+            "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
+            "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
+            "onnxruntime.dll", "hf_tokenizers.dll", "sherpa-onnx-c-api.dll",
+            "runtimes/win-x64/native/avx2/llama.dll",
+            "Models/Translation/manifest.json", "Models/Translation/en-zh/onnx/encoder_model_quantized.onnx",
+            "Models/Translation/zh-en/onnx/encoder_model_quantized.onnx", "README.md", "快速开始.md",
+            "docs/AI教室模块集成.md") |
+            Where-Object { $entryNames -notcontains $_ }
+        if ($missingEntries.Count -gt 0) {
+            throw "便携包缺少必要文件：$($missingEntries -join ', ')"
+        }
+        & $frameworkSmokeTest --translation-model-smoke (Join-Path $stagingFullPath "Models\Translation")
+        if ($LASTEXITCODE -ne 0) { throw "The portable package model smoke test failed." }
+        if (Test-Path -LiteralPath $archivePath -PathType Leaf) {
+            Remove-Item -LiteralPath $archivePath -Force
+        }
+        Move-Item -LiteralPath $stagedArchivePath -Destination $archivePath
+        Write-Output "便携包已生成：$archivePath"
     }
     finally {
-        $archive.Dispose()
+        if (Test-Path -LiteralPath $stagedArchivePath -PathType Leaf) {
+            Remove-Item -LiteralPath $stagedArchivePath -Force -ErrorAction SilentlyContinue
+        }
     }
-    $missingEntries = @("Whiteboard.App.exe", "Whiteboard.App.exe.config", "Whiteboard.Core.dll",
-        "TeachingBoard/TeachingBoard.Host.exe", "TeachingBoard/TutorHost/coreclr.dll", "TutorHost/coreclr.dll",
-        "ClassroomAi.Core.dll", "ClassroomAi.Onnx.dll", "ClassroomAi.Sherpa.dll",
-        "ClassroomAi.Llm.dll", "ClassroomAi.Windows.dll", "ClassroomAi.SystemSpeech.dll",
-        "onnxruntime.dll", "hf_tokenizers.dll", "sherpa-onnx-c-api.dll",
-        "runtimes/win-x64/native/avx2/llama.dll",
-        "Models/Translation/manifest.json", "Models/Translation/en-zh/onnx/encoder_model_quantized.onnx",
-        "Models/Translation/zh-en/onnx/encoder_model_quantized.onnx", "README.md", "快速开始.md",
-        "docs/AI教室模块集成.md") |
-        Where-Object { $entryNames -notcontains $_ }
-    if ($missingEntries.Count -gt 0) {
-        Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
-        throw "便携包缺少必要文件：$($missingEntries -join ', ')"
-    }
-    & $frameworkSmokeTest --translation-model-smoke (Join-Path $stagingFullPath "Models\Translation")
-    if ($LASTEXITCODE -ne 0) { throw "The portable package model smoke test failed." }
-    Write-Output "便携包已生成：$archivePath"
 }
 finally {
     if (Test-Path -LiteralPath $stagingFullPath -PathType Container) {

@@ -507,8 +507,6 @@ namespace ClassroomAi.Onnx
             finally
             {
                 _workQueue.Release();
-                _workQueue.Dispose();
-                _disposeCts.Dispose();
             }
         }
 

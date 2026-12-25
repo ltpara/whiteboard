@@ -5,6 +5,7 @@ using ClassroomAi.Onnx;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -884,23 +885,77 @@ namespace ClassroomAi.Wpf
                 return;
             }
 
-            SessionStatusText.Text = "🎧 正在回放你的跟读原声…";
-            StartOperation(async () =>
+            Guid sessionId = _sessionId;
+            CancellationToken sessionToken = _sessionCancellation.Token;
+            StartOperation(() => PlayStudentPracticeAudioAsync(studentAudio, sessionId, sessionToken));
+        }
+
+        private async Task PlayStudentPracticeAudioAsync(AudioClip studentAudio, Guid sessionId, CancellationToken sessionToken)
+        {
+            if (_closing || !IsCurrentSession(sessionId)) return;
+
+            using (var speechCts = CancellationTokenSource.CreateLinkedTokenSource(sessionToken))
             {
+                _activeSpeechCancellation = speechCts;
+                _tutorReplyInProgress = true;
+                _playbackInterruptedByUser = false;
+                SetCaptureControlsEnabled(false);
+                ApplyRecordButtonVisual(RecordButtonVisualState.TutorSpeaking);
+                RecordButton.IsEnabled = true;
+                SessionStatusText.Text = "🎧 正在回放你的跟读原声，点击按钮可随时停止…";
                 try
                 {
-                    await _services.AudioPlayback.PlayAsync(studentAudio, _sessionCancellation.Token);
-                    if (!_closing)
-                        SessionStatusText.Text = "🎧 回放完成，点「🐢 听标准示范」或红/黄单词做听辨对比吧！";
+                    await _services.AudioPlayback.PlayAsync(studentAudio, speechCts.Token);
+                    if (!_closing && IsCurrentSession(sessionId))
+                    {
+                        if (_playbackInterruptedByUser)
+                        {
+                            ApplyRecordButtonVisual(RecordButtonVisualState.EchoGuard);
+                            RecordButton.IsEnabled = false;
+                            try { await Task.Delay(TimeSpan.FromMilliseconds(450), _sessionCancellation.Token); }
+                            catch (OperationCanceledException) { }
+                            if (!_closing && IsCurrentSession(sessionId))
+                                SessionStatusText.Text = "已停止回放，点击麦克风继续跟读或对话吧！";
+                        }
+                        else
+                        {
+                            SessionStatusText.Text = "🎧 回放完成，点「🐢 听标准示范」或红/黄单词做听辨对比吧！";
+                        }
+                    }
                 }
                 catch (OperationCanceledException)
                 {
+                    if (!_closing && IsCurrentSession(sessionId))
+                    {
+                        ApplyRecordButtonVisual(RecordButtonVisualState.EchoGuard);
+                        RecordButton.IsEnabled = false;
+                        try { await Task.Delay(TimeSpan.FromMilliseconds(450), _sessionCancellation.Token); }
+                        catch (OperationCanceledException) { }
+                        if (!_closing && IsCurrentSession(sessionId))
+                            SessionStatusText.Text = "已停止回放，点击麦克风继续跟读或对话吧！";
+                    }
                 }
                 catch (Exception ex)
                 {
                     ClassroomAiLog.Error("Failed to replay student practice audio.", ex);
+                    if (!_closing && IsCurrentSession(sessionId))
+                        SessionStatusText.Text = "回放录音失败，可稍后重试。";
                 }
-            });
+                finally
+                {
+                    if (ReferenceEquals(_activeSpeechCancellation, speechCts))
+                        _activeSpeechCancellation = null;
+                    _playbackTimer.Stop();
+                    _speechLevels = null;
+                    _tutorReplyInProgress = false;
+                    if (!_closing)
+                    {
+                        TutorAvatar.SetState(TutorAvatarState.Idle);
+                        if (!_processingTurn && IsCurrentSession(sessionId))
+                            RestoreRecordControls();
+                    }
+                }
+            }
         }
 
         private void RenderPronunciationPracticeTiles(PronunciationScoreSummary summary)

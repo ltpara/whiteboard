@@ -23,6 +23,7 @@ namespace Whiteboard.App
         private ITranslationService _translationService;
         private ITranslationService _marianPreviewService;
         private TranslationWindow _translationWindow;
+        private Task _translationWindowCleanupTask;
         private TranslationApiSettingsStore _translationApiSettings;
         private TutorProcessService _sharedLocalTutor;
         private ILocalSpeechSynthesisService _quickTranslateSpeech;
@@ -65,64 +66,102 @@ namespace Whiteboard.App
                 return;
             }
 
-            var window = new TranslationWindow(CreateTranslationWindowServices())
+            TranslationWindowServices services = null;
+            TranslationWindow window = null;
+            try
             {
-                Owner = this
-            };
-            _translationWindow = window;
-            window.Closed += (closedSender, closedArgs) =>
-            {
-                if (ReferenceEquals(_translationWindow, window))
-                    _translationWindow = null;
+                services = CreateTranslationWindowServices();
+                window = new TranslationWindow(services);
+                services = null; // Ownership transferred to TranslationWindow.
+                window.Closed += (closedSender, closedArgs) =>
+                {
+                    _translationWindowCleanupTask = ChainCleanupTask(_translationWindowCleanupTask, window.ShutdownCleanupTask);
+                    if (ReferenceEquals(_translationWindow, window))
+                        _translationWindow = null;
+                    RefreshAiCompanionOrbState();
+                    _sharedLocalTutor?.NotifyUiConsumersChanged();
+                };
+                window.Owner = this;
+                _translationWindow = window;
+                if (dockRight)
+                    window.SetDockMode(CompanionDockMode.DockedRight);
+                window.Show();
                 RefreshAiCompanionOrbState();
-                _sharedLocalTutor?.NotifyUiConsumersChanged();
-            };
-            if (dockRight)
-                window.SetDockMode(CompanionDockMode.DockedRight);
-            window.Show();
-            RefreshAiCompanionOrbState();
+            }
+            catch (Exception exception)
+            {
+                if (window != null)
+                {
+                    if (ReferenceEquals(_translationWindow, window))
+                        _translationWindow = null;
+                    try { window.Close(); }
+                    catch (Exception closeEx) { ApplicationLog.Error("Unable to close the failed translation window.", closeEx); }
+                    _translationWindowCleanupTask = ChainCleanupTask(_translationWindowCleanupTask, window.ShutdownCleanupTask);
+                }
+                else if (services != null)
+                {
+                    _translationWindowCleanupTask = ChainCleanupTask(_translationWindowCleanupTask, DisposeFailedTranslationServicesAsync(services));
+                }
+                ApplicationLog.Error("Unable to open the classroom translation window.", exception);
+                ResourceMessage("中英互译工具暂时无法启动。请检查翻译模型和音频设备状态。");
+            }
+        }
+
+        private static async Task DisposeFailedTranslationServicesAsync(TranslationWindowServices services)
+        {
+            try { await services.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception disposeEx) { ApplicationLog.Error("Unable to dispose translation window services after startup failure.", disposeEx); }
         }
 
         private TranslationWindowServices CreateTranslationWindowServices()
         {
-            ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out bool hasAnyAsr);
-            ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
-                out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
-                out bool hasDedicatedChineseSpeechModel);
-            var audioPlayback = new WindowsAudioPlaybackService();
+            WindowsAudioPlaybackService audioPlayback = null;
+            try
+            {
+                ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out bool hasAnyAsr);
+                ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
+                    out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+                    out bool hasDedicatedChineseSpeechModel);
+                audioPlayback = new WindowsAudioPlaybackService();
 
-            ITranslationService primaryTranslation = GetTranslationService();
-            bool useLiveMarianPreview = _marianPreviewService != null &&
-                HasMarianTranslationModels(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation"));
-            ITranslationService previewTranslation = useLiveMarianPreview
-                ? _marianPreviewService
-                : null;
+                ITranslationService primaryTranslation = GetTranslationService();
+                bool useLiveMarianPreview = _marianPreviewService != null &&
+                    HasMarianTranslationModels(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation"));
+                ITranslationService previewTranslation = useLiveMarianPreview
+                    ? _marianPreviewService
+                    : null;
 
-            return new TranslationWindowServices(
-                translation: primaryTranslation,
-                previewTranslation: previewTranslation,
-                speechRecognition: recognizer,
-                speechSynthesis: speechSynthesis,
-                audioPlayback: audioPlayback,
-                createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
-                    new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
-                resolveCaptureDeviceNumber: ResolveDefaultMicrophoneDeviceNumber,
-                hasSpeechRecognitionModel: hasAnyAsr,
-                hasSpeechSynthesis: hasEnglishSpeechVoice || hasNeuralSpeechModel || hasDedicatedChineseSpeechModel,
-                openSettings: OpenTranslationApiSettings,
-                describeBackend: DescribeTranslationBackend,
-                isOnlineEnabled: IsOnlineTranslationEnabled,
-                insertToWhiteboard: InsertBilingualCardToWhiteboard,
-                ownsVoiceServices: false,
-                ownsPlayback: true,
-                openTutorWindow: () => OpenTutorFromCompanion(dockRight: true),
-                sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
-                onMinimizedToOrb: RefreshAiCompanionOrbState,
-                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
-                setOnlineMode: SetOnlineModeEnabled,
-                enableLivePreviewTranslation: useLiveMarianPreview,
-                subscribeTranslationQueueState: handler => GetSharedTutorService().SubscribeTranslationQueueState(handler),
-                isTutorReplyActive: () => _tutorWindow?.IsTutorReplyInProgress == true);
+                return new TranslationWindowServices(
+                    translation: primaryTranslation,
+                    previewTranslation: previewTranslation,
+                    speechRecognition: recognizer,
+                    speechSynthesis: speechSynthesis,
+                    audioPlayback: audioPlayback,
+                    createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
+                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                    resolveCaptureDeviceNumber: ResolveDefaultMicrophoneDeviceNumber,
+                    hasSpeechRecognitionModel: hasAnyAsr,
+                    hasSpeechSynthesis: hasEnglishSpeechVoice || hasNeuralSpeechModel || hasDedicatedChineseSpeechModel,
+                    openSettings: OpenTranslationApiSettings,
+                    describeBackend: DescribeTranslationBackend,
+                    isOnlineEnabled: IsOnlineTranslationEnabled,
+                    insertToWhiteboard: InsertBilingualCardToWhiteboard,
+                    ownsVoiceServices: false,
+                    ownsPlayback: true,
+                    openTutorWindow: () => OpenTutorFromCompanion(dockRight: true),
+                    sendToTutorPractice: sentence => OpenTutorForPracticeSentence(sentence, dockRight: true),
+                    onMinimizedToOrb: RefreshAiCompanionOrbState,
+                    insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
+                    setOnlineMode: SetOnlineModeEnabled,
+                    enableLivePreviewTranslation: useLiveMarianPreview,
+                    subscribeTranslationQueueState: handler => GetSharedTutorService().SubscribeTranslationQueueState(handler),
+                    isTutorReplyActive: () => _tutorWindow?.IsTutorReplyInProgress == true);
+            }
+            catch
+            {
+                try { audioPlayback?.Dispose(); } catch { }
+                throw;
+            }
         }
 
         private static bool HasMarianTranslationModels(string directory)
@@ -351,10 +390,10 @@ namespace Whiteboard.App
                 return;
             }
 
-            _quickTranslateCts?.Cancel();
-            _quickTranslateCts?.Dispose();
+            CancellationTokenSource previousTranslateCts = _quickTranslateCts;
             var cts = new CancellationTokenSource();
             _quickTranslateCts = cts;
+            previousTranslateCts?.Cancel();
 
             _quickTranslateElementId = appendTarget?.Id;
             _quickTranslatePage = appendTarget != null ? ActivePage : null;
@@ -566,23 +605,42 @@ namespace Whiteboard.App
             return new BoardRichText { Paragraphs = paragraphs };
         }
 
+        private void CancelAllQuickSpeechPlayback()
+        {
+            CancellationTokenSource quickSpeak = _quickSpeakCts;
+            _quickSpeakCts = null;
+            CancellationTokenSource canvasSpeak = _canvasSpeakCts;
+            _canvasSpeakCts = null;
+
+            try { quickSpeak?.Cancel(); } catch { }
+            try { canvasSpeak?.Cancel(); } catch { }
+            try { _quickTranslatePlayback?.Stop(); } catch { }
+
+            if (QuickTranslateSpeakButton != null)
+                QuickTranslateSpeakButton.Content = "🔊 朗读";
+            if (CanvasQuickSpeakButton != null)
+            {
+                BoardElement selected = FindElement(_selectedElementId);
+                bool isImage = !CanTranslateElement(selected) && CanOcrImageElement(selected);
+                bool isFlashcard = !isImage && CanTranslateElement(selected) && WordFlashcardHelper.IsFlashcard(selected);
+                CanvasQuickSpeakButton.Content = isImage ? "🔊 识字朗读" : (isFlashcard ? "🔊 读单词" : "🔊 朗读");
+            }
+        }
+
         private async void QuickTranslateSpeak_Click(object sender, RoutedEventArgs e)
         {
             if (string.IsNullOrWhiteSpace(_quickTranslatedText)) return;
 
-            if (_quickTranslatePlayback != null && _quickTranslatePlayback.IsPlaying)
+            if (_quickSpeakCts != null)
             {
-                _quickSpeakCts?.Cancel();
-                _quickTranslatePlayback.Stop();
-                QuickTranslateSpeakButton.Content = "🔊 朗读";
+                CancelAllQuickSpeechPlayback();
                 return;
             }
 
             EnsureQuickSpeechServices();
             if (_quickTranslateSpeech == null || _quickTranslatePlayback == null) return;
 
-            _quickSpeakCts?.Cancel();
-            _quickSpeakCts?.Dispose();
+            CancelAllQuickSpeechPlayback();
             var cts = new CancellationTokenSource();
             _quickSpeakCts = cts;
             QuickTranslateSpeakButton.Content = "⏹ 停止";
@@ -598,14 +656,18 @@ namespace Whiteboard.App
             }
             catch (Exception ex)
             {
-                QuickTranslateStatusText.Text = "语音朗读失败：" + ex.Message;
+                if (ReferenceEquals(_quickSpeakCts, cts))
+                    QuickTranslateStatusText.Text = "语音朗读失败：" + ex.Message;
                 ApplicationLog.Error("Quick translation speech playback failed.", ex);
             }
             finally
             {
-                QuickTranslateSpeakButton.Content = "🔊 朗读";
                 if (ReferenceEquals(_quickSpeakCts, cts))
+                {
                     _quickSpeakCts = null;
+                    if (QuickTranslateSpeakButton != null)
+                        QuickTranslateSpeakButton.Content = "🔊 朗读";
+                }
                 cts.Dispose();
             }
         }
@@ -624,10 +686,10 @@ namespace Whiteboard.App
 
         private void DismissQuickTranslateCard()
         {
-            _quickTranslateCts?.Cancel();
-            _quickSpeakCts?.Cancel();
-            try { _quickTranslatePlayback?.Stop(); }
-            catch { }
+            CancellationTokenSource translateCts = _quickTranslateCts;
+            _quickTranslateCts = null;
+            try { translateCts?.Cancel(); } catch { }
+            CancelAllQuickSpeechPlayback();
             _quickTranslatedText = null;
             _quickTranslateElementId = null;
             _quickTranslatePage = null;
@@ -763,40 +825,52 @@ namespace Whiteboard.App
         {
             if (_translationService != null) return _translationService;
 
-            string translationModelDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation");
-            TranslationApiSettingsStore settingsStore = GetTranslationApiSettingsStore();
-            var onlineService = new OpenAiCompatibleTranslationService(() => settingsStore.Load());
-            TutorProcessService sharedQwen = GetSharedTutorService();
-            var marianService = new MarianTranslationService(new MarianTranslationOptions(translationModelDirectory));
-            _marianPreviewService = marianService;
+            OpenAiCompatibleTranslationService onlineService = null;
+            MarianTranslationService marianService = null;
+            try
+            {
+                string translationModelDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Models", "Translation");
+                TranslationApiSettingsStore settingsStore = GetTranslationApiSettingsStore();
+                onlineService = new OpenAiCompatibleTranslationService(() => settingsStore.Load());
+                TutorProcessService sharedQwen = GetSharedTutorService();
+                marianService = new MarianTranslationService(new MarianTranslationOptions(translationModelDirectory));
 
-            ClassroomPhraseCatalog phraseCatalog = LoadPhraseCatalogSafely(
-                Path.Combine(translationModelDirectory, "classroom-phrases.json"));
+                ClassroomPhraseCatalog phraseCatalog = LoadPhraseCatalogSafely(
+                    Path.Combine(translationModelDirectory, "classroom-phrases.json"));
 
-            _translationService = new FallbackTranslationService(
-                new[]
-                {
-                    new TranslationProviderStage(
-                        "在线 API",
-                        onlineService,
-                        isEnabled: () => onlineService.IsAvailable,
-                        owned: true),
-                    new TranslationProviderStage(
-                        "本地大模型",
-                        sharedQwen,
-                        isEnabled: () => sharedQwen.IsTranslationAvailable,
-                        owned: false),
-                    new TranslationProviderStage(
-                        "离线 Marian",
-                        marianService,
-                        isEnabled: () => HasMarianTranslationModels(translationModelDirectory),
-                        owned: true)
-                },
-                phraseCatalogProvider: () => phraseCatalog,
-                onFallback: (stageName, error) =>
-                    ApplicationLog.Error($"Translation provider '{stageName}' failed; falling back to next provider.", error));
+                var fallback = new FallbackTranslationService(
+                    new[]
+                    {
+                        new TranslationProviderStage(
+                            "在线 API",
+                            onlineService,
+                            isEnabled: () => onlineService.IsAvailable,
+                            owned: true),
+                        new TranslationProviderStage(
+                            "本地大模型",
+                            sharedQwen,
+                            isEnabled: () => sharedQwen.IsTranslationAvailable,
+                            owned: false),
+                        new TranslationProviderStage(
+                            "离线 Marian",
+                            marianService,
+                            isEnabled: () => HasMarianTranslationModels(translationModelDirectory),
+                            owned: true)
+                    },
+                    phraseCatalogProvider: () => phraseCatalog,
+                    onFallback: (stageName, error) =>
+                        ApplicationLog.Error($"Translation provider '{stageName}' failed; falling back to next provider.", error));
 
-            return _translationService;
+                _marianPreviewService = marianService;
+                _translationService = fallback;
+                return _translationService;
+            }
+            catch
+            {
+                try { onlineService?.Dispose(); } catch { }
+                try { marianService?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
+                throw;
+            }
         }
 
         private static ClassroomPhraseCatalog LoadPhraseCatalogSafely(string path)
@@ -823,17 +897,24 @@ namespace Whiteboard.App
         private Task ResetTranslationToolAfterTutorCleanup(Task tutorWindowCleanup)
         {
             DismissQuickTranslateCard();
+            CancelImageOcr();
 
             TranslationWindow window = _translationWindow;
             _translationWindow = null;
-            window?.Close();
+            if (window != null)
+            {
+                window.Close();
+                _translationWindowCleanupTask = ChainCleanupTask(_translationWindowCleanupTask, window.ShutdownCleanupTask);
+            }
+            Task translationWindowCleanup = _translationWindowCleanupTask ?? Task.CompletedTask;
+            Task windowCleanupBarrier = ChainCleanupTask(tutorWindowCleanup, translationWindowCleanup) ?? Task.CompletedTask;
 
             _marianPreviewService = null;
             ITranslationService service = _translationService;
             _translationService = null;
             Task translationCleanup = service == null
                 ? Task.CompletedTask
-                : DisposeTranslationServiceAsync(service);
+                : DisposeTranslationServiceAfterWindowsAsync(windowCleanupBarrier, service);
 
             _quickTranslateSpeech = null;
 
@@ -855,11 +936,25 @@ namespace Whiteboard.App
             try { _onnxMathFormulaRecognizer?.Dispose(); }
             catch { }
             _onnxMathFormulaRecognizer = null;
-            Task sharedAudioCleanup = DisposeSharedAudioServicesAsync(tutorWindowCleanup);
+            Task sharedAudioCleanup = DisposeSharedAudioServicesAsync(windowCleanupBarrier);
             Task sharedTutorCleanup = tutor == null
                 ? Task.CompletedTask
-                : DisposeSharedTutorAfterTutorWindowAsync(tutorWindowCleanup, tutor);
-            return Task.WhenAll(translationCleanup, sharedAudioCleanup, sharedTutorCleanup);
+                : DisposeSharedTutorAfterTutorWindowAsync(windowCleanupBarrier, tutor);
+            return Task.WhenAll(windowCleanupBarrier, translationCleanup, sharedAudioCleanup, sharedTutorCleanup);
+        }
+
+        private async Task DisposeTranslationServiceAfterWindowsAsync(Task windowCleanup, ITranslationService service)
+        {
+            if (windowCleanup != null)
+            {
+                try { await windowCleanup.ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    ApplicationLog.Error("Window cleanup failed before translation service release.", exception);
+                }
+            }
+
+            await DisposeTranslationServiceAsync(service).ConfigureAwait(false);
         }
 
         private async Task DisposeSharedTutorAfterTutorWindowAsync(Task tutorWindowCleanup, TutorProcessService tutor)

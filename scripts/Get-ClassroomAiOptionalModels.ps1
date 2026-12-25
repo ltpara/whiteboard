@@ -15,9 +15,9 @@ $buildDirectory = Join-Path $repositoryRoot ".build"
 if ([string]::IsNullOrWhiteSpace($CacheDirectory)) { $CacheDirectory = Join-Path $buildDirectory "ai-classroom-downloads" }
 if ([string]::IsNullOrWhiteSpace($ModelDirectory)) { $ModelDirectory = Join-Path $buildDirectory "Models\ClassroomAi" }
 if ([string]::IsNullOrWhiteSpace($PackageDirectory)) { $PackageDirectory = Join-Path $repositoryRoot "artifacts\ClassroomAi-Models" }
-$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory)
-$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory)
-$PackageDirectory = [System.IO.Path]::GetFullPath($PackageDirectory)
+$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory).TrimEnd('\')
+$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory).TrimEnd('\')
+$PackageDirectory = [System.IO.Path]::GetFullPath($PackageDirectory).TrimEnd('\')
 $packageWorkspace = $PackageDirectory + ".staging-" + [Guid]::NewGuid().ToString("N")
 $packageBackupDirectory = Join-Path $packageWorkspace "backup"
 $modelParentDirectory = Split-Path -Parent $ModelDirectory
@@ -105,7 +105,7 @@ function New-Manifest([string]$Directory, [string]$ModelId, [string]$Version, [s
 function Test-Manifest([string]$Directory) {
     $manifestPath = Join-Path $Directory "manifest.json"
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "缺少模型 manifest.json：$Directory" }
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.schemaVersion -ne 1 -or $manifest.files.Count -eq 0) { throw "模型 manifest 格式无效：$Directory" }
     $rootPrefix = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
     foreach ($asset in $manifest.files) {
@@ -120,6 +120,7 @@ function Test-Manifest([string]$Directory) {
 function Write-Package([string]$SourceRoot, [string]$OutputPath, [string[]]$Prefixes, [string[]]$Files) {
     Add-Type -AssemblyName System.IO.Compression
     $temporary = $OutputPath + ".staging-" + [Guid]::NewGuid().ToString("N")
+    $backup = $null
     $root = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\') + '\'
     New-Item -ItemType Directory -Path (Split-Path -Parent $OutputPath) -Force | Out-Null
     try {
@@ -166,7 +167,7 @@ function Write-Package([string]$SourceRoot, [string]$OutputPath, [string[]]$Pref
     }
     finally {
         if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary -Force }
-        if (Test-Path -LiteralPath $backup -PathType Leaf) { Remove-Item -LiteralPath $backup -Force }
+        if (-not [string]::IsNullOrEmpty($backup) -and (Test-Path -LiteralPath $backup -PathType Leaf)) { Remove-Item -LiteralPath $backup -Force }
     }
 }
 
@@ -179,7 +180,33 @@ if ($TutorOnly) {
         if ((Get-ChildItem -LiteralPath $tutorDirectory -Force | Where-Object { $_.Name -notin @($assets[3].Name, 'manifest.json') })) {
             throw "请指定单独的模型测试目录，以免影响已安装的外教模型。"
         }
-        if ($model -ne $destination) { Copy-Item -LiteralPath $model -Destination $destination }
+        if ($model -ne $destination) {
+            $stagedTutor = $destination + ".staging-" + [Guid]::NewGuid().ToString("N")
+            $tutorBackup = $destination + ".backup-" + [Guid]::NewGuid().ToString("N")
+            $tutorBackupCreated = $false
+            try {
+                Copy-Item -LiteralPath $model -Destination $stagedTutor -Force
+                if (Test-Path -LiteralPath $destination -PathType Leaf) {
+                    Move-Item -LiteralPath $destination -Destination $tutorBackup -Force
+                    $tutorBackupCreated = $true
+                }
+                Move-Item -LiteralPath $stagedTutor -Destination $destination -Force
+                if ($tutorBackupCreated) {
+                    try { Remove-Item -LiteralPath $tutorBackup -Force }
+                    catch { Write-Warning "新外教模型已部署，但旧备份未能删除：$tutorBackup" }
+                }
+            }
+            catch {
+                if ($tutorBackupCreated -and (Test-Path -LiteralPath $tutorBackup -PathType Leaf) -and
+                    -not (Test-Path -LiteralPath $destination)) {
+                    Move-Item -LiteralPath $tutorBackup -Destination $destination -Force
+                }
+                throw
+            }
+            finally {
+                if (Test-Path -LiteralPath $stagedTutor -PathType Leaf) { Remove-Item -LiteralPath $stagedTutor -Force }
+            }
+        }
         New-Manifest $tutorDirectory $tutorModelId $tutorRevision $assets[3].Url $tutorRevision "Apache-2.0"
     }
     Test-Manifest $tutorDirectory

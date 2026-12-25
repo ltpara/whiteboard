@@ -173,7 +173,7 @@ namespace ClassroomAi.Core.Conversation
                         }
                     }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     throw new TimeoutException(
                         $"Online reply hint API timed out after {effectiveTimeout.TotalSeconds:0.#} seconds.");
@@ -183,6 +183,7 @@ namespace ClassroomAi.Core.Conversation
 
         public static IReadOnlyList<string> ParseReplyHints(string rawContent)
         {
+            rawContent = TutorPromptPolicy.StripThinkBlocks(rawContent);
             if (string.IsNullOrWhiteSpace(rawContent)) return Array.Empty<string>();
 
             var results = new List<string>();
@@ -400,7 +401,7 @@ namespace ClassroomAi.Core.Conversation
                             return new TutorReply(request, fullText, stopwatch.Elapsed);
                         }
                     }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
                         throw new TimeoutException(
                             $"Online tutor API timed out after {effectiveTimeout.TotalSeconds:0.#} seconds.");
@@ -449,6 +450,7 @@ namespace ClassroomAi.Core.Conversation
             HttpResponseMessage response, IProgress<string> partialText, CancellationToken token)
         {
             var sb = new StringBuilder();
+            var thinkFilter = new TutorPromptPolicy.ThinkStreamFilter();
             var safeStream = partialText != null ? new K12ContentGuard.SafeStreamBuffer() : null;
             using (Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
             using (token.Register(() => { try { stream.Dispose(); } catch { } }))
@@ -456,6 +458,7 @@ namespace ClassroomAi.Core.Conversation
             {
                 try
                 {
+                    bool sawSseLine = false;
                     string line;
                     while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
                     {
@@ -463,10 +466,10 @@ namespace ClassroomAi.Core.Conversation
                         if (line.Length == 0) continue;
 
                         // Handle non-SSE JSON fallback if a gateway ignores stream=true.
-                        if (sb.Length == 0 && line.TrimStart().StartsWith("{", StringComparison.Ordinal))
+                        if (!sawSseLine && sb.Length == 0 && line.TrimStart().StartsWith("{", StringComparison.Ordinal))
                         {
                             string rest = await reader.ReadToEndAsync().ConfigureAwait(false);
-                            string single = ExtractAssistantContent(line + rest);
+                            string single = TutorPromptPolicy.StripThinkBlocks(ExtractAssistantContent(line + rest)).Trim();
                             if (!string.IsNullOrEmpty(single))
                             {
                                 sb.Append(single);
@@ -479,8 +482,15 @@ namespace ClassroomAi.Core.Conversation
                             break;
                         }
 
+                        if (line.StartsWith(":", StringComparison.Ordinal))
+                        {
+                            sawSseLine = true;
+                            continue;
+                        }
+
                         if (!line.StartsWith("data:", StringComparison.Ordinal))
                             continue;
+                        sawSseLine = true;
 
                         string data = line.Substring(5).Trim();
                         if (data.Length == 0) continue;
@@ -489,11 +499,15 @@ namespace ClassroomAi.Core.Conversation
                         string delta = TryExtractDeltaContent(data);
                         if (!string.IsNullOrEmpty(delta))
                         {
-                            sb.Append(delta);
-                            if (safeStream != null)
+                            string visible = thinkFilter.Push(delta);
+                            if (!string.IsNullOrEmpty(visible))
                             {
-                                foreach (string safeSegment in safeStream.Push(delta))
-                                    partialText.Report(safeSegment);
+                                sb.Append(visible);
+                                if (safeStream != null)
+                                {
+                                    foreach (string safeSegment in safeStream.Push(visible))
+                                        partialText.Report(safeSegment);
+                                }
                             }
                         }
                     }
@@ -506,6 +520,17 @@ namespace ClassroomAi.Core.Conversation
                 catch (Exception) when (token.IsCancellationRequested)
                 {
                     throw new OperationCanceledException(token);
+                }
+            }
+
+            string filterTail = thinkFilter.Flush();
+            if (!string.IsNullOrEmpty(filterTail))
+            {
+                sb.Append(filterTail);
+                if (safeStream != null)
+                {
+                    foreach (string safeSegment in safeStream.Push(filterTail))
+                        partialText.Report(safeSegment);
                 }
             }
 

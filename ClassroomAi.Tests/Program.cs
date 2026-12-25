@@ -100,6 +100,7 @@ internal static partial class Program
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
             await RunSystemSpeechDisposalTest();
+            await RunSystemSpeechCancellationRaceTest();
             await RunCancellationTest();
             await RunMissingModelTest();
             RunTutorModelSelectionTests();
@@ -893,6 +894,48 @@ internal static partial class Program
         Console.WriteLine("SAPI_DISPOSAL status=PASS");
     }
 
+    private static async Task RunSystemSpeechCancellationRaceTest()
+    {
+        var checkVoices = new SystemSpeechSynthesisService();
+        try
+        {
+            if (checkVoices.GetAvailableEnglishVoices().Count == 0)
+            {
+                Console.WriteLine("SAPI_CANCEL_RACE status=SKIP reason=no_english_voice");
+                return;
+            }
+        }
+        finally
+        {
+            await checkVoices.DisposeAsync();
+        }
+
+        var timeout = TimeSpan.FromSeconds(10);
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            using var cts = new CancellationTokenSource();
+            using var service = new SystemSpeechSynthesisService(new SystemSpeechSynthesisOptions(speedProvider: () =>
+            {
+                // Cancel inside SynthesizeCoreAsync right before SpeakAsync is queued.
+                cts.Cancel();
+                return 1.0f;
+            }));
+            bool canceled = false;
+            try
+            {
+                await service.SynthesizeAsync("The quick brown fox jumps over the lazy dog.", cts.Token).WaitAsync(timeout);
+            }
+            catch (OperationCanceledException)
+            {
+                canceled = true;
+            }
+            True(canceled, "SAPI synthesis canceled right before SpeakAsync must throw OperationCanceledException");
+            await service.DisposeAsync().WaitAsync(timeout);
+        }
+
+        Console.WriteLine("SAPI_CANCEL_RACE status=PASS");
+    }
+
     private static void RunCoreTests()
     {
         Equal(TranslationDirection.ChineseToEnglish,
@@ -929,6 +972,75 @@ internal static partial class Program
         Equal(sessionId, result.SessionId, "Session correlation");
         Equal(turnId, result.TurnId, "Turn correlation");
         Equal(12L, result.Revision, "Revision correlation");
+
+        // LanguageRoutingSpeechSynthesisService WAV chunk size overflow safety (chunkSize = int.MaxValue)
+        byte[] overflowWav = new byte[64];
+        Encoding.ASCII.GetBytes("RIFF").CopyTo(overflowWav, 0);
+        BitConverter.GetBytes(overflowWav.Length - 8).CopyTo(overflowWav, 4);
+        Encoding.ASCII.GetBytes("WAVE").CopyTo(overflowWav, 8);
+        Encoding.ASCII.GetBytes("JUNK").CopyTo(overflowWav, 12);
+        BitConverter.GetBytes(int.MaxValue).CopyTo(overflowWav, 16);
+        var overflowClip = new AudioClip(overflowWav, 16000, 1, 16, TimeSpan.FromMilliseconds(50));
+        AudioClip validClip = CreatePcm16Clip(16000, 1, i => (short)(Math.Sin(i * 0.1) * 3000));
+        using (var enStub = new FixedClipSpeechSynthesisService(overflowClip))
+        using (var zhStub = new FixedClipSpeechSynthesisService(validClip))
+        using (var router = new LanguageRoutingSpeechSynthesisService(enStub, zhStub))
+        {
+            SpeechSynthesisResult routed = router.SynthesizeAsync("Hello 你好", CancellationToken.None).GetAwaiter().GetResult();
+            True(routed != null && routed.Audio != null && routed.Audio.CopyWaveData().Length >= 44,
+                "WAV chunk int.MaxValue overflow must break safely instead of looping or throwing");
+        }
+
+        // ModelFileManifestValidator invalid path characters and trailing-slash cache key normalization
+        string manifestDir = CreateTemporaryDirectory();
+        try
+        {
+            ModelFileManifestValidator.ClearCache();
+            string dataFile = Path.Combine(manifestDir, "model.bin");
+            byte[] payload = Encoding.UTF8.GetBytes("hello-model");
+            File.WriteAllBytes(dataFile, payload);
+            string sha256;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                sha256 = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", string.Empty).ToLowerInvariant();
+
+            string validManifest = "{\"schemaVersion\":1,\"files\":[{\"path\":\"model.bin\",\"size\":" + payload.Length + ",\"sha256\":\"" + sha256 + "\"}]}";
+            string manifestPath = Path.Combine(manifestDir, "manifest.json");
+            File.WriteAllText(manifestPath, validManifest, Encoding.UTF8);
+
+            string dirWithSlash = manifestDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            ModelFileManifestValidator.ValidateDirectory(manifestDir);
+            ModelFileManifestValidator.ValidateDirectory(dirWithSlash);
+
+            // Rewrite manifest with invalid path characters (e.g. NUL / colon / pipe) and advance timestamp.
+            string invalidPathManifest = "{\"schemaVersion\":1,\"files\":[{\"path\":\"bad\\u0000:name|?.bin\",\"size\":1,\"sha256\":\"" + sha256 + "\"}]}";
+            File.WriteAllText(manifestPath, invalidPathManifest, Encoding.UTF8);
+            File.SetLastWriteTimeUtc(manifestPath, DateTime.UtcNow.AddSeconds(5));
+
+            bool slashFailed = false;
+            try { ModelFileManifestValidator.ValidateDirectory(dirWithSlash); }
+            catch (ModelResourceException) { slashFailed = true; }
+            True(slashFailed, "Invalid path in manifest must throw ModelResourceException");
+
+            bool bareFailed = false;
+            try { ModelFileManifestValidator.ValidateDirectory(manifestDir); }
+            catch (ModelResourceException) { bareFailed = true; }
+            True(bareFailed, "Normalized cache key must evict trailing-slash and bare directory entries together");
+        }
+        finally
+        {
+            ModelFileManifestValidator.ClearCache();
+            Directory.Delete(manifestDir, true);
+        }
+    }
+
+    private sealed class FixedClipSpeechSynthesisService : ILocalSpeechSynthesisService
+    {
+        private readonly AudioClip _clip;
+        public FixedClipSpeechSynthesisService(AudioClip clip) => _clip = clip;
+        public Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken cancellationToken) =>
+            Task.FromResult(new SpeechSynthesisResult(_clip, text, TimeSpan.FromMilliseconds(5)));
+        public void Dispose() { }
+        public Task DisposeAsync() => Task.CompletedTask;
     }
 
     private static void RunPlanBUpgradeTests()
@@ -2112,6 +2224,37 @@ internal static partial class Program
         True(pauseSummary.FluencyScore < stdSummary.FluencyScore - 10.0,
             $"Expected long pause to lower fluency ({pauseSummary.FluencyScore:F1} vs {stdSummary.FluencyScore:F1})");
 
+        // 2e. CTC bounds validation (null logits, invalid dims, out-of-range blank, short/overflowing buffer)
+        bool threwNullLogits = false;
+        try { CtcGopScorer.ScoreFromLogits(null, 4, vocabSize, 0, vocab, refWords, "", TimeSpan.Zero); }
+        catch (ArgumentNullException) { threwNullLogits = true; }
+        True(threwNullLogits, "ScoreFromLogits must reject null logits with ArgumentNullException");
+
+        PronunciationScoreSummary zeroDimSummary = CtcGopScorer.ScoreFromLogits(
+            Array.Empty<float>(), 0, vocabSize, 0, vocab, refWords, "", TimeSpan.Zero);
+        Equal(0, zeroDimSummary.Words.Count, "ScoreFromLogits with frameCount <= 0 must return empty summary");
+        PronunciationScoreSummary zeroVocabSummary = CtcGopScorer.ScoreFromLogits(
+            Array.Empty<float>(), 4, 0, 0, vocab, refWords, "", TimeSpan.Zero);
+        Equal(0, zeroVocabSummary.Words.Count, "ScoreFromLogits with vocabSize <= 0 must return empty summary");
+
+        foreach (int badBlank in new[] { -1, vocabSize })
+        {
+            bool threwBlank = false;
+            try { CtcGopScorer.ScoreFromLogits(stdLogits, stdLogits.Length / vocabSize, vocabSize, badBlank, vocab, refWords, "", TimeSpan.Zero); }
+            catch (ArgumentOutOfRangeException) { threwBlank = true; }
+            True(threwBlank, "ScoreFromLogits must reject out-of-range blankTokenId " + badBlank);
+        }
+
+        bool threwShortBuffer = false;
+        try { CtcGopScorer.ScoreFromLogits(new float[vocabSize], 2, vocabSize, 0, vocab, refWords, "", TimeSpan.Zero); }
+        catch (ArgumentException) { threwShortBuffer = true; }
+        True(threwShortBuffer, "ScoreFromLogits must reject logits shorter than frameCount * vocabSize");
+
+        bool threwOverflowBuffer = false;
+        try { CtcGopScorer.ScoreFromLogits(new float[4], 100000, 100000, 0, vocab, refWords, "", TimeSpan.Zero); }
+        catch (ArgumentException) { threwOverflowBuffer = true; }
+        True(threwOverflowBuffer, "ScoreFromLogits must catch int-overflowing frameCount * vocabSize via long arithmetic");
+
         // 3. Azure REST JSON parser verification
         string azureJson = @"{
           ""RecognitionStatus"": ""Success"",
@@ -2157,6 +2300,25 @@ internal static partial class Program
             azureReq, "{invalid json", TimeSpan.Zero);
         Equal(PronunciationAssessmentStatus.AlignmentUnavailable, badJsonAzure.Status,
             "Malformed Azure JSON must degrade cleanly without throwing");
+
+        // 3b. Azure word boundary matching: "a" must match standalone "a" (index 5), not 'a' inside "am" (index 2)
+        string azureBoundaryJson = @"{
+          ""RecognitionStatus"": ""Success"",
+          ""NBest"": [{
+            ""PronunciationAssessment"": { ""AccuracyScore"": 90, ""FluencyScore"": 90, ""CompletenessScore"": 100, ""PronScore"": 90 },
+            ""Words"": [
+              { ""Word"": ""I"", ""PronunciationAssessment"": { ""AccuracyScore"": 95, ""ErrorType"": ""None"" } },
+              { ""Word"": ""a"", ""PronunciationAssessment"": { ""AccuracyScore"": 88, ""ErrorType"": ""None"" } },
+              { ""Word"": ""student"", ""PronunciationAssessment"": { ""AccuracyScore"": 92, ""ErrorType"": ""None"" } }
+            ]
+          }]
+        }";
+        var azureBoundaryReq = new PronunciationAssessmentRequest("I am a student.", dummyClip, dummyQ, Guid.NewGuid(), Guid.NewGuid());
+        PronunciationAssessmentResult azureBoundaryRes = AzurePronunciationAssessmentService.ParseAzureResponse(
+            azureBoundaryReq, azureBoundaryJson, TimeSpan.FromMilliseconds(50));
+        Equal(3, azureBoundaryRes.Feedback.Count, "Azure word boundary test expected 3 feedbacks");
+        Equal(5, azureBoundaryRes.Feedback[1].StartIndex, "Azure word 'a' must match whole word at index 5, not inside 'am'");
+        Equal(7, azureBoundaryRes.Feedback[2].StartIndex, "Azure word 'student' must match at index 7");
 
         // 4. FallbackPronunciationAssessmentService: primary error falls back; AudioRejected is preserved
         bool failureNotified = false;

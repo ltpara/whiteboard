@@ -522,7 +522,9 @@ namespace SolidGeometry.Core.Models
             if (rows < 1 || rows > 5) throw new ArgumentOutOfRangeException(nameof(rows));
             if (layers < 1 || layers > 5) throw new ArgumentOutOfRangeException(nameof(layers));
             int oldColumns = StackColumns, oldRows = StackRows, oldLayers = StackLayers;
-            if (SectionMode == SolidSectionMode.Arbitrary && TryGetSectionPlane(out Vec3 normal, out double baseOffset))
+            if (Kind == SolidGeometryKind.StackedCubes &&
+                SectionMode == SolidSectionMode.Arbitrary &&
+                TryGetSectionPlane(out Vec3 normal, out double baseOffset))
             {
                 double oldSupport = Math.Abs(normal.X) * oldColumns * 0.5 + Math.Abs(normal.Y) * oldRows * 0.5 + Math.Abs(normal.Z) * oldLayers * 0.5;
                 double newSupport = Math.Abs(normal.X) * columns * 0.5 + Math.Abs(normal.Y) * rows * 0.5 + Math.Abs(normal.Z) * layers * 0.5;
@@ -530,6 +532,7 @@ namespace SolidGeometry.Core.Models
                 {
                     double margin = Math.Min(0.12, newSupport * 0.08);
                     double currentOffset = baseOffset + SectionNormalOffset;
+                    SectionPlaneNormal = new[] { normal.X, normal.Y, normal.Z };
                     SectionPlaneBaseOffset = Clamp((currentOffset / oldSupport) * newSupport,
                         -newSupport + margin, newSupport - margin);
                     SectionNormalOffset = 0;
@@ -663,8 +666,11 @@ namespace SolidGeometry.Core.Models
 
         public static double NormalizeAngle360(double value)
         {
+            if (!IsFinite(value)) return 0.0;
             value %= 360.0;
-            return value < 0 ? value + 360.0 : value;
+            if (value < 0) value += 360.0;
+            if (value >= 360.0) value = 0.0;
+            return value;
         }
 
         public static double Clamp(double value, double min, double max) => Math.Max(min, Math.Min(max, value));

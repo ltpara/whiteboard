@@ -42,7 +42,19 @@ namespace Whiteboard.App
         private string _suggestedCorrectedSource;
         private static readonly RuleBasedGrammarFeedbackService SourceGrammarChecker = new RuleBasedGrammarFeedbackService();
         private readonly List<TranslationHistoryItem> _historyItems = new List<TranslationHistoryItem>();
+        private readonly List<Task> _activeTasks = new List<Task>();
+        private Task _cleanupTask;
         private IDisposable _translationQueueSubscription;
+
+        public Task ShutdownCleanupTask => _cleanupTask ?? Task.CompletedTask;
+
+        private void TrackActiveTask(Task task)
+        {
+            if (task == null || task.IsCompleted) return;
+            _activeTasks.RemoveAll(t => t == null || t.IsCompleted);
+            if (!_activeTasks.Contains(task))
+                _activeTasks.Add(task);
+        }
 
         internal sealed class TranslationHistoryItem
         {
@@ -413,7 +425,14 @@ namespace Whiteboard.App
 
         internal Task TranslateCurrentAsync() => TranslateCurrentAsync(triggerAutoSpeak: false);
 
-        private async Task TranslateCurrentAsync(bool triggerAutoSpeak)
+        private Task TranslateCurrentAsync(bool triggerAutoSpeak)
+        {
+            Task task = TranslateCurrentCoreAsync(triggerAutoSpeak);
+            TrackActiveTask(task);
+            return task;
+        }
+
+        private async Task TranslateCurrentCoreAsync(bool triggerAutoSpeak)
         {
             if (_closing || string.IsNullOrWhiteSpace(InputText.Text)) return;
             if (_isImeComposing)
@@ -962,7 +981,7 @@ namespace Whiteboard.App
             IDisposable queueSubscription = _translationQueueSubscription;
             _translationQueueSubscription = null;
             try { queueSubscription?.Dispose(); } catch { }
-            DisposeVoiceFeatures();
+            _cleanupTask ??= DisposeVoiceFeaturesAsync();
             TextCompositionManager.RemovePreviewTextInputStartHandler(InputText, InputText_PreviewTextInputStart);
             TextCompositionManager.RemovePreviewTextInputUpdateHandler(InputText, InputText_PreviewTextInputUpdate);
             TextCompositionManager.RemovePreviewTextInputHandler(InputText, InputText_PreviewTextInput);

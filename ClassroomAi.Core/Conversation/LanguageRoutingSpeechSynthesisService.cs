@@ -219,26 +219,32 @@ namespace ClassroomAi.Core.Conversation
             int dataOffset = -1;
             int dataSize = 0;
 
-            int pos = 12;
+            long pos = 12;
             while (pos + 8 <= raw.Length)
             {
-                string chunkId = Encoding.ASCII.GetString(raw, pos, 4);
-                int chunkSize = BitConverter.ToInt32(raw, pos + 4);
-                if (chunkSize < 0) break;
-                int payload = pos + 8;
-                if (chunkId == "fmt " && payload + 16 <= raw.Length)
+                int posInt = (int)pos;
+                string chunkId = Encoding.ASCII.GetString(raw, posInt, 4);
+                int chunkSize = BitConverter.ToInt32(raw, posInt + 4);
+                long payload = pos + 8L;
+                if (chunkSize < 0 || payload + (long)chunkSize > raw.Length)
+                    break;
+                if (chunkId == "fmt " && chunkSize >= 16)
                 {
-                    channels = Math.Max(1, (int)BitConverter.ToInt16(raw, payload + 2));
-                    sampleRate = BitConverter.ToInt32(raw, payload + 4);
-                    bitsPerSample = BitConverter.ToInt16(raw, payload + 14);
+                    int payloadInt = (int)payload;
+                    channels = Math.Max(1, (int)BitConverter.ToInt16(raw, payloadInt + 2));
+                    sampleRate = BitConverter.ToInt32(raw, payloadInt + 4);
+                    bitsPerSample = BitConverter.ToInt16(raw, payloadInt + 14);
                 }
                 else if (chunkId == "data")
                 {
-                    dataOffset = payload;
-                    dataSize = Math.Min(chunkSize, raw.Length - payload);
+                    dataOffset = (int)payload;
+                    dataSize = chunkSize;
                     break;
                 }
-                pos = payload + chunkSize + (chunkSize % 2);
+                long nextPos = payload + (long)chunkSize + (chunkSize & 1);
+                if (nextPos <= pos || nextPos > raw.Length)
+                    break;
+                pos = nextPos;
             }
 
             if (dataOffset < 0 || dataSize <= 0 || bitsPerSample != 16)

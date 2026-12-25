@@ -78,4 +78,10 @@ namespace ClassroomAi.Wpf
         TutorDictionaryEntry LookupWord(string word);
         void AppendOfflineSpellingCorrections(string sourceText, List<GrammarCorrection> targetCorrections);
     }
+
+    /// <summary>Optional sentence context for ambiguous inflected words.</summary>
+    public interface IContextualTutorDictionaryProvider : ITutorDictionaryProvider
+    {
+        TutorDictionaryEntry LookupWord(string word, string sourceText, int wordStartIndex = -1);
+    }
 }

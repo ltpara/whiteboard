@@ -126,6 +126,7 @@ namespace FunctionGraph.Wpf
 
         public void LoadFormula(string expression, bool autoPlot = true)
         {
+            CancelPendingRecognition();
             FunctionRecognitionCandidate candidate = BuildCandidateFromExpression(expression);
             if (candidate == null) return;
             PresentCandidate(candidate, "已转写标准印刷体");
@@ -136,6 +137,10 @@ namespace FunctionGraph.Wpf
         public void LoadCurveState(FunctionCurveState curveState, FunctionViewportState viewportOverride = null)
         {
             if (curveState == null) return;
+            CancelPendingRecognition();
+            _selectedGalleryExpr = null;
+            UpdateGallerySelectionVisuals();
+            _plotCanvas.IsCurveEditMode = false;
             FunctionCurveState clone = curveState.Clone();
             _curves.Clear();
             _curves.Add(clone);
@@ -529,6 +534,7 @@ namespace FunctionGraph.Wpf
                 Button tile = BuildIconOnlyGalleryTile(item.TooltipTitle, item.IconCurvePath);
                 tile.Click += (s, e) =>
                 {
+                    CancelPendingRecognition();
                     _selectedGalleryExpr = expr;
                     UpdateGallerySelectionVisuals();
                     FunctionRecognitionCandidate cand = BuildCandidateFromExpression(expr);
@@ -851,7 +857,7 @@ namespace FunctionGraph.Wpf
             {
                 _inkPlaceholderText.Visibility = Visibility.Collapsed;
                 _recognitionStatusText.Text = "正在等待书写完成并自动识别…";
-                _autoRecognizeTimer.Stop();
+                CancelPendingRecognition();
                 _autoRecognizeTimer.Start();
             };
             inkOverlay.Children.Add(_inkCanvas);
@@ -1135,7 +1141,7 @@ namespace FunctionGraph.Wpf
             }
         }
 
-        private void OnWorkspaceUnloaded(object sender, RoutedEventArgs e)
+        private void CancelPendingRecognition()
         {
             _autoRecognizeTimer.Stop();
             CancellationTokenSource existing = _recognizeCts;
@@ -1147,6 +1153,11 @@ namespace FunctionGraph.Wpf
             }
         }
 
+        private void OnWorkspaceUnloaded(object sender, RoutedEventArgs e)
+        {
+            CancelPendingRecognition();
+        }
+
         private void OnAutoRecognizeTick(object sender, EventArgs e)
         {
             _autoRecognizeTimer.Stop();
@@ -1155,14 +1166,7 @@ namespace FunctionGraph.Wpf
 
         private async void TriggerHandwritingRecognitionAsync()
         {
-            _autoRecognizeTimer.Stop();
-            CancellationTokenSource previous = _recognizeCts;
-            _recognizeCts = null;
-            if (previous != null)
-            {
-                try { previous.Cancel(); }
-                catch { }
-            }
+            CancelPendingRecognition();
 
             List<HandwritingStroke2D> strokes = ExtractHandwritingStrokes();
             if (strokes.Count == 0)
@@ -1277,6 +1281,7 @@ namespace FunctionGraph.Wpf
             FunctionRecognitionCandidate direct = BuildCandidateFromExpression(raw);
             if (direct != null)
             {
+                CancelPendingRecognition();
                 _selectedGalleryExpr = null;
                 UpdateGallerySelectionVisuals();
                 PresentCandidate(direct, "已应用表达式并绘图");
@@ -1294,15 +1299,14 @@ namespace FunctionGraph.Wpf
             if (_inkCanvas.Strokes.Count > 0)
             {
                 _inkCanvas.Strokes.RemoveAt(_inkCanvas.Strokes.Count - 1);
+                CancelPendingRecognition();
                 if (_inkCanvas.Strokes.Count == 0)
                 {
-                    _autoRecognizeTimer.Stop();
                     _inkPlaceholderText.Visibility = Visibility.Visible;
                     _recognitionStatusText.Text = "写完停笔自动转写并直接绘图";
                 }
                 else
                 {
-                    _autoRecognizeTimer.Stop();
                     _autoRecognizeTimer.Start();
                 }
             }
@@ -1310,7 +1314,7 @@ namespace FunctionGraph.Wpf
 
         private void ClearInkCanvas()
         {
-            _autoRecognizeTimer.Stop();
+            CancelPendingRecognition();
             _inkCanvas.Strokes.Clear();
             _inkPlaceholderText.Visibility = Visibility.Visible;
             _candidateChipsPanel.Children.Clear();
@@ -1665,7 +1669,8 @@ namespace FunctionGraph.Wpf
                 if (_suppressSliderEvents || _activeCurve == null) return;
                 double v = Math.Round(e.NewValue / step) * step;
                 if (Math.Abs(v) < 1e-6) v = 0;
-                _activeCurve.SetParamExpanding(pName, v);
+                v = Math.Max(spec.Minimum, Math.Min(spec.Maximum, v));
+                _activeCurve.SetParam(pName, v);
                 SetParameterValueBoxText(valueBox, FormatParamValue(pName, v));
                 UpdateLiveCurveVisuals();
             };

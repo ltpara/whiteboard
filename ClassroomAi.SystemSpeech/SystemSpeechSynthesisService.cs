@@ -115,18 +115,48 @@ namespace ClassroomAi.SystemSpeech
                 };
                 synthesizer.SpeakCompleted += handler;
 
+                object cancelGate = new object();
+                bool speakStarted = false;
+                bool canceled = false;
+
                 try
                 {
                     using (cancellationToken.Register(() =>
                     {
-                        try { synthesizer.SpeakAsyncCancelAll(); }
-                        catch (ObjectDisposedException) { }
+                        bool shouldCancelNow;
+                        lock (cancelGate)
+                        {
+                            canceled = true;
+                            shouldCancelNow = speakStarted;
+                        }
+                        if (shouldCancelNow)
+                        {
+                            try { synthesizer.SpeakAsyncCancelAll(); }
+                            catch (ObjectDisposedException) { }
+                        }
                     }))
                     {
-                        if (mixedPrompt != null)
-                            synthesizer.SpeakAsync(mixedPrompt);
-                        else
-                            synthesizer.SpeakAsync(text);
+                        bool canceledDuringStart;
+                        lock (cancelGate)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (canceled)
+                                throw new OperationCanceledException(cancellationToken);
+
+                            if (mixedPrompt != null)
+                                synthesizer.SpeakAsync(mixedPrompt);
+                            else
+                                synthesizer.SpeakAsync(text);
+                            speakStarted = true;
+                            canceledDuringStart = canceled || cancellationToken.IsCancellationRequested;
+                        }
+
+                        if (canceledDuringStart)
+                        {
+                            try { synthesizer.SpeakAsyncCancelAll(); }
+                            catch (ObjectDisposedException) { }
+                        }
+
                         Exception error = await completed.Task.ConfigureAwait(false);
                         cancellationToken.ThrowIfCancellationRequested();
                         if (error != null)

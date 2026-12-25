@@ -112,8 +112,10 @@ namespace FunctionGraph.Wpf
                 if (!value)
                 {
                     _activeDragSession = null;
+                    _isPanning = false;
                     _hoveredHandle = CurveDragHandleKind.None;
                     _isHoveringCurve = false;
+                    if (IsMouseCaptured) ReleaseMouseCapture();
                     Cursor = Cursors.Hand;
                 }
                 else
@@ -159,6 +161,12 @@ namespace FunctionGraph.Wpf
 
         public void SetCurves(IEnumerable<FunctionCurveState> curves, string activeCurveId = null)
         {
+            _activeDragSession = null;
+            _isPanning = false;
+            _hoveredHandle = CurveDragHandleKind.None;
+            _isHoveringCurve = false;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            Cursor = _isCurveEditMode ? Cursors.Arrow : Cursors.Hand;
             _curves.Clear();
             if (curves != null)
                 _curves.AddRange(curves.Where(c => c != null));
@@ -893,16 +901,22 @@ namespace FunctionGraph.Wpf
             if (_activeDragSession != null)
             {
                 _activeDragSession = null;
+                _isPanning = false;
                 if (IsMouseCaptured) ReleaseMouseCapture();
                 InvalidateVisual();
                 e.Handled = true;
                 return;
             }
 
-            if (!_isPanning) return;
-            _isPanning = false;
+            if (_isPanning)
+            {
+                _isPanning = false;
+                if (IsMouseCaptured) ReleaseMouseCapture();
+                e.Handled = true;
+                return;
+            }
+
             if (IsMouseCaptured) ReleaseMouseCapture();
-            e.Handled = true;
         }
 
         private void OnLostMouseCapture(object sender, MouseEventArgs e)

@@ -45,6 +45,8 @@ namespace FunctionGraph.Core.Tests
             FrequencyAndLargeCoefficientDragsStayInRange();
             Console.WriteLine("12. SymbolicClassificationAsinLgPrecisionAndGeneralDrag...");
             SymbolicClassificationAsinLgPrecisionAndGeneralDrag();
+            Console.WriteLine("13. CodeReviewRegressionFixes...");
+            CodeReviewRegressionFixes();
 
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
@@ -561,6 +563,129 @@ namespace FunctionGraph.Core.Tests
             Assert(FunctionCurveDragEngine.ApplyDrag(negPow, negPowDrag, 0.0, 2.0), "Dragging x^-2 vertically should add constant.");
             AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(negPow, 1.0), 3.0, "x^-2 + 2 at x=1");
             Assert(negPow.TemplateExpression == "x^-2+2", "x^-2 vertical drag corrupted exponent: " + negPow.TemplateExpression);
+        }
+
+        private static void CodeReviewRegressionFixes()
+        {
+            // [H2] Unexpanded scientific literal must never be corrupted by general parameter substitution (normal & fallback)
+            FunctionCurveState sciWithParam = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(1e-300*x)+cos(1e-300*x)+a");
+            sciWithParam.SetParam("a", 2.0);
+            string sciWithParamPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(sciWithParam);
+            Assert(sciWithParamPrinted.Contains("1e-300") && !sciWithParamPrinted.Contains("(e-300"),
+                "Scientific literal was corrupted during parameter substitution: " + sciWithParamPrinted);
+            Assert(MathFunctionExpression.TryParse(sciWithParamPrinted, out MathFunctionExpression sciWithParamParsed),
+                "Formatted scientific+param formula failed to parse: " + sciWithParamPrinted);
+            AssertNear(sciWithParamParsed.Evaluate(1.5), FunctionFamilyAnalyzer.EvaluateCurve(sciWithParam, 1.5),
+                "Scientific+param formatted formula evaluation mismatch");
+
+            // Fallback path when pretty.Length exceeds MaximumLength (512): expanded 1e-240*2 + 6*a is 511 chars, spacing '+' pushes > 512
+            FunctionCurveState sciFallback = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(1e-240*x)+cos(1e-240*x)+a+a+a+a+a+a");
+            sciFallback.SetParam("a", 3.0);
+            string sciFallbackPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(sciFallback);
+            Assert(sciFallbackPrinted.Contains("1e-240") && !sciFallbackPrinted.Contains("(e-240"),
+                "Scientific literal was corrupted in MaximumLength fallback path: " + sciFallbackPrinted);
+            Assert(MathFunctionExpression.TryParse(sciFallbackPrinted, out MathFunctionExpression sciFallbackParsed),
+                "Fallback scientific formula failed to parse: " + sciFallbackPrinted);
+            AssertNear(sciFallbackParsed.Evaluate(1.5), FunctionFamilyAnalyzer.EvaluateCurve(sciFallback, 1.5),
+                "Fallback scientific formula evaluation mismatch");
+
+            // [H13] Small trig frequencies |w| < 0.05 preserved (only |w| < 1e-6 falls back to 1.0)
+            FunctionCurveState smallFreq1 = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(0.01x)");
+            Assert(smallFreq1.Family == FunctionFamily.Trigonometric, "sin(0.01x) should be Trigonometric.");
+            AssertNear(smallFreq1.GetParam("w"), 0.01, "sin(0.01x) frequency preserved");
+            FunctionParameterSpec wSpec1 = smallFreq1.Parameters.First(p => p.Name == "w");
+            Assert(wSpec1.Minimum > 0 && wSpec1.Minimum <= 0.01 && wSpec1.Maximum >= 0.01,
+                $"sin(0.01x) w range invalid: [{wSpec1.Minimum}, {wSpec1.Maximum}]");
+
+            FunctionCurveState smallFreq2 = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(1e-3*x)");
+            Assert(smallFreq2.Family == FunctionFamily.Trigonometric, "sin(1e-3*x) should be Trigonometric.");
+            AssertNear(smallFreq2.GetParam("w"), 0.001, "sin(1e-3*x) frequency preserved");
+            FunctionParameterSpec wSpec2 = smallFreq2.Parameters.First(p => p.Name == "w");
+            Assert(wSpec2.Minimum > 0 && wSpec2.Minimum <= 0.001 && wSpec2.Maximum >= 0.001,
+                $"sin(1e-3*x) w range invalid: [{wSpec2.Minimum}, {wSpec2.Maximum}]");
+
+            FunctionCurveState zeroFreq = FunctionFamilyAnalyzer.BuildTrigonometricCurve("sin", 1.0, 0.0, 0.0, 0.0);
+            AssertNear(zeroFreq.GetParam("w"), 1.0, "Zero frequency falls back to 1.0");
+
+            // [H14] Implicit-multiplication general parameters substitute cleanly without corrupting functions/digits
+            FunctionCurveState impPow = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = ax^4");
+            impPow.SetParam("a", 2.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impPow) == "y = 2x⁴",
+                "ax^4 with a=2 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impPow));
+            impPow.SetParam("a", 1.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impPow) == "y = x⁴",
+                "ax^4 with a=1 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impPow));
+            impPow.SetParam("a", -1.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impPow) == "y = −x⁴",
+                "ax^4 with a=-1 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impPow));
+
+            FunctionCurveState impLn = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2a*ln(x)");
+            impLn.SetParam("a", 5.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impLn) == "y = 2·5ln(x)",
+                "2a*ln(x) with a=5 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impLn));
+
+            FunctionCurveState impSin = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(bx)");
+            impSin.SetParam("b", 3.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impSin) == "y = sin(3x)",
+                "sin(bx) with b=3 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impSin));
+
+            FunctionCurveState impAdd = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2m + ln(x)");
+            impAdd.SetParam("m", 5.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impAdd) == "y = 2·5 + ln(x)",
+                "2m + ln(x) with m=5 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impAdd));
+
+            FunctionCurveState impDiv = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 3k/x");
+            impDiv.SetParam("k", 2.0);
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(impDiv) == "y = 3·2/x",
+                "3k/x with k=2 formatted as: " + FunctionFamilyAnalyzer.FormatPrintedFormula(impDiv));
+
+            // [M10] Small-coefficient polynomials must not collapse to y = 0
+            FunctionCurveState tinyCubic = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-7*x^3");
+            Assert(tinyCubic.Family == FunctionFamily.General, "1e-7*x^3 should remain General, not collapse to Linear.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(tinyCubic, 100.0), 0.1, "1e-7*x^3 at x=100");
+
+            FunctionCurveState tinyQuadEdge = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-6*x^2");
+            Assert(tinyQuadEdge.Family == FunctionFamily.General, "1e-6*x^2 should fall back to General, not y = 0.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(tinyQuadEdge, 1000.0), 1.0, "1e-6*x^2 at x=1000");
+
+            FunctionCurveState ultraTinyQuad = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-8*x^2");
+            Assert(ultraTinyQuad.Family == FunctionFamily.General, "1e-8*x^2 should remain General, not collapse to y = 0.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(ultraTinyQuad, 10000.0), 1.0, "1e-8*x^2 at x=10000");
+
+            // [M15] SplitLeadingScale handles scientific coefficients (2e3*ln(x)) and negative exponentials (-2^x)
+            FunctionCurveState sciLn = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2e3*ln(x)");
+            CurveDragSession sciLnDrag = FunctionCurveDragEngine.BeginDrag(sciLn, CurveDragHandleKind.GeneralScale, Math.E, 2000.0);
+            Assert(FunctionCurveDragEngine.ApplyDrag(sciLn, sciLnDrag, Math.E, 2500.0),
+                "Dragging 2e3*ln(x) scale failed.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(sciLn, Math.E), 2500.0, "Scaled 2e3*ln(x) at x=e");
+
+            FunctionCurveState negExp = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = -2^x");
+            CurveDragSession negExpDrag = FunctionCurveDragEngine.BeginDrag(negExp, CurveDragHandleKind.GeneralScale, 1.0, -2.0);
+            Assert(FunctionCurveDragEngine.ApplyDrag(negExp, negExpDrag, 1.0, -6.0),
+                "Dragging -2^x scale failed.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(negExp, 1.0), -6.0, "Scaled -2^x at x=1");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(negExp, 2.0), -12.0, "Scaled -2^x at x=2");
+
+            // [M16] "2sin 2x" / "2sin -x" parsing and balanced "| x - 1 |" normalization
+            MathFunctionExpression twoSin2x = MathFunctionExpression.Parse("y = 2sin 2x");
+            AssertNear(twoSin2x.Evaluate(0.7), 2.0 * Math.Sin(1.4), "2sin 2x at x=0.7");
+            MathFunctionExpression twoSinNegX = MathFunctionExpression.Parse("y = 2sin -x");
+            AssertNear(twoSinNegX.Evaluate(0.7), 2.0 * Math.Sin(-0.7), "2sin -x at x=0.7");
+
+            string absNorm = MathHandwritingNormalizer.NormalizeRawMathText("y = | x - 1 |");
+            MathFunctionExpression absParsed = MathFunctionExpression.Parse(absNorm);
+            AssertNear(absParsed.Evaluate(-2.0), 3.0, "| x - 1 | at x=-2");
+            AssertNear(absParsed.Evaluate(1.0), 0.0, "| x - 1 | at x=1");
+            string singlePipeNorm = MathHandwritingNormalizer.NormalizeRawMathText("y = 2x + |");
+            MathFunctionExpression singlePipeParsed = MathFunctionExpression.Parse(singlePipeNorm);
+            AssertNear(singlePipeParsed.Evaluate(3.0), 7.0, "Unbalanced trailing '|' normalized to 1");
+
+            // [L5] SetParam ignores NaN and Infinity
+            FunctionCurveState nanTest = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2x + 1");
+            nanTest.SetParam("k", double.NaN);
+            nanTest.SetParam("k", double.PositiveInfinity);
+            nanTest.SetParam("k", double.NegativeInfinity);
+            AssertNear(nanTest.GetParam("k"), 2.0, "SetParam ignored non-finite values");
         }
 
         private static void Assert(bool condition, string message)

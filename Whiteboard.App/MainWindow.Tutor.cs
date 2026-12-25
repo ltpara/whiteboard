@@ -66,16 +66,16 @@ namespace Whiteboard.App
                 services = CreateTutorWindowServices();
                 window = new TutorWindow(services);
                 services = null; // Ownership transferred to TutorWindow.
-                window.Owner = this;
-                _tutorWindow = window;
                 window.Closed += (closedSender, closedArgs) =>
                 {
-                    _tutorWindowCleanupTask = window.ShutdownCleanupTask;
+                    _tutorWindowCleanupTask = ChainCleanupTask(_tutorWindowCleanupTask, window.ShutdownCleanupTask);
                     if (ReferenceEquals(_tutorWindow, window))
                         _tutorWindow = null;
                     RefreshAiCompanionOrbState();
                     _sharedLocalTutor?.NotifyUiConsumersChanged();
                 };
+                window.Owner = this;
+                _tutorWindow = window;
                 if (dockRight)
                     window.SetDockMode(CompanionDockMode.DockedRight);
                 window.Show();
@@ -89,14 +89,22 @@ namespace Whiteboard.App
                         _tutorWindow = null;
                     try { window.Close(); }
                     catch (Exception closeEx) { ApplicationLog.Error("Unable to close the failed AI English tutor window.", closeEx); }
+                    _tutorWindowCleanupTask = ChainCleanupTask(_tutorWindowCleanupTask, window.ShutdownCleanupTask);
                 }
                 else if (services != null)
                 {
-                    _ = DisposeFailedTutorServicesAsync(services);
+                    _tutorWindowCleanupTask = ChainCleanupTask(_tutorWindowCleanupTask, DisposeFailedTutorServicesAsync(services));
                 }
                 ApplicationLog.Error("Unable to open the AI English tutor window.", exception);
                 ResourceMessage("AI 英语外教暂时无法启动。请检查本地模型组件和系统语音依赖。");
             }
+        }
+
+        private static Task ChainCleanupTask(Task existing, Task next)
+        {
+            if (next == null || next.IsCompleted) return existing;
+            if (existing == null || existing.IsCompleted) return next;
+            return Task.WhenAll(existing, next);
         }
 
         private static async System.Threading.Tasks.Task DisposeFailedTutorServicesAsync(TutorWindowServices services)
@@ -255,14 +263,17 @@ namespace Whiteboard.App
             }
         }
 
-        private sealed class WhiteboardTutorDictionaryProvider : ITutorDictionaryProvider
+        private sealed class WhiteboardTutorDictionaryProvider : IContextualTutorDictionaryProvider
         {
-            public TutorDictionaryEntry LookupWord(string word)
+            public TutorDictionaryEntry LookupWord(string word) => LookupWord(word, null);
+
+            public TutorDictionaryEntry LookupWord(string word, string sourceText, int wordStartIndex = -1) =>
+                TutorDictionaryLookup.LookupWord(word, sourceText, wordStartIndex, LookupWordCore);
+
+            private static TutorDictionaryEntry LookupWordCore(string word)
             {
                 if (string.IsNullOrWhiteSpace(word)) return null;
-                List<BoardEnglishWord> matches = EnglishDictionaryStore.Search(word, 3);
-                BoardEnglishWord entry = matches.FirstOrDefault(m => string.Equals(m.Word, word, StringComparison.OrdinalIgnoreCase))
-                    ?? matches.FirstOrDefault();
+                BoardEnglishWord entry = EnglishDictionaryStore.LookupWordExactOrInflection(word);
                 if (entry == null) return null;
                 return new TutorDictionaryEntry
                 {
@@ -622,7 +633,7 @@ namespace Whiteboard.App
             if (window != null)
             {
                 window.Close();
-                _tutorWindowCleanupTask = window.ShutdownCleanupTask;
+                _tutorWindowCleanupTask = ChainCleanupTask(_tutorWindowCleanupTask, window.ShutdownCleanupTask);
             }
             return _tutorWindowCleanupTask ?? Task.CompletedTask;
         }

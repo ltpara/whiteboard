@@ -1,17 +1,23 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
 
 namespace Whiteboard.Core.Infrastructure
 {
     public sealed class RecentDocumentStore
     {
         private const int MaximumRecentDocuments = 20;
+        private static readonly TimeSpan MutexTimeout = TimeSpan.FromSeconds(5);
         private readonly string _metadataDirectory;
         private readonly string _indexPath;
+        private readonly string _mutexName;
 
         public RecentDocumentStore(string metadataDirectoryPath = null, string libraryDirectoryPath = null)
         {
@@ -21,6 +27,7 @@ namespace Whiteboard.Core.Infrastructure
                 ? Path.Combine(localDataDirectory, "Whiteboard", "Library")
                 : Path.GetFullPath(metadataDirectoryPath);
             _indexPath = Path.Combine(_metadataDirectory, "recent.json");
+            _mutexName = BuildMutexName(_indexPath);
             LibraryDirectory = string.IsNullOrWhiteSpace(libraryDirectoryPath)
                 ? Path.Combine(documentsDirectory, "Whiteboard")
                 : Path.GetFullPath(libraryDirectoryPath);
@@ -56,36 +63,74 @@ namespace Whiteboard.Core.Infrastructure
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException("最近课件必须是现存文件。", fullPath);
 
-            var recent = GetRecentDocuments()
-                .Where(item => !string.Equals(item.Path, fullPath, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            recent.Insert(0, new RecentDocumentEntry
+            using (var mutex = new Mutex(false, _mutexName))
             {
-                Path = fullPath,
-                LastOpenedUtc = DateTime.UtcNow
-            });
-            recent = recent.Take(MaximumRecentDocuments).ToList();
-
-            Directory.CreateDirectory(_metadataDirectory);
-            string temporaryPath = _indexPath + ".tmp";
-            try
-            {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-                using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                bool acquired = false;
+                try
                 {
-                    var serializer = new DataContractJsonSerializer(typeof(RecentDocumentManifest));
-                    serializer.WriteObject(stream, new RecentDocumentManifest { Documents = recent });
-                }
+                    try
+                    {
+                        acquired = mutex.WaitOne(MutexTimeout);
+                    }
+                    catch (AbandonedMutexException)
+                    {
+                        acquired = true;
+                    }
 
-                if (File.Exists(_indexPath))
-                    File.Replace(temporaryPath, _indexPath, null);
-                else
-                    File.Move(temporaryPath, _indexPath);
+                    if (!acquired)
+                        throw new IOException("无法获取最近课件列表写入锁。");
+
+                    var recent = GetRecentDocuments()
+                        .Where(item => !string.Equals(item.Path, fullPath, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    recent.Insert(0, new RecentDocumentEntry
+                    {
+                        Path = fullPath,
+                        LastOpenedUtc = DateTime.UtcNow
+                    });
+                    recent = recent.Take(MaximumRecentDocuments).ToList();
+
+                    Directory.CreateDirectory(_metadataDirectory);
+                    string temporaryPath = _indexPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            var serializer = new DataContractJsonSerializer(typeof(RecentDocumentManifest));
+                            serializer.WriteObject(stream, new RecentDocumentManifest { Documents = recent });
+                        }
+
+                        if (File.Exists(_indexPath))
+                            File.Replace(temporaryPath, _indexPath, null);
+                        else
+                            File.Move(temporaryPath, _indexPath);
+                    }
+                    catch
+                    {
+                        try { if (File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                        catch { }
+                        throw;
+                    }
+                }
+                finally
+                {
+                    if (acquired) mutex.ReleaseMutex();
+                }
             }
-            catch
+        }
+
+        private static string BuildMutexName(string path)
+        {
+            string normalized = Path.GetFullPath(path)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .ToUpperInvariant();
+            using (var sha = SHA256.Create())
             {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-                throw;
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
+                var builder = new StringBuilder("Local\\Whiteboard.RecentDocuments.", 64);
+                for (int i = 0; i < 16; i++)
+                    builder.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                return builder.ToString();
             }
         }
 

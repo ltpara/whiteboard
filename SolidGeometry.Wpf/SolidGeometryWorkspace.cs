@@ -126,6 +126,7 @@ namespace SolidGeometry.Wpf
             {
                 SolidGeometryState prev = _state.Clone();
                 _state.ShowSectionCard = false;
+                _viewport.SetState(_state);
                 _toolbar.SetState(_state);
                 RefreshSidePanels();
                 if (!string.Equals(prev.ToJson(), _state.ToJson(), StringComparison.Ordinal))

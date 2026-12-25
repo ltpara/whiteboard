@@ -66,7 +66,8 @@ namespace FunctionGraph.Core.MathEngine
                 {
                     if (Math.Abs(a) > 1e-6)
                         return BuildQuadraticCurve(a, b, c, color);
-                    if (Math.Abs(b) > 1e-6 || cleaned.IndexOf('x') >= 0 || cleaned.IndexOf('X') >= 0)
+                    if (Math.Abs(a) == 0 &&
+                        (Math.Abs(b) > 1e-6 || (Math.Abs(b) == 0 && (cleaned.IndexOf('x') >= 0 || cleaned.IndexOf('X') >= 0))))
                         return BuildLinearCurve(b, c, color);
                 }
 
@@ -297,12 +298,14 @@ namespace FunctionGraph.Core.MathEngine
         {
             string fn = string.IsNullOrWhiteSpace(trigKind) ? "sin" : trigKind.ToLowerInvariant();
             double rA = RoundParam(amplitude);
-            double rW = RoundParam(Math.Abs(omega) < 0.05 ? 1.0 : omega);
+            double rW = RoundParam(Math.Abs(omega) < 1e-6 ? 1.0 : omega);
             double rP = RoundParam(phi);
             double rK = RoundParam(shift);
             double aBound = ComputeDefaultParameterBound(rA);
             double wBound = ComputeDefaultParameterBound(rW);
-            double wMin = rW < 0.1 ? Math.Min(-wBound, Math.Floor(rW - 2.0)) : 0.1;
+            double wMin = rW >= 0.1
+                ? 0.1
+                : (rW > 0 ? Math.Min(0.001, rW) : Math.Min(-wBound, Math.Floor(rW - 2.0)));
             double pBound = Math.Min(FunctionParameterSpec.MaximumParameterMagnitude,
                 Math.Max(6.3, Math.Ceiling(Math.Abs(rP) + Math.PI)));
             double kBound = ComputeDefaultParameterBound(rK);
@@ -627,51 +630,183 @@ namespace FunctionGraph.Core.MathEngine
             return points;
         }
 
+        private static readonly string[] DisplayReservedIdentifiers =
+        {
+            "floor", "round", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+            "sqrt", "ceil", "sign", "sin", "cos", "tan", "abs", "exp", "log", "ln", "lg", "pi"
+        };
+
+        private static bool IsAsciiLetter(char ch) =>
+            (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+
+        private static int MatchDisplayReservedIdentifierLength(string s, int index)
+        {
+            foreach (string kw in DisplayReservedIdentifiers)
+            {
+                if (index + kw.Length > s.Length) continue;
+                if (string.Compare(s, index, kw, 0, kw.Length, StringComparison.OrdinalIgnoreCase) != 0)
+                    continue;
+                if ((kw == "asin" || kw == "acos" || kw == "atan") &&
+                    s[index] == 'A' && char.IsLower(s[index + 1]))
+                    continue;
+                int after = index + kw.Length;
+                if (kw == "pi" && after < s.Length && IsAsciiLetter(s[after]) && s[after] != 'x' && s[after] != 'X')
+                    continue;
+                return kw.Length;
+            }
+            return 0;
+        }
+
         private static string SubstituteGeneralParametersForDisplay(string template, Dictionary<string, double> values)
         {
             if (string.IsNullOrWhiteSpace(template) || values == null || values.Count == 0)
                 return template ?? string.Empty;
 
-            string substituted = Regex.Replace(template, @"(?<![A-Za-z0-9_])([A-Za-z])(?![A-Za-z0-9_])", match =>
+            var maskedScientificLiterals = new List<string>();
+            var sb = new StringBuilder(template.Length + 16);
+            int i = 0;
+
+            while (i < template.Length)
             {
-                string name = match.Groups[1].Value;
-                if (!values.TryGetValue(name, out double val))
-                    return name;
+                char ch = template[i];
 
-                string numText = FormatNumPlain(val);
-                int idx = match.Index;
-                int after = idx + match.Length;
-                char prev = '\0';
-                for (int j = idx - 1; j >= 0; j--)
+                // Scan numeric literals (including scientific notation like 1e-300, 2.5E+4) verbatim
+                // and mask scientific literals so cleanup regexes cannot strip '1' or alter 'e'.
+                if (char.IsDigit(ch) || (ch == '.' && i + 1 < template.Length && char.IsDigit(template[i + 1])))
                 {
-                    if (!char.IsWhiteSpace(template[j])) { prev = template[j]; break; }
-                }
-                char next = '\0';
-                for (int j = after; j < template.Length; j++)
-                {
-                    if (!char.IsWhiteSpace(template[j])) { next = template[j]; break; }
+                    int start = i;
+                    bool hasDot = false;
+                    while (i < template.Length && (char.IsDigit(template[i]) || (!hasDot && template[i] == '.')))
+                    {
+                        if (template[i] == '.') hasDot = true;
+                        i++;
+                    }
+
+                    bool isScientific = false;
+                    if (i < template.Length && (template[i] == 'e' || template[i] == 'E'))
+                    {
+                        int expPos = i + 1;
+                        if (expPos < template.Length && (template[expPos] == '+' || template[expPos] == '-'))
+                            expPos++;
+                        int expDigitsStart = expPos;
+                        while (expPos < template.Length && char.IsDigit(template[expPos]))
+                            expPos++;
+                        if (expPos > expDigitsStart)
+                        {
+                            i = expPos;
+                            isScientific = true;
+                        }
+                    }
+
+                    string numLiteral = template.Substring(start, i - start);
+                    if (isScientific)
+                    {
+                        string marker = "\uE002" + maskedScientificLiterals.Count.ToString(CultureInfo.InvariantCulture) + "\uE003";
+                        maskedScientificLiterals.Add(numLiteral);
+                        sb.Append(marker);
+                    }
+                    else
+                    {
+                        sb.Append(numLiteral);
+                    }
+                    continue;
                 }
 
-                // Clean unit multiplication prefix (e.g. 1*x -> x, -1*x -> -x) when multiplying directly
-                if ((next == '*' || next == 'x' || next == 'X' || next == '(') &&
-                    (prev == '\0' || prev == '+' || prev == '-' || prev == '('))
+                if (IsAsciiLetter(ch))
                 {
-                    if (Math.Abs(val - 1.0) < 1e-6 && next != '*') return string.Empty;
-                    if (Math.Abs(val + 1.0) < 1e-6 && next != '*' && (prev == '\0' || prev == '(')) return "-";
+                    int reservedLen = MatchDisplayReservedIdentifierLength(template, i);
+                    if (reservedLen > 0)
+                    {
+                        sb.Append(template, i, reservedLen);
+                        i += reservedLen;
+                        continue;
+                    }
+
+                    if (ch == 'x' || ch == 'X' || ch == 'e')
+                    {
+                        sb.Append(ch);
+                        i++;
+                        continue;
+                    }
+
+                    string name = ch.ToString();
+                    if (!values.TryGetValue(name, out double val))
+                    {
+                        sb.Append(ch);
+                        i++;
+                        continue;
+                    }
+
+                    string numText = FormatNumPlain(val);
+
+                    char prev = '\0';
+                    for (int j = sb.Length - 1; j >= 0; j--)
+                    {
+                        if (!char.IsWhiteSpace(sb[j])) { prev = sb[j]; break; }
+                    }
+                    char next = '\0';
+                    for (int j = i + 1; j < template.Length; j++)
+                    {
+                        if (!char.IsWhiteSpace(template[j])) { next = template[j]; break; }
+                    }
+
+                    bool insertedMultiply = false;
+                    if (char.IsDigit(prev) || prev == ')' || prev == '\uE003')
+                    {
+                        sb.Append('*');
+                        prev = '*';
+                        insertedMultiply = true;
+                    }
+
+                    // Clean unit multiplication prefix (e.g. 1*x -> x, -1*x -> -x, ax^4 -> x^4, sin(bx) -> sin(-x))
+                    if (!insertedMultiply &&
+                        (next == '*' || next == 'x' || next == 'X' || next == '(' || IsAsciiLetter(next)) &&
+                        (prev == '\0' || prev == '+' || prev == '-' || prev == '('))
+                    {
+                        if (Math.Abs(val - 1.0) < 1e-6 && next != '*')
+                        {
+                            i++;
+                            continue;
+                        }
+                        if (Math.Abs(val + 1.0) < 1e-6 && next != '*' && (prev == '\0' || prev == '('))
+                        {
+                            sb.Append('-');
+                            i++;
+                            continue;
+                        }
+                    }
+
+                    bool needsParens = val < 0 &&
+                        (prev == '^' || prev == '*' || prev == '/' || prev == '+' || prev == '-' || next == '^');
+                    sb.Append(needsParens ? "(" + numText + ")" : numText);
+
+                    if (char.IsDigit(next) || next == '.')
+                        sb.Append('*');
+
+                    i++;
+                    continue;
                 }
 
-                bool needsParens = val < 0 &&
-                    (prev == '^' || prev == '*' || prev == '/' || prev == '+' || prev == '-' || next == '^');
-                return needsParens ? "(" + numText + ")" : numText;
-            });
+                sb.Append(ch);
+                i++;
+            }
+
+            string substituted = sb.ToString();
 
             // Clean up "+ (-n)" -> "- n", "- (-n)" -> "+ n", "1*x" -> "x"
             // Preserve parentheses when the negative number is the base of an exponent such as (-2)^2.
             substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "- $1");
-            substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", " + $1");
+            substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)\uE003])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", " + $1");
             substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "$1");
             substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])(\s*)1\s*(?:\*\s*)?(?=[A-Za-z(])", "$1");
             substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
+
+            if (maskedScientificLiterals.Count > 0)
+            {
+                substituted = Regex.Replace(substituted, "\\uE002(\\d+)\\uE003", match =>
+                    maskedScientificLiterals[int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)]);
+            }
+
             return substituted;
         }
 
@@ -685,10 +820,13 @@ namespace FunctionGraph.Core.MathEngine
             a = b = c = 0;
             double[] xs = { -2.0, -1.0, 0.0, 1.0, 2.0, 3.0 };
             double[] ys = new double[xs.Length];
+            double maxSampleAbs = 0.0;
             for (int i = 0; i < xs.Length; i++)
             {
                 ys[i] = evaluate(xs[i]);
                 if (double.IsNaN(ys[i]) || double.IsInfinity(ys[i])) return false;
+                double absY = Math.Abs(ys[i]);
+                if (absY > maxSampleAbs) maxSampleAbs = absY;
             }
 
             // Compute exact candidate quadratic from x = -1, 0, 1
@@ -696,19 +834,27 @@ namespace FunctionGraph.Core.MathEngine
             double candA = (ys[3] + ys[1] - 2.0 * candC) * 0.5;
             double candB = (ys[3] - ys[1]) * 0.5;
 
-            // Verify across all sample points including non-integer points
+            // Verify across all sample points including non-integer points using relative + absolute tolerance
             double[] checkXs = { -2.0, 2.0, 3.0, 0.5, -1.5, 2.5 };
             foreach (double x in checkXs)
             {
                 double expected = candA * x * x + candB * x + candC;
                 double actual = evaluate(x);
-                if (double.IsNaN(actual) || Math.Abs(expected - actual) > 1e-5)
+                if (double.IsNaN(actual) || double.IsInfinity(actual))
+                    return false;
+                double absActual = Math.Abs(actual);
+                if (absActual > maxSampleAbs) maxSampleAbs = absActual;
+                double scale = Math.Max(maxSampleAbs, Math.Abs(expected));
+                double tol = Math.Min(1e-5, scale * 1e-5);
+                if (Math.Abs(expected - actual) > tol)
                     return false;
             }
 
             a = Math.Abs(candA) < 1e-7 ? 0 : candA;
             b = Math.Abs(candB) < 1e-7 ? 0 : candB;
             c = Math.Abs(candC) < 1e-7 ? 0 : candC;
+            if (a == 0 && b == 0 && c == 0 && maxSampleAbs > 0)
+                return false;
             return true;
         }
 

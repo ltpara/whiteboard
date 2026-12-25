@@ -304,8 +304,12 @@ namespace TeachingBoard.Host
                     if (!_editedValueBoxes.Remove(valueBox)) return;
                     if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                     {
-                        string displayedCurrent = _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture);
-                        if (string.Equals(valueBox.Text.Trim(), displayedCurrent, StringComparison.Ordinal)) return;
+                        double current = _curve.GetParam(key);
+                        if (Math.Abs(parsed - current) < 1e-9)
+                        {
+                            SetValueBoxText(valueBox, current.ToString("0.##", CultureInfo.InvariantCulture));
+                            return;
+                        }
                         _curve.SetParamExpanding(key, parsed);
                         double actual = _curve.GetParam(key, parsed);
                         _suppressSliderEvents = true;

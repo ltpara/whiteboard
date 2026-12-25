@@ -61,7 +61,17 @@ namespace ClassroomAi.Onnx
             GopCalibrationParameters calibration = null)
         {
             calibration = calibration ?? new GopCalibrationParameters();
-            if (frameCount <= 0 || vocabSize <= 1 || referenceWords == null || referenceWords.Count == 0)
+            if (logits == null)
+                throw new ArgumentNullException(nameof(logits));
+            if (frameCount <= 0 || vocabSize <= 0)
+            {
+                return new PronunciationScoreSummary(0, 0, 0, 0, engineName, Array.Empty<WordPronunciationScore>());
+            }
+            if (blankTokenId < 0 || blankTokenId >= vocabSize)
+                throw new ArgumentOutOfRangeException(nameof(blankTokenId), "The blank token ID must be within [0, vocabSize).");
+            if (logits.Length < (long)frameCount * vocabSize)
+                throw new ArgumentException("The logits buffer is smaller than frameCount * vocabSize.", nameof(logits));
+            if (vocabSize <= 1 || vocab == null || referenceWords == null || referenceWords.Count == 0)
             {
                 return new PronunciationScoreSummary(0, 0, 0, 0, engineName, Array.Empty<WordPronunciationScore>());
             }

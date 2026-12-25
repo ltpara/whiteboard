@@ -194,8 +194,18 @@ namespace FunctionGraph.Core.Recognition
             s = Regex.Replace(s, @"\\[a-zA-Z]+", string.Empty);
 
             // Fix OCR confusion where standalone vertical stroke '1' is emitted as 'I' or '|' after an operator
-            // e.g. "y = 2 \sin(x) + I" -> "y = 2 sin(x) + 1"
-            s = Regex.Replace(s, @"(?<=^|[=+\-*/(,\s])(?:I|\|)(?=$|[+\-*/),\s])", "1");
+            // e.g. "y = 2 \sin(x) + I" -> "y = 2 sin(x) + 1".
+            // Preserve '|' when balanced absolute-value bars (even count >= 2) are present (e.g. "| x - 1 |").
+            int pipeCount = 0;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] == '|') pipeCount++;
+            }
+            bool preservePipes = pipeCount >= 2 && (pipeCount % 2 == 0);
+            string verticalBarPattern = preservePipes
+                ? @"(?<=^|[=+\-*/(,\s])I(?=$|[+\-*/),\s])"
+                : @"(?<=^|[=+\-*/(,\s])(?:I|\|)(?=$|[+\-*/),\s])";
+            s = Regex.Replace(s, verticalBarPattern, "1");
 
             return s;
         }

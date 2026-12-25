@@ -357,6 +357,8 @@ namespace Whiteboard.App
         private void NewDocument_Click(object sender, RoutedEventArgs e)
         {
             if (!ConfirmCanLeaveCurrentDocument()) return;
+            CancelImageOcr();
+            CancelAllQuickSpeechPlayback();
             CompleteRecoveryWrite();
             _recoveryStore.Delete();
             ReleaseDocumentMedia();
@@ -391,6 +393,8 @@ namespace Whiteboard.App
             {
                 opened = _documentStore.Open(dialog.FileName);
                 var imageSources = LoadDocumentImages(opened);
+                CancelImageOcr();
+                CancelAllQuickSpeechPlayback();
                 CompleteRecoveryWrite();
                 _recoveryStore.Delete();
                 ReleaseDocumentMedia();
@@ -436,6 +440,8 @@ namespace Whiteboard.App
                 PowerPointImportResult imported = PowerPointImporter.Import(dialog.FileName);
                 Dictionary<string, BitmapImage> imageSources = LoadDocumentImages(imported.Document);
 
+                CancelImageOcr();
+                CancelAllQuickSpeechPlayback();
                 CompleteRecoveryWrite();
                 _recoveryStore.Delete();
                 ReleaseDocumentMedia();
@@ -1834,6 +1840,9 @@ namespace Whiteboard.App
                 return;
             }
 
+            _isWindowClosing = true;
+            CancelImageOcr();
+            CancelAllQuickSpeechPlayback();
             Task teachingToolsCleanup = ResetTeachingTools();
             if (Application.Current is App app)
                 app.RegisterShutdownCleanup(teachingToolsCleanup);
@@ -5810,6 +5819,7 @@ namespace Whiteboard.App
             CommitPageTitleEdit();
             BoardPage target = _document.Pages.FirstOrDefault(item => item.Id == pageId);
             if (target == null) return;
+            CancelImageOcr();
             CancelResourceRequest();
             if (_isTeachingMode)
             {

@@ -90,6 +90,25 @@ namespace SolidGeometry.Wpf
                 _autoRecognizeTimer.Stop();
                 RecognizeNow();
             };
+
+            Unloaded += (s, e) => StopActiveDrawingAndTimer();
+            IsVisibleChanged += (s, e) =>
+            {
+                if (!IsVisible) StopActiveDrawingAndTimer();
+            };
+            _surface.LostMouseCapture += (s, e) =>
+            {
+                _isDrawing = false;
+                _activeStroke = null;
+            };
+        }
+
+        private void StopActiveDrawingAndTimer()
+        {
+            _autoRecognizeTimer.Stop();
+            _isDrawing = false;
+            _activeStroke = null;
+            if (_surface.IsMouseCaptured) _surface.ReleaseMouseCapture();
         }
 
         public event EventHandler<SolidSketchRecognizedEventArgs> SketchRecognized;
@@ -121,10 +140,8 @@ namespace SolidGeometry.Wpf
 
         public void ClearStrokes()
         {
-            _autoRecognizeTimer.Stop();
+            StopActiveDrawingAndTimer();
             _strokes.Clear();
-            _activeStroke = null;
-            _isDrawing = false;
             _statusLabel.Text = "手绘识别：直接绘制正方体/长方体/圆柱/圆锥/球/三棱柱或正方形/圆/三角形，停笔自动成型";
             _surface.InvalidateVisual();
         }
@@ -227,6 +244,13 @@ namespace SolidGeometry.Wpf
             e.Handled = true;
         }
 
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            _isDrawing = false;
+            _activeStroke = null;
+        }
+
         private bool IsFarFromCurrentGroup(Point pt, double margin)
         {
             var pts = _strokes.SelectMany(s => s.Points).ToList();
@@ -311,6 +335,11 @@ namespace SolidGeometry.Wpf
 
             _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _autoHideTimer.Tick += (s, e) => Hide();
+            Unloaded += (s, e) => _autoHideTimer.Stop();
+            IsVisibleChanged += (s, e) =>
+            {
+                if (!IsVisible) _autoHideTimer.Stop();
+            };
         }
 
         public event EventHandler<SolidGeometryKind> CandidateSelected;

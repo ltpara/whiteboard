@@ -793,8 +793,6 @@ namespace ClassroomAi.Llm
             finally
             {
                 _workQueue.Release();
-                _workQueue.Dispose();
-                _disposeCts.Dispose();
             }
         }
     }

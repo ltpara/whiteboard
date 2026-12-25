@@ -185,6 +185,17 @@ namespace FunctionGraph.Wpf
                                 int numStart = i;
                                 while (i < formula.Length && (char.IsDigit(formula[i]) || formula[i] == '.'))
                                     i++;
+                                if (i > numStart && i < formula.Length && (formula[i] == 'e' || formula[i] == 'E'))
+                                {
+                                    int expPos = i + 1;
+                                    if (expPos < formula.Length && (formula[expPos] == '+' || formula[expPos] == '-' || formula[expPos] == '−'))
+                                        expPos++;
+                                    int expDigitsStart = expPos;
+                                    while (expPos < formula.Length && char.IsDigit(formula[expPos]))
+                                        expPos++;
+                                    if (expPos > expDigitsStart)
+                                        i = expPos;
+                                }
                                 if (i == numStart && i < formula.Length)
                                     i++; // Single variable/symbol exponent such as 2^x or e^-x
                             }

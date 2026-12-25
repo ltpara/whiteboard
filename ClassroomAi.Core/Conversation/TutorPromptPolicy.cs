@@ -116,11 +116,164 @@ namespace ClassroomAi.Core.Conversation
                 "Remember: Plain natural standard English ONLY, zero Chinese characters, no markdown asterisks (**).";
         }
 
+        private const string ThinkOpenTag = "<think>";
+        private const string ThinkCloseTag = "</think>";
+        private const string GemmaThoughtOpenTag = "<|channel>thought";
+        private const string GemmaThoughtCloseTag = "<channel|>";
+
+        public static string StripThinkBlocks(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            string current = StripTagBlock(raw, ThinkOpenTag, ThinkCloseTag);
+            current = StripTagBlock(current, GemmaThoughtOpenTag, GemmaThoughtCloseTag);
+            return current;
+        }
+
+        private static string StripTagBlock(string text, string openTag, string closeTag)
+        {
+            string current = text;
+            while (true)
+            {
+                int open = current.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+                if (open < 0) break;
+                int close = current.IndexOf(closeTag, open + openTag.Length, StringComparison.OrdinalIgnoreCase);
+                if (close >= 0)
+                    current = current.Remove(open, (close + closeTag.Length) - open);
+                else
+                    current = current.Substring(0, open);
+            }
+            return current;
+        }
+
+        /// <summary>
+        /// Stateful streaming filter that removes &lt;think&gt;...&lt;/think&gt; (and Gemma thought channel)
+        /// blocks even when tags are split across arbitrary SSE chunk boundaries.
+        /// </summary>
+        public sealed class ThinkStreamFilter
+        {
+            private string _pending = string.Empty;
+            private bool _insideThink;
+            private string _activeCloseTag = ThinkCloseTag;
+            private bool _trimLeadingAfterThink;
+
+            public string Push(string chunk)
+            {
+                if (string.IsNullOrEmpty(chunk)) return string.Empty;
+                _pending += chunk;
+                var emitted = new StringBuilder();
+
+                while (_pending.Length > 0)
+                {
+                    if (_insideThink)
+                    {
+                        int closeIdx = _pending.IndexOf(_activeCloseTag, StringComparison.OrdinalIgnoreCase);
+                        if (closeIdx >= 0)
+                        {
+                            _pending = _pending.Substring(closeIdx + _activeCloseTag.Length);
+                            _insideThink = false;
+                            _trimLeadingAfterThink = true;
+                            continue;
+                        }
+                        if (_pending.Length > _activeCloseTag.Length)
+                            _pending = _pending.Substring(_pending.Length - _activeCloseTag.Length);
+                        break;
+                    }
+
+                    if (_trimLeadingAfterThink)
+                    {
+                        int firstNonWs = 0;
+                        while (firstNonWs < _pending.Length && char.IsWhiteSpace(_pending[firstNonWs]))
+                            firstNonWs++;
+                        if (firstNonWs == _pending.Length)
+                        {
+                            _pending = string.Empty;
+                            break;
+                        }
+                        _pending = _pending.Substring(firstNonWs);
+                        _trimLeadingAfterThink = false;
+                    }
+
+                    int thinkOpen = _pending.IndexOf(ThinkOpenTag, StringComparison.OrdinalIgnoreCase);
+                    int gemmaOpen = _pending.IndexOf(GemmaThoughtOpenTag, StringComparison.OrdinalIgnoreCase);
+
+                    if (thinkOpen >= 0 && (gemmaOpen < 0 || thinkOpen <= gemmaOpen))
+                    {
+                        if (thinkOpen > 0)
+                            emitted.Append(_pending, 0, thinkOpen);
+                        _pending = _pending.Substring(thinkOpen + ThinkOpenTag.Length);
+                        _insideThink = true;
+                        _activeCloseTag = ThinkCloseTag;
+                        continue;
+                    }
+
+                    if (gemmaOpen >= 0)
+                    {
+                        if (gemmaOpen > 0)
+                            emitted.Append(_pending, 0, gemmaOpen);
+                        _pending = _pending.Substring(gemmaOpen + GemmaThoughtOpenTag.Length);
+                        _insideThink = true;
+                        _activeCloseTag = GemmaThoughtCloseTag;
+                        continue;
+                    }
+
+                    int partialStart = FindEarliestPartialOpenTagPrefix(_pending);
+                    if (partialStart >= 0)
+                    {
+                        if (partialStart > 0)
+                            emitted.Append(_pending, 0, partialStart);
+                        _pending = _pending.Substring(partialStart);
+                        break;
+                    }
+
+                    emitted.Append(_pending);
+                    _pending = string.Empty;
+                }
+
+                return emitted.ToString();
+            }
+
+            public string Flush()
+            {
+                if (_insideThink || string.IsNullOrEmpty(_pending))
+                {
+                    _pending = string.Empty;
+                    return string.Empty;
+                }
+                string remaining = _pending;
+                _pending = string.Empty;
+                return _trimLeadingAfterThink ? remaining.TrimStart() : remaining;
+            }
+
+            private static int FindEarliestPartialOpenTagPrefix(string text)
+            {
+                int a = FindPartialTagPrefixStart(text, ThinkOpenTag);
+                int b = FindPartialTagPrefixStart(text, GemmaThoughtOpenTag);
+                if (a < 0) return b;
+                if (b < 0) return a;
+                return Math.Min(a, b);
+            }
+
+            private static int FindPartialTagPrefixStart(string text, string tag)
+            {
+                int maxLen = Math.Min(text.Length, tag.Length - 1);
+                for (int len = maxLen; len >= 1; len--)
+                {
+                    int start = text.Length - len;
+                    if (string.Compare(text, start, tag, 0, len, StringComparison.OrdinalIgnoreCase) == 0)
+                        return start;
+                }
+                return -1;
+            }
+        }
+
         public static string CleanDisplayReply(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
 
-            string normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            string stripped = StripThinkBlocks(raw);
+            if (string.IsNullOrWhiteSpace(stripped)) return string.Empty;
+
+            string normalized = stripped.Replace("\r\n", "\n").Replace('\r', '\n');
             string[] lines = normalized.Split('\n');
             var sb = new StringBuilder(normalized.Length);
             int consecutiveBlankLines = 0;

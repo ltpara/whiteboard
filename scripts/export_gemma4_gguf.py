@@ -56,21 +56,21 @@ def main() -> None:
         "Step 1/3: Merge LoRA adapter into BF16 HF model",
     )
 
-    # 2. Convert merged HF model to F16 GGUF
-    run_step(
-        [py, str(CONVERTER), str(merged_dir), "--outfile", str(f16_gguf), "--outtype", "f16"],
-        "Step 2/3: Convert BF16 HF model to F16 GGUF",
-    )
+    # 2. Convert merged HF model to F16 GGUF & 3. Quantize F16 GGUF -> Q4_K_M GGUF
+    try:
+        run_step(
+            [py, str(CONVERTER), str(merged_dir), "--outfile", str(f16_gguf), "--outtype", "f16"],
+            "Step 2/3: Convert BF16 HF model to F16 GGUF",
+        )
 
-    # 3. Quantize F16 GGUF -> Q4_K_M GGUF
-    run_step(
-        [str(QUANTIZER), str(f16_gguf), str(args.out_gguf), args.quant],
-        f"Step 3/3: Quantize F16 GGUF -> {args.quant}",
-    )
-
-    if not args.keep_f16 and f16_gguf.exists():
-        f16_gguf.unlink()
-        print(f"Cleaned up temporary {f16_gguf.name}", flush=True)
+        run_step(
+            [str(QUANTIZER), str(f16_gguf), str(args.out_gguf), args.quant],
+            f"Step 3/3: Quantize F16 GGUF -> {args.quant}",
+        )
+    finally:
+        if not args.keep_f16 and f16_gguf.exists():
+            f16_gguf.unlink()
+            print(f"Cleaned up temporary {f16_gguf.name}", flush=True)
 
     sz_gb = args.out_gguf.stat().st_size / 1024**3
     print(f"\nEXPORT_SUCCESS: {args.out_gguf} ({sz_gb:.2f} GB)", flush=True)

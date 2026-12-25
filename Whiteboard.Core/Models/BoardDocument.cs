@@ -337,11 +337,13 @@ namespace Whiteboard.Core.Models
 
         private void MigrateLegacyElementOpacity()
         {
-            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+            foreach (BoardElement element in (Pages ?? Enumerable.Empty<BoardPage>()).SelectMany(page => page?.Elements ?? new List<BoardElement>()))
                 if (element != null) element.Opacity = 1;
-        }        private void MigrateLegacyFunctionGraphParameters()
+        }
+
+        private void MigrateLegacyFunctionGraphParameters()
         {
-            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+            foreach (BoardElement element in (Pages ?? Enumerable.Empty<BoardPage>()).SelectMany(page => page?.Elements ?? new List<BoardElement>()))
             {
                 if (element?.Type != BoardElementType.FunctionGraph || element.FunctionGraph == null) continue;
                 element.FunctionGraph.CoefficientA = 1;
@@ -352,7 +354,7 @@ namespace Whiteboard.Core.Models
 
         private void MigrateLegacySolidGeometry()
         {
-            foreach (BoardElement element in Pages.SelectMany(page => page?.Elements ?? new List<BoardElement>()))
+            foreach (BoardElement element in (Pages ?? Enumerable.Empty<BoardPage>()).SelectMany(page => page?.Elements ?? new List<BoardElement>()))
             {
                 if (element?.Type != BoardElementType.SolidGeometry || element.SolidGeometry == null) continue;
                 element.SolidGeometry.ApplyLegacySchemaDefaults();

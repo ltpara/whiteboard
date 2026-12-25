@@ -181,6 +181,36 @@ namespace SolidGeometry.Wpf
                 group.Children.Add(lights[i]);
         }
 
+        private static string ResolveCurvedSurfaceColorHex(SolidGeometryState state, int canonicalFaceIndex, int minGroupFaceIndex)
+        {
+            if (state.FaceColors != null && state.FaceColors.Count > 0)
+            {
+                SolidFaceColor exact = state.FaceColors.FirstOrDefault(
+                    fc => fc.FaceIndex == canonicalFaceIndex && SolidGeometryState.IsValidHexColor(fc.ColorHex));
+                if (exact != null) return exact.ColorHex;
+                if (minGroupFaceIndex >= 0)
+                {
+                    SolidFaceColor grouped = state.FaceColors.LastOrDefault(
+                        fc => fc.FaceIndex >= minGroupFaceIndex && SolidGeometryState.IsValidHexColor(fc.ColorHex));
+                    if (grouped != null) return grouped.ColorHex;
+                }
+            }
+            return state.GetFaceColorHex(canonicalFaceIndex);
+        }
+
+        private static (MeshGeometry3D Mesh, Material FrontMat, Material BackMat) CreateCurvedPart(
+            MeshGeometry3D mesh,
+            string colorHex,
+            byte frontAlpha,
+            byte backAlpha,
+            bool isDark)
+        {
+            Color rgb = AdjustForTheme(ParseHex(colorHex), isDark);
+            Material frontMat = CreateCrystalMaterial(rgb, frontAlpha, specularPower: 58.0, specularOpacity: 0.78, isDark: isDark);
+            Material backMat = CreateCrystalMaterial(BlendColor(rgb, Color.FromRgb(96, 165, 250), 0.22), backAlpha, specularPower: 28.0, specularOpacity: 0.28, isDark: isDark);
+            return (mesh, frontMat, backMat);
+        }
+
         private static void AddSmoothCurvedSolidToGroup(
             Model3DGroup group,
             SolidGeometryState state,
@@ -194,42 +224,50 @@ namespace SolidGeometry.Wpf
             bool isTranslucent,
             bool isDark)
         {
-            Color baseRgb = AdjustForTheme(ParseHex(state.BaseColorHex), isDark);
-            Material frontMat = CreateCrystalMaterial(baseRgb, frontAlpha, specularPower: 58.0, specularOpacity: 0.78, isDark: isDark);
-            Material backMat = CreateCrystalMaterial(BlendColor(baseRgb, Color.FromRgb(96, 165, 250), 0.22), backAlpha, specularPower: 28.0, specularOpacity: 0.28, isDark: isDark);
-
-            MeshGeometry3D[] meshes;
+            (MeshGeometry3D Mesh, Material FrontMat, Material BackMat)[] parts;
             if (state.Kind == SolidGeometryKind.Sphere)
             {
-                meshes = new[] { CachedSphereMesh };
+                parts = new[]
+                {
+                    CreateCurvedPart(CachedSphereMesh, ResolveCurvedSurfaceColorHex(state, 0, 0), frontAlpha, backAlpha, isDark)
+                };
             }
             else if (state.Kind == SolidGeometryKind.Cylinder)
             {
-                meshes = new[] { CachedCylinderBarrelMesh, CachedCylinderBottomDisk, CachedCylinderTopDisk };
+                parts = new[]
+                {
+                    CreateCurvedPart(CachedCylinderBarrelMesh, ResolveCurvedSurfaceColorHex(state, 2, 2), frontAlpha, backAlpha, isDark),
+                    CreateCurvedPart(CachedCylinderBottomDisk, state.GetFaceColorHex(0), frontAlpha, backAlpha, isDark),
+                    CreateCurvedPart(CachedCylinderTopDisk, state.GetFaceColorHex(1), frontAlpha, backAlpha, isDark)
+                };
             }
             else
             {
-                meshes = new[] { CachedConeSideMesh, CachedConeBottomDisk };
+                parts = new[]
+                {
+                    CreateCurvedPart(CachedConeSideMesh, ResolveCurvedSurfaceColorHex(state, 1, 1), frontAlpha, backAlpha, isDark),
+                    CreateCurvedPart(CachedConeBottomDisk, state.GetFaceColorHex(0), frontAlpha, backAlpha, isDark)
+                };
             }
 
             if (isTranslucent)
             {
                 // Pass 1: Back shell (interior depth)
-                foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, null) { BackMaterial = backMat, Transform = worldTransform });
+                foreach (var part in parts)
+                    group.Children.Add(new GeometryModel3D(part.Mesh, null) { BackMaterial = part.BackMat, Transform = worldTransform });
 
                 // Pass 2: Internal glowing cross-section plate
                 if (hasInternalSection)
                     AddSectionPlate(group, state, section, mapPoint, mapNormal);
 
                 // Pass 3: Front glossy glass shell
-                foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, frontMat) { Transform = worldTransform });
+                foreach (var part in parts)
+                    group.Children.Add(new GeometryModel3D(part.Mesh, part.FrontMat) { Transform = worldTransform });
             }
             else
             {
-                foreach (MeshGeometry3D m in meshes)
-                    group.Children.Add(new GeometryModel3D(m, frontMat) { BackMaterial = backMat, Transform = worldTransform });
+                foreach (var part in parts)
+                    group.Children.Add(new GeometryModel3D(part.Mesh, part.FrontMat) { BackMaterial = part.BackMat, Transform = worldTransform });
 
                 if (hasInternalSection)
                     AddSectionPlate(group, state, section, mapPoint, mapNormal);

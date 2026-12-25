@@ -16,8 +16,8 @@ if ([string]::IsNullOrWhiteSpace($ModelDirectory)) {
     $localData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     $ModelDirectory = Join-Path $localData "ltpara\Whiteboard\Models\ClassroomAi\Pronunciation"
 }
-$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory)
-$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory)
+$CacheDirectory = [System.IO.Path]::GetFullPath($CacheDirectory).TrimEnd('\')
+$ModelDirectory = [System.IO.Path]::GetFullPath($ModelDirectory).TrimEnd('\')
 
 $filesSpec = @(
     [pscustomobject]@{ Remote = "onnx/model_int8.onnx";     Name = "model.int8.onnx";          Size = 317712780L; Sha256 = "74174710e34035bbb7f611601d016c32fc575de7a6f53b1078107dc10a84e7ae" },
@@ -47,12 +47,16 @@ if ($VerifyOnly) {
     return
 }
 
-New-Item -ItemType Directory -Path $CacheDirectory, $ModelDirectory -Force | Out-Null
+New-Item -ItemType Directory -Path $CacheDirectory -Force | Out-Null
 $curl = Get-Command curl.exe -ErrorAction Stop
 
 foreach ($spec in $filesSpec) {
     $cachedPath = Join-Path $CacheDirectory $spec.Name
     if (-not (Test-FileIntegrity $cachedPath $spec)) {
+        if (Test-Path -LiteralPath $cachedPath -PathType Leaf) {
+            $item = Get-Item -LiteralPath $cachedPath
+            if ($item.Length -ge $spec.Size) { Remove-Item -LiteralPath $cachedPath -Force }
+        }
         $url = $MirrorBaseUrl.TrimEnd('/') + "/" + $spec.Remote
         $args = @("--location", "--fail", "--retry", "10", "--retry-delay", "2", "--connect-timeout", "30", "--continue-at", "-", "--output", $cachedPath)
         if (-not [string]::IsNullOrWhiteSpace($Proxy)) { $args += @("--proxy", $Proxy) }
@@ -61,28 +65,70 @@ foreach ($spec in $filesSpec) {
         & $curl.Source @args
         if ($LASTEXITCODE -ne 0) { throw "下载 $($spec.Name) 失败，退出码 $LASTEXITCODE。" }
         if (-not (Test-FileIntegrity $cachedPath $spec)) {
+            if (Test-Path -LiteralPath $cachedPath -PathType Leaf) { Remove-Item -LiteralPath $cachedPath -Force }
             throw "下载文件校验失败：$cachedPath"
         }
     }
-    Copy-Item -LiteralPath $cachedPath -Destination (Join-Path $ModelDirectory $spec.Name) -Force
 }
 
-$manifestFiles = @($filesSpec | Sort-Object Name | ForEach-Object {
-    [ordered]@{
-        path = $_.Name
-        size = $_.Size
-        sha256 = $_.Sha256
+$modelParent = Split-Path -Parent $ModelDirectory
+$modelLeaf = Split-Path -Leaf $ModelDirectory
+New-Item -ItemType Directory -Path $modelParent -Force | Out-Null
+$stagingDirectory = Join-Path $modelParent ($modelLeaf + ".staging-" + [Guid]::NewGuid().ToString("N"))
+$backupDirectory = Join-Path $modelParent ($modelLeaf + ".backup-" + [Guid]::NewGuid().ToString("N"))
+$backupCreated = $false
+try {
+    New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
+    foreach ($spec in $filesSpec) {
+        $stagedFile = Join-Path $stagingDirectory $spec.Name
+        Copy-Item -LiteralPath (Join-Path $CacheDirectory $spec.Name) -Destination $stagedFile -Force
+        if (-not (Test-FileIntegrity $stagedFile $spec)) {
+            throw "暂存目录校验失败：$($spec.Name)"
+        }
     }
-})
-$manifest = [ordered]@{
-    schemaVersion = 1
-    modelId = "wav2vec2-lv-60-espeak-cv-ft-onnx-int8"
-    modelVersion = "1.0.0"
-    source = "https://huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX"
-    revision = "main"
-    license = "Apache-2.0"
-    files = $manifestFiles
+
+    $manifestFiles = @($filesSpec | Sort-Object Name | ForEach-Object {
+        [ordered]@{
+            path = $_.Name
+            size = $_.Size
+            sha256 = $_.Sha256
+        }
+    })
+    $manifest = [ordered]@{
+        schemaVersion = 1
+        modelId = "wav2vec2-lv-60-espeak-cv-ft-onnx-int8"
+        modelVersion = "1.0.0"
+        source = "https://huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX"
+        revision = "main"
+        license = "Apache-2.0"
+        files = $manifestFiles
+    }
+    $manifestPath = Join-Path $stagingDirectory "manifest.json"
+    [System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+
+    if (Test-Path -LiteralPath $ModelDirectory) {
+        Move-Item -LiteralPath $ModelDirectory -Destination $backupDirectory
+        $backupCreated = $true
+    }
+    try {
+        Move-Item -LiteralPath $stagingDirectory -Destination $ModelDirectory
+    }
+    catch {
+        if ($backupCreated -and -not (Test-Path -LiteralPath $ModelDirectory) -and (Test-Path -LiteralPath $backupDirectory)) {
+            Move-Item -LiteralPath $backupDirectory -Destination $ModelDirectory
+            $backupCreated = $false
+        }
+        throw
+    }
+
+    if ($backupCreated -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
+        try { Remove-Item -LiteralPath $backupDirectory -Recurse -Force }
+        catch { Write-Warning "新模型已安装，旧备份未能删除：$backupDirectory" }
+    }
 }
-$manifestPath = Join-Path $ModelDirectory "manifest.json"
-[System.IO.File]::WriteAllText($manifestPath, (ConvertTo-Json -InputObject $manifest -Depth 8) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+finally {
+    if (Test-Path -LiteralPath $stagingDirectory -PathType Container) {
+        Remove-Item -LiteralPath $stagingDirectory -Recurse -Force
+    }
+}
 Write-Output "Wav2Vec2 音素声学发音打分模型已安装并校验通过：$ModelDirectory"

@@ -452,6 +452,20 @@ namespace SolidGeometry.Core.Math3D
                     };
 
                 // === Polyhedra presets ===
+                case "BoxHorizontalRectangle":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(8, 0.5),
+                        new SolidEdgeAnchor(9, 0.5),
+                        new SolidEdgeAnchor(10, 0.5)
+                    };
+                case "BoxVerticalRectangle":
+                    return new List<SolidEdgeAnchor>
+                    {
+                        new SolidEdgeAnchor(0, 0.5),
+                        new SolidEdgeAnchor(2, 0.5),
+                        new SolidEdgeAnchor(4, 0.5)
+                    };
                 case "EquilateralTriangle":
                     if (kind == SolidGeometryKind.Sphere)
                         return CreatePresetAnchors("SphereTiltedGreat", kind);
@@ -947,7 +961,10 @@ namespace SolidGeometry.Core.Math3D
                 Vec3 capNormal = ComputeNormal(sectionPoly);
                 bool needReverse = keepPositive ? Vec3.Dot(capNormal, n) > 0 : Vec3.Dot(capNormal, n) < 0;
                 IEnumerable<Vec3> capVerts = needReverse ? sectionPoly.AsEnumerable().Reverse() : sectionPoly;
-                mesh.Faces.Add(new SolidMeshFace(-1, capVerts.Select(p => p + translation), isSectionCap: true));
+                int capFaceIndex = mesh.Faces.Count > 0
+                    ? Math.Max(mesh.Faces.Max(f => f.FaceIndex) + 1, 10000)
+                    : 10000;
+                mesh.Faces.Add(new SolidMeshFace(capFaceIndex, capVerts.Select(p => p + translation), isSectionCap: true));
             }
 
             SolidMeshCatalog.BuildEdgesFromFaces(mesh);
@@ -976,12 +993,14 @@ namespace SolidGeometry.Core.Math3D
                 }
                 else if (aIn && !bIn)
                 {
-                    double t = sa / (sa - sb);
+                    double denom = sa - sb;
+                    double t = Math.Abs(denom) < 1e-12 ? 0.5 : SolidGeometryState.Clamp(sa / denom, 0.0, 1.0);
                     AddUnique(output, Vec3.Lerp(a, b, t));
                 }
                 else if (!aIn && bIn)
                 {
-                    double t = sa / (sa - sb);
+                    double denom = sa - sb;
+                    double t = Math.Abs(denom) < 1e-12 ? 0.5 : SolidGeometryState.Clamp(sa / denom, 0.0, 1.0);
                     AddUnique(output, Vec3.Lerp(a, b, t));
                     AddUnique(output, b);
                 }

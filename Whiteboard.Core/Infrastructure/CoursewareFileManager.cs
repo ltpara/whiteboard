@@ -1,10 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace Whiteboard.Core.Infrastructure
 {
     public sealed class CoursewareFileManager
     {
+        private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
         private readonly BoardDocumentStore _documentStore = new BoardDocumentStore();
 
         public string Rename(string documentPath, string newName)
@@ -110,6 +118,11 @@ namespace Whiteboard.Core.Infrastructure
                 throw new ArgumentException("课件名称不能为空，也不能包含路径或文件名中的非法字符。", "newName");
             if (name.Length > 180)
                 throw new ArgumentException("课件名称过长，请使用 180 个字符以内的名称。", "newName");
+
+            int dotIndex = name.IndexOf('.');
+            string baseSegment = (dotIndex >= 0 ? name.Substring(0, dotIndex) : name).TrimEnd();
+            if (ReservedDeviceNames.Contains(baseSegment))
+                throw new ArgumentException("课件名称不能使用系统保留的设备名称。", "newName");
 
             return name;
         }

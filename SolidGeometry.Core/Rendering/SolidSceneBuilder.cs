@@ -490,7 +490,7 @@ namespace SolidGeometry.Core.Rendering
                             out RgbaColor gradStart, out RgbaColor midFill, out RgbaColor gradEnd, out double specular);
                         var poly = new SolidRenderPolygon
                         {
-                            FaceIndex = face.FaceIndex,
+                            FaceIndex = face.IsSectionCap ? -1 : face.FaceIndex,
                             Fill = midFill,
                             GradientStart = gradStart,
                             GradientEnd = gradEnd,
@@ -510,7 +510,8 @@ namespace SolidGeometry.Core.Rendering
                 foreach (SolidTopologyEdge edge in half.Edges)
                 {
                     bool vis = (frontMap.TryGetValue(edge.FaceA, out bool a) && a) ||
-                        (edge.FaceB >= 0 && frontMap.TryGetValue(edge.FaceB, out bool b) && b);
+                        (edge.FaceB >= 0 && frontMap.TryGetValue(edge.FaceB, out bool b) && b) ||
+                        edge.FaceB < 0;
                     var seg = new SolidRenderSegment
                     {
                         Start = camera.ProjectToScreen(edge.Start),
@@ -724,12 +725,12 @@ namespace SolidGeometry.Core.Rendering
             // Check front faces in reverse painter order (topmost drawn first)
             for (int i = scene.FrontFaces.Count - 1; i >= 0; i--)
             {
-                if (scene.FrontFaces[i].FaceIndex >= 0 && PointInPolygon(screenPoint, scene.FrontFaces[i].Points))
+                if (!scene.FrontFaces[i].IsSection && scene.FrontFaces[i].FaceIndex >= 0 && PointInPolygon(screenPoint, scene.FrontFaces[i].Points))
                     return scene.FrontFaces[i].FaceIndex;
             }
             for (int i = scene.BackFaces.Count - 1; i >= 0; i--)
             {
-                if (scene.BackFaces[i].FaceIndex >= 0 && PointInPolygon(screenPoint, scene.BackFaces[i].Points))
+                if (!scene.BackFaces[i].IsSection && scene.BackFaces[i].FaceIndex >= 0 && PointInPolygon(screenPoint, scene.BackFaces[i].Points))
                     return scene.BackFaces[i].FaceIndex;
             }
             return -1;

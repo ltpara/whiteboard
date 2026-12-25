@@ -32,6 +32,7 @@ namespace Whiteboard.Core.Infrastructure
         private const long MaximumPackageLength = 250L * 1024 * 1024;
         private const int MaximumXmlPartLength = 16 * 1024 * 1024;
         private const long MaximumImageLength = 20L * 1024 * 1024;
+        private const int MaximumRecursionDepth = 64;
         private const string PresentationNamespace = "http://schemas.openxmlformats.org/presentationml/2006/main";
         private const string DrawingNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main";
         private const string MathNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -71,13 +72,13 @@ namespace Whiteboard.Core.Infrastructure
             long totalLength = 0;
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
-                string partName = entry.FullName.Replace('\\', '/').TrimStart('/');
+                string partName = NormalizePartPath(entry.FullName);
                 if (partName.Length == 0 || partName.EndsWith("/", StringComparison.Ordinal)) continue;
                 if (_entries.ContainsKey(partName))
                     throw new InvalidDataException("PowerPoint 文件包含重复的包路径。");
-                totalLength += entry.Length;
-                if (totalLength > MaximumPackageLength)
+                if (entry.Length < 0 || entry.Length > MaximumPackageLength - totalLength)
                     throw new InvalidDataException("PowerPoint 文件的解压内容超过安全读取上限。");
+                totalLength += entry.Length;
                 _entries.Add(partName, entry);
             }
 
@@ -99,6 +100,20 @@ namespace Whiteboard.Core.Infrastructure
         }
 
         private PowerPointImportResult ImportPresentation(string title)
+        {
+            try
+            {
+                return ImportPresentationCore(title);
+            }
+            catch
+            {
+                _document?.Dispose();
+                _document = null;
+                throw;
+            }
+        }
+
+        private PowerPointImportResult ImportPresentationCore(string title)
         {
             XDocument presentation = ReadXml("ppt/presentation.xml");
             XElement slideSize = presentation.Root?.Element(P + "sldSz");
@@ -224,8 +239,13 @@ namespace Whiteboard.Core.Infrastructure
 
         private void ImportGroup(XElement group, BoardPage page, PlaceholderMap layout, List<BoardElement> unplacedText,
             IDictionary<string, List<string>> shapeElementIds, IDictionary<string, string> slideRelationships,
-            GroupTransform parentTransform, string groupId)
+            GroupTransform parentTransform, string groupId, int depth = 0)
         {
+            if (depth >= MaximumRecursionDepth)
+            {
+                SkipItem("grpSpDepth");
+                return;
+            }
             if (!group.Elements().Any(child => child.Name != P + "nvGrpSpPr" && child.Name != P + "grpSpPr"))
             {
                 SkipItem("grpSp");
@@ -263,7 +283,7 @@ namespace Whiteboard.Core.Infrastructure
                 int elementCountBefore = page.Elements.Count;
                 if (child.Name == P + "grpSp")
                 {
-                    ImportGroup(child, page, layout, unplacedText, shapeElementIds, slideRelationships, childTransform, groupId);
+                    ImportGroup(child, page, layout, unplacedText, shapeElementIds, slideRelationships, childTransform, groupId, depth + 1);
                     RegisterShapeElement(child, page, elementCountBefore, shapeElementIds);
                 }
                 else
@@ -516,10 +536,10 @@ namespace Whiteboard.Core.Infrastructure
             var propertySteps = new List<Tuple<int, BoardAnimation>>();
             if (nodesByAttribute.Keys.Any(name => name == "ppt_x" || name == "ppt_y"))
             {
-                double offsetX = ReadAnimationDelta(nodesByAttribute, "ppt_x", targetIds[0], page,
-                    _document.CanvasWidth, _document.CanvasHeight);
-                double offsetY = ReadAnimationDelta(nodesByAttribute, "ppt_y", targetIds[0], page,
-                    _document.CanvasWidth, _document.CanvasHeight);
+                double offsetX = Clamp(ReadAnimationDelta(nodesByAttribute, "ppt_x", targetIds[0], page,
+                    _document.CanvasWidth, _document.CanvasHeight), -100000, 100000);
+                double offsetY = Clamp(ReadAnimationDelta(nodesByAttribute, "ppt_y", targetIds[0], page,
+                    _document.CanvasWidth, _document.CanvasHeight), -100000, 100000);
                 if (Math.Abs(offsetX) > .001 || Math.Abs(offsetY) > .001)
                     propertySteps.Add(Tuple.Create(FirstPropertyOrder(nodesByAttribute, "ppt_x", "ppt_y", sourceAnimations),
                         new BoardAnimation { Effect = AnimationEffect.Move, OffsetX = offsetX, OffsetY = offsetY,
@@ -530,14 +550,16 @@ namespace Whiteboard.Core.Infrastructure
                 TryReadAnimatedScale(nodesByAttribute, targetIds[0], page, _document.CanvasWidth, _document.CanvasHeight,
                     out double scaleFrom, out double scaleTo))
                 propertySteps.Add(Tuple.Create(FirstPropertyOrder(nodesByAttribute, "ppt_w", "ppt_h", sourceAnimations),
-                    new BoardAnimation { Effect = AnimationEffect.Scale, ScaleFrom = scaleFrom, Scale = scaleTo,
+                    new BoardAnimation { Effect = AnimationEffect.Scale, ScaleFrom = Clamp(scaleFrom, 0.001, 100),
+                        Scale = Clamp(scaleTo, 0.01, 100),
                         DurationMs = ReadAnimationDuration(FirstPropertyNode(nodesByAttribute, "ppt_w", "ppt_h")?.Element(P + "cBhvr")?.Element(P + "cTn")) }));
 
             if (nodesByAttribute.TryGetValue("style.rotation", out List<XElement> rotationNodes) &&
                 TryReadAnimationEndpoints(rotationNodes[0], targetIds[0], page, _document.CanvasWidth, _document.CanvasHeight,
                     out double rotationFrom, out double rotationTo))
                 propertySteps.Add(Tuple.Create(rotationNodes.Min(sourceAnimations.IndexOf),
-                    new BoardAnimation { Effect = AnimationEffect.Rotate, DegreesFrom = rotationFrom, Degrees = rotationTo,
+                    new BoardAnimation { Effect = AnimationEffect.Rotate, DegreesFrom = Clamp(rotationFrom, -3600, 3600),
+                        Degrees = Clamp(rotationTo, -3600, 3600),
                         DurationMs = ReadAnimationDuration(rotationNodes[0].Element(P + "cBhvr")?.Element(P + "cTn")) }));
 
             foreach (string attribute in new[] { "style.color", "fillcolor" })
@@ -592,7 +614,7 @@ namespace Whiteboard.Core.Infrastructure
                 double extent = attribute == "ppt_w" ? target.Width / canvasWidth : target.Height / canvasHeight;
                 if (extent <= 0) continue;
                 fromValues.Add(Math.Max(.001, Math.Min(100, from / extent)));
-                toValues.Add(Math.Max(.001, Math.Min(100, to / extent)));
+                toValues.Add(Math.Max(.01, Math.Min(100, to / extent)));
             }
 
             if (fromValues.Count == 0)
@@ -600,8 +622,8 @@ namespace Whiteboard.Core.Infrastructure
                 scaleFrom = scaleTo = 1;
                 return false;
             }
-            scaleFrom = Math.Sqrt(fromValues.Aggregate(1.0, (product, value) => product * value));
-            scaleTo = Math.Sqrt(toValues.Aggregate(1.0, (product, value) => product * value));
+            scaleFrom = Clamp(Math.Sqrt(fromValues.Aggregate(1.0, (product, value) => product * value)), 0.001, 100);
+            scaleTo = Clamp(Math.Sqrt(toValues.Aggregate(1.0, (product, value) => product * value)), 0.01, 100);
             return Math.Abs(scaleFrom - scaleTo) > .001;
         }
 
@@ -637,6 +659,7 @@ namespace Whiteboard.Core.Infrastructure
 
         private string ReadAnimationColor(XElement value)
         {
+            if (value == null) return null;
             if (value.Name == A + "srgbClr" || value.Name == A + "schemeClr" || value.Name == A + "sysClr")
             {
                 string resolved = ReadColorElement(value, null);
@@ -672,8 +695,11 @@ namespace Whiteboard.Core.Infrastructure
             string normalized = Regex.Replace(expression, @"#?ppt_[xywh]", match =>
             {
                 string variable = match.Value.TrimStart('#').ToLowerInvariant();
-                double variableValue = variable == "ppt_w" ? target.Width / canvasWidth
-                    : variable == "ppt_h" ? target.Height / canvasHeight : 0;
+                double variableValue = variable == "ppt_w" ? (canvasWidth > 0 ? target.Width / canvasWidth : 0)
+                    : variable == "ppt_h" ? (canvasHeight > 0 ? target.Height / canvasHeight : 0)
+                    : variable == "ppt_x" ? (canvasWidth > 0 ? (target.Left + target.Width * 0.5) / canvasWidth : 0)
+                    : variable == "ppt_y" ? (canvasHeight > 0 ? (target.Top + target.Height * 0.5) / canvasHeight : 0)
+                    : 0;
                 return variableValue.ToString("R", CultureInfo.InvariantCulture);
             }, RegexOptions.IgnoreCase);
             if (!Regex.IsMatch(normalized, @"^[0-9eE+\-*/().\s]+$")) return false;
@@ -689,6 +715,10 @@ namespace Whiteboard.Core.Infrastructure
             }
             catch (EvaluateException) { return false; }
             catch (SyntaxErrorException) { return false; }
+            catch (InvalidExpressionException) { return false; }
+            catch (OverflowException) { return false; }
+            catch (DivideByZeroException) { return false; }
+            catch (ArithmeticException) { return false; }
         }
 
         private static List<MotionPoint> ReadMotionPath(string value, string origin, double canvasWidth, double canvasHeight)
@@ -742,8 +772,12 @@ namespace Whiteboard.Core.Infrastructure
                             3 * inverse * t * t * control2X + t * t * t * endX;
                         double y = inverse * inverse * inverse * startY + 3 * inverse * inverse * t * control1Y +
                             3 * inverse * t * t * control2Y + t * t * t * endY;
-                        points.Add(new MotionPoint { X = x * scaleX, Y = y * scaleY });
+                        double scaledX = x * scaleX;
+                        double scaledY = y * scaleY;
+                        if (!IsFinite(scaledX) || !IsFinite(scaledY)) return null;
+                        points.Add(new MotionPoint { X = Clamp(scaledX, -100000, 100000), Y = Clamp(scaledY, -100000, 100000) });
                     }
+                    if (points.Count > 2048) return null;
                     currentX = endX; currentY = endY;
                     continue;
                 }
@@ -752,7 +786,10 @@ namespace Whiteboard.Core.Infrastructure
                     !ReadMotionNumber(tokens, ref index, out double pointY)) return null;
                 if (char.IsLower(command)) { pointX += currentX; pointY += currentY; }
                 currentX = pointX; currentY = pointY;
-                points.Add(new MotionPoint { X = pointX * scaleX, Y = pointY * scaleY });
+                double nextX = pointX * scaleX;
+                double nextY = pointY * scaleY;
+                if (!IsFinite(nextX) || !IsFinite(nextY)) return null;
+                points.Add(new MotionPoint { X = Clamp(nextX, -100000, 100000), Y = Clamp(nextY, -100000, 100000) });
                 if (command == 'M') command = 'L';
                 if (command == 'm') command = 'l';
                 if (points.Count > 2048) return null;
@@ -1022,44 +1059,47 @@ namespace Whiteboard.Core.Infrastructure
 
         private void ApplyShapeFill(BoardElement visual, XElement shapeProperties)
         {
-            XElement gradient = shapeProperties?.Element(A + "gradFill");
-            List<ShapeGradientStop> stops = ReadGradientStops(gradient);
-            if (stops != null)
+            if (visual.IsClosedShape)
             {
-                XElement line = shapeProperties.Element(A + "ln");
-                XElement linear = gradient.Element(A + "lin");
-                double angle = NormalizeGradientAngle(ParseDouble((string)linear?.Attribute("ang"), 0) / 60000.0);
-                var appearance = new ShapeAppearance
+                XElement gradient = shapeProperties?.Element(A + "gradFill");
+                List<ShapeGradientStop> stops = ReadGradientStops(gradient);
+                if (stops != null)
                 {
-                    Outline = ReadColor(line?.Element(A + "solidFill"), "#FF708090"),
-                    Thickness = line == null && visual.Type == BoardElementType.Vector ? 1.5 : ReadLineWidth(line),
-                    GradientEnd = stops[stops.Count - 1].Color,
-                    Horizontal = Math.Abs(angle) < .001 || Math.Abs(angle - 180) < .001,
-                    GradientStops = stops,
-                    GradientKind = gradient.Element(A + "path") == null
-                        ? ShapeGradientKind.Linear : ShapeGradientKind.Radial,
-                    GradientAngle = linear == null ? (double?)null : angle
-                };
-                XElement fillToRect = gradient.Element(A + "path")?.Element(A + "fillToRect");
-                if (fillToRect != null)
-                {
-                    // fillToRect is expressed in 1/100000 of the shape bounds. The
-                    // midpoint of the end rectangle is the radial focus and the
-                    // rectangle's half extents define the origin bias.
-                    double left = ParseDouble((string)fillToRect.Attribute("l"), 0) / 100000.0;
-                    double top = ParseDouble((string)fillToRect.Attribute("t"), 0) / 100000.0;
-                    double right = 1 - ParseDouble((string)fillToRect.Attribute("r"), 100000) / 100000.0;
-                    double bottom = 1 - ParseDouble((string)fillToRect.Attribute("b"), 100000) / 100000.0;
-                    appearance.RadialCenterX = Math.Max(0, Math.Min(1, (left + right) / 2));
-                    appearance.RadialCenterY = Math.Max(0, Math.Min(1, (top + bottom) / 2));
-                    appearance.RadialOriginX = appearance.RadialCenterX;
-                    appearance.RadialOriginY = appearance.RadialCenterY;
-                    appearance.RadialRadiusX = Math.Max(.001, Math.Min(1, (right - left) / 2));
-                    appearance.RadialRadiusY = Math.Max(.001, Math.Min(1, (bottom - top) / 2));
+                    XElement line = shapeProperties.Element(A + "ln");
+                    XElement linear = gradient.Element(A + "lin");
+                    double angle = NormalizeGradientAngle(ParseDouble((string)linear?.Attribute("ang"), 0) / 60000.0);
+                    var appearance = new ShapeAppearance
+                    {
+                        Outline = ReadColor(line?.Element(A + "solidFill"), "#FF708090"),
+                        Thickness = Clamp(line == null && visual.Type == BoardElementType.Vector ? 1.5 : ReadLineWidth(line), 0, 24),
+                        GradientEnd = stops[stops.Count - 1].Color,
+                        Horizontal = Math.Abs(angle) < .001 || Math.Abs(angle - 180) < .001,
+                        GradientStops = stops,
+                        GradientKind = gradient.Element(A + "path") == null
+                            ? ShapeGradientKind.Linear : ShapeGradientKind.Radial,
+                        GradientAngle = linear == null ? (double?)null : angle
+                    };
+                    XElement fillToRect = gradient.Element(A + "path")?.Element(A + "fillToRect");
+                    if (fillToRect != null)
+                    {
+                        // fillToRect is expressed in 1/100000 of the shape bounds. The
+                        // midpoint of the end rectangle is the radial focus and the
+                        // rectangle's half extents define the origin bias.
+                        double left = ParseDouble((string)fillToRect.Attribute("l"), 0) / 100000.0;
+                        double top = ParseDouble((string)fillToRect.Attribute("t"), 0) / 100000.0;
+                        double right = 1 - ParseDouble((string)fillToRect.Attribute("r"), 100000) / 100000.0;
+                        double bottom = 1 - ParseDouble((string)fillToRect.Attribute("b"), 100000) / 100000.0;
+                        appearance.RadialCenterX = Math.Max(0, Math.Min(1, (left + right) / 2));
+                        appearance.RadialCenterY = Math.Max(0, Math.Min(1, (top + bottom) / 2));
+                        appearance.RadialOriginX = appearance.RadialCenterX;
+                        appearance.RadialOriginY = appearance.RadialCenterY;
+                        appearance.RadialRadiusX = Math.Max(.001, Math.Min(1, (right - left) / 2));
+                        appearance.RadialRadiusY = Math.Max(.001, Math.Min(1, (bottom - top) / 2));
+                    }
+                    visual.FillColor = stops[0].Color;
+                    visual.Appearance = appearance;
+                    return;
                 }
-                visual.FillColor = stops[0].Color;
-                visual.Appearance = appearance;
-                return;
             }
 
             visual.FillColor = ReadColor(shapeProperties?.Element(A + "solidFill"), "#00FFFFFF");
@@ -1073,11 +1113,12 @@ namespace Whiteboard.Core.Infrastructure
                     XElement color = stop.Elements().FirstOrDefault();
                     double offset = ParseDouble((string)stop.Attribute("pos"), double.NaN) / 100000.0;
                     string value = ReadColorElement(color, null);
-                    if (double.IsNaN(offset) || string.IsNullOrWhiteSpace(value)) return null;
-                    return new ShapeGradientStop { Offset = offset, Color = value };
+                    if (double.IsNaN(offset) || double.IsInfinity(offset) || string.IsNullOrWhiteSpace(value)) return null;
+                    return new ShapeGradientStop { Offset = Clamp(offset, 0, 1), Color = value };
                 })
                 .Where(stop => stop != null)
                 .OrderBy(stop => stop.Offset)
+                .Take(32)
                 .ToList();
             return stops?.Count >= 2 ? stops : null;
         }
@@ -1199,6 +1240,7 @@ namespace Whiteboard.Core.Infrastructure
                     if (point == null || !TryReadPathPoint(point, pathWidth, pathHeight, out currentX, out currentY)) return null;
                     if (command.Name == A + "moveTo" && points.Count > 0) return null;
                     points.Add(new MotionPoint { X = currentX, Y = currentY });
+                    if (points.Count > 2048) return null;
                     hasCurrent = true;
                     continue;
                 }
@@ -1222,6 +1264,7 @@ namespace Whiteboard.Core.Infrastructure
                                 3 * inverse * t * t * secondY + t * t * t * endY
                         });
                     }
+                    if (points.Count > 2048) return null;
                     currentX = endX;
                     currentY = endY;
                     continue;
@@ -1229,7 +1272,7 @@ namespace Whiteboard.Core.Infrastructure
                 return null;
             }
 
-            if (points.Count < (closed ? 3 : 2)) return null;
+            if (points.Count < (closed ? 3 : 2) || points.Count > 2048) return null;
             return new VectorShape
             {
                 Kind = closed ? VectorKind.Polygon : VectorKind.Polyline,
@@ -1245,37 +1288,37 @@ namespace Whiteboard.Core.Infrastructure
                 x >= 0 && x <= 1 && y >= 0 && y <= 1;
         }
 
-        private string ConvertMathToMarkup(XElement node)
+        private string ConvertMathToMarkup(XElement node, int depth = 0)
         {
-            if (node == null) return string.Empty;
+            if (node == null || depth >= MaximumRecursionDepth) return string.Empty;
             if (node.Name == M + "oMathPara" || node.Name == M + "oMath" || node.Name == M + "e")
-                return string.Concat(node.Elements().Select(ConvertMathToMarkup));
+                return string.Concat(node.Elements().Select(child => ConvertMathToMarkup(child, depth + 1)));
             if (node.Name == M + "r")
                 return EscapeMathText(string.Concat(node.Descendants(M + "t").Select(text => text.Value)));
             if (node.Name == M + "f")
-                return "\\frac{" + ConvertMathChild(node, "num") + "}{" + ConvertMathChild(node, "den") + "}";
+                return "\\frac{" + ConvertMathChild(node, "num", depth + 1) + "}{" + ConvertMathChild(node, "den", depth + 1) + "}";
             if (node.Name == M + "rad")
-                return "\\sqrt{" + ConvertMathChild(node, "e") + "}";
+                return "\\sqrt{" + ConvertMathChild(node, "e", depth + 1) + "}";
             if (node.Name == M + "m")
             {
                 string[] rows = node.Elements(M + "mr").Select(row =>
-                    string.Join("&", row.Elements(M + "e").Select(ConvertMathToMarkup))).ToArray();
+                    string.Join("&", row.Elements(M + "e").Select(cell => ConvertMathToMarkup(cell, depth + 1)))).ToArray();
                 return rows.Length == 0 ? string.Empty : "\\matrix{" + string.Join(@"\\", rows) + "}";
             }
             if (node.Name == M + "sSub")
-                return ConvertMathChild(node, "e") + "_{" + ConvertMathChild(node, "sub") + "}";
+                return ConvertMathChild(node, "e", depth + 1) + "_{" + ConvertMathChild(node, "sub", depth + 1) + "}";
             if (node.Name == M + "sSup")
-                return ConvertMathChild(node, "e") + "^{" + ConvertMathChild(node, "sup") + "}";
+                return ConvertMathChild(node, "e", depth + 1) + "^{" + ConvertMathChild(node, "sup", depth + 1) + "}";
             if (node.Name == M + "sSubSup")
-                return ConvertMathChild(node, "e") + "_{" + ConvertMathChild(node, "sub") + "}^{" + ConvertMathChild(node, "sup") + "}";
+                return ConvertMathChild(node, "e", depth + 1) + "_{" + ConvertMathChild(node, "sub", depth + 1) + "}^{" + ConvertMathChild(node, "sup", depth + 1) + "}";
             if (node.Name == M + "t") return EscapeMathText(node.Value);
-            return string.Concat(node.Elements().Select(ConvertMathToMarkup));
+            return string.Concat(node.Elements().Select(child => ConvertMathToMarkup(child, depth + 1)));
         }
 
-        private string ConvertMathChild(XElement parent, string name)
+        private string ConvertMathChild(XElement parent, string name, int depth)
         {
             XElement child = parent.Elements(M + name).FirstOrDefault();
-            return child == null ? string.Empty : ConvertMathToMarkup(child);
+            return child == null ? string.Empty : ConvertMathToMarkup(child, depth);
         }
 
         private static string EscapeMathText(string value)
@@ -1583,8 +1626,8 @@ namespace Whiteboard.Core.Infrastructure
                 {
                     Alignment = ReadParagraphAlignment((string)paragraphProperties?.Attribute("algn")),
                     LineSpacing = ReadLineSpacing(paragraphProperties),
-                    LeftIndent = ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("marL"))),
-                    FirstLineIndent = ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("indent")))
+                    LeftIndent = Clamp(ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("marL"))), 0, 2000),
+                    FirstLineIndent = Clamp(ScalePptValue(ParseLong((string)paragraphProperties?.Attribute("indent"))), -2000, 2000)
                 };
 
                 XElement bullet = paragraphProperties?.Elements().FirstOrDefault(element =>
@@ -1880,20 +1923,21 @@ namespace Whiteboard.Core.Infrastructure
             return themePart;
         }
 
+        private static string NormalizePartPath(string path) =>
+            (path ?? string.Empty).Replace('\\', '/').TrimStart('/');
+
         private Dictionary<string, string> LoadThemeColors(string themePart)
         {
-            ZipArchiveEntry themeEntry = null;
-            if (themePart != null)
-                _entries.TryGetValue(themePart, out themeEntry);
-            if (themeEntry == null)
-                themeEntry = _entries.Values.FirstOrDefault(entry =>
-                    entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
-                    entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
-            if (themeEntry == null) return new Dictionary<string, string>(StringComparer.Ordinal);
-            if (_themeColorsByPart.TryGetValue(themeEntry.FullName, out Dictionary<string, string> cached))
+            string resolvedPart = themePart != null ? NormalizePartPath(themePart) : null;
+            if (resolvedPart == null || !_entries.ContainsKey(resolvedPart))
+                resolvedPart = _entries.Keys.FirstOrDefault(key =>
+                    key.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
+                    key.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (resolvedPart == null) return new Dictionary<string, string>(StringComparer.Ordinal);
+            if (_themeColorsByPart.TryGetValue(resolvedPart, out Dictionary<string, string> cached))
                 return cached;
 
-            XDocument theme = ReadXml(themeEntry.FullName);
+            XDocument theme = ReadXml(resolvedPart);
             var colors = new Dictionary<string, string>(StringComparer.Ordinal);
             XElement scheme = theme.Descendants(A + "clrScheme").FirstOrDefault();
             foreach (XElement entry in scheme?.Elements() ?? Enumerable.Empty<XElement>())
@@ -1909,24 +1953,22 @@ namespace Whiteboard.Core.Infrastructure
             if (colors.TryGetValue("dk1", out string dark1)) colors["tx1"] = dark1;
             if (colors.TryGetValue("lt2", out string light2)) colors["bg2"] = light2;
             if (colors.TryGetValue("dk2", out string dark2)) colors["tx2"] = dark2;
-            _themeColorsByPart.Add(themeEntry.FullName, colors);
+            _themeColorsByPart.Add(resolvedPart, colors);
             return colors;
         }
 
         private Dictionary<string, string> LoadThemeFonts(string themePart)
         {
-            ZipArchiveEntry themeEntry = null;
-            if (themePart != null)
-                _entries.TryGetValue(themePart, out themeEntry);
-            if (themeEntry == null)
-                themeEntry = _entries.Values.FirstOrDefault(entry =>
-                    entry.FullName.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
-                    entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
-            if (themeEntry == null) return new Dictionary<string, string>(StringComparer.Ordinal);
-            if (_themeFontsByPart.TryGetValue(themeEntry.FullName, out Dictionary<string, string> cached))
+            string resolvedPart = themePart != null ? NormalizePartPath(themePart) : null;
+            if (resolvedPart == null || !_entries.ContainsKey(resolvedPart))
+                resolvedPart = _entries.Keys.FirstOrDefault(key =>
+                    key.StartsWith("ppt/theme/", StringComparison.OrdinalIgnoreCase) &&
+                    key.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (resolvedPart == null) return new Dictionary<string, string>(StringComparer.Ordinal);
+            if (_themeFontsByPart.TryGetValue(resolvedPart, out Dictionary<string, string> cached))
                 return cached;
 
-            XDocument theme = ReadXml(themeEntry.FullName);
+            XDocument theme = ReadXml(resolvedPart);
             XElement fontScheme = theme.Descendants(A + "fontScheme").FirstOrDefault();
             XElement majorFont = fontScheme?.Element(A + "majorFont");
             XElement minorFont = fontScheme?.Element(A + "minorFont");
@@ -1937,7 +1979,7 @@ namespace Whiteboard.Core.Infrastructure
                 ["+mn-lt"] = (string)minorFont?.Element(A + "latin")?.Attribute("typeface"),
                 ["+mn-ea"] = (string)minorFont?.Element(A + "ea")?.Attribute("typeface")
             };
-            _themeFontsByPart.Add(themeEntry.FullName, fonts);
+            _themeFontsByPart.Add(resolvedPart, fonts);
             return fonts;
         }
 
@@ -2212,5 +2254,11 @@ namespace Whiteboard.Core.Infrastructure
         }
 
         private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static double Clamp(double value, double minimum, double maximum)
+        {
+            if (!IsFinite(value)) return minimum;
+            return Math.Max(minimum, Math.Min(maximum, value));
+        }
     }
 }

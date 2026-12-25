@@ -1,3 +1,4 @@
+using ClassroomAi.Core.Conversation;
 using System;
 using System.Diagnostics;
 using System.Net;
@@ -127,45 +128,43 @@ namespace ClassroomAi.Core.Translation
                     httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                     httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-                    HttpResponseMessage response;
                     try
                     {
-                        response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token).ConfigureAwait(false);
+                        using (HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token).ConfigureAwait(false))
+                        {
+                            string responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                string apiError = TryExtractErrorMessage(responseBody);
+                                throw new TranslationEngineException(
+                                    $"在线翻译 API 返回 HTTP {(int)response.StatusCode}" +
+                                    (string.IsNullOrWhiteSpace(apiError) ? string.Empty : "：" + apiError));
+                            }
+
+                            string content = TutorPromptPolicy.StripThinkBlocks(ExtractAssistantContent(responseBody));
+                            string cleaned = TranslationTextCleaner.CleanModelOutput(normalizedSource, content, direction);
+                            if (string.IsNullOrWhiteSpace(cleaned))
+                                throw new TranslationEngineException("在线翻译 API 返回了空译文。");
+
+                            stopwatch.Stop();
+                            return new TranslationResult(
+                                request,
+                                cleaned,
+                                direction,
+                                TranslationStatus.Translated,
+                                stopwatch.Elapsed,
+                                "在线 API (" + options.Model + ")");
+                        }
                     }
-                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
                     {
                         throw new TranslationEngineException(
-                            "在线翻译 API 请求超时（" + options.Timeout.TotalSeconds.ToString("F0") + " 秒）。");
+                            "在线翻译 API 请求超时（" + options.Timeout.TotalSeconds.ToString("F0") + " 秒）。",
+                            new TimeoutException("Online translation API timed out.", ex));
                     }
                     catch (HttpRequestException ex)
                     {
                         throw new TranslationEngineException("无法连接在线翻译 API：" + ex.Message, ex);
-                    }
-
-                    using (response)
-                    {
-                        string responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        if (!response.IsSuccessStatusCode)
-                        {
-                            string apiError = TryExtractErrorMessage(responseBody);
-                            throw new TranslationEngineException(
-                                $"在线翻译 API 返回 HTTP {(int)response.StatusCode}" +
-                                (string.IsNullOrWhiteSpace(apiError) ? string.Empty : "：" + apiError));
-                        }
-
-                        string content = ExtractAssistantContent(responseBody);
-                        string cleaned = TranslationTextCleaner.CleanModelOutput(normalizedSource, content, direction);
-                        if (string.IsNullOrWhiteSpace(cleaned))
-                            throw new TranslationEngineException("在线翻译 API 返回了空译文。");
-
-                        stopwatch.Stop();
-                        return new TranslationResult(
-                            request,
-                            cleaned,
-                            direction,
-                            TranslationStatus.Translated,
-                            stopwatch.Elapsed,
-                            "在线 API (" + options.Model + ")");
                     }
                 }
             }

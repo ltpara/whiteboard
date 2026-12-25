@@ -20,6 +20,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Whiteboard.App;
 
 namespace TeachingBoard.Host
@@ -107,6 +108,7 @@ namespace TeachingBoard.Host
         private string _customModelsDir;
         private bool _customModelsDirLocked;
         private IntPtr _externalOwnerHwnd = IntPtr.Zero;
+        private DispatcherTimer _externalOwnerWatchdogTimer;
         private HostLaunchArgs _pendingLaunchArgs;
 
         public MiniBoardWindow(HostLaunchArgs initialArgs)
@@ -147,13 +149,53 @@ namespace TeachingBoard.Host
                 IntPtr owner = (_pendingLaunchArgs != null && _pendingLaunchArgs.OwnerHwnd != 0)
                     ? new IntPtr(_pendingLaunchArgs.OwnerHwnd)
                     : _externalOwnerHwnd;
-                if (owner != IntPtr.Zero)
+                if (owner != IntPtr.Zero && Win32OwnerHelper.IsValidWindow(owner))
                 {
                     _externalOwnerHwnd = owner;
                     Win32OwnerHelper.BindExternalOwner(this, owner);
                     Win32OwnerHelper.SyncBoundsToOwner(this, owner);
+                    EnsureExternalOwnerWatchdogRunning();
                 }
             };
+        }
+
+        private void EnsureExternalOwnerWatchdogRunning()
+        {
+            if (_hostClosed || _externalOwnerHwnd == IntPtr.Zero) return;
+            if (_externalOwnerWatchdogTimer == null)
+            {
+                _externalOwnerWatchdogTimer = new DispatcherTimer(DispatcherPriority.Background)
+                {
+                    Interval = TimeSpan.FromSeconds(2)
+                };
+                _externalOwnerWatchdogTimer.Tick += ExternalOwnerWatchdogTimer_Tick;
+            }
+            if (!_externalOwnerWatchdogTimer.IsEnabled)
+                _externalOwnerWatchdogTimer.Start();
+        }
+
+        private void ExternalOwnerWatchdogTimer_Tick(object sender, EventArgs e)
+        {
+            if (_hostClosed)
+            {
+                StopExternalOwnerWatchdog();
+                return;
+            }
+            if (_externalOwnerHwnd != IntPtr.Zero && !Win32OwnerHelper.IsValidWindow(_externalOwnerHwnd))
+            {
+                StopExternalOwnerWatchdog();
+                Close();
+            }
+        }
+
+        private void StopExternalOwnerWatchdog()
+        {
+            if (_externalOwnerWatchdogTimer != null)
+            {
+                _externalOwnerWatchdogTimer.Stop();
+                _externalOwnerWatchdogTimer.Tick -= ExternalOwnerWatchdogTimer_Tick;
+                _externalOwnerWatchdogTimer = null;
+            }
         }
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -169,6 +211,7 @@ namespace TeachingBoard.Host
         public void ApplyLaunchCommand(HostLaunchArgs args)
         {
             if (args == null) return;
+            _pendingLaunchArgs = null;
 
             if (args.ExitRequested)
             {
@@ -194,9 +237,14 @@ namespace TeachingBoard.Host
 
             if (args.OwnerHwnd != 0)
             {
-                _externalOwnerHwnd = new IntPtr(args.OwnerHwnd);
-                Win32OwnerHelper.BindExternalOwner(this, _externalOwnerHwnd);
-                Win32OwnerHelper.SyncBoundsToOwner(this, _externalOwnerHwnd);
+                IntPtr ownerHwnd = new IntPtr(args.OwnerHwnd);
+                if (Win32OwnerHelper.IsValidWindow(ownerHwnd))
+                {
+                    _externalOwnerHwnd = ownerHwnd;
+                    Win32OwnerHelper.BindExternalOwner(this, _externalOwnerHwnd);
+                    Win32OwnerHelper.SyncBoundsToOwner(this, _externalOwnerHwnd);
+                    EnsureExternalOwnerWatchdogRunning();
+                }
             }
 
             Win32OwnerHelper.BringToFront(this);
@@ -922,6 +970,7 @@ namespace TeachingBoard.Host
         private void SketchSolidButton_Click(object sender, RoutedEventArgs e)
         {
             GetOnnxSketchClassifier().WarmUpInBackground();
+            CancelSketchOverlayRecognition();
             ApplyCanvasTool(CanvasToolMode.Select);
             CloseBoxRecognizeMode();
             SelectCanvasItem(null);
@@ -1121,6 +1170,12 @@ namespace TeachingBoard.Host
 
             SolidBoxRecognizeOverlay.SetBusy(false);
 
+            if (!matchedStrokes.All(s => AnnotationInkCanvas.Strokes.Contains(s)))
+            {
+                SolidBoxRecognizeOverlay.SetStatus("识别期间笔迹已变更，请重新框选", isWarning: true);
+                return;
+            }
+
             if (unified == null || !unified.IsRecognized || unified.Best == null)
             {
                 SolidBoxRecognizeOverlay.SetStatus("未能识别为标准平面或立体图形，可补画几笔或扩大框选区域重试", isWarning: true);
@@ -1129,6 +1184,9 @@ namespace TeachingBoard.Host
 
             // Determine ink color from first matched stroke for 2D shape stroke styling
             Color strokeColor = matchedStrokes[0].DrawingAttributes?.Color ?? _activeInkColor;
+
+            // Record undo snapshot before removing hand-drawn strokes
+            PushInkUndoSnapshot();
 
             // Remove matched hand-drawn strokes (keep reference for revert-to-ink)
             foreach (Stroke s in matchedStrokes)
@@ -1745,7 +1803,9 @@ namespace TeachingBoard.Host
             Task[] unusedServicesDisposeTasks,
             StandaloneTutorServiceFactory factory)
         {
-            DateTime cleanupDeadlineUtc = DateTime.UtcNow.AddSeconds(3);
+            DateTime shutdownStartUtc = DateTime.UtcNow;
+            DateTime cleanupDeadlineUtc = shutdownStartUtc.AddSeconds(3);
+            DateTime finalWaitDeadlineUtc = shutdownStartUtc.AddSeconds(4);
             Task initializationServicesCleanupTask = null;
             try
             {
@@ -1757,7 +1817,15 @@ namespace TeachingBoard.Host
                         {
                             TutorWindowServices services = await initializationTask.ConfigureAwait(false);
                             if (services != null)
-                                await DisposeUnusedTutorServicesAsync(services).ConfigureAwait(false);
+                            {
+                                // Disposal may block before it returns a Task, so start it off the shutdown path.
+                                initializationServicesCleanupTask = Task.Run(() => DisposeUnusedTutorServicesAsync(services));
+                                if (await WaitForShutdownTaskAsync(initializationServicesCleanupTask, cleanupDeadlineUtc).ConfigureAwait(false))
+                                    await initializationServicesCleanupTask.ConfigureAwait(false);
+                                else
+                                    ClassroomAiLog.Error("Initialized tutor service cleanup exceeded the host shutdown deadline.",
+                                        new TimeoutException("Initialized tutor service cleanup shutdown wait timed out."));
+                            }
                         }
                         else
                         {
@@ -1799,16 +1867,32 @@ namespace TeachingBoard.Host
             }
             finally
             {
-                // The factory owns shared services used while CreateServices is still running.
-                // Keep its disposal behind every outstanding initialization/window cleanup task.
-                // App.Application_Exit separately keeps the process shutdown wait bounded.
+                // Keep the finally wait bounded to the 4-second shutdown budget so factory.Dispose()
+                // always runs before App.Application_Exit's 5-second timeout expires.
                 Task[] pendingCleanupTasks = (unusedServicesDisposeTasks ?? Array.Empty<Task>())
                     .Concat(new[] { initializationTask, tutorWindowCleanupTask, initializationServicesCleanupTask })
-                    .Where(task => task != null)
+                    .Where(task => task != null && !task.IsCompleted)
                     .ToArray();
                 if (pendingCleanupTasks.Length > 0)
                 {
-                    try { await Task.WhenAll(pendingCleanupTasks).ConfigureAwait(false); }
+                    Task allPending = Task.WhenAll(pendingCleanupTasks);
+                    try
+                    {
+                        if (await WaitForShutdownTaskAsync(allPending, finalWaitDeadlineUtc).ConfigureAwait(false))
+                        {
+                            await allPending.ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            ClassroomAiLog.Error("Tutor cleanup tasks exceeded the 4-second shutdown budget; proceeding to factory disposal.",
+                                new TimeoutException("Tutor shutdown finally wait timed out."));
+                            _ = allPending.ContinueWith(t =>
+                            {
+                                if (t.IsFaulted && t.Exception != null)
+                                    ClassroomAiLog.Error("Late tutor cleanup task failed after host shutdown budget elapsed.", t.Exception);
+                            }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                        }
+                    }
                     catch (Exception ex) { ClassroomAiLog.Error("Tutor cleanup tasks failed while closing the host.", ex); }
                 }
 
@@ -2280,6 +2364,7 @@ namespace TeachingBoard.Host
         private void Window_Closed(object sender, EventArgs e)
         {
             _hostClosed = true;
+            StopExternalOwnerWatchdog();
             SetTutorUiConsumerActive(false);
             try { CloseSketchOverlay(clearStrokes: false); } catch { }
             try { CloseBoxRecognizeMode(); } catch { }

@@ -209,9 +209,23 @@ namespace TeachingBoard.Host
             Cursor = Cursors.SizeAll;
         }
 
+        private bool IsInteractiveChromeSource(DependencyObject source)
+        {
+            DependencyObject current = source;
+            while (current != null && !ReferenceEquals(current, this))
+            {
+                if (current is ButtonBase || current is Thumb || ReferenceEquals(current, _simpleActionBar))
+                    return true;
+                current = current is Visual || current is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
         private void DragHandle_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.OriginalSource is Button || e.OriginalSource is Thumb) return;
+            if (IsInteractiveChromeSource(e.OriginalSource as DependencyObject)) return;
             if (Parent is Canvas canvas)
             {
                 Selected?.Invoke(this);

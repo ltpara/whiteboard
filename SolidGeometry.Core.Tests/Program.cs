@@ -42,6 +42,8 @@ namespace SolidGeometry.Core.Tests
                 NonCubeArbitrarySectionUsesPersistedWorldPlane();
                 Console.WriteLine("12. EverySolidBuildsValidMeshSceneAndThreeViews...");
                 EverySolidBuildsValidMeshSceneAndThreeViews();
+                Console.WriteLine("13. CodeReviewRegressionFixes...");
+                CodeReviewRegressionFixes();
 
                 Console.WriteLine("All SolidGeometry.Core standalone verification checks passed.");
                 return 0;
@@ -1017,6 +1019,112 @@ namespace SolidGeometry.Core.Tests
                         $"{kind} produced an invalid orthographic polygon.");
                 }
             }
+        }
+
+        private static void CodeReviewRegressionFixes()
+        {
+            // [H1] BoxVerticalRectangle vs BoxHorizontalRectangle presets on Cuboid and StackedCubes
+            foreach (SolidGeometryKind boxKind in new[] { SolidGeometryKind.Cuboid, SolidGeometryKind.StackedCubes })
+            {
+                var hState = SolidGeometryState.CreateDefault(boxKind);
+                hState.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("BoxHorizontalRectangle", boxKind));
+                CrossSectionResult hSec = CrossSectionSolver.ComputeSection(hState, SolidMeshCatalog.CreateMesh(hState));
+
+                var vState = SolidGeometryState.CreateDefault(boxKind);
+                vState.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("BoxVerticalRectangle", boxKind));
+                CrossSectionResult vSec = CrossSectionSolver.ComputeSection(vState, SolidMeshCatalog.CreateMesh(vState));
+
+                Assert(hSec.IsValid && Math.Abs(hSec.PlaneNormal.Z) > 0.99,
+                    $"{boxKind} BoxHorizontalRectangle expected horizontal normal, got Z={hSec.PlaneNormal.Z:F4}.");
+                Assert(vSec.IsValid && Math.Abs(vSec.PlaneNormal.Z) < 1e-6,
+                    $"{boxKind} BoxVerticalRectangle expected vertical normal, got Z={vSec.PlaneNormal.Z:F4}.");
+                Assert(Math.Abs(Vec3.Dot(hSec.PlaneNormal, vSec.PlaneNormal)) < 1e-6,
+                    $"{boxKind} BoxVerticalRectangle was not distinct from BoxHorizontalRectangle.");
+            }
+
+            // [H15] ClipPolygonByPlane must clamp t to [0, 1] and not extrapolate near-coplanar edges
+            // With n ≈ (0, 5e-5, 1) and d = -1 + 1e-4, bottom-face edges span sa ≈ -0.5e-4 (in) to sb ≈ -1.5e-4 (out),
+            // which previously yielded unclamped t = -0.5 and extrapolated vertices to Y = +2.0.
+            SolidMesh cube = SolidMeshCatalog.CreateCubeMesh();
+            Vec3 nearCoplanarNormal = new Vec3(0.0, 5e-5, 1.0).Normalized();
+            double nearCoplanarOffset = -1.0 + 1e-4;
+            CrossSectionResult nearSec = CrossSectionSolver.ComputePlaneSectionByEquation(
+                cube, nearCoplanarNormal, nearCoplanarOffset, SolidGeometryKind.Cube);
+            Assert(nearSec.IsValid, "Near-coplanar test plane should produce a valid section.");
+            const double gap = 0.4;
+            double shift = gap * 0.62;
+            SplitCubeResult nearSplit = CrossSectionSolver.BuildSplitCubeMeshes(cube, nearSec, gap);
+            Assert(nearSplit != null, "Near-coplanar split returned null.");
+            foreach (SolidMesh half in new[] { nearSplit.PositiveHalf, nearSplit.NegativeHalf })
+            {
+                foreach (Vec3 v in half.Faces.SelectMany(f => f.Vertices))
+                {
+                    Assert(IsFinite(v) &&
+                        Math.Abs(v.X) <= 1.0 + shift + 0.02 &&
+                        Math.Abs(v.Y) <= 1.0 + shift + 0.02 &&
+                        Math.Abs(v.Z) <= 1.0 + shift + 0.02,
+                        $"Near-coplanar split extrapolated vertex ({v.X:F4}, {v.Y:F4}, {v.Z:F4}).");
+                }
+            }
+
+            // [H18] NormalizeAngle360 never returns 360.0 (even for tiny negative angles like -1e-15)
+            Assert(SolidGeometryState.NormalizeAngle360(-1e-15) == 0.0,
+                "NormalizeAngle360(-1e-15) did not wrap to 0.0.");
+            Assert(SolidGeometryState.NormalizeAngle360(360.0) == 0.0,
+                "NormalizeAngle360(360.0) did not wrap to 0.0.");
+            Assert(SolidGeometryState.NormalizeAngle360(double.NaN) == 0.0,
+                "NormalizeAngle360(NaN) did not return 0.0.");
+            var angleState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            angleState.SetRotation(-1e-15, 0.0);
+            angleState.Validate();
+            Assert(angleState.YawDegrees >= 0.0 && angleState.YawDegrees < 360.0,
+                $"SetRotation(-1e-15, 0) produced out-of-range YawDegrees={angleState.YawDegrees}.");
+
+            // [M9] Front-facing split-half section cap contour edges must be visible (not misclassified as hidden)
+            var splitState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            splitState.SetRotation(35, 30);
+            splitState.ShowHiddenEdges = true;
+            splitState.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("BoxHorizontalRectangle"));
+            splitState.SetSectionSplitGap(0.5);
+            SolidMesh splitCubeMesh = SolidMeshCatalog.CreateMesh(splitState);
+            CrossSectionResult splitSec = CrossSectionSolver.ComputeSection(splitState, splitCubeMesh);
+            SplitCubeResult splitMeshes = CrossSectionSolver.BuildSplitCubeMeshes(splitCubeMesh, splitSec, splitState.SectionSplitGap);
+            SolidMeshFace negCap = splitMeshes.NegativeHalf.Faces.First(f => f.IsSectionCap);
+            Assert(negCap.FaceIndex >= 0, "Section cap face must have a non-negative topology FaceIndex.");
+            SolidRenderScene splitScene = SolidSceneBuilder.Build(splitState, new Rect2D(0, 0, 480, 360));
+            // For negative half, the section cap normal is +Z (front-facing at pitch=30), while Back face (Y=+1) is back-facing.
+            // The contour edge between the front-facing cap and Back face must be rendered in VisibleEdges, not HiddenEdges.
+            double negShift = splitState.SectionSplitGap * 0.62;
+            Vec2 capBackStart = splitScene.Camera.ProjectToScreen(new Vec3(-1, 1, -negShift));
+            Vec2 capBackEnd = splitScene.Camera.ProjectToScreen(new Vec3(1, 1, -negShift));
+            bool capBackEdgeVisible = splitScene.VisibleEdges.Any(seg =>
+                (Vec2.Distance(seg.Start, capBackStart) < 1.0 && Vec2.Distance(seg.End, capBackEnd) < 1.0) ||
+                (Vec2.Distance(seg.Start, capBackEnd) < 1.0 && Vec2.Distance(seg.End, capBackStart) < 1.0));
+            Assert(capBackEdgeVisible,
+                "Front-facing split-half section cap contour edge adjacent to back face was misclassified as hidden.");
+            SolidRenderPolygon capPoly = splitScene.FrontFaces.First(p => p.IsSection);
+            Assert(capPoly.FaceIndex == -1, "Section cap render polygon must not expose a paintable FaceIndex.");
+
+            // [M14] SetStackDimensions must ignore non-StackedCubes and canonicalize non-canonical SectionPlaneNormal
+            var cuboidState = SolidGeometryState.CreateDefault(SolidGeometryKind.Cuboid);
+            cuboidState.SetArbitrarySectionPlane(Vec3.UnitZ, 0.25);
+            cuboidState.SetStackDimensions(4, 4, 4);
+            Assert(cuboidState.TryGetSectionPlane(out Vec3 cubN, out double cubD) &&
+                Math.Abs(cubN.Z - 1.0) < 1e-6 && Math.Abs(cubD - 0.25) < 1e-6,
+                "SetStackDimensions modified section plane on non-StackedCubes solid.");
+
+            var stackState = SolidGeometryState.CreateDefault(SolidGeometryKind.StackedCubes);
+            stackState.SetArbitrarySectionPlane(Vec3.UnitZ, 0.5);
+            // Inject non-canonical normal (0, 0, -2) with offset -1.0, which represents canonical n=(0,0,1), d=+0.5
+            stackState.SectionPlaneNormal = new[] { 0.0, 0.0, -2.0 };
+            stackState.SectionPlaneBaseOffset = -1.0;
+            stackState.SetStackDimensions(4, 4, 4);
+            Assert(stackState.SectionPlaneNormal != null &&
+                Math.Abs(stackState.SectionPlaneNormal[2] - 1.0) < 1e-6,
+                "SetStackDimensions did not write canonical SectionPlaneNormal.");
+            Assert(stackState.TryGetSectionPlane(out Vec3 stN, out double stD) &&
+                Math.Abs(stN.Z - 1.0) < 1e-6 && Math.Abs(stD - 1.0) < 1e-6,
+                $"SetStackDimensions double-scaled or flipped offset: normal.Z={stN.Z:F4}, offset={stD:F4}.");
         }
 
         private static bool IsFinite(Vec3 value) =>

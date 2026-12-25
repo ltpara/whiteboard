@@ -5,10 +5,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
@@ -48,6 +50,9 @@ namespace Whiteboard.App.Tests
                 TutorOldRecognitionCannotChangeNewSession, TutorOldCaptureStopCannotChangeNewSession, PracticeScoringRewardsMatchResult,
                 PracticeScoringRejectsOldSession, PkKeepsBestAttemptsAndResets,
                 TutorTopicUpdatesAndHighSchoolHints,
+                DictionaryInflectedLookupAndSpellingFilters, TutorWordSpotlightUsesSentenceContext,
+                TranslationWindowShutdownCleanupAwaitsPendingOperations,
+                FunctionGraphParameterTextCommitsRoundedSnapAndEndsGesture,
                 OfflineWavBatchContinuesAfterInvalidFile, OfflineWavBatchRejectsOldSession, ContinuousDialogueSubmitsAfterSpeechAndCancelsListen,
                 WavLoaderRejectsMalformedChunks, WavLoaderAcceptsAdditionalChunks })
             {
@@ -68,13 +73,14 @@ namespace Whiteboard.App.Tests
         }
 
         private static TutorWindow CreateCoverageTutor(CoverageRecognition recognition, CoverageCapture capture,
-            IPronunciationAssessmentService pronunciation = null, CoverageConversation conversation = null)
+            IPronunciationAssessmentService pronunciation = null, CoverageConversation conversation = null,
+            ITutorDictionaryProvider dictionary = null)
         {
             var tutor = new TutorWindow(new TutorWindowServices(new AiRegressionTranslation(), recognition,
                 conversation ?? new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
                 new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, pronunciation,
                 new FileAudioQualityProfileStore(Path.Combine(_directory, "coverage-profiles.json")), _ => capture,
-                "Coverage", _directory, false));
+                "Coverage", _directory, false, dictionaryProvider: dictionary));
             tutor.Show(); tutor.Hide();
             SetAiField(tutor, "_hasSenseVoiceModel", true);
             SetAiField(tutor, "_hasTutorModel", true);
@@ -342,6 +348,51 @@ namespace Whiteboard.App.Tests
             var validSpelling = new List<GrammarCorrection>();
             dictionary.AppendOfflineSpellingCorrections("I learnt about colourful programmes in London.", validSpelling);
             Assert(validSpelling.Count == 0, "Standalone spelling rejected standard British English or a proper noun.");
+
+            // H10 & M19: StandaloneDictionaryProvider inflected lookup consistency + spelling tokenizer/suffix/verb filters
+            Type standaloneDictType = dictionary.GetType();
+            foreach (var pair in new[]
+            {
+                ("liked", "like"), ("cared", "care"), ("hoped", "hope"),
+                ("cars", "car"), ("books", "book"), ("studies", "study"),
+                ("hoping", "hope"), ("planning", "plan"), ("clapping", "clap"),
+                ("rubbed", "rub"), ("boxes", "box"), ("cares", "care"),
+                ("wolves", "wolf"), ("making", "making"), ("running", "running")
+            })
+            {
+                TutorDictionaryEntry standaloneHit = dictionary.LookupWord(pair.Item1);
+                BoardEnglishWord appHit = EnglishDictionaryStore.LookupWordExactOrInflection(pair.Item1);
+                Assert(standaloneHit != null && string.Equals(standaloneHit.Word, pair.Item2, StringComparison.OrdinalIgnoreCase),
+                    $"StandaloneDictionaryProvider.LookupWord('{pair.Item1}') expected '{pair.Item2}', got '{standaloneHit?.Word ?? "<null>"}'.");
+                Assert(appHit != null && string.Equals(standaloneHit.Word, appHit.Word, StringComparison.OrdinalIgnoreCase),
+                    $"StandaloneDictionaryProvider and EnglishDictionaryStore disagreed on '{pair.Item1}': '{standaloneHit?.Word}' vs '{appHit?.Word}'.");
+            }
+            Assert(dictionary.LookupWord("xyznonexistentword") == null,
+                "StandaloneDictionaryProvider returned a fuzzy match for a nonexistent word.");
+            VerifyContextualDictionary(dictionary);
+            VerifyTutorWordSpotlightContext(dictionary);
+
+            var quotedSpelling = new List<GrammarCorrection>();
+            dictionary.AppendOfflineSpellingCorrections("He wrote 'freind' and 'gonna' on the board.", quotedSpelling);
+            Assert(quotedSpelling.Count == 2 &&
+                   quotedSpelling[0].OriginalFragment == "freind" && quotedSpelling[0].SuggestedFragment == "friend" &&
+                   quotedSpelling[1].OriginalFragment == "gonna" && quotedSpelling[1].SuggestedFragment == "going to",
+                "Standalone spelling did not trim single quotes around 'freind' / 'gonna'.");
+
+            MethodInfo standaloneIsKnown = standaloneDictType.GetMethod("IsKnownWordOrInflection", BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo standaloneIsVerb = standaloneDictType.GetMethod("IsDictionaryVerb", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert(!(bool)standaloneIsKnown.Invoke(null, new object[] { "apple'xyz" }),
+                "Standalone IsKnownWordOrInflection accepted invalid apostrophe suffix 'apple'xyz'.");
+            Assert((bool)standaloneIsKnown.Invoke(null, new object[] { "apple's" }) &&
+                   (bool)standaloneIsKnown.Invoke(null, new object[] { "don't" }) &&
+                   (bool)standaloneIsKnown.Invoke(null, new object[] { "students'" }),
+                "Standalone IsKnownWordOrInflection rejected valid contractions or possessives.");
+            Assert(!(bool)standaloneIsVerb.Invoke(null, new object[] { "adv. quickly" }) &&
+                   (bool)standaloneIsVerb.Invoke(null, new object[] { "v. run" }) &&
+                   (bool)standaloneIsVerb.Invoke(null, new object[] { "vt. make" }) &&
+                   (bool)standaloneIsVerb.Invoke(null, new object[] { "vi. sleep" }),
+                "Standalone IsDictionaryVerb mishandled 'adv.' or valid verb part-of-speech tags.");
+
             MethodInfo resolveTutorDirectory = factoryType.GetMethod("ResolveTutorModelDirectory", BindingFlags.Static | BindingFlags.NonPublic);
             MethodInfo applyCommand = hostType.GetMethod("ApplyLaunchCommand");
 
@@ -356,6 +407,33 @@ namespace Whiteboard.App.Tests
             Assert(valueForeground?.Color == Color.FromRgb(186, 230, 253) &&
                    labelForeground?.Color == Colors.White,
                 "Function parameter controls did not switch to readable dark-board colors.");
+
+            // L3: MiniBoardFunctionCard commits rounded snap value (1.23 when underlying value is 1.234)
+            var snapCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildLinearCurve(1.234, 0);
+            object snapCard = Activator.CreateInstance(functionCardType, new object[] { snapCurve, null, false });
+            TextBox snapBox = (TextBox)Get<IDictionary>(snapCard, "_valueBoxes")["k"];
+            snapBox.Text = "1.24";
+            snapBox.Text = "1.23";
+            snapBox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, snapBox));
+            var committedCurve = (FunctionGraph.Core.Models.FunctionCurveState)functionCardType.GetProperty("Curve").GetValue(snapCard);
+            Assert(Math.Abs(committedCurve.GetParam("k") - 1.23) < 1e-9,
+                "MiniBoardFunctionCard ignored rounded snap value '1.23' when underlying value was 1.234.");
+
+            // H6: Early ApplyLaunchCommand clears _pendingLaunchArgs so Window_Loaded cannot clobber it
+            object earlyHost = Activator.CreateInstance(hostType, CreateCommand("solid"));
+            try
+            {
+                applyCommand.Invoke(earlyHost, new[] { CreateCommand("function") });
+                Assert(Get<object>(earlyHost, "_pendingLaunchArgs") == null,
+                    "ApplyLaunchCommand did not clear _pendingLaunchArgs.");
+                Call(earlyHost, "Window_Loaded", earlyHost, new RoutedEventArgs());
+                Assert(Get<object>(earlyHost, "_currentMode").ToString() == "FunctionGraph",
+                    "Window_Loaded clobbered an earlier IPC command with stale _pendingLaunchArgs.");
+            }
+            finally
+            {
+                ((Window)earlyHost).Close();
+            }
             object CreateCommand(string mode, string modelsDirectory = null)
             {
                 object command = Activator.CreateInstance(argsType);
@@ -472,6 +550,7 @@ namespace Whiteboard.App.Tests
             Assert(!lateCleanup.IsCompleted, "Late initialization cleanup completed before the service result existed.");
             lateInitialization.SetResult(lateServices);
             WaitForTask(Task.WhenAll(lateCleanup, latePronunciation.Disposed));
+            VerifyHostInitializedServicesShutdownBudget(hostType, factoryType);
 
             // Verify LinkBackgroundTurnToSession handles disposed turnCts tokens safely on .NET Framework 4.8,
             // and CheckOptionalModels recognizes a flat .gguf model directory.
@@ -589,6 +668,261 @@ namespace Whiteboard.App.Tests
                     "High school reply hints lost the choices in the tutor question.");
             }
             finally { tutor.Close(); }
+        }
+
+        private static void DictionaryInflectedLookupAndSpellingFilters()
+        {
+            // H10: Exact + morphological lemmatization lookup (never fuzzy prefix/substring Search())
+            Type providerType = typeof(MainWindow).GetNestedType("WhiteboardTutorDictionaryProvider", BindingFlags.NonPublic);
+            var tutorDictProvider = (ITutorDictionaryProvider)Activator.CreateInstance(providerType, nonPublic: true);
+
+            foreach (var pair in new[]
+            {
+                ("liked", "like"), ("cared", "care"), ("hoped", "hope"),
+                ("cars", "car"), ("books", "book"), ("studies", "study"),
+                ("hoping", "hope"), ("planning", "plan"), ("clapping", "clap"),
+                ("rubbed", "rub"), ("boxes", "box"), ("cares", "care"),
+                ("wolves", "wolf"), ("making", "making"), ("running", "running")
+            })
+            {
+                BoardEnglishWord storeHit = EnglishDictionaryStore.LookupWordExactOrInflection(pair.Item1);
+                Assert(storeHit != null && string.Equals(storeHit.Word, pair.Item2, StringComparison.OrdinalIgnoreCase),
+                    $"EnglishDictionaryStore.LookupWordExactOrInflection('{pair.Item1}') expected '{pair.Item2}', got '{storeHit?.Word ?? "<null>"}'.");
+
+                TutorDictionaryEntry providerHit = tutorDictProvider.LookupWord(pair.Item1);
+                Assert(providerHit != null && string.Equals(providerHit.Word, pair.Item2, StringComparison.OrdinalIgnoreCase),
+                    $"WhiteboardTutorDictionaryProvider.LookupWord('{pair.Item1}') expected '{pair.Item2}', got '{providerHit?.Word ?? "<null>"}'.");
+            }
+
+            Assert(EnglishDictionaryStore.LookupWordExactOrInflection("xyznonexistentword") == null &&
+                   tutorDictProvider.LookupWord("xyznonexistentword") == null,
+                "Dictionary lookup fell back to fuzzy matching for a nonexistent word.");
+            VerifyContextualDictionary(tutorDictProvider);
+
+            // M19: Trim single quotes around tokens before spelling/slang checks
+            var quotedIssues = new List<GrammarCorrection>();
+            EnglishDictionaryStore.AppendOfflineSpellingCorrections("My 'freind' is 'gonna' help.", quotedIssues);
+            Assert(quotedIssues.Count == 2 &&
+                   quotedIssues[0].OriginalFragment == "freind" && quotedIssues[0].SuggestedFragment == "friend" &&
+                   quotedIssues[1].OriginalFragment == "gonna" && quotedIssues[1].SuggestedFragment == "going to",
+                "Offline spelling checker did not handle single-quoted 'freind' or 'gonna'.");
+
+            // M19: Validate apostrophe suffixes strictly in IsKnownWordOrInflection
+            Assert(!EnglishDictionaryStore.IsKnownWordOrInflection("apple'xyz"),
+                "IsKnownWordOrInflection accepted garbage apostrophe suffix 'apple'xyz'.");
+            Assert(EnglishDictionaryStore.IsKnownWordOrInflection("apple's") &&
+                   EnglishDictionaryStore.IsKnownWordOrInflection("don't") &&
+                   EnglishDictionaryStore.IsKnownWordOrInflection("they're") &&
+                   EnglishDictionaryStore.IsKnownWordOrInflection("students'"),
+                "IsKnownWordOrInflection rejected standard contractions or possessives.");
+
+            // M19: Adverb tag 'adv.' must not match verb filter
+            Assert(!EnglishDictionaryStore.IsDictionaryVerb("adv. quickly") &&
+                   !EnglishDictionaryStore.IsDictionaryVerb("n. car; adv. rapidly") &&
+                   EnglishDictionaryStore.IsDictionaryVerb("v. run") &&
+                   EnglishDictionaryStore.IsDictionaryVerb("vt. make") &&
+                   EnglishDictionaryStore.IsDictionaryVerb("vi. sleep") &&
+                   EnglishDictionaryStore.IsDictionaryVerb("n. love\nv. to love"),
+                "IsDictionaryVerb misclassified 'adv.' or valid verb part-of-speech definitions.");
+        }
+
+        private static void VerifyContextualDictionary(ITutorDictionaryProvider dictionary)
+        {
+            var contextual = dictionary as IContextualTutorDictionaryProvider;
+            Assert(contextual != null, "Tutor dictionary does not support sentence context.");
+            foreach (var sample in new[]
+            {
+                ("He lives here.", "live"), ("She lives in Beijing.", "live"),
+                ("My sister lives in Beijing.", "live"), ("The boy lives alone.", "live"),
+                ("Many lives were saved.", "life"), ("Their lives matter.", "life"),
+                ("He saved her lives.", "life"), ("The cat's lives are precious.", "life"),
+                ("These lives have changed.", "life"), ("He LIVES here.", "live")
+            })
+            {
+                TutorDictionaryEntry entry = contextual.LookupWord("lives", sample.Item1);
+                Assert(entry?.Word == sample.Item2,
+                    "Wrong lives meaning for '" + sample.Item1 + "': " + entry?.Word);
+            }
+            foreach (string text in new[] { null, "", "Lives.", "He. Lives.", "The future lives depend on us.", "He lives here; their lives matter." })
+            {
+                TutorDictionaryEntry ambiguous = contextual.LookupWord("lives", text);
+                Assert(ambiguous?.Word == "lives" && ambiguous.Translation.Contains("live（动词）") &&
+                    ambiguous.Translation.Contains("life（复数）") && ambiguous.Phonetic.Contains("lɪvz") &&
+                    ambiguous.Phonetic.Contains("laɪvz"), "Insufficient context discarded a lives reading.");
+            }
+            TutorDictionaryEntry noContext = dictionary.LookupWord("lives");
+            Assert(noContext?.Word == "lives" && noContext.Definition.Contains("live: ") &&
+                noContext.Definition.Contains("life: "), "Legacy dictionary lookup discarded a lives reading.");
+
+            const string repeated = "He lives here; their lives matter.";
+            Assert(contextual.LookupWord("lives", repeated, repeated.IndexOf("lives", StringComparison.Ordinal)).Word == "live" &&
+                contextual.LookupWord("lives", repeated, repeated.LastIndexOf("lives", StringComparison.Ordinal)).Word == "life",
+                "Dictionary did not distinguish repeated lives tokens.");
+            Assert(contextual.LookupWord("lives", repeated, 0).Word == "lives",
+                "Dictionary used a mismatched word position as context.");
+
+            foreach (var pair in new[] { ("wolves", "wolf"), ("knives", "knife"), ("wives", "wife"), ("leaves", "leaf") })
+                Assert(contextual.LookupWord(pair.Item1, "He lives here.")?.Word == pair.Item2,
+                    "Lives disambiguation changed another inflection: " + pair.Item1);
+        }
+
+        private static void TutorWordSpotlightUsesSentenceContext()
+        {
+            Type providerType = typeof(MainWindow).GetNestedType("WhiteboardTutorDictionaryProvider", BindingFlags.NonPublic);
+            VerifyTutorWordSpotlightContext((ITutorDictionaryProvider)Activator.CreateInstance(providerType, true));
+        }
+
+        private static void VerifyTutorWordSpotlightContext(ITutorDictionaryProvider dictionary)
+        {
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), dictionary: dictionary);
+            try
+            {
+                // The spotlight opens during a turn; suppress playback to inspect the click synchronously.
+                SetAiField(tutor, "_processingTurn", true);
+                const string sentence = "He lives here; their lives matter.";
+                object card = Call(tutor, "AddMessageCard", ClassroomRole.Tutor, sentence, false, null, SpeechLanguage.English);
+                var block = (TextBlock)card.GetType().GetProperty("InteractiveEnglishBlock").GetValue(card);
+                Hyperlink[] links = block.Inlines.OfType<Hyperlink>()
+                    .Where(link => new TextRange(link.ContentStart, link.ContentEnd).Text == "lives").ToArray();
+                Assert(links.Length == 2, "Tutor message did not create both clickable lives words.");
+                for (int i = 0; i < links.Length; i++)
+                {
+                    links[i].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent, links[i]));
+                    WordFlashcardData data = Get<WordFlashcardData>(tutor, "_spotlightWordData");
+                    string expected = i == 0 ? "live" : "life";
+                    Assert(data.Word == expected && data.ExampleSentence == sentence && tutor.SpotlightWordText.Text == expected,
+                        "Tutor message click did not forward the original word position and sentence.");
+                }
+
+                SetAiField(tutor, "_practiceReference", sentence);
+                Call(tutor, "RenderPracticeWordTiles", TutorK12Helpers.BuildInitialWordTiles(sentence));
+                Button[] tiles = tutor.PracticeWordTilesPanel.Children.OfType<Button>()
+                    .Where(button => (string)button.Content == "lives").ToArray();
+                Assert(tiles.Length == 2, "Practice did not create both lives word tiles.");
+                for (int i = 0; i < tiles.Length; i++)
+                {
+                    tiles[i].RaiseEvent(new RoutedEventArgs(Button.ClickEvent, tiles[i]));
+                    WordFlashcardData data = Get<WordFlashcardData>(tutor, "_spotlightWordData");
+                    Assert(data.Word == (i == 0 ? "live" : "life") && data.ExampleSentence == sentence,
+                        "Practice word click did not forward its word position and sentence.");
+                }
+            }
+            finally
+            {
+                tutor.Close();
+                WaitForTask(tutor.ShutdownCleanupTask);
+            }
+        }
+
+        private static void VerifyHostInitializedServicesShutdownBudget(Type hostType, Type factoryType)
+        {
+            MethodInfo shutdown = hostType.GetMethod("DisposeTutorResourcesOnShutdownAsync", BindingFlags.Static | BindingFlags.NonPublic);
+            foreach (bool synchronous in new[] { false, true })
+            {
+                var pronunciation = new BlockingShutdownPronunciation(synchronous);
+                var services = new TutorWindowServices(new AiRegressionTranslation(), new CoverageRecognition(),
+                    new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
+                    new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, pronunciation,
+                    new FileAudioQualityProfileStore(Path.Combine(_directory, "shutdown-budget-profiles.json")),
+                    _ => new CoverageCapture(), "Coverage", _directory, false);
+                var factorySpeech = new ShutdownFactorySpeech();
+                object factory = FormatterServices.GetUninitializedObject(factoryType);
+                factoryType.GetField("_sharedTts", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(factory, factorySpeech);
+                Task cleanup = Task.Run(() => (Task)shutdown.Invoke(null,
+                    new object[] { Task.FromResult(services), Task.CompletedTask, Array.Empty<Task>(), factory }));
+                try
+                {
+                    WaitForTask(Task.WhenAny(cleanup, Task.Delay(TimeSpan.FromMilliseconds(5500))));
+                    Assert(cleanup.IsCompleted, "Initialized tutor services bypassed the host shutdown budget (synchronous=" + synchronous + ").");
+                    WaitForTask(cleanup);
+                    Assert(pronunciation.Started.IsCompleted && !pronunciation.Released.IsCompleted && factorySpeech.DisposeCalls == 1,
+                        "Host shutdown did not proceed to factory disposal while initialized service cleanup was blocked.");
+                }
+                finally
+                {
+                    pronunciation.Release();
+                    WaitForTask(cleanup);
+                    WaitForTask(services.DisposeAsync());
+                }
+                Assert(pronunciation.DisposeCalls == 1, "Host disposed initialized services more than once.");
+            }
+        }
+
+        private static void TranslationWindowShutdownCleanupAwaitsPendingOperations()
+        {
+            var translator = new AiRegressionTranslation { Delay = true };
+            var window = new TranslationWindow(new TranslationWindowServices(translator, ownsVoiceServices: false));
+            window.Show();
+            window.Hide();
+
+            window.InputText.Text = "Good morning.";
+            Task inFlight = window.TranslateCurrentAsync();
+            Assert(translator.Pending.Count == 1, "Expected pending translation request.");
+
+            window.Close();
+            Task cleanup = window.ShutdownCleanupTask;
+            Assert(cleanup != null && !cleanup.IsCompleted,
+                "TranslationWindow.ShutdownCleanupTask completed before pending translation finished.");
+            Assert(translator.Pending[0].Token.IsCancellationRequested,
+                "Closing TranslationWindow did not cancel the active translation request.");
+
+            translator.Complete(0, "早上好。");
+            WaitForTask(Task.WhenAll(inFlight, cleanup));
+            Assert(cleanup.IsCompleted, "TranslationWindow.ShutdownCleanupTask did not complete after pending operation settled.");
+        }
+
+        private static void FunctionGraphParameterTextCommitsRoundedSnapAndEndsGesture()
+        {
+            var graph = new BoardFunctionGraph
+            {
+                Expression = "a*x + b",
+                CoefficientA = 1.004,
+                CoefficientB = 2.0
+            };
+            var control = new FunctionGraphControl(graph, 520, 320, slidersEnabled: true);
+            var committed = new List<FunctionGraphParameterChangedEventArgs>();
+            control.ParametersCommitted += (s, args) => committed.Add(args);
+
+            // L3: Typing "1.0" when underlying coefficient is 1.004 (which displays as "1.0") must still commit 1.0
+            TextBox boxA = FindDescendant<TextBox>(control, tb => (tb.Tag as string) == "value:a");
+            Assert(boxA != null, "Could not find parameter 'a' TextBox on FunctionGraphControl.");
+            boxA.Text = "1.1";
+            boxA.Text = "1.0";
+            boxA.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, boxA));
+            Assert(Math.Abs(control.CurrentGraph.CoefficientA - 1.0) < 1e-9,
+                "FunctionGraphControl ignored rounded snap input '1.0' when coefficient was 1.004.");
+
+            // M18e: Starting a second parameter gesture while the first is still open must commit the first cleanly
+            int beforeCount = committed.Count;
+            control.BeginParameterAdjustment("a");
+            Call(control, "WriteCoefficient", "a", 3.0);
+            control.BeginParameterAdjustment("b");
+            Assert(committed.Count == beforeCount + 1 && committed.Last().Name == "a" &&
+                   Math.Abs(committed.Last().Current.CoefficientA - 3.0) < 1e-9,
+                "Switching parameters without closing the prior gesture dropped the first Undo/Redo commit.");
+            Call(control, "WriteCoefficient", "b", 4.0);
+            control.EndParameterAdjustment();
+            Assert(committed.Count == beforeCount + 2 && committed.Last().Name == "b" &&
+                   Math.Abs(committed.Last().Current.CoefficientB - 4.0) < 1e-9,
+                "Second parameter gesture did not commit cleanly.");
+        }
+
+        private static T FindDescendant<T>(DependencyObject root, Func<T, bool> predicate) where T : DependencyObject
+        {
+            if (root == null) return null;
+            if (root is T match && predicate(match)) return match;
+            if (root is FrameworkElement fe)
+            {
+                foreach (object child in LogicalTreeHelper.GetChildren(fe))
+                {
+                    if (child is DependencyObject dep)
+                    {
+                        T found = FindDescendant(dep, predicate);
+                        if (found != null) return found;
+                    }
+                }
+            }
+            return null;
         }
 
         private static void PkKeepsBestAttemptsAndResets()
@@ -766,6 +1100,36 @@ namespace Whiteboard.App.Tests
             }
             public void Cancel() => _pending.TrySetCanceled();
             public void Dispose() => _disposed.TrySetResult(true);
+            public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
+        }
+
+        private sealed class BlockingShutdownPronunciation : IPronunciationAssessmentService
+        {
+            private readonly bool _synchronous;
+            private readonly TaskCompletionSource<bool> _started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public Task Started => _started.Task;
+            public Task Released => _released.Task;
+            public int DisposeCalls;
+            public BlockingShutdownPronunciation(bool synchronous) => _synchronous = synchronous;
+            public Task<PronunciationAssessmentResult> AssessAsync(PronunciationAssessmentRequest request, CancellationToken token) =>
+                throw new NotSupportedException();
+            public void Release() => _released.TrySetResult(true);
+            public void Dispose() => Release();
+            public Task DisposeAsync()
+            {
+                Interlocked.Increment(ref DisposeCalls);
+                _started.TrySetResult(true);
+                if (_synchronous) _released.Task.GetAwaiter().GetResult();
+                return _released.Task;
+            }
+        }
+
+        private sealed class ShutdownFactorySpeech : ILocalSpeechSynthesisService
+        {
+            public int DisposeCalls;
+            public Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken token) => throw new NotSupportedException();
+            public void Dispose() => Interlocked.Increment(ref DisposeCalls);
             public Task DisposeAsync() { Dispose(); return Task.CompletedTask; }
         }
 

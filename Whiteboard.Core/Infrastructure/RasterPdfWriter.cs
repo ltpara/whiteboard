@@ -30,14 +30,13 @@ namespace Whiteboard.Core.Infrastructure
             if (pageProvider == null) throw new ArgumentNullException("pageProvider");
 
             string fullPath = Path.GetFullPath(path);
-            string temporaryPath = fullPath + ".tmp";
+            string temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             string directory = Path.GetDirectoryName(fullPath);
             if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
                 throw new DirectoryNotFoundException("PDF 输出目录不存在。");
 
             try
             {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
                 WriteTemporaryPdf(temporaryPath, pageCount, pageProvider);
                 if (File.Exists(fullPath)) File.Replace(temporaryPath, fullPath, null);
                 else File.Move(temporaryPath, fullPath);

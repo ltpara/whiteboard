@@ -1341,8 +1341,11 @@ namespace ClassroomAi.Wpf
             PracticeWordTilesPanel.Children.Clear();
             if (items == null) return;
             var chipStyle = (Style)FindResource("BubbleActionButton");
+            int searchIndex = 0;
             foreach (FollowAlongWordItem item in items)
             {
+                int wordStartIndex = (_practiceReference ?? string.Empty).IndexOf(item.Display, searchIndex, StringComparison.OrdinalIgnoreCase);
+                if (wordStartIndex >= 0) searchIndex = wordStartIndex + item.Display.Length;
                 string label = item.IsMatched == true ? item.Display + " ✓" : item.Display;
                 var tile = new Button
                 {
@@ -1352,7 +1355,12 @@ namespace ClassroomAi.Wpf
                     FontSize = _largeTextMode ? 16 : 14,
                     Padding = new Thickness(11, 0, 11, 0),
                     Margin = new Thickness(0, 0, 6, 6),
-                    Tag = string.IsNullOrEmpty(item.CleanWord) ? item.Display : item.CleanWord,
+                    Tag = new ClickableWordContext
+                    {
+                        Word = string.IsNullOrEmpty(item.CleanWord) ? item.Display : item.CleanWord,
+                        SourceText = _practiceReference,
+                        StartIndex = wordStartIndex
+                    },
                     ToolTip = "点击单独听这个单词的发音"
                 };
                 if (item.IsMatched == true)
@@ -2220,12 +2228,16 @@ namespace ClassroomAi.Wpf
                         bool streamBlockedBySafety = false;
                         int postTasksTriggered = 0;
                         int tutorTranslationStarted = 0;
+                        var postReplySync = new object();
                         bool replyFinished = false;
                         bool synthesisFinished = false;
+                        bool IsReplyFinished() { lock (postReplySync) return replyFinished; }
+                        void MarkReplyFinished() { lock (postReplySync) replyFinished = true; }
+                        void MarkSynthesisFinished() { lock (postReplySync) synthesisFinished = true; }
                         Task tutorTranslationTask = Task.CompletedTask;
                         void EnsureTutorTranslationStartedOnUiThread()
                         {
-                            if (!replyFinished || token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
+                            if (!IsReplyFinished() || token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
                             if (Interlocked.Exchange(ref tutorTranslationStarted, 1) != 0) return;
                             if (ShowTranslationsCheckBox.IsChecked == true)
                             {
@@ -2236,13 +2248,16 @@ namespace ClassroomAi.Wpf
                         }
                         void TryStartTutorTranslationNow()
                         {
-                            if (!replyFinished || token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
+                            if (!IsReplyFinished() || token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
                             if (Volatile.Read(ref tutorTranslationStarted) != 0) return;
                             Dispatcher.BeginInvoke(new Action(EnsureTutorTranslationStartedOnUiThread));
                         }
                         void TryStartPostReplyBackgroundTasks()
                         {
-                            if (!replyFinished || !synthesisFinished || token.IsCancellationRequested) return;
+                            bool bothFinished;
+                            lock (postReplySync)
+                                bothFinished = replyFinished && synthesisFinished;
+                            if (!bothFinished || token.IsCancellationRequested) return;
                             if (Interlocked.Exchange(ref postTasksTriggered, 1) != 0) return;
                             Dispatcher.BeginInvoke(new Action(() =>
                             {
@@ -2296,12 +2311,13 @@ namespace ClassroomAi.Wpf
                         using (var speechCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                         using (var speechStream = new SpeechStreamSession(_services.SpeechSynthesis, speechCts.Token, () =>
                         {
-                            synthesisFinished = true;
+                            MarkSynthesisFinished();
                             TryStartPostReplyBackgroundTasks();
                         }))
                         {
                             _activeSpeechCancellation = speechCts;
                             Task playbackTask = PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token, isStreamingWithLlm: true);
+                            bool playbackAwaited = false;
                             try
                             {
                                 var progress = new Progress<string>(chunk =>
@@ -2335,16 +2351,10 @@ namespace ClassroomAi.Wpf
                                 }
                                 catch (OperationCanceledException)
                                 {
-                                    speechCts.Cancel();
-                                    speechStream.CompleteInput();
-                                    await playbackTask;
                                     throw;
                                 }
                                 catch (Exception exception)
                                 {
-                                    speechCts.Cancel();
-                                    speechStream.CompleteInput();
-                                    await playbackTask;
                                     _cards.Remove(tutorCard);
                                     ConversationPanel.Children.Remove(tutorCard.Container);
                                     card.StatusText.Text = "回复失败，可点「订正」或「撤回重说」";
@@ -2360,9 +2370,6 @@ namespace ClassroomAi.Wpf
 
                                 if (!IsCurrentSession(sessionId) || token.IsCancellationRequested)
                                 {
-                                    speechCts.Cancel();
-                                    speechStream.CompleteInput();
-                                    await playbackTask;
                                     return;
                                 }
 
@@ -2400,7 +2407,7 @@ namespace ClassroomAi.Wpf
                                     }
                                 }
 
-                                replyFinished = true;
+                                MarkReplyFinished();
                                 speechStream.CompleteInput();
                                 // Prioritize tutor subtitle translation IMMEDIATELY once reply text is ready (without waiting
                                 // for TTS synthesis or sitting behind slow LLM grammar review — instant rule grammar already ran at t=0!),
@@ -2410,11 +2417,23 @@ namespace ClassroomAi.Wpf
                                 UpdateStageSubtitle($"🤖 {_activeTutorName}", reply.Text, string.Empty);
                                 TryStartPostReplyBackgroundTasks();
                                 await playbackTask;
+                                playbackAwaited = true;
                                 if (!_playbackInterruptedByUser && !_turnCancelledByUser)
                                     ScheduleContinuousAutoListenIfEnabled(sessionId);
                             }
                             finally
                             {
+                                if (!playbackAwaited)
+                                {
+                                    speechCts.Cancel();
+                                    speechStream.CompleteInput();
+                                    try { await playbackTask; }
+                                    catch (OperationCanceledException) { }
+                                    catch (Exception playbackError)
+                                    {
+                                        ClassroomAiLog.Error("Tutor speech playback cleanup failed.", playbackError);
+                                    }
+                                }
                                 if (ReferenceEquals(_activeSpeechCancellation, speechCts))
                                     _activeSpeechCancellation = null;
                             }
@@ -3502,15 +3521,30 @@ namespace ClassroomAi.Wpf
 
         private WordFlashcardData _spotlightWordData;
 
+        private sealed class ClickableWordContext
+        {
+            public string Word { get; set; }
+            public string SourceText { get; set; }
+            public int StartIndex { get; set; }
+        }
+
         private void ClickableWord_Click(object sender, RoutedEventArgs e)
         {
             string word = null;
-            if (sender is Button btn && btn.Tag is string btnWord) word = btnWord;
-            else if (sender is Hyperlink link && link.Tag is string linkWord) word = linkWord;
+            string sourceText = null;
+            int wordStartIndex = -1;
+            object tag = sender is Button btn ? btn.Tag : (sender as Hyperlink)?.Tag;
+            if (tag is ClickableWordContext context)
+            {
+                word = context.Word;
+                sourceText = context.SourceText;
+                wordStartIndex = context.StartIndex;
+            }
+            else if (tag is string tagWord) word = tagWord;
             if (string.IsNullOrWhiteSpace(word) || _closing)
                 return;
 
-            ShowWordSpotlight(word.Trim());
+            ShowWordSpotlight(word.Trim(), sourceText, wordStartIndex);
 
             if (_processingTurn || _isCalibrating || _isRestarting ||
                 (_audioCapture != null && _audioCapture.IsRecording))
@@ -3524,7 +3558,7 @@ namespace ClassroomAi.Wpf
             StartOperation(() => SpeakReplyAsync(word, _sessionId, _sessionCancellation.Token, speedOverride: 0.85f));
         }
 
-        internal void ShowWordSpotlight(string rawWord, string exampleSentence = null)
+        internal void ShowWordSpotlight(string rawWord, string exampleSentence = null, int wordStartIndex = -1)
         {
             string cleaned = (rawWord ?? string.Empty).Trim().Trim('.', '!', '?', ',', ';', ':', '"', '\'', '(', ')');
             if (string.IsNullOrWhiteSpace(cleaned)) return;
@@ -3532,7 +3566,9 @@ namespace ClassroomAi.Wpf
             TutorDictionaryEntry entry = null;
             try
             {
-                entry = _services.DictionaryProvider?.LookupWord(cleaned);
+                entry = _services.DictionaryProvider is IContextualTutorDictionaryProvider contextual
+                    ? contextual.LookupWord(cleaned, exampleSentence, wordStartIndex)
+                    : _services.DictionaryProvider?.LookupWord(cleaned);
             }
             catch
             {
@@ -3595,8 +3631,11 @@ namespace ClassroomAi.Wpf
             if (card == null || card.InteractiveEnglishBlock == null || card.Role != ClassroomRole.Tutor)
                 return;
             card.InteractiveEnglishBlock.Inlines.Clear();
+            int startIndex = 0;
             foreach (var part in TutorK12Helpers.SplitForClickableWords(text))
             {
+                int wordStartIndex = startIndex;
+                startIndex += part.Text.Length;
                 if (!part.IsWord)
                 {
                     card.InteractiveEnglishBlock.Inlines.Add(new Run(part.Text));
@@ -3606,7 +3645,7 @@ namespace ClassroomAi.Wpf
                 {
                     Foreground = PrimaryTextBrush,
                     TextDecorations = null,
-                    Tag = part.Text,
+                    Tag = new ClickableWordContext { Word = part.Text, SourceText = text, StartIndex = wordStartIndex },
                     Cursor = Cursors.Hand,
                     ToolTip = $"点击朗读单词 \"{part.Text}\""
                 };
@@ -3831,11 +3870,11 @@ namespace ClassroomAi.Wpf
             if (_closing || _isRestarting) return;
             _isRestarting = true;
             Task selfTask = null;
-            selfTask = RunGuardedAsync(() => RestartSessionAsync(selfTask));
+            selfTask = RunGuardedAsync(() => RestartSessionAsync(() => selfTask));
             TrackBackgroundTask(selfTask);
         }
 
-        private async Task RestartSessionAsync(Task selfTask)
+        private async Task RestartSessionAsync(Func<Task> getSelfTask)
         {
             try
             {
@@ -3865,8 +3904,9 @@ namespace ClassroomAi.Wpf
                     await StopCaptureAndDiscardAsync();
                 }
 
+                Task currentTask = getSelfTask?.Invoke();
                 Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted &&
-                    !ReferenceEquals(task, selfTask)).ToArray();
+                    !ReferenceEquals(task, currentTask)).ToArray();
                 if (pending.Length > 0)
                 {
                     try { await Task.WhenAll(pending); }

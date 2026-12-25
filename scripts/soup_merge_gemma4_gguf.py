@@ -109,10 +109,12 @@ def main() -> None:
     print(f"Saved merged BF16 -> {merged_dir}", flush=True)
 
     py = str(FT_PYTHON if FT_PYTHON.exists() else sys.executable)
-    run_step([py, str(CONVERTER), str(merged_dir), "--outfile", str(f16_gguf), "--outtype", "f16"], "Step 2/3: Convert Soup BF16 -> F16 GGUF")
-    run_step([str(QUANTIZER), str(f16_gguf), str(args.out_gguf), args.quant], f"Step 3/3: Quantize F16 -> {args.quant}")
-    if f16_gguf.exists():
-        f16_gguf.unlink()
+    try:
+        run_step([py, str(CONVERTER), str(merged_dir), "--outfile", str(f16_gguf), "--outtype", "f16"], "Step 2/3: Convert Soup BF16 -> F16 GGUF")
+        run_step([str(QUANTIZER), str(f16_gguf), str(args.out_gguf), args.quant], f"Step 3/3: Quantize F16 -> {args.quant}")
+    finally:
+        if f16_gguf.exists():
+            f16_gguf.unlink()
     print(f"\nSOUP_EXPORT_SUCCESS: {args.out_gguf} ({args.out_gguf.stat().st_size / 1024**3:.2f} GB)", flush=True)
 
 

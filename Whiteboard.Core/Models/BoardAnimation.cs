@@ -53,7 +53,11 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 18, EmitDefaultValue = false)] public int WipeSpokes { get; set; } = 1;
 
         [OnDeserializing]
-        private void SetDefaults(StreamingContext context) => WipeSpokes = 1;
+        private void SetDefaults(StreamingContext context)
+        {
+            WipeSpokes = 1;
+            ColorJumpProgress = 1;
+        }
 
         public BoardAnimation Clone(IDictionary<string, string> map = null)
         {

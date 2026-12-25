@@ -41,9 +41,9 @@ $start.RedirectStandardError = $true
 $start.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
 
 function Invoke-GrammarWorker([hashtable]$Message) {
-    $worker.StandardInput.WriteLine((ConvertTo-Json -InputObject $Message -Compress))
-    $worker.StandardInput.WriteLine('done')
-    $worker.StandardInput.Flush()
+    $utf8Input.WriteLine((ConvertTo-Json -InputObject $Message -Compress))
+    $utf8Input.WriteLine('done')
+    $utf8Input.Flush()
     $line = $worker.StandardOutput.ReadLineAsync()
     if (!$line.Wait(240000)) { throw 'TutorHost did not respond within four minutes.' }
     if (!$line.Result) { throw 'TutorHost closed the response stream.' }
@@ -53,6 +53,7 @@ function Invoke-GrammarWorker([hashtable]$Message) {
 }
 
 $worker = [Diagnostics.Process]::Start($start)
+$utf8Input = [System.IO.StreamWriter]::new($worker.StandardInput.BaseStream, [Text.UTF8Encoding]::new($false))
 $diagnostics = $worker.StandardError.ReadToEndAsync()
 try {
     $warmup = Invoke-GrammarWorker @{ WarmUp = $true }
@@ -98,7 +99,8 @@ try {
     }
 }
 finally {
-    $worker.StandardInput.Close()
+    if ($null -ne $utf8Input) { $utf8Input.Dispose() }
+    else { $worker.StandardInput.Close() }
     if (!$worker.WaitForExit(25000)) { $worker.Kill() }
     [IO.File]::WriteAllText([IO.Path]::ChangeExtension($report, '.log'), $diagnostics.Result)
     $worker.Dispose()

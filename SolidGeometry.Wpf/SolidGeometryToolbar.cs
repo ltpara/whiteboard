@@ -1249,14 +1249,29 @@ namespace SolidGeometry.Wpf
                 Margin = new Thickness(1, 0, 1, 0),
                 Cursor = Cursors.Hand,
                 ToolTip = toolTip,
-                Style = BuildSeewoIconButtonStyle(active: false, isDanger: isDanger)
+                Style = GetSeewoIconButtonStyle(active: false, isDanger: isDanger)
             };
             return (btn, textBlock);
         }
 
+        private static Style _idleIconButtonStyle;
+        private static Style _activeIconButtonStyle;
+        private static Style _dangerIconButtonStyle;
+
+        private static Style GetSeewoIconButtonStyle(bool active, bool isDanger)
+        {
+            if (isDanger)
+                return _dangerIconButtonStyle ?? (_dangerIconButtonStyle = BuildSeewoIconButtonStyle(active: false, isDanger: true));
+            if (active)
+                return _activeIconButtonStyle ?? (_activeIconButtonStyle = BuildSeewoIconButtonStyle(active: true, isDanger: false));
+            return _idleIconButtonStyle ?? (_idleIconButtonStyle = BuildSeewoIconButtonStyle(active: false, isDanger: false));
+        }
+
         private static void HighlightIconButton(Button btn, bool active)
         {
-            btn.Style = BuildSeewoIconButtonStyle(active: active, isDanger: false);
+            Style targetStyle = GetSeewoIconButtonStyle(active: active, isDanger: false);
+            if (!ReferenceEquals(btn.Style, targetStyle))
+                btn.Style = targetStyle;
         }
 
         private Button CreatePanelActionButton(string text)
@@ -1352,7 +1367,9 @@ $@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
         </Setter.Value>
     </Setter>
 </Style>";
-            return (Style)XamlReader.Parse(xaml);
+            var style = (Style)XamlReader.Parse(xaml);
+            style.Seal();
+            return style;
         }
 
         private static Style BuildPopupActionButtonStyle()

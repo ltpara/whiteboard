@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$InstallerPath,
@@ -57,7 +57,7 @@ $installSucceeded = $false
 try {
     $installArguments = @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
-        "/DIR=$installRoot", "/TASKS=associate", "/LOG=$installerLog"
+        "/DIR=`"$installRoot`"", "/TASKS=associate", "/LOG=`"$installerLog`""
     )
     $installProcess = Start-Process -FilePath $firstInstallerPath -ArgumentList $installArguments `
         -PassThru -Wait -WindowStyle Hidden

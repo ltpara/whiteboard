@@ -14,7 +14,7 @@ namespace TeachingBoard.Host
     /// Self-contained offline English dictionary provider for TeachingBoard.Host.
     /// Reads the embedded EnglishDictionarySources.zip with zero Whiteboard.* dependency.
     /// </summary>
-    internal sealed class StandaloneDictionaryProvider : ITutorDictionaryProvider
+    internal sealed class StandaloneDictionaryProvider : IContextualTutorDictionaryProvider
     {
         private const string ResourceName = "TeachingBoard.Host.Data.EnglishDictionarySources.zip";
 
@@ -80,27 +80,16 @@ namespace TeachingBoard.Host
                 "wifi", "apps", "smoothie", "smoothies"
             };
 
-        public TutorDictionaryEntry LookupWord(string word)
+        public TutorDictionaryEntry LookupWord(string word) => LookupWord(word, null);
+
+        public TutorDictionaryEntry LookupWord(string word, string sourceText, int wordStartIndex = -1) =>
+            TutorDictionaryLookup.LookupWord(word, sourceText, wordStartIndex, LookupWordCore);
+
+        private static TutorDictionaryEntry LookupWordCore(string word)
         {
             if (string.IsNullOrWhiteSpace(word)) return null;
-            string key = word.Trim();
-            if (!ByWord.Value.TryGetValue(key, out RawEntry entry))
-            {
-                // Simple stem fallback (plural / past / -ing)
-                string lower = key.ToLowerInvariant();
-                if (lower.EndsWith("s") && lower.Length > 2 && ByWord.Value.TryGetValue(lower.Substring(0, lower.Length - 1), out entry))
-                { }
-                else if (lower.EndsWith("es") && lower.Length > 3 && ByWord.Value.TryGetValue(lower.Substring(0, lower.Length - 2), out entry))
-                { }
-                else if (lower.EndsWith("ed") && lower.Length > 3 && ByWord.Value.TryGetValue(lower.Substring(0, lower.Length - 2), out entry))
-                { }
-                else if (lower.EndsWith("ing") && lower.Length > 4 && ByWord.Value.TryGetValue(lower.Substring(0, lower.Length - 3), out entry))
-                { }
-                else
-                {
-                    return null;
-                }
-            }
+            RawEntry entry = LookupRawEntryExactOrInflection(word);
+            if (entry == null) return null;
 
             return new TutorDictionaryEntry
             {
@@ -109,6 +98,103 @@ namespace TeachingBoard.Host
                 Definition = entry.Definition,
                 Translation = entry.Translation
             };
+        }
+
+        private static RawEntry LookupRawEntryExactOrInflection(string word)
+        {
+            string key = (word ?? string.Empty).Trim().Trim('\'');
+            if (key.Length == 0) return null;
+
+            Dictionary<string, RawEntry> dict = ByWord.Value;
+            if (dict.TryGetValue(key, out RawEntry entry))
+                return entry;
+
+            string lower = key.ToLowerInvariant();
+            if (dict.TryGetValue(lower, out entry))
+                return entry;
+
+            if (lower.Length < 3) return null;
+
+            // -ves -> -f / -fe (wolves -> wolf, knives -> knife)
+            if (lower.EndsWith("ves", StringComparison.Ordinal) && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.TryGetValue(stem + "f", out entry)) return entry;
+                if (dict.TryGetValue(stem + "fe", out entry)) return entry;
+            }
+
+            // -ies / -ied -> -y (studies -> study, studied -> study)
+            if ((lower.EndsWith("ies", StringComparison.Ordinal) || lower.EndsWith("ied", StringComparison.Ordinal)) && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.TryGetValue(stem + "y", out entry)) return entry;
+            }
+
+            // -s / -es (try -s before -es so cares -> care, hopes -> hope, uses -> use; then -es for boxes -> box)
+            if (lower.EndsWith("s", StringComparison.Ordinal) && !lower.EndsWith("ss", StringComparison.Ordinal) && lower.Length > 2)
+            {
+                if (dict.TryGetValue(lower.Substring(0, lower.Length - 1), out entry)) return entry;
+            }
+            if (lower.EndsWith("es", StringComparison.Ordinal) && lower.Length > 3)
+            {
+                if (dict.TryGetValue(lower.Substring(0, lower.Length - 2), out entry)) return entry;
+            }
+
+            // -ed: try stem + "e" first (liked -> like, cared -> care, hoped -> hope), then stem (added -> add), then undoubled consonant (stopped -> stop)
+            if (lower.EndsWith("ed", StringComparison.Ordinal) && lower.Length > 3)
+            {
+                string stem = lower.Substring(0, lower.Length - 2);
+                if (dict.TryGetValue(stem + "e", out entry)) return entry;
+                if (dict.TryGetValue(stem, out entry)) return entry;
+                if (stem.Length >= 3 && stem[stem.Length - 1] == stem[stem.Length - 2] &&
+                    dict.TryGetValue(stem.Substring(0, stem.Length - 1), out entry))
+                    return entry;
+            }
+
+            // -ing: try stem + "e" first (making -> make, hoping -> hope), then stem (calling -> call), then undoubled consonant (running -> run)
+            if (lower.EndsWith("ing", StringComparison.Ordinal) && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.TryGetValue(stem + "e", out entry)) return entry;
+                if (dict.TryGetValue(stem, out entry)) return entry;
+                if (stem.Length >= 3 && stem[stem.Length - 1] == stem[stem.Length - 2] &&
+                    dict.TryGetValue(stem.Substring(0, stem.Length - 1), out entry))
+                    return entry;
+            }
+
+            // -ier / -iest / -er / -est / -ily / -ly
+            if (lower.EndsWith("ier", StringComparison.Ordinal) && lower.Length > 4 &&
+                dict.TryGetValue(lower.Substring(0, lower.Length - 3) + "y", out entry))
+                return entry;
+            if (lower.EndsWith("iest", StringComparison.Ordinal) && lower.Length > 5 &&
+                dict.TryGetValue(lower.Substring(0, lower.Length - 4) + "y", out entry))
+                return entry;
+            if (lower.EndsWith("er", StringComparison.Ordinal) && lower.Length > 3)
+            {
+                string stem = lower.Substring(0, lower.Length - 2);
+                if (dict.TryGetValue(stem + "e", out entry)) return entry;
+                if (dict.TryGetValue(stem, out entry)) return entry;
+                if (stem.Length >= 3 && stem[stem.Length - 1] == stem[stem.Length - 2] &&
+                    dict.TryGetValue(stem.Substring(0, stem.Length - 1), out entry))
+                    return entry;
+            }
+            if (lower.EndsWith("est", StringComparison.Ordinal) && lower.Length > 4)
+            {
+                string stem = lower.Substring(0, lower.Length - 3);
+                if (dict.TryGetValue(stem + "e", out entry)) return entry;
+                if (dict.TryGetValue(stem, out entry)) return entry;
+                if (stem.Length >= 3 && stem[stem.Length - 1] == stem[stem.Length - 2] &&
+                    dict.TryGetValue(stem.Substring(0, stem.Length - 1), out entry))
+                    return entry;
+            }
+            if (lower.EndsWith("ily", StringComparison.Ordinal) && lower.Length > 4 &&
+                dict.TryGetValue(lower.Substring(0, lower.Length - 3) + "y", out entry))
+                return entry;
+            if (lower.EndsWith("ly", StringComparison.Ordinal) && lower.Length > 4 &&
+                dict.TryGetValue(lower.Substring(0, lower.Length - 2), out entry))
+                return entry;
+
+            return null;
         }
 
         public void AppendOfflineSpellingCorrections(string sourceText, List<GrammarCorrection> targetCorrections)
@@ -133,7 +219,10 @@ namespace TeachingBoard.Host
                 int start = idx;
                 while (idx < text.Length && ((text[idx] >= 'A' && text[idx] <= 'Z') || (text[idx] >= 'a' && text[idx] <= 'z') || text[idx] == '\''))
                     idx++;
-                int len = idx - start;
+                int end = idx;
+                while (start < end && text[start] == '\'') start++;
+                while (end > start && text[end - 1] == '\'') end--;
+                int len = end - start;
                 if (len < 4 || len > 20) continue;
 
                 bool overlapsExisting = corrections.Any(c => start < c.StartIndex + c.Length && start + len > c.StartIndex);
@@ -258,14 +347,34 @@ namespace TeachingBoard.Host
             int apos = lower.IndexOf('\'');
             if (apos > 0)
             {
+                if (lower.IndexOf('\'', apos + 1) >= 0) return false;
                 string stem = lower.Substring(0, apos);
-                if (dict.ContainsKey(stem) || stem == "isn" || stem == "aren" || stem == "wasn" ||
-                    stem == "weren" || stem == "don" || stem == "doesn" || stem == "didn" ||
-                    stem == "can" || stem == "couldn" || stem == "won" || stem == "wouldn" ||
-                    stem == "shouldn" || stem == "haven" || stem == "hasn" || stem == "hadn" ||
-                    stem == "mustn" || stem == "let" || stem == "that" || stem == "there" ||
+                string suffix = lower.Substring(apos + 1);
+                bool validSuffix =
+                    suffix == "s" || suffix == "t" || suffix == "re" || suffix == "ve" ||
+                    suffix == "ll" || suffix == "d" || suffix == "m" ||
+                    (suffix.Length == 0 && stem.EndsWith("s", StringComparison.Ordinal));
+                if (!validSuffix) return false;
+
+                if (suffix == "t")
+                {
+                    return stem == "isn" || stem == "aren" || stem == "wasn" || stem == "weren" ||
+                        stem == "don" || stem == "doesn" || stem == "didn" || stem == "can" ||
+                        stem == "couldn" || stem == "won" || stem == "wouldn" || stem == "shouldn" ||
+                        stem == "haven" || stem == "hasn" || stem == "hadn" || stem == "mustn" ||
+                        stem == "needn" || stem == "mightn" || stem == "shan" || stem == "ain";
+                }
+
+                if (dict.ContainsKey(stem) || KnownSpokenAndBritishVariants.Contains(stem) ||
+                    stem == "let" || stem == "that" || stem == "there" ||
                     stem == "what" || stem == "who" || stem == "where" || stem == "here")
                     return true;
+
+                if (suffix.Length == 0 && stem.EndsWith("s", StringComparison.Ordinal) &&
+                    stem.Length > 2 && IsKnownWordOrInflection(stem))
+                    return true;
+
+                return false;
             }
 
             if (lower.Length < 4) return false;
@@ -450,11 +559,38 @@ namespace TeachingBoard.Host
                 ? (best, bestRank) : (null, int.MaxValue);
         }
 
-        private static bool IsDictionaryVerb(string definition)
+        internal static bool IsDictionaryVerb(string definition)
         {
-            string text = definition ?? string.Empty;
-            return text.Contains("v.") || text.Contains("vt.") || text.Contains("vi.") ||
-                text.StartsWith("v ", StringComparison.Ordinal) || text.Contains("\\nv ");
+            if (string.IsNullOrEmpty(definition)) return false;
+            for (int i = 0; i < definition.Length; i++)
+            {
+                char c = definition[i];
+                if (c != 'v' && c != 'V') continue;
+
+                if (i > 0)
+                {
+                    char prev = definition[i - 1];
+                    bool precededByLetter = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z');
+                    bool isLiteralNewlineEscape = prev == 'n' && i >= 2 && definition[i - 2] == '\\';
+                    if (precededByLetter && !isLiteralNewlineEscape)
+                        continue;
+                }
+
+                int next = i + 1;
+                if (next < definition.Length)
+                {
+                    char c1 = definition[next];
+                    if (c1 == '.' || c1 == ' ')
+                        return true;
+                    if ((c1 == 't' || c1 == 'i' || c1 == 'T' || c1 == 'I') && next + 1 < definition.Length)
+                    {
+                        char c2 = definition[next + 1];
+                        if (c2 == '.' || c2 == ' ')
+                            return true;
+                    }
+                }
+            }
+            return false;
         }
 
         private static int ComputeTypoPlausibilityRank(string typo, string candidate, int dist)

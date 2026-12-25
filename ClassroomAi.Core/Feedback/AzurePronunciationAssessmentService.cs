@@ -155,7 +155,8 @@ namespace ClassroomAi.Core.Feedback
                         httpRequest.Headers.Add("Pronunciation-Assessment", assessmentHeader);
                         httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                         httpRequest.Content = new ByteArrayContent(wavBytes);
-                        httpRequest.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(
+                        httpRequest.Content.Headers.TryAddWithoutValidation(
+                            "Content-Type",
                             $"audio/wav; codecs=audio/pcm; samplerate={request.Audio.SampleRate}");
 
                         HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
@@ -171,7 +172,7 @@ namespace ClassroomAi.Core.Feedback
                         }
                     }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     throw new TimeoutException($"Azure pronunciation API timed out after {options.Timeout.TotalSeconds:0.#} seconds.");
                 }
@@ -259,7 +260,7 @@ namespace ClassroomAi.Core.Feedback
                         PronunciationWordStatus wordStatus = WordPronunciationScore.ClassifyScore(wordScore, omitted);
                         words.Add(new WordPronunciationScore(wordText, wordScore, start, end, wordStatus, phonemes));
 
-                        int idx = request.ReferenceText.IndexOf(wordText, searchOffset, StringComparison.OrdinalIgnoreCase);
+                        int idx = FindWholeWordIndex(request.ReferenceText, wordText, searchOffset);
                         if (idx >= 0) searchOffset = idx + wordText.Length;
                         else idx = 0;
 
@@ -281,6 +282,48 @@ namespace ClassroomAi.Core.Feedback
                 return new PronunciationAssessmentResult(request, PronunciationAssessmentStatus.Completed,
                     $"发音评测完成：{summary.OverallScore:F0} 分（{summary.GradeTitle}）",
                     feedbacks, elapsed, summary);
+            }
+        }
+
+        private static int FindWholeWordIndex(string referenceText, string wordText, int startIndex)
+        {
+            if (string.IsNullOrEmpty(referenceText) || string.IsNullOrEmpty(wordText))
+                return -1;
+            int pos = Math.Max(0, startIndex);
+            while (pos <= referenceText.Length - wordText.Length)
+            {
+                int idx = referenceText.IndexOf(wordText, pos, StringComparison.OrdinalIgnoreCase);
+                if (idx < 0) return -1;
+                int end = idx + wordText.Length;
+                if (IsWordBoundary(referenceText, idx, isLeft: true) &&
+                    IsWordBoundary(referenceText, end, isLeft: false))
+                {
+                    return idx;
+                }
+                pos = idx + 1;
+            }
+            return -1;
+        }
+
+        private static bool IsWordBoundary(string text, int boundaryIndex, bool isLeft)
+        {
+            if (isLeft)
+            {
+                if (boundaryIndex <= 0) return true;
+                char prev = text[boundaryIndex - 1];
+                if (char.IsLetterOrDigit(prev)) return false;
+                if ((prev == '\'' || prev == '\u2019') && boundaryIndex >= 2 && char.IsLetterOrDigit(text[boundaryIndex - 2]))
+                    return false;
+                return true;
+            }
+            else
+            {
+                if (boundaryIndex >= text.Length) return true;
+                char next = text[boundaryIndex];
+                if (char.IsLetterOrDigit(next)) return false;
+                if ((next == '\'' || next == '\u2019') && boundaryIndex + 1 < text.Length && char.IsLetterOrDigit(text[boundaryIndex + 1]))
+                    return false;
+                return true;
             }
         }
 

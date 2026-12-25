@@ -129,7 +129,14 @@ def score_translation(name: str, path: pathlib.Path) -> Dict[str, Any]:
 def score_grammar(path: pathlib.Path) -> Dict[str, Any]:
     rows = load_jsonl(path)
     total = len(rows)
+    if total == 0:
+        return {"total": 0}
     annotator = errant.load("en")
+
+    def prf05_score(t: int, f_p: int, f_n: int) -> float:
+        p = t / (t + f_p) if (t + f_p) else 0.0
+        rec = t / (t + f_n) if (t + f_n) else 0.0
+        return (1.25 * p * rec) / (0.25 * p + rec) if (0.25 * p + rec) else 0.0
 
     tp = fp = fn = 0
     by_type: Dict[str, List[int]] = collections.defaultdict(lambda: [0, 0, 0])  # tp, fp, fn
@@ -147,7 +154,20 @@ def score_grammar(path: pathlib.Path) -> Dict[str, Any]:
     for r in rows:
         src = (r.get("Source") or "").strip()
         hyp = (r.get("actual") or "").strip()
-        ref = (r.get("Reference") or (r.get("Answers") or [""])[0]).strip()
+        refs: List[str] = []
+        ref_field = (r.get("Reference") or "").strip()
+        if ref_field:
+            refs.append(ref_field)
+        raw_answers = r.get("Answers")
+        if isinstance(raw_answers, list):
+            for ans in raw_answers:
+                if isinstance(ans, str):
+                    cand = ans.strip()
+                    if cand and cand not in refs:
+                        refs.append(cand)
+        if not refs:
+            refs = [""]
+
         grp = r.get("Group", "Other")
         issue = r.get("issue", "")
         diag = r.get("diagnostics", "")
@@ -167,7 +187,7 @@ def score_grammar(path: pathlib.Path) -> Dict[str, Any]:
         else:
             trace_outcomes["no_trace"] += 1
 
-        is_clean_case = (src == ref)
+        is_clean_case = any(src == cand for cand in refs)
         if is_clean_case:
             clean_total += 1
             if hyp == src:
@@ -176,21 +196,36 @@ def score_grammar(path: pathlib.Path) -> Dict[str, Any]:
                 worst_fp.append({"Id": r["Id"], "Group": grp, "Source": src, "actual": hyp, "diag": diag})
         else:
             err_total += 1
-            if hyp == ref:
+            if any(hyp == cand for cand in refs):
                 err_exact += 1
             if hyp == src:
                 err_missed += 1
 
-        # ERRANT span-level alignment
+        # ERRANT span-level alignment against all acceptable references (best match)
         orig_doc = annotator.parse(src)
-        ref_doc = annotator.parse(ref)
         hyp_doc = annotator.parse(hyp)
-
-        gold_edits = annotator.annotate(orig_doc, ref_doc)
         hyp_edits = annotator.annotate(orig_doc, hyp_doc)
-
-        gold_set = {(e.o_start, e.o_end, e.c_str): e.type for e in gold_edits}
         hyp_set = {(e.o_start, e.o_end, e.c_str): e.type for e in hyp_edits}
+
+        best_choice = None
+        for cand_ref in refs:
+            ref_doc = annotator.parse(cand_ref)
+            gold_edits = annotator.annotate(orig_doc, ref_doc)
+            gold_set = {(e.o_start, e.o_end, e.c_str): e.type for e in gold_edits}
+            cand_tp = sum(1 for key in hyp_set if key in gold_set)
+            cand_fp = len(hyp_set) - cand_tp
+            cand_fn = sum(1 for key in gold_set if key not in hyp_set)
+            cand_score = (
+                1 if hyp == cand_ref else 0,
+                prf05_score(cand_tp, cand_fp, cand_fn),
+                cand_tp,
+                -cand_fp,
+                -cand_fn,
+            )
+            if best_choice is None or cand_score > best_choice[0]:
+                best_choice = (cand_score, cand_ref, gold_set)
+
+        _, best_ref, gold_set = best_choice
 
         case_tp = case_fp = case_fn = 0
         for key, etype in hyp_set.items():
@@ -218,7 +253,7 @@ def score_grammar(path: pathlib.Path) -> Dict[str, Any]:
                     "Group": grp,
                     "Context": r.get("Context", ""),
                     "Source": src,
-                    "Reference": ref,
+                    "Reference": best_ref,
                     "actual": hyp,
                     "gold_types": list(gold_set.values()),
                     "diag": diag,
@@ -299,7 +334,7 @@ def main() -> int:
                 f"Zh->En chrF++={zh2en.get('chrfpp')} BLEU={zh2en.get('bleu')} | "
                 f"SciKeep={v['sci_element_preservation']}% | Med={v['median_ms']}ms P95={v['p95_ms']}ms"
             )
-    if report["grammar"]:
+    if report["grammar"] and report["grammar"].get("total", 0) > 0:
         g = report["grammar"]
         e = g["overall_errant"]
         print("\n=== GRAMMAR (GEMMA-4-E2B) ===")

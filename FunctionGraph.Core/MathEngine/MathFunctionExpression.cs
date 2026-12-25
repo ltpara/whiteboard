@@ -52,8 +52,8 @@ namespace FunctionGraph.Core.MathEngine
             // Convert classroom absolute-value bars |expr| into abs(expr)
             if (s.IndexOf('|') >= 0)
                 s = ConvertPipeAbsoluteValue(s);
-            // Handle "sin x" / "cos 2x" / "lg x" without parentheses by wrapping simple monomial arguments
-            s = Regex.Replace(s, @"\b(sin|cos|tan|lg|ln|log)\s+([+-]?(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
+            // Handle "sin x" / "2sin 2x" / "2sin -x" / "lg x" without parentheses by wrapping simple monomial arguments
+            s = Regex.Replace(s, @"(?<![A-Za-z])(sin|cos|tan|lg|ln|log)\s+([+-]?\s*(?:\d+(?:\.\d+)?|[A-Za-z])?\s*\*?\s*x(?:\^\d+)?)\b", "$1($2)", RegexOptions.IgnoreCase);
             return s;
         }
 

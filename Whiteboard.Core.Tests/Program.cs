@@ -101,6 +101,7 @@ namespace Whiteboard.Core.Tests
                 CommandHistorySupportsUndoRedoAndBranching();
                 ElementLayerOrderingSupportsUndoRedo();
                 ElementLayoutAlignsAndDistributesObjects();
+                RunCodeReviewRegressionTests();
                 if (args.Contains("--benchmark")) MeasureLargeDocumentRoundTrip();
                 Console.WriteLine("All core verification checks passed.");
                 return 0;
@@ -1715,26 +1716,36 @@ namespace Whiteboard.Core.Tests
                 child = Process.Start(new ProcessStartInfo(typeof(Program).Assembly.Location,
                     "--save-child \"" + path + "\"") { UseShellExecute = false, CreateNoWindow = true });
                 var timeout = Stopwatch.StartNew();
-                bool writing = false;
+                string interruptedTempPath = null;
+                string directory = Path.GetDirectoryName(path);
+                string tempPattern = Path.GetFileName(path) + ".*.tmp";
                 while (!child.HasExited && timeout.ElapsedMilliseconds < 15000)
                 {
-                    var temporary = new FileInfo(path + ".tmp");
-                    if (temporary.Exists && temporary.Length >= 65536)
+                    foreach (string candidate in Directory.GetFiles(directory, tempPattern))
                     {
-                        writing = true;
-                        break;
+                        var temporary = new FileInfo(candidate);
+                        if (temporary.Exists && temporary.Length >= 65536)
+                        {
+                            interruptedTempPath = candidate;
+                            break;
+                        }
                     }
+                    if (interruptedTempPath != null) break;
                     Thread.Sleep(1);
                 }
-                Assert(writing, "The crash test did not observe a partially written package.");
+                Assert(interruptedTempPath != null, "The crash test did not observe a partially written package.");
                 child.Kill();
                 Assert(child.WaitForExit(5000), "The interrupted writer did not terminate.");
                 Assert(original.SequenceEqual(File.ReadAllBytes(path)) && store.Open(path).Title == "original",
                     "Interrupting a temporary write damaged the last complete package.");
-                Assert(File.Exists(path + ".tmp"), "The test did not interrupt a temporary write.");
+                Assert(File.Exists(interruptedTempPath), "The test did not interrupt a temporary write.");
                 store.Save(path, BoardDocument.CreateNew("retry"));
-                Assert(store.Open(path).Title == "retry" && !File.Exists(path + ".tmp"),
-                    "Saving after an interrupted write failed to replace the incomplete temporary file.");
+                Assert(store.Open(path).Title == "retry",
+                    "Saving after an interrupted write failed to replace the package.");
+                string[] remainingTemps = Directory.GetFiles(directory, tempPattern);
+                Assert(remainingTemps.Length == 1 && string.Equals(remainingTemps[0], interruptedTempPath, StringComparison.OrdinalIgnoreCase),
+                    "Saving after an interrupted write left a new temporary file behind.");
+                DeleteIfExists(interruptedTempPath);
             }
             finally
             {
@@ -1744,7 +1755,8 @@ namespace Whiteboard.Core.Tests
                     child.Dispose();
                 }
                 DeleteIfExists(path);
-                DeleteIfExists(path + ".tmp");
+                foreach (string leftover in Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".*.tmp"))
+                    DeleteIfExists(leftover);
             }
         }
 

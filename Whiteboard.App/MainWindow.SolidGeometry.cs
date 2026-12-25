@@ -246,7 +246,7 @@ namespace Whiteboard.App
 
             BoardPage page = sourcePage;
             List<BoardStroke> removedStrokes = matchedStrokes.ToList();
-            _history.Execute(new UndoableCommand($"AI 框选识别{unified.Best.DisplayName}",
+            if (!_history.Execute(new UndoableCommand($"AI 框选识别{unified.Best.DisplayName}",
                 () =>
                 {
                     foreach (BoardStroke s in removedStrokes) page.Strokes.Remove(s);
@@ -259,7 +259,10 @@ namespace Whiteboard.App
                     {
                         if (!page.Strokes.Contains(s)) page.Strokes.Add(s);
                     }
-                }));
+                })))
+            {
+                return new SolidRecognitionResult { IsRecognized = false };
+            }
 
             SelectOnly(created.Id);
             UpdateSelectionPanel();

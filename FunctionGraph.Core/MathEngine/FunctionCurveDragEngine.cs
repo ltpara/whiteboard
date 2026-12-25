@@ -76,7 +76,7 @@ namespace FunctionGraph.Core.MathEngine
             RegexOptions.Compiled);
 
         private static readonly Regex LeadingScaleRegex = new Regex(
-            @"^(?<coeff>[+-]?\d+(?:\.\d+)?)\*?(?<core>.+)$",
+            @"^(?<coeff>[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:\*|(?![\d.]|[eE][+-]?\d))(?<core>.+)$",
             RegexOptions.Compiled);
 
         public static List<CurveDragHandle> GetControlHandles(FunctionCurveState curve, FunctionViewportState viewport)
@@ -1189,7 +1189,8 @@ namespace FunctionGraph.Core.MathEngine
         private static void SplitLeadingScale(string baseExpr, out double scale, out string coreFactor)
         {
             string s = (baseExpr ?? string.Empty).Trim();
-            if (s.StartsWith("-", StringComparison.Ordinal) && s.Length > 1 && !char.IsDigit(s[1]))
+            if (s.StartsWith("-", StringComparison.Ordinal) && s.Length > 1 && !char.IsDigit(s[1]) &&
+                !HasTopLevelAddSub(s.Substring(1)))
             {
                 scale = -1.0;
                 coreFactor = WrapIfComposite(s.Substring(1));
@@ -1207,6 +1208,13 @@ namespace FunctionGraph.Core.MathEngine
                     coreFactor = rest;
                     return;
                 }
+            }
+
+            if (s.StartsWith("-", StringComparison.Ordinal) && s.Length > 1 && !HasTopLevelAddSub(s.Substring(1)))
+            {
+                scale = -1.0;
+                coreFactor = WrapIfComposite(s.Substring(1));
+                return;
             }
 
             scale = 1.0;

@@ -72,11 +72,13 @@ namespace ClassroomAi.Core.Resources
                 throw new ArgumentException("A model resource directory is required.", nameof(modelDirectory));
 
             string rootPath = Path.GetFullPath(modelDirectory);
+            string trimmedRoot = rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string cacheKey = trimmedRoot.Length > 0 ? trimmedRoot : rootPath;
             string manifestPath = Path.Combine(rootPath, "manifest.json");
             if (!Directory.Exists(rootPath) || !File.Exists(manifestPath))
                 throw new ModelResourceException("The offline model package or its manifest is missing.");
 
-            if (ValidationCache.TryGetValue(rootPath, out CachedDirectoryValidation cached) && cached.IsStillFresh())
+            if (ValidationCache.TryGetValue(cacheKey, out CachedDirectoryValidation cached) && cached.IsStillFresh())
                 return;
 
             try
@@ -95,7 +97,7 @@ namespace ClassroomAi.Core.Resources
                         files.ValueKind != JsonValueKind.Array || files.GetArrayLength() == 0)
                         throw new ModelResourceException("The offline model manifest contains no file entries.");
 
-                    string normalizedRoot = rootPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    string normalizedRoot = trimmedRoot + Path.DirectorySeparatorChar;
                     foreach (JsonElement entry in files.EnumerateArray())
                     {
                         string relativePath = ReadString(entry, "path");
@@ -112,17 +114,18 @@ namespace ClassroomAi.Core.Resources
                     }
                 }
 
-                ValidationCache[rootPath] = new CachedDirectoryValidation(manifestStamp, validatedStamps.ToArray());
+                ValidationCache[cacheKey] = new CachedDirectoryValidation(manifestStamp, validatedStamps.ToArray());
             }
             catch (ModelResourceException)
             {
-                ValidationCache.TryRemove(rootPath, out _);
+                ValidationCache.TryRemove(cacheKey, out _);
                 throw;
             }
             catch (Exception exception) when (exception is IOException || exception is JsonException ||
-                                               exception is UnauthorizedAccessException || exception is FormatException)
+                                               exception is UnauthorizedAccessException || exception is FormatException ||
+                                               exception is ArgumentException || exception is NotSupportedException)
             {
-                ValidationCache.TryRemove(rootPath, out _);
+                ValidationCache.TryRemove(cacheKey, out _);
                 throw new ModelResourceException("The offline model manifest is invalid or could not be read.", exception);
             }
         }

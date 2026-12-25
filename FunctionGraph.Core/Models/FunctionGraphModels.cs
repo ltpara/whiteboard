@@ -118,6 +118,7 @@ namespace FunctionGraph.Core.Models
 
         public void SetParam(string name, double value)
         {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return;
             FunctionParameterSpec spec = Parameters?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.Ordinal));
             if (spec != null)
                 spec.Value = Math.Max(spec.Minimum, Math.Min(spec.Maximum, value));
@@ -191,9 +192,9 @@ namespace FunctionGraph.Core.Models
                     double bound = FunctionParameterSpec.ComputeDefaultBound(p.DefaultValue);
                     if (Family == FunctionFamily.Trigonometric && string.Equals(p.Name, "w", StringComparison.Ordinal))
                     {
-                        p.Minimum = p.DefaultValue < 0.1
-                            ? Math.Min(-bound, Math.Floor(p.DefaultValue - 2.0))
-                            : 0.1;
+                        p.Minimum = p.DefaultValue >= 0.1
+                            ? 0.1
+                            : (p.DefaultValue > 0 ? Math.Min(0.001, p.DefaultValue) : Math.Min(-bound, Math.Floor(p.DefaultValue - 2.0)));
                         p.Maximum = bound;
                     }
                     else if (Family == FunctionFamily.Trigonometric && string.Equals(p.Name, "p", StringComparison.Ordinal))

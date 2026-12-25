@@ -16,7 +16,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 elseif (-not [System.IO.Path]::IsPathRooted($OutputDirectory)) {
     $OutputDirectory = Join-Path $repositoryRoot $OutputDirectory
 }
-$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory)
+$OutputDirectory = [System.IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 
 foreach ($requiredSource in @($sourceManifestPath, $sourcePhrasePath)) {
     if (-not (Test-Path -LiteralPath $requiredSource -PathType Leaf)) {
@@ -27,7 +27,7 @@ if (-not (Test-Path -LiteralPath $sourceLicensesPath -PathType Container)) {
     throw "Translation package license notices are missing: $sourceLicensesPath"
 }
 
-$manifest = Get-Content -LiteralPath $sourceManifestPath -Raw | ConvertFrom-Json
+$manifest = Get-Content -LiteralPath $sourceManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($manifest.schemaVersion -ne 1 -or $manifest.assets.Count -ne 10) {
     throw "The pinned translation asset manifest is invalid."
 }
@@ -54,7 +54,7 @@ function Test-ModelDirectory([string]$Path) {
     if (-not (Test-Path -LiteralPath $installedManifest -PathType Leaf)) {
         throw "Translation model package is missing manifest.json."
     }
-    $actual = Get-Content -LiteralPath $installedManifest -Raw | ConvertFrom-Json
+    $actual = Get-Content -LiteralPath $installedManifest -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($actual.schemaVersion -ne $manifest.schemaVersion -or
         $actual.packageVersion -ne $manifest.packageVersion -or
         $actual.tokenizerImplementation -ne $manifest.tokenizerImplementation -or
@@ -140,16 +140,21 @@ try {
 
     try {
         Move-Item -LiteralPath $stagingDirectory -Destination $OutputDirectory
+        Test-ModelDirectory $OutputDirectory
     }
     catch {
-        if ($backupCreated -and -not (Test-Path -LiteralPath $OutputDirectory)) {
-            Move-Item -LiteralPath $backupDirectory -Destination $OutputDirectory
-            $backupCreated = $false
+        if ($backupCreated) {
+            if (Test-Path -LiteralPath $OutputDirectory) {
+                Remove-Item -LiteralPath $OutputDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if (-not (Test-Path -LiteralPath $OutputDirectory) -and (Test-Path -LiteralPath $backupDirectory)) {
+                Move-Item -LiteralPath $backupDirectory -Destination $OutputDirectory
+                $backupCreated = $false
+            }
         }
         throw
     }
 
-    Test-ModelDirectory $OutputDirectory
     if ($backupCreated) {
         $resolvedParent = (Resolve-Path -LiteralPath $parentDirectory).Path.TrimEnd('\') + '\'
         $resolvedBackup = (Resolve-Path -LiteralPath $backupDirectory).Path

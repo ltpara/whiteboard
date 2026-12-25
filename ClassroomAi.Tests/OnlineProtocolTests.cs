@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 
 namespace ClassroomAi.Tests;
@@ -225,6 +226,97 @@ internal static partial class Program
             True(canceledCleanly, "Canceling a streaming online reply must throw OperationCanceledException");
             Equal(0, primaryFailures, "User-canceled streaming online reply must not trigger onPrimaryFailure");
             Equal(0, local.CallCount, "User-canceled streaming online reply must not invoke local fallback");
+            checks++;
+        }
+
+        // Streaming and non-streaming <think>...</think> stripping across split SSE chunks
+        {
+            string splitThinkSse =
+                "data: {\"choices\":[{\"delta\":{\"content\":\"<th\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ink>hidden chain of thought</th\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ink>\\nHello! \"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"How are you?\"}}]}\n\n" +
+                "data: [DONE]\n\n";
+            using var sseClient = new HttpClient(new ProtocolHandler((_, _) => Task.FromResult(ProtocolResponse(splitThinkSse))));
+            using var sseConversation = new OpenAiCompatibleConversationService(ProtocolOptions, sseClient);
+            var progress = new ProtocolProgress();
+            TutorReply sseReply = await sseConversation.ReplyAsync(
+                new TutorRequest("Hi!", "Greetings", Array.Empty<ConversationMessage>()), progress, CancellationToken.None);
+            Equal("Hello! How are you?", sseReply.Text, "Streaming reply must strip split <think> tags");
+            True(progress.Chunks.TrueForAll(c => !c.Contains("think", StringComparison.OrdinalIgnoreCase) && !c.Contains("hidden", StringComparison.OrdinalIgnoreCase)),
+                "Streaming progress must not emit <think> contents");
+            Equal("Hello! How are you?", string.Join(" ", progress.Chunks), "Streaming progress visible text after <think>");
+            checks++;
+
+            using var nonStreamClient = new HttpClient(new ProtocolHandler((_, _) =>
+                Task.FromResult(ProtocolResponse(ProtocolEnvelope("<think>draft reply</think>\nGood job!")))));
+            using var nonStreamConversation = new OpenAiCompatibleConversationService(ProtocolOptions, nonStreamClient);
+            TutorReply nonStreamReply = await nonStreamConversation.ReplyAsync(
+                new TutorRequest("Hi!", "Greetings", Array.Empty<ConversationMessage>()), CancellationToken.None);
+            Equal("Good job!", nonStreamReply.Text, "Non-streaming reply must strip <think> blocks");
+            checks++;
+        }
+
+        // Grammar <think> stripping before JSON extraction & deletion edits (suggestion == "")
+        {
+            string thinkAndDeleteJson =
+                "<think>Maybe {\"original\":\"ignored\"} is wrong.</think>\n" +
+                "{\"corrections\":[{\"original\":\"about\",\"suggestion\":\"\",\"category\":\"介词\",\"severity\":\"error\",\"explanation\":\"discuss 直接接讨论内容，不加 about。\"}]}";
+            using var grammarClient = new HttpClient(new ProtocolHandler((_, _) =>
+                Task.FromResult(ProtocolResponse(ProtocolEnvelope(thinkAndDeleteJson)))));
+            using var grammarService = new OpenAiCompatibleGrammarFeedbackService(ProtocolOptions, grammarClient);
+            GrammarFeedbackResult deletionResult = await grammarService.ReviewAsync(
+                new GrammarFeedbackRequest("I discussed about the problem.", ""), CancellationToken.None);
+            Equal("I discussed the problem.", deletionResult.CorrectedText,
+                "Online grammar must strip <think> and apply empty-suggestion deletion edits");
+            True(deletionResult.Corrections.Count == 1 && deletionResult.Corrections[0].SuggestedFragment == "",
+                "Deletion correction must keep empty SuggestedFragment");
+            checks++;
+        }
+
+        // Injected HttpClient.Timeout shorter than options.Timeout must translate to TimeoutException (not user cancel)
+        {
+            Func<OpenAiCompatibleTranslationOptions> longTimeoutOptions = () =>
+                new OpenAiCompatibleTranslationOptions(true, "https://protocol.invalid/v1", "test-key", "test-model", TimeSpan.FromSeconds(10));
+            using var shortClient = new HttpClient(new ProtocolHandler(async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return ProtocolResponse("{}");
+            }))
+            {
+                Timeout = TimeSpan.FromMilliseconds(35)
+            };
+
+            using var convSvc = new OpenAiCompatibleConversationService(longTimeoutOptions, shortClient);
+            bool convTimedOut = false;
+            try { await convSvc.ReplyAsync(new TutorRequest("Hello.", "Class", Array.Empty<ConversationMessage>()), CancellationToken.None); }
+            catch (TimeoutException) { convTimedOut = true; }
+            True(convTimedOut, "Injected HttpClient.Timeout in conversation service must throw TimeoutException");
+            checks++;
+
+            using var grammarSvc = new OpenAiCompatibleGrammarFeedbackService(longTimeoutOptions, shortClient);
+            bool grammarTimedOut = false;
+            try { await grammarSvc.ReviewAsync(new GrammarFeedbackRequest("I have two apple.", ""), CancellationToken.None); }
+            catch (TimeoutException) { grammarTimedOut = true; }
+            True(grammarTimedOut, "Injected HttpClient.Timeout in grammar service must throw TimeoutException");
+            checks++;
+
+            using var transSvc = new OpenAiCompatibleTranslationService(longTimeoutOptions, shortClient);
+            bool transTimedOut = false;
+            try { await transSvc.TranslateAsync(new TranslationRequest("Hello world.", TranslationDirection.EnglishToChinese), CancellationToken.None); }
+            catch (TranslationEngineException ex) when (ex.InnerException is TimeoutException) { transTimedOut = true; }
+            True(transTimedOut, "Injected HttpClient.Timeout in translation service must translate to timeout TranslationEngineException");
+            checks++;
+
+            Func<AzurePronunciationOptions> longAzureOptions = () =>
+                new AzurePronunciationOptions(true, "eastasia", "test-azure-key", timeout: TimeSpan.FromSeconds(10));
+            using var azureSvc = new AzurePronunciationAssessmentService(longAzureOptions, shortClient);
+            AudioClip clip = CreatePcm16Clip(16000, 1, i => (short)(Math.Sin(i * 0.1) * 4000));
+            AudioQualityReport quality = AudioQualityAnalyzer.Analyze(clip, null);
+            bool azureTimedOut = false;
+            try { await azureSvc.AssessAsync(new PronunciationAssessmentRequest("Hello.", clip, quality), CancellationToken.None); }
+            catch (TimeoutException) { azureTimedOut = true; }
+            True(azureTimedOut, "Injected HttpClient.Timeout in Azure pronunciation service must throw TimeoutException");
             checks++;
         }
 
