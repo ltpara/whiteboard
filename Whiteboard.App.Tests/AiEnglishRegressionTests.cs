@@ -49,8 +49,68 @@ namespace Whiteboard.App.Tests
             HostLiveTranslationPreviewRequiresFastMarian();
             QueueStateNotificationRespectsSessionAndRevision();
             RemovingCompletedTurnCancelsPendingReplyHints();
+            ImportedTutorTranscriptFiltersSensitiveContent();
             TutorServicesDisposeOnlyOwnedTranslation();
             Console.WriteLine("AI English regression checks passed.");
+        }
+
+        private static void ImportedTutorTranscriptFiltersSensitiveContent()
+        {
+            var tutor = CreateAiTutorWindow(new AiRegressionTranslation());
+            tutor.Show();
+            tutor.Hide();
+            try
+            {
+                var imported = new TutorTranscriptDocument
+                {
+                    Turns = new List<TutorTranscriptTurn>
+                    {
+                        new TutorTranscriptTurn { Role = "Tutor", Text = "Hello, class." },
+                        new TutorTranscriptTurn { Role = "Tutor", Text = "Let's talk about suicide." },
+                        new TutorTranscriptTurn
+                        {
+                            Role = "Tutor", Text = "The weather is sunny.",
+                            Translation = "Let's talk about suicide."
+                        },
+                        new TutorTranscriptTurn
+                        {
+                            Role = "Student", Text = "I went to the park.",
+                            GrammarCorrections = new List<TutorTranscriptGrammarItem>
+                            {
+                                new TutorTranscriptGrammarItem { Explanation = "suicide" }
+                            }
+                        },
+                        new TutorTranscriptTurn
+                        {
+                            Role = "Tutor", Text = "Practice this sentence.",
+                            PronunciationWords = new List<TutorTranscriptWordScore>
+                            {
+                                new TutorTranscriptWordScore
+                                {
+                                    Word = "practice",
+                                    Phonemes = new List<TutorTranscriptPhonemeScore>
+                                    {
+                                        new TutorTranscriptPhonemeScore { Phoneme = "p", Tip = "suicide" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+
+                string filePath = Path.Combine(_directory, "sensitive-tutor-transcript.json");
+                TutorTranscriptCodec.ExportToFile(imported, filePath);
+                TutorTranscriptDocument decoded = TutorTranscriptCodec.ImportFromFile(filePath);
+                int added = (int)Call(tutor, "LoadImportedTranscript", decoded);
+                List<object> cards = Get<IEnumerable<object>>(tutor, "_cards").ToList();
+                List<object> history = Get<IEnumerable<object>>(tutor, "_history").ToList();
+                Assert(added == 1 && cards.Count == 1 && history.Count == 1,
+                    "Imported tutor content with sensitive text in a body or rendered detail was not filtered.");
+                Assert(AiCardProperty<TextBox>(cards[0], "SourceTextBox").Text == "Hello, class." &&
+                    AiCardProperty<TextBox>(cards[0], "SourceTextBox").Text.IndexOf("suicide", StringComparison.OrdinalIgnoreCase) < 0,
+                    "A sensitive imported sentence reached the classroom transcript UI.");
+            }
+            finally { tutor.Close(); }
         }
 
         private static void TutorServicesDisposeOnlyOwnedTranslation()

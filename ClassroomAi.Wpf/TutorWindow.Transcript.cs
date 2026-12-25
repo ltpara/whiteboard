@@ -1,5 +1,6 @@
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Feedback;
+using ClassroomAi.Core.Safety;
 using ClassroomAi.Core.Speech;
 using Microsoft.Win32;
 using System;
@@ -344,16 +345,22 @@ namespace ClassroomAi.Wpf
             try
             {
                 TutorTranscriptDocument imported = TutorTranscriptCodec.ImportFromFile(dialog.FileName);
+                int filteredCount = imported.Turns.Count(HasSensitiveTranscriptContent);
                 int count = LoadImportedTranscript(imported);
                 if (count == 0)
                 {
-                    SessionStatusText.Text = "未在所选文件中识别到可导入的英文对话或句子内容。";
+                    SessionStatusText.Text = filteredCount > 0
+                        ? $"🛡️ 记录中有 {filteredCount} 条含课堂不适宜内容，已全部跳过。"
+                        : "未在所选文件中识别到可导入的英文对话或句子内容。";
                     return;
                 }
 
+                string filteredNotice = filteredCount > 0
+                    ? $"（另跳过 {filteredCount} 条含课堂不适宜内容的记录）"
+                    : string.Empty;
                 SessionStatusText.Text = imported.ImportedAsLessonMaterial
-                    ? $"📂 已导入英语教案素材（共 {count} 句）：点击任意句子可「🔊 朗读」或「🎯 跟读打分」！"
-                    : $"📂 已恢复课堂对话档案（共 {count} 轮），可继续对话或点任意句子跟读！";
+                    ? $"📂 已导入英语教案素材（共 {count} 句）：点击任意句子可「🔊 朗读」或「🎯 跟读打分」！{filteredNotice}"
+                    : $"📂 已恢复课堂对话档案（共 {count} 轮），可继续对话或点任意句子跟读！{filteredNotice}";
             }
             catch (Exception ex)
             {
@@ -545,10 +552,14 @@ namespace ClassroomAi.Wpf
             }
 
             int added = 0;
+            var safeTurns = new List<TutorTranscriptTurn>();
             foreach (TutorTranscriptTurn turn in imported.Turns)
             {
+                if (turn == null || HasSensitiveTranscriptContent(turn)) continue;
                 string text = (turn.Text ?? string.Empty).Trim();
                 if (text.Length == 0) continue;
+
+                safeTurns.Add(turn);
 
                 ClassroomRole role = turn.ParseClassroomRole();
                 MessageCard card = AddMessageCard(role, text, editable: role != ClassroomRole.Tutor,
@@ -659,15 +670,64 @@ namespace ClassroomAi.Wpf
 
             if (added > 0)
             {
-                TutorTranscriptTurn lastTutor = imported.Turns.LastOrDefault(t => t.ParseClassroomRole() == ClassroomRole.Tutor);
+                TutorTranscriptTurn lastTutor = safeTurns.LastOrDefault(t => t.ParseClassroomRole() == ClassroomRole.Tutor);
                 if (lastTutor != null)
                     UpdateReplyHintChips(lastTutor.Text);
                 if (imported.ImportedAsLessonMaterial)
-                    StartLessonReaderMode(imported.Turns.Select(t => t.Text));
+                    StartLessonReaderMode(safeTurns.Select(t => t.Text));
                 ConversationScrollViewer.ScrollToEnd();
             }
 
             return added;
+        }
+
+        private static bool HasSensitiveTranscriptContent(TutorTranscriptTurn turn)
+        {
+            if (turn == null) return true;
+
+            string[] textFields =
+            {
+                turn.Role, turn.SpeakerLabel, turn.StudentName, turn.Text, turn.Translation,
+                turn.GrammarCorrectedText, turn.PracticeReference, turn.PronunciationEngineName
+            };
+            if (textFields.Any(K12ContentGuard.ContainsSensitiveContent)) return true;
+
+            if (turn.GrammarCorrections != null)
+            {
+                foreach (TutorTranscriptGrammarItem correction in turn.GrammarCorrections)
+                {
+                    if (correction == null ||
+                        K12ContentGuard.ContainsSensitiveContent(correction.Original) ||
+                        K12ContentGuard.ContainsSensitiveContent(correction.Suggestion) ||
+                        K12ContentGuard.ContainsSensitiveContent(correction.Category) ||
+                        K12ContentGuard.ContainsSensitiveContent(correction.Explanation))
+                        return true;
+                }
+            }
+
+            if (turn.PronunciationWeakWords != null &&
+                turn.PronunciationWeakWords.Any(K12ContentGuard.ContainsSensitiveContent))
+                return true;
+
+            if (turn.PronunciationWords != null)
+            {
+                foreach (TutorTranscriptWordScore word in turn.PronunciationWords)
+                {
+                    if (word == null || K12ContentGuard.ContainsSensitiveContent(word.Word) ||
+                        K12ContentGuard.ContainsSensitiveContent(word.Status))
+                        return true;
+
+                    if (word.Phonemes == null) continue;
+                    foreach (TutorTranscriptPhonemeScore phoneme in word.Phonemes)
+                    {
+                        if (phoneme == null || K12ContentGuard.ContainsSensitiveContent(phoneme.Phoneme) ||
+                            K12ContentGuard.ContainsSensitiveContent(phoneme.Tip))
+                            return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static string SanitizeFileNameSegment(string input)
