@@ -108,6 +108,25 @@ namespace SolidGeometry.Core.Tests
             SolidGeometryState largeQuaternionRestored = SolidGeometryState.FromJson(largeQuaternion.ToJson());
             Assert(Vec3.Distance(largeQuaternionRestored.GetEffectiveOrientation().Rotate(Vec3.UnitX), Vec3.UnitY) < 1e-12,
                 "Large finite quaternion orientation was lost after JSON round-trip.");
+
+            var largePlane = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            largePlane.SetArbitrarySectionPlane(new Vec3(1e308, 0, 1e308), 1e308);
+            Assert(Math.Abs(largePlane.SectionPlaneBaseOffset - Math.Sqrt(0.5)) < 1e-12,
+                "Large section-plane inputs overflowed while normalizing the offset.");
+            largePlane.SectionPlaneNormal = new[] { 1e308, 0.0, 1e308 };
+            largePlane.SectionPlaneBaseOffset = 1e308;
+            largePlane.Validate();
+            SolidGeometryState largePlaneRestored = SolidGeometryState.FromJson(largePlane.ToJson());
+            Assert(largePlaneRestored.TryGetSectionPlane(out Vec3 planeNormal, out double planeOffset) &&
+                Math.Abs(planeNormal.X - Math.Sqrt(0.5)) < 1e-12 &&
+                Math.Abs(planeNormal.Z - Math.Sqrt(0.5)) < 1e-12 &&
+                Math.Abs(planeOffset - Math.Sqrt(0.5)) < 1e-12 &&
+                Vec3.Distance(new Vec3(1e308, 0, 1e308).Normalized(), planeNormal) < 1e-12,
+                "Large finite section-plane data degraded during normalization or JSON round-trip.");
+            CrossSectionResult largePlaneSection = CrossSectionSolver.ComputeSection(largePlaneRestored,
+                SolidMeshCatalog.CreateMesh(largePlaneRestored));
+            Assert(largePlaneSection.IsValid && Vec3.Distance(largePlaneSection.PlaneNormal, planeNormal) < 1e-12,
+                "A large finite section-plane normal did not survive into the rendered cross section.");
         }
 
         private static void AllElevenCubeNetsUnfoldCoplanarAndNonOverlapping()

@@ -224,7 +224,7 @@ namespace Whiteboard.App
 
             if (!AreRecognitionSourcesCurrent(sourcePage, matchedStrokes, sketchStrokes))
             {
-                SolidBoxRecognizeOverlay.SetStatus("Source strokes changed during recognition. Please select them again.", isWarning: true);
+                SolidBoxRecognizeOverlay.SetStatus("\u8bc6\u522b\u671f\u95f4\u7b14\u8ff9\u5df2\u53d8\u66f4\uff0c\u8bf7\u91cd\u65b0\u6846\u9009\u3002", isWarning: true);
                 return new SolidRecognitionResult { IsRecognized = false };
             }
 

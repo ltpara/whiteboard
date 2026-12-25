@@ -446,19 +446,19 @@ namespace SolidGeometry.Core.Models
         public void SetArbitrarySectionPlane(Vec3 normal, double baseOffset,
             double normalOffset = 0.0, IEnumerable<SolidEdgeAnchor> legacyAnchors = null)
         {
-            if (!IsFinite(normal.X) || !IsFinite(normal.Y) || !IsFinite(normal.Z) ||
-                normal.Length < 1e-6 || !IsFinite(baseOffset))
+            if (!TryNormalizePlaneVector(normal, out Vec3 unitNormal, out double normalScale,
+                    out double scaledNormalLength) || !IsFinite(baseOffset))
                 throw new ArgumentException("任意切面平面参数无效。", nameof(normal));
             if (!IsFinite(normalOffset) || normalOffset < -1.5 || normalOffset > 1.5)
                 throw new ArgumentOutOfRangeException(nameof(normalOffset));
 
-            double normalLength = normal.Length;
-            Vec3 unitNormal = normal / normalLength;
             normal = NormalizePlaneNormal(unitNormal);
+            double normalizedBaseOffset = DivideByVectorLength(baseOffset, normalScale, scaledNormalLength);
+            if (Vec3.Dot(normal, unitNormal) < 0) normalizedBaseOffset = -normalizedBaseOffset;
+            if (!IsFinite(normalizedBaseOffset))
+                throw new ArgumentException("\u4efb\u610f\u5207\u9762\u57fa\u70b9\u504f\u79fb\u8d85\u51fa\u53ef\u8868\u793a\u8303\u56f4\u3002", nameof(baseOffset));
             SectionPlaneNormal = new[] { normal.X, normal.Y, normal.Z };
-            SectionPlaneBaseOffset = Vec3.Dot(normal, unitNormal) < 0
-                ? -baseOffset / normalLength
-                : baseOffset / normalLength;
+            SectionPlaneBaseOffset = normalizedBaseOffset;
             SectionNormalOffset = normalOffset;
             SectionAnchors = legacyAnchors?.Select(a => a.Clone()).ToList() ?? new List<SolidEdgeAnchor>();
             SectionMode = SolidSectionMode.Arbitrary;
@@ -474,13 +474,17 @@ namespace SolidGeometry.Core.Models
                 SectionPlaneNormal.Any(value => !IsFinite(value)))
                 return false;
             Vec3 candidate = new Vec3(SectionPlaneNormal[0], SectionPlaneNormal[1], SectionPlaneNormal[2]);
-            if (candidate.Length < 1e-6 || !IsFinite(SectionPlaneBaseOffset)) return false;
-            double normalLength = candidate.Length;
-            Vec3 unitNormal = candidate / normalLength;
+            if (!TryNormalizePlaneVector(candidate, out Vec3 unitNormal, out double normalScale,
+                    out double scaledNormalLength) || !IsFinite(SectionPlaneBaseOffset)) return false;
             normal = NormalizePlaneNormal(unitNormal);
-            baseOffset = Vec3.Dot(normal, unitNormal) < 0
-                ? -SectionPlaneBaseOffset / normalLength
-                : SectionPlaneBaseOffset / normalLength;
+            baseOffset = DivideByVectorLength(SectionPlaneBaseOffset, normalScale, scaledNormalLength);
+            if (Vec3.Dot(normal, unitNormal) < 0) baseOffset = -baseOffset;
+            if (!IsFinite(baseOffset))
+            {
+                normal = Vec3.Zero;
+                baseOffset = 0;
+                return false;
+            }
             return true;
         }
 
@@ -576,7 +580,8 @@ namespace SolidGeometry.Core.Models
                 }
                 if (SectionPlaneNormal != null &&
                     (SectionPlaneNormal.Length != 3 || SectionPlaneNormal.Any(value => !IsFinite(value)) ||
-                     new Vec3(SectionPlaneNormal[0], SectionPlaneNormal[1], SectionPlaneNormal[2]).Length < 1e-6 ||
+                     !TryNormalizePlaneVector(new Vec3(SectionPlaneNormal[0], SectionPlaneNormal[1], SectionPlaneNormal[2]),
+                         out _, out _, out _) ||
                      !IsFinite(SectionPlaneBaseOffset)))
                     throw new InvalidOperationException("任意切面平面参数无效。");
             }
@@ -650,6 +655,28 @@ namespace SolidGeometry.Core.Models
 
         public static double Clamp(double value, double min, double max) => Math.Max(min, Math.Min(max, value));
         public static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
+        private static bool TryNormalizePlaneVector(Vec3 value, out Vec3 unit, out double scale,
+            out double scaledLength)
+        {
+            unit = Vec3.Zero;
+            scale = 0;
+            scaledLength = 0;
+            if (!IsFinite(value.X) || !IsFinite(value.Y) || !IsFinite(value.Z)) return false;
+            scale = Math.Max(Math.Abs(value.X), Math.Max(Math.Abs(value.Y), Math.Abs(value.Z)));
+            if (scale == 0) return false;
+
+            double x = value.X / scale;
+            double y = value.Y / scale;
+            double z = value.Z / scale;
+            scaledLength = Math.Sqrt(x * x + y * y + z * z);
+            if (scale < 1e-6 / scaledLength) return false;
+            unit = new Vec3(x / scaledLength, y / scaledLength, z / scaledLength);
+            return true;
+        }
+
+        private static double DivideByVectorLength(double value, double scale, double scaledLength) =>
+            scale >= 1.0 ? (value / scale) / scaledLength : value / (scale * scaledLength);
 
         private static Vec3 NormalizePlaneNormal(Vec3 normal)
         {
