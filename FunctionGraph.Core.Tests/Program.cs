@@ -48,6 +48,9 @@ namespace FunctionGraph.Core.Tests
             Console.WriteLine("13. CodeReviewRegressionFixes...");
             CodeReviewRegressionFixes();
 
+            Console.WriteLine("14. PolynomialDomainsAndSmallCoefficientsStayFaithful...");
+            PolynomialDomainsAndSmallCoefficientsStayFaithful();
+
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
         }
@@ -589,7 +592,7 @@ namespace FunctionGraph.Core.Tests
             AssertNear(sciFallbackParsed.Evaluate(1.5), FunctionFamilyAnalyzer.EvaluateCurve(sciFallback, 1.5),
                 "Fallback scientific formula evaluation mismatch");
 
-            // [H13] Small trig frequencies |w| < 0.05 preserved (only |w| < 1e-6 falls back to 1.0)
+            // [H13] Nonzero small frequencies stay intact; the factory keeps its zero-frequency default.
             FunctionCurveState smallFreq1 = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(0.01x)");
             Assert(smallFreq1.Family == FunctionFamily.Trigonometric, "sin(0.01x) should be Trigonometric.");
             AssertNear(smallFreq1.GetParam("w"), 0.01, "sin(0.01x) frequency preserved");
@@ -645,11 +648,11 @@ namespace FunctionGraph.Core.Tests
             AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(tinyCubic, 100.0), 0.1, "1e-7*x^3 at x=100");
 
             FunctionCurveState tinyQuadEdge = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-6*x^2");
-            Assert(tinyQuadEdge.Family == FunctionFamily.General, "1e-6*x^2 should fall back to General, not y = 0.");
+            Assert(tinyQuadEdge.Family == FunctionFamily.Quadratic, "1e-6*x^2 should retain its quadratic coefficient.");
             AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(tinyQuadEdge, 1000.0), 1.0, "1e-6*x^2 at x=1000");
 
             FunctionCurveState ultraTinyQuad = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 1e-8*x^2");
-            Assert(ultraTinyQuad.Family == FunctionFamily.General, "1e-8*x^2 should remain General, not collapse to y = 0.");
+            Assert(ultraTinyQuad.Family == FunctionFamily.Quadratic, "1e-8*x^2 should retain its quadratic coefficient.");
             AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(ultraTinyQuad, 10000.0), 1.0, "1e-8*x^2 at x=10000");
 
             // [M15] SplitLeadingScale handles scientific coefficients (2e3*ln(x)) and negative exponentials (-2^x)
@@ -686,6 +689,57 @@ namespace FunctionGraph.Core.Tests
             nanTest.SetParam("k", double.PositiveInfinity);
             nanTest.SetParam("k", double.NegativeInfinity);
             AssertNear(nanTest.GetParam("k"), 2.0, "SetParam ignored non-finite values");
+        }
+
+        private static void PolynomialDomainsAndSmallCoefficientsStayFaithful()
+        {
+            foreach (string source in new[] { "(x^2-16)/(x-4)", "(x^3-64)/(x-4)", "k*(x^2-16)/(x-4)" })
+            {
+                FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(source);
+                Assert(curve.Family == FunctionFamily.General, "A rational function lost its domain: " + source);
+                Assert(double.IsNaN(FunctionFamilyAnalyzer.EvaluateCurve(curve, 4)) &&
+                    double.IsNaN(FunctionFamilyAnalyzer.CompileCurveEvaluator(curve)(4)),
+                    "A denominator zero became a defined point: " + source);
+                AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(curve, 5),
+                    MathFunctionExpression.Parse(source).Evaluate(5, curve.BuildParameterMap()), "Rational value stays intact");
+            }
+            foreach (string source in new[] { "1e-7*x+2", "1e-8*x^2", "x^3+1e-7*x", "sin(w*x+1e-7)",
+                "1e-7*sin(x)+1e-8", "sin(1e-7*x)", "1.234567891*x+0.123456789" })
+            {
+                FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(source);
+                MathFunctionExpression original = MathFunctionExpression.Parse(source);
+                string printed = FunctionFamilyAnalyzer.FormatPrintedFormula(curve);
+                Assert(MathFunctionExpression.TryParse(printed, out MathFunctionExpression displayed), "Small terms cannot be parsed: " + printed);
+                foreach (double x in new[] { 0.0, 0.5, 4.0, 50000.0 })
+                {
+                    double expected = original.Evaluate(x, curve.BuildParameterMap());
+                    double actual = FunctionFamilyAnalyzer.EvaluateCurve(curve, x);
+                    double fromDisplay = displayed.Evaluate(x);
+                    double tolerance = Math.Max(1e-14, Math.Abs(expected) * 1e-14);
+                    Assert(Math.Abs(actual - expected) <= tolerance, "Model changed a small term: " + source);
+                    Assert(Math.Abs(fromDisplay - expected) <= tolerance, "Printed formula discarded a small term: " + printed);
+                }
+            }
+            Assert(FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("(x-1)*(x+1)/2").Family == FunctionFamily.Quadratic,
+                "Constant division stopped being recognized as a polynomial.");
+            Assert(FunctionFamilyAnalyzer.TryParseParameterValue("1e-12", out double tinyParameter) && tinyParameter == 1e-12,
+                "Manual parameter input discarded a nonzero small value.");
+            Assert(FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("1e308*x").Family == FunctionFamily.General,
+                "A coefficient beyond the parameter controls' range was converted into an editable model.");
+            foreach (string source in new[] { "k*x+1e-7*x^2", "k*x+b+1e-8*b*x", "a*x^2+b*x+c+1e-8*b*x^2",
+                "sin(w*x+1e-8*w*x)", "sin(1e-7*x+p)" })
+            {
+                MathFunctionExpression original = MathFunctionExpression.Parse(source);
+                FunctionCurveState curve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve(source);
+                foreach (string parameter in original.ParametersUsed) curve.SetParamExpanding(parameter, 2);
+                foreach (double x in new[] { 0.0, 0.5, 4.0 })
+                {
+                    double expected = original.Evaluate(x, curve.BuildParameterMap());
+                    double actual = FunctionFamilyAnalyzer.EvaluateCurve(curve, x);
+                    Assert(Math.Abs(actual - expected) <= Math.Max(1e-14, Math.Abs(expected) * 1e-14),
+                        "Symbolic classification discarded a small coefficient or parameter coupling: " + source);
+                }
+            }
         }
 
         private static void Assert(bool condition, string message)

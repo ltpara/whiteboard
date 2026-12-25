@@ -22,6 +22,7 @@ namespace Whiteboard.Core.Models
         [DataMember(Order = 10, EmitDefaultValue = false)] public string CurveStateJson { get; set; }
         [DataMember(Order = 11)] public bool ShowGrid { get; set; } = true;
         [DataMember(Order = 12)] public bool ShowAxisTicks { get; set; } = true;
+        [DataMember(Order = 13, EmitDefaultValue = false)] public bool? UsePiTicks { get; set; }
 
         [OnDeserializing]
         private void OnDeserializing(StreamingContext context)
@@ -63,7 +64,8 @@ namespace Whiteboard.Core.Models
             CoefficientC = CoefficientC,
             CurveStateJson = CurveStateJson,
             ShowGrid = ShowGrid,
-            ShowAxisTicks = ShowAxisTicks
+            ShowAxisTicks = ShowAxisTicks,
+            UsePiTicks = UsePiTicks
         };
 
         private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);

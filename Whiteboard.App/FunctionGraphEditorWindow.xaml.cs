@@ -83,7 +83,8 @@ namespace Whiteboard.App
                 YMaximum = ReadNumber(YMaximumTextBox.Text, "y 最大值"),
                 YTick = ReadNumber(YTickTextBox.Text, "y 刻度"),
                 ShowGrid = _draft?.ShowGrid ?? true,
-                ShowAxisTicks = _draft?.ShowAxisTicks ?? true
+                ShowAxisTicks = _draft?.ShowAxisTicks ?? true,
+                UsePiTicks = _draft?.UsePiTicks
             };
             graph.Validate();
             return graph;

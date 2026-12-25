@@ -59,15 +59,15 @@ namespace FunctionGraph.Core.MathEngine
                     return BuildTrigonometricCurve(symFn, sAmp, sOmega, sPhi, sShift, color);
             }
 
-            // 2. Concrete expression (no symbolic parameters): detect exact Linear, Quadratic, or Cubic polynomial numerically
+            // 2. Prove polynomial structure before replacing an expression with editable coefficients.
             if (expr.ParametersUsed.Count == 0 && expr.FunctionsUsed.Count == 0)
             {
                 if (TryExtractPolynomial(expr, out double a, out double b, out double c))
                 {
-                    if (Math.Abs(a) > 1e-6)
+                    if (a != 0)
                         return BuildQuadraticCurve(a, b, c, color);
-                    if (Math.Abs(a) == 0 &&
-                        (Math.Abs(b) > 1e-6 || (Math.Abs(b) == 0 && (cleaned.IndexOf('x') >= 0 || cleaned.IndexOf('X') >= 0))))
+                    if (a == 0 &&
+                        (b != 0 || (b == 0 && (cleaned.IndexOf('x') >= 0 || cleaned.IndexOf('X') >= 0))))
                         return BuildLinearCurve(b, c, color);
                 }
 
@@ -180,7 +180,7 @@ namespace FunctionGraph.Core.MathEngine
             {
                 if (double.IsNaN(direct) || double.IsInfinity(direct)) return false;
                 if (Math.Abs(direct) > FunctionParameterSpec.MaximumParameterMagnitude) return false;
-                value = Math.Abs(direct) < 1e-9 ? 0.0 : direct;
+                value = direct;
                 return true;
             }
 
@@ -197,7 +197,7 @@ namespace FunctionGraph.Core.MathEngine
                     return false;
                 if (Math.Abs(v0) > FunctionParameterSpec.MaximumParameterMagnitude)
                     return false;
-                value = Math.Abs(v0) < 1e-9 ? 0.0 : v0;
+                value = v0;
                 return true;
             }
             catch
@@ -208,10 +208,10 @@ namespace FunctionGraph.Core.MathEngine
 
         public static FunctionCurveState BuildCubicCurve(double a, double b, double c, double d, string colorHex = "#FF2563EB")
         {
-            double ra = RoundParam(a);
-            double rb = RoundParam(b);
-            double rc = RoundParam(c);
-            double rd = RoundParam(d);
+            double ra = a;
+            double rb = b;
+            double rc = c;
+            double rd = d;
 
             var parameters = new List<FunctionParameterSpec>();
             var exprTerms = new List<string>();
@@ -220,21 +220,21 @@ namespace FunctionGraph.Core.MathEngine
             parameters.Add(new FunctionParameterSpec { Name = "a", DisplaySymbol = "a", Description = "三次项系数", Value = ra, DefaultValue = ra, Minimum = -aBound, Maximum = aBound, Step = 0.1 });
             exprTerms.Add("a*x^3");
 
-            if (Math.Abs(rb) > 1e-6)
+            if (rb != 0)
             {
                 double bBound = ComputeDefaultParameterBound(rb);
                 parameters.Add(new FunctionParameterSpec { Name = "b", DisplaySymbol = "b", Description = "二次项系数", Value = rb, DefaultValue = rb, Minimum = -bBound, Maximum = bBound, Step = 0.1 });
                 exprTerms.Add("b*x^2");
             }
 
-            if (Math.Abs(rc) > 1e-6)
+            if (rc != 0)
             {
                 double cBound = ComputeDefaultParameterBound(rc);
                 parameters.Add(new FunctionParameterSpec { Name = "c", DisplaySymbol = "c", Description = "一次项系数", Value = rc, DefaultValue = rc, Minimum = -cBound, Maximum = cBound, Step = 0.1 });
                 exprTerms.Add("c*x");
             }
 
-            if (Math.Abs(rd) > 1e-6)
+            if (rd != 0)
             {
                 double dBound = ComputeDefaultParameterBound(rd);
                 parameters.Add(new FunctionParameterSpec { Name = "d", DisplaySymbol = "d", Description = "常数项（上下平移）", Value = rd, DefaultValue = rd, Minimum = -dBound, Maximum = dBound, Step = 0.1 });
@@ -254,8 +254,8 @@ namespace FunctionGraph.Core.MathEngine
 
         public static FunctionCurveState BuildLinearCurve(double k, double b, string colorHex = "#FF2563EB")
         {
-            double rk = RoundParam(k);
-            double rb = RoundParam(b);
+            double rk = k;
+            double rb = b;
             double kBound = ComputeDefaultParameterBound(rk);
             double bBound = ComputeDefaultParameterBound(rb);
             return new FunctionCurveState
@@ -273,9 +273,9 @@ namespace FunctionGraph.Core.MathEngine
 
         public static FunctionCurveState BuildQuadraticCurve(double a, double b, double c, string colorHex = "#FF10B981")
         {
-            double ra = RoundParam(a);
-            double rb = RoundParam(b);
-            double rc = RoundParam(c);
+            double ra = a;
+            double rb = b;
+            double rc = c;
             double aBound = ComputeDefaultParameterBound(ra);
             double bBound = ComputeDefaultParameterBound(rb);
             double cBound = ComputeDefaultParameterBound(rc);
@@ -297,10 +297,10 @@ namespace FunctionGraph.Core.MathEngine
             string trigKind, double amplitude, double omega, double phi, double shift, string colorHex = "#FFF97316")
         {
             string fn = string.IsNullOrWhiteSpace(trigKind) ? "sin" : trigKind.ToLowerInvariant();
-            double rA = RoundParam(amplitude);
-            double rW = RoundParam(Math.Abs(omega) < 1e-6 ? 1.0 : omega);
-            double rP = RoundParam(phi);
-            double rK = RoundParam(shift);
+            double rA = amplitude;
+            double rW = omega == 0 ? 1.0 : omega;
+            double rP = phi;
+            double rK = shift;
             double aBound = ComputeDefaultParameterBound(rA);
             double wBound = ComputeDefaultParameterBound(rW);
             double wMin = rW >= 0.1
@@ -398,12 +398,12 @@ namespace FunctionGraph.Core.MathEngine
                 double b = curve.GetParam("b", 0);
                 var sb = new StringBuilder("y = ");
                 bool hasTerm = false;
-                if (Math.Abs(k) > 1e-6)
+                if (k != 0)
                 {
                     sb.Append(FormatCoeff(k, first: true, variable: "x"));
                     hasTerm = true;
                 }
-                if (Math.Abs(b) > 1e-6 || !hasTerm)
+                if (b != 0 || !hasTerm)
                 {
                     sb.Append(FormatConstantTerm(b, first: !hasTerm));
                 }
@@ -417,17 +417,17 @@ namespace FunctionGraph.Core.MathEngine
                 double c = curve.GetParam("c", 0);
                 var sb = new StringBuilder("y = ");
                 bool hasTerm = false;
-                if (Math.Abs(a) > 1e-6)
+                if (a != 0)
                 {
                     sb.Append(FormatCoeff(a, first: true, variable: "x²"));
                     hasTerm = true;
                 }
-                if (Math.Abs(b) > 1e-6)
+                if (b != 0)
                 {
                     sb.Append(FormatCoeff(b, first: !hasTerm, variable: "x"));
                     hasTerm = true;
                 }
-                if (Math.Abs(c) > 1e-6 || !hasTerm)
+                if (c != 0 || !hasTerm)
                 {
                     sb.Append(FormatConstantTerm(c, first: !hasTerm));
                 }
@@ -444,22 +444,22 @@ namespace FunctionGraph.Core.MathEngine
 
                 var inner = new StringBuilder();
                 inner.Append(FormatCoeff(omega, first: true, variable: "x"));
-                if (Math.Abs(phi) > 1e-6)
+                if (phi != 0)
                     inner.Append(FormatPhaseTerm(phi));
 
                 var sb = new StringBuilder("y = ");
-                if (Math.Abs(amp) < 1e-6)
+                if (amp == 0)
                 {
                     sb.Append(FormatConstantTerm(shift, first: true));
                     return sb.ToString();
                 }
 
-                if (Math.Abs(amp - 1) < 1e-6) sb.Append(fn);
-                else if (Math.Abs(amp + 1) < 1e-6) sb.Append("−").Append(fn);
+                if (amp == 1) sb.Append(fn);
+                else if (amp == -1) sb.Append("−").Append(fn);
                 else sb.Append(FormatNumber(amp)).Append(fn);
 
                 sb.Append("(").Append(inner).Append(")");
-                if (Math.Abs(shift) > 1e-6)
+                if (shift != 0)
                     sb.Append(FormatConstantTerm(shift, first: false));
                 return sb.ToString();
             }
@@ -472,10 +472,10 @@ namespace FunctionGraph.Core.MathEngine
                 double d = curve.GetParam("d", 0);
                 var sb = new StringBuilder("y = ");
                 bool hasTerm = false;
-                if (Math.Abs(a) > 1e-6) { sb.Append(FormatCoeff(a, first: true, variable: "x³")); hasTerm = true; }
-                if (Math.Abs(b) > 1e-6) { sb.Append(FormatCoeff(b, first: !hasTerm, variable: "x²")); hasTerm = true; }
-                if (Math.Abs(c) > 1e-6) { sb.Append(FormatCoeff(c, first: !hasTerm, variable: "x")); hasTerm = true; }
-                if (Math.Abs(d) > 1e-6 || !hasTerm) { sb.Append(FormatConstantTerm(d, first: !hasTerm)); }
+                if (a != 0) { sb.Append(FormatCoeff(a, first: true, variable: "x³")); hasTerm = true; }
+                if (b != 0) { sb.Append(FormatCoeff(b, first: !hasTerm, variable: "x²")); hasTerm = true; }
+                if (c != 0) { sb.Append(FormatCoeff(c, first: !hasTerm, variable: "x")); hasTerm = true; }
+                if (d != 0 || !hasTerm) { sb.Append(FormatConstantTerm(d, first: !hasTerm)); }
                 return sb.ToString();
             }
 
@@ -812,49 +812,18 @@ namespace FunctionGraph.Core.MathEngine
 
         private static bool TryExtractPolynomial(MathFunctionExpression expr, out double a, out double b, out double c)
         {
-            return TryExtractPolynomial(x => expr.Evaluate(x), out a, out b, out c);
+            return TryExtractPolynomial(expr, null, out a, out b, out c);
         }
 
-        private static bool TryExtractPolynomial(Func<double, double> evaluate, out double a, out double b, out double c)
+        private static bool TryExtractPolynomial(MathFunctionExpression expr, IDictionary<string, double> parameters,
+            out double a, out double b, out double c)
         {
             a = b = c = 0;
-            double[] xs = { -2.0, -1.0, 0.0, 1.0, 2.0, 3.0 };
-            double[] ys = new double[xs.Length];
-            double maxSampleAbs = 0.0;
-            for (int i = 0; i < xs.Length; i++)
-            {
-                ys[i] = evaluate(xs[i]);
-                if (double.IsNaN(ys[i]) || double.IsInfinity(ys[i])) return false;
-                double absY = Math.Abs(ys[i]);
-                if (absY > maxSampleAbs) maxSampleAbs = absY;
-            }
-
-            // Compute exact candidate quadratic from x = -1, 0, 1
-            double candC = ys[2];
-            double candA = (ys[3] + ys[1] - 2.0 * candC) * 0.5;
-            double candB = (ys[3] - ys[1]) * 0.5;
-
-            // Verify across all sample points including non-integer points using relative + absolute tolerance
-            double[] checkXs = { -2.0, 2.0, 3.0, 0.5, -1.5, 2.5 };
-            foreach (double x in checkXs)
-            {
-                double expected = candA * x * x + candB * x + candC;
-                double actual = evaluate(x);
-                if (double.IsNaN(actual) || double.IsInfinity(actual))
-                    return false;
-                double absActual = Math.Abs(actual);
-                if (absActual > maxSampleAbs) maxSampleAbs = absActual;
-                double scale = Math.Max(maxSampleAbs, Math.Abs(expected));
-                double tol = Math.Min(1e-5, scale * 1e-5);
-                if (Math.Abs(expected - actual) > tol)
-                    return false;
-            }
-
-            a = Math.Abs(candA) < 1e-7 ? 0 : candA;
-            b = Math.Abs(candB) < 1e-7 ? 0 : candB;
-            c = Math.Abs(candC) < 1e-7 ? 0 : candC;
-            if (a == 0 && b == 0 && c == 0 && maxSampleAbs > 0)
-                return false;
+            if (expr == null || !expr.TryGetPolynomialCoefficients(2, parameters, out double[] coefficients) ||
+                coefficients.Any(value => Math.Abs(value) > FunctionParameterSpec.MaximumParameterMagnitude)) return false;
+            c = coefficients[0];
+            b = coefficients[1];
+            a = coefficients[2];
             return true;
         }
 
@@ -891,35 +860,35 @@ namespace FunctionGraph.Core.MathEngine
                 [interceptParam] = 3.5
             };
 
-            if (!TryExtractPolynomial(x => expr.Evaluate(x, map1), out double a1, out double k1, out double b1) ||
-                !TryExtractPolynomial(x => expr.Evaluate(x, map2), out double a2, out double k2, out double b2))
+            if (!TryExtractPolynomial(expr, map1, out double a1, out double k1, out double b1) ||
+                !TryExtractPolynomial(expr, map2, out double a2, out double k2, out double b2))
                 return false;
 
-            if (Math.Abs(a1) > 1e-6 || Math.Abs(a2) > 1e-6)
+            if (a1 != 0 || a2 != 0)
                 return false;
 
             if (hasSlope)
             {
-                if (Math.Abs(k1 - map1[slopeParam]) > 1e-5 || Math.Abs(k2 - map2[slopeParam]) > 1e-5)
+                if (!SamePolynomialCoefficient(k1, map1[slopeParam]) || !SamePolynomialCoefficient(k2, map2[slopeParam]))
                     return false;
                 slope = defaultSlope;
             }
             else
             {
-                if (Math.Abs(k1 - k2) > 1e-5 || Math.Abs(k1) < 1e-6)
+                if (!SamePolynomialCoefficient(k1, k2) || k1 == 0)
                     return false;
                 slope = k1;
             }
 
             if (hasIntercept)
             {
-                if (Math.Abs(b1 - map1[interceptParam]) > 1e-5 || Math.Abs(b2 - map2[interceptParam]) > 1e-5)
+                if (!SamePolynomialCoefficient(b1, map1[interceptParam]) || !SamePolynomialCoefficient(b2, map2[interceptParam]))
                     return false;
                 intercept = defaultIntercept;
             }
             else
             {
-                if (Math.Abs(b1 - b2) > 1e-5)
+                if (!SamePolynomialCoefficient(b1, b2))
                     return false;
                 intercept = b1;
             }
@@ -959,8 +928,8 @@ namespace FunctionGraph.Core.MathEngine
             var map1 = new Dictionary<string, double>(StringComparer.Ordinal) { ["a"] = 1.7, ["b"] = -2.3, ["c"] = 0.9 };
             var map2 = new Dictionary<string, double>(StringComparer.Ordinal) { ["a"] = -0.8, ["b"] = 1.4, ["c"] = -3.1 };
 
-            if (!TryExtractPolynomial(x => expr.Evaluate(x, map1), out double a1, out double b1, out double c1) ||
-                !TryExtractPolynomial(x => expr.Evaluate(x, map2), out double a2, out double b2, out double c2))
+            if (!TryExtractPolynomial(expr, map1, out double a1, out double b1, out double c1) ||
+                !TryExtractPolynomial(expr, map2, out double a2, out double b2, out double c2))
                 return false;
 
             bool hasA = expr.ParametersUsed.Contains("a");
@@ -969,45 +938,48 @@ namespace FunctionGraph.Core.MathEngine
 
             if (hasA)
             {
-                if (Math.Abs(a1 - map1["a"]) > 1e-5 || Math.Abs(a2 - map2["a"]) > 1e-5)
+                if (!SamePolynomialCoefficient(a1, map1["a"]) || !SamePolynomialCoefficient(a2, map2["a"]))
                     return false;
                 a = 1.0;
             }
             else
             {
-                if (Math.Abs(a1 - a2) > 1e-5 || Math.Abs(a1) < 1e-6)
+                if (!SamePolynomialCoefficient(a1, a2) || a1 == 0)
                     return false;
                 a = a1;
             }
 
             if (hasB)
             {
-                if (Math.Abs(b1 - map1["b"]) > 1e-5 || Math.Abs(b2 - map2["b"]) > 1e-5)
+                if (!SamePolynomialCoefficient(b1, map1["b"]) || !SamePolynomialCoefficient(b2, map2["b"]))
                     return false;
                 b = 0.0;
             }
             else
             {
-                if (Math.Abs(b1 - b2) > 1e-5)
+                if (!SamePolynomialCoefficient(b1, b2))
                     return false;
                 b = b1;
             }
 
             if (hasC)
             {
-                if (Math.Abs(c1 - map1["c"]) > 1e-5 || Math.Abs(c2 - map2["c"]) > 1e-5)
+                if (!SamePolynomialCoefficient(c1, map1["c"]) || !SamePolynomialCoefficient(c2, map2["c"]))
                     return false;
                 c = 0.0;
             }
             else
             {
-                if (Math.Abs(c1 - c2) > 1e-5)
+                if (!SamePolynomialCoefficient(c1, c2))
                     return false;
                 c = c1;
             }
 
             return true;
         }
+
+        private static bool SamePolynomialCoefficient(double actual, double expected) =>
+            actual == expected || Math.Abs(actual - expected) <= 1e-14 * Math.Max(Math.Abs(actual), Math.Abs(expected));
 
         private static bool TryExtractSymbolicTrigParams(
             string cleaned,
@@ -1073,7 +1045,7 @@ namespace FunctionGraph.Core.MathEngine
             if (innerExpr.ParametersUsed.Count > 0 || innerExpr.FunctionsUsed.Count > 0)
                 return false;
             if (!TryExtractPolynomial(innerExpr, out double ia, out double ib, out double ic) ||
-                Math.Abs(ia) > 1e-6 || Math.Abs(ib) < 1e-6)
+                ia != 0 || ib == 0)
                 return false;
 
             string prefix = cleaned.Substring(0, m.Index);
@@ -1090,7 +1062,7 @@ namespace FunctionGraph.Core.MathEngine
             if (outerExpr.ParametersUsed.Count > 0 || outerExpr.FunctionsUsed.Count > 0)
                 return false;
             if (!TryExtractPolynomial(outerExpr, out double oa, out double ob, out double oc) ||
-                Math.Abs(oa) > 1e-6 || Math.Abs(ob) < 1e-6)
+                oa != 0 || ob == 0)
                 return false;
 
             amp = ob;
@@ -1145,13 +1117,13 @@ namespace FunctionGraph.Core.MathEngine
         {
             double abs = Math.Abs(value);
             string sign = value < 0 ? (first ? "−" : " − ") : (first ? string.Empty : " + ");
-            if (Math.Abs(abs - 1.0) < 1e-6) return sign + variable;
+            if (abs == 1) return sign + variable;
             return sign + FormatNumber(abs) + variable;
         }
 
         private static string FormatConstantTerm(double value, bool first)
         {
-            if (Math.Abs(value) < 1e-6) return first ? "0" : string.Empty;
+            if (value == 0) return first ? "0" : string.Empty;
             string sign = value < 0 ? (first ? "−" : " − ") : (first ? string.Empty : " + ");
             return sign + FormatNumber(Math.Abs(value));
         }
@@ -1175,24 +1147,12 @@ namespace FunctionGraph.Core.MathEngine
 
         private static string FormatNumber(double value)
         {
-            if (Math.Abs(value) < 1e-9) return "0";
-            double abs = Math.Abs(value);
-            int digits = abs >= 0.05 ? 3 : (abs >= 0.001 ? 4 : 6);
-            double rounded = Math.Round(value, digits);
-            if (Math.Abs(rounded) < 1e-9) return "0";
-            string fmt = digits == 3 ? "0.###" : (digits == 4 ? "0.####" : "0.######");
-            return rounded.ToString(fmt, CultureInfo.InvariantCulture).Replace("-", "−");
+            return FormatNumPlain(value).Replace("-", "−");
         }
 
         private static string FormatNumPlain(double value)
         {
-            if (Math.Abs(value) < 1e-9) return "0";
-            double abs = Math.Abs(value);
-            int digits = abs >= 0.05 ? 3 : (abs >= 0.001 ? 4 : 6);
-            double rounded = Math.Round(value, digits);
-            if (Math.Abs(rounded) < 1e-9) return "0";
-            string fmt = digits == 3 ? "0.###" : (digits == 4 ? "0.####" : "0.######");
-            return rounded.ToString(fmt, CultureInfo.InvariantCulture);
+            return value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture);
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MathFunctionExpression> ExpressionCache =
@@ -1306,47 +1266,16 @@ namespace FunctionGraph.Core.MathEngine
             }
         }
 
-        private static double RoundParam(double value)
-        {
-            double r = Math.Round(value, 6);
-            return Math.Abs(r) < 1e-9 ? 0.0 : r;
-        }
-
         private static bool TryExtractCubicPolynomial(MathFunctionExpression expr, out double a, out double b, out double c, out double d)
         {
             a = b = c = d = 0;
-            try
-            {
-                double f0 = expr.Evaluate(0);
-                double f1 = expr.Evaluate(1);
-                double fm1 = expr.Evaluate(-1);
-                double f2 = expr.Evaluate(2);
-                double fm2 = expr.Evaluate(-2);
-                if (double.IsNaN(f0) || double.IsNaN(f1) || double.IsNaN(fm1) || double.IsNaN(f2) || double.IsNaN(fm2) ||
-                    double.IsInfinity(f0) || double.IsInfinity(f1) || double.IsInfinity(fm1) || double.IsInfinity(f2) || double.IsInfinity(fm2))
-                {
-                    return false;
-                }
-
-                d = f0;
-                b = (f1 + fm1 - 2.0 * d) * 0.5;
-                a = ((f2 - fm2) * 0.5 - (f1 - fm1)) / 6.0;
-                c = (f1 - fm1) * 0.5 - a;
-                if (Math.Abs(a) < 1e-5) return false;
-
-                foreach (double x in new[] { 0.5, -1.5, 2.5, -3.0 })
-                {
-                    double actual = expr.Evaluate(x);
-                    double expected = ((a * x + b) * x + c) * x + d;
-                    if (double.IsNaN(actual) || Math.Abs(actual - expected) > 1e-4)
-                        return false;
-                }
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
+            if (!expr.TryGetPolynomialCoefficients(3, null, out double[] coefficients) || coefficients[3] == 0 ||
+                coefficients.Any(value => Math.Abs(value) > FunctionParameterSpec.MaximumParameterMagnitude)) return false;
+            d = coefficients[0];
+            c = coefficients[1];
+            b = coefficients[2];
+            a = coefficients[3];
+            return true;
         }
     }
 }

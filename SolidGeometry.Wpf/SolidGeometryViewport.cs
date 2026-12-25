@@ -316,7 +316,7 @@ namespace SolidGeometry.Wpf
         public void AnimateUnfoldTo(double targetProgress, string operationName = null)
         {
             if (_state.Kind != SolidGeometryKind.Cube) return;
-            StopAnimation(commit: false);
+            StopAnimation(commit: true);
             _animStartSnapshot = _state.Clone();
             _animUnfoldFrom = _state.UnfoldProgress;
             _animUnfoldTo = SolidGeometryState.Clamp(targetProgress, 0.0, 1.0);
@@ -335,7 +335,7 @@ namespace SolidGeometry.Wpf
 
         public void AnimateToViewPreset(SolidViewPreset preset, bool resetZoom = false)
         {
-            StopAnimation(commit: false);
+            StopAnimation(commit: true);
             _animStartSnapshot = _state.Clone();
             if (resetZoom && Math.Abs(_state.EffectiveZoom - SolidGeometryState.DefaultZoomScale) > 1e-3)
             {
@@ -360,7 +360,7 @@ namespace SolidGeometry.Wpf
         public void BeginRotationEdit()
         {
             if (!_interactive || _gestureStartState != null) return;
-            StopAnimation(commit: false);
+            StopAnimation(commit: true);
             _gestureStartState = _state.Clone();
             _gestureOperation = "旋转立体";
             InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
@@ -977,12 +977,10 @@ namespace SolidGeometry.Wpf
                 RefreshVisuals();
                 return;
             }
-            Vec2 vStart = _lastScene.Camera.ScreenToView2D(new Vec2(start.X, start.Y));
-            Vec2 vEnd = _lastScene.Camera.ScreenToView2D(new Vec2(end.X, end.Y));
-            bool hasPlane = CrossSectionSolver.TryBuildPlaneFromViewCutLine(
-                _lastScene.Camera.Orientation, vStart, vEnd, out Vec3 worldNormal, out double planeOffset);
+            bool hasPlane = _lastScene.Camera.TryBuildPlaneFromScreenCutLine(
+                new Vec2(start.X, start.Y), new Vec2(end.X, end.Y), out Vec3 worldNormal, out double planeOffset);
             List<SolidEdgeAnchor> anchors = hasPlane && _state.Kind == SolidGeometryKind.Cube
-                ? CrossSectionSolver.BuildAnchorsFromViewCutLine(_lastScene.Camera.Orientation, vStart, vEnd)
+                ? CrossSectionSolver.BuildAnchorsFromPlane(worldNormal, planeOffset)
                 : null;
             if (!hasPlane || (_state.Kind == SolidGeometryKind.Cube && (anchors == null || anchors.Count != 3)))
             {
@@ -1041,6 +1039,8 @@ namespace SolidGeometry.Wpf
                 StopAnimation(commit: true);
             }
         }
+
+        public void CommitPendingAnimation() => StopAnimation(commit: true);
 
         private void StopAnimation(bool commit)
         {

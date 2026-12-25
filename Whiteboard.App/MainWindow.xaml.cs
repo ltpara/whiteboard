@@ -6159,6 +6159,7 @@ namespace Whiteboard.App
                     Text(element.FunctionGraph.CurveStateJson);
                     Number(element.FunctionGraph.ShowGrid ? 1 : 0);
                     Number(element.FunctionGraph.ShowAxisTicks ? 1 : 0);
+                    Number(element.FunctionGraph.UsePiTicks.HasValue ? (element.FunctionGraph.UsePiTicks.Value ? 1 : 0) : -1);
                 }
                 Number((int)element.TextVerticalAlignment);
                 Number((int)element.TextDirection);

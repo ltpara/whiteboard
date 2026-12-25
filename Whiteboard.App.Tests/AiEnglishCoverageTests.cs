@@ -51,6 +51,8 @@ namespace Whiteboard.App.Tests
                 PracticeScoringRejectsOldSession, PkKeepsBestAttemptsAndResets,
                 TutorTopicUpdatesAndHighSchoolHints,
                 DictionaryInflectedLookupAndSpellingFilters, TutorWordSpotlightUsesSentenceContext,
+                TutorRecordingKeepsStudentIdentity, TutorPracticeResultsRespectTargetChanges,
+                TutorPkTargetsRemainConsistent, TutorImportedTranscriptKeepsStudentNames,
                 TranslationWindowShutdownCleanupAwaitsPendingOperations,
                 FunctionGraphParameterTextCommitsRoundedSnapAndEndsGesture,
                 OfflineWavBatchContinuesAfterInvalidFile, OfflineWavBatchRejectsOldSession, ContinuousDialogueSubmitsAfterSpeechAndCancelsListen,
@@ -334,6 +336,7 @@ namespace Whiteboard.App.Tests
             Type argsType = hostAssembly.GetType("TeachingBoard.Host.HostLaunchArgs", throwOnError: true);
             Type factoryType = hostAssembly.GetType("TeachingBoard.Host.StandaloneTutorServiceFactory", throwOnError: true);
             Type functionCardType = hostAssembly.GetType("TeachingBoard.Host.MiniBoardFunctionCard", throwOnError: true);
+            VerifyHostFunctionTinyParameter(functionCardType);
             var dictionary = (ITutorDictionaryProvider)Activator.CreateInstance(
                 hostAssembly.GetType("TeachingBoard.Host.StandaloneDictionaryProvider", throwOnError: true), true);
             var spelling = new List<GrammarCorrection>();

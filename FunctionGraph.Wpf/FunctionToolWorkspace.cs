@@ -145,6 +145,7 @@ namespace FunctionGraph.Wpf
             _curves.Clear();
             _curves.Add(clone);
             _activeCurve = clone;
+            _plotCanvas.ShowKeyPoints = clone.ShowKeyPoints;
             _plotCanvas.SetCurves(_curves, clone.Id);
             FunctionViewportState vp;
             if (viewportOverride != null &&
@@ -188,6 +189,7 @@ namespace FunctionGraph.Wpf
             FunctionCurveState next = _currentCandidate.CurveState.Clone();
             next.Id = Guid.NewGuid().ToString("N");
             next.ColorHex = CurvePalette[_colorCursor % CurvePalette.Length];
+            next.ShowKeyPoints = _plotCanvas.ShowKeyPoints;
             _colorCursor++;
 
             string targetPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(next);
@@ -408,6 +410,8 @@ namespace FunctionGraph.Wpf
             _keyPointToggleButton.Click += (s, e) =>
             {
                 _plotCanvas.ShowKeyPoints = !_plotCanvas.ShowKeyPoints;
+                if (_activeCurve != null) _activeCurve.ShowKeyPoints = _plotCanvas.ShowKeyPoints;
+                UpdateLiveCurveVisuals();
                 SyncToggleButtons();
             };
             actions.Children.Add(_keyPointToggleButton);
@@ -2049,7 +2053,7 @@ namespace FunctionGraph.Wpf
 
         private static string FormatParamValue(string name, double value)
         {
-            if (Math.Abs(value) < 1e-6) return "0";
+            if (value == 0) return "0";
             if (string.Equals(name, "p", StringComparison.Ordinal))
             {
                 (double Target, string Label)[] specials =
@@ -2064,13 +2068,13 @@ namespace FunctionGraph.Wpf
                     if (Math.Abs(value - sp.Target) < 0.006) return sp.Label;
                 }
             }
-            return value.ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");
+            return value.ToString(Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
 
         private static string FormatNumber(double value)
         {
-            if (Math.Abs(value) < 1e-6) return "0";
-            return value.ToString("0.##", CultureInfo.InvariantCulture).Replace("-", "−");
+            if (value == 0) return "0";
+            return value.ToString(Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
 
         private static Color ParseColor(string hex)

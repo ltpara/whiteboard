@@ -388,7 +388,9 @@ namespace SolidGeometry.Wpf
 
         private void Toolbar_StatePreviewChanged(object sender, SolidGeometryStateChangedEventArgs e)
         {
+            _viewport.CommitPendingAnimation();
             _state = e.Current.Clone();
+            _toolbar.SetState(_state);
             _viewport.SetState(_state);
             RefreshSidePanels();
             StatePreviewChanged?.Invoke(this, e);
@@ -396,7 +398,9 @@ namespace SolidGeometry.Wpf
 
         private void Toolbar_StateCommitted(object sender, SolidGeometryStateChangedEventArgs e)
         {
+            _viewport.CommitPendingAnimation();
             _state = e.Current.Clone();
+            _toolbar.SetState(_state);
             _viewport.SetState(_state);
             RefreshSidePanels();
             StateCommitted?.Invoke(this, e);

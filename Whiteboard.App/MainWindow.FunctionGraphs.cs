@@ -180,7 +180,8 @@ namespace Whiteboard.App
                 CoefficientC = c,
                 CurveStateJson = curve.ToJson(),
                 ShowGrid = vp.ShowGrid,
-                ShowAxisTicks = vp.ShowAxisTicks
+                ShowAxisTicks = vp.ShowAxisTicks,
+                UsePiTicks = vp.UsePiTicks
             };
             graph.Validate();
             return graph;
@@ -224,7 +225,7 @@ namespace Whiteboard.App
                         name.Equals("ceil", StringComparison.OrdinalIgnoreCase))
                         return name;
                     return values.TryGetValue(name, out double value)
-                        ? "(" + value.ToString("0.################", CultureInfo.InvariantCulture) + ")"
+                        ? "(" + value.ToString("R", CultureInfo.InvariantCulture) + ")"
                         : name;
                 });
 
@@ -236,7 +237,7 @@ namespace Whiteboard.App
             catch
             {
                 // Keep the legacy field valid even when a future curve template is unsupported.
-                string Number(double value) => ClampLegacy(value).ToString("0.################", CultureInfo.InvariantCulture);
+                string Number(double value) => ClampLegacy(value).ToString("R", CultureInfo.InvariantCulture);
                 if (curve.Family == FunctionFamily.Linear)
                     return "(" + Number(curve.GetParam("k", 1)) + ")*x+(" + Number(curve.GetParam("b", 0)) + ")";
                 if (curve.Family == FunctionFamily.Trigonometric)
@@ -287,7 +288,7 @@ namespace Whiteboard.App
                         YTick = element.FunctionGraph.YTick,
                         ShowGrid = element.FunctionGraph.ShowGrid,
                         ShowAxisTicks = element.FunctionGraph.ShowAxisTicks,
-                        UsePiTicks = curve.Family == FunctionFamily.Trigonometric
+                        UsePiTicks = element.FunctionGraph.UsePiTicks ?? (curve.Family == FunctionFamily.Trigonometric)
                     };
                     OpenFunctionToolWindow(curve, element.Id, savedViewport);
                     return;
@@ -346,6 +347,7 @@ namespace Whiteboard.App
             destination.CoefficientB = source.CoefficientB;
             destination.CoefficientC = source.CoefficientC;
             destination.CurveStateJson = source.CurveStateJson;
+            destination.UsePiTicks = source.UsePiTicks;
             destination.XMinimum = source.XMinimum;
             destination.XMaximum = source.XMaximum;
             destination.YMinimum = source.YMinimum;

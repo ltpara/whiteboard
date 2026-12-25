@@ -88,7 +88,7 @@ namespace Whiteboard.App
             var clip = new RectangleGeometry(plot);
             dc.PushClip(clip);
 
-            bool usePiTicks = _curveState != null && _curveState.Family == FunctionFamily.Trigonometric;
+            bool usePiTicks = _graph.UsePiTicks ?? (_curveState != null && _curveState.Family == FunctionFamily.Trigonometric);
             double xSpan = Math.Max(1e-6, _graph.XMaximum - _graph.XMinimum);
             double ySpan = Math.Max(1e-6, _graph.YMaximum - _graph.YMinimum);
             double xStep = usePiTicks ? ChoosePiStep(xSpan) : ChooseNiceStep(xSpan, 5);

@@ -37,6 +37,7 @@ namespace ClassroomAi.Wpf
         }
 
         private bool _isPkModeActive;
+        private string _pkReference;
         private readonly List<PkChallengerScore> _pkScores = new List<PkChallengerScore>();
 
         private void TogglePkModeButton_Click(object sender, RoutedEventArgs e)
@@ -57,6 +58,8 @@ namespace ClassroomAi.Wpf
 
         internal void StartPkMode()
         {
+            if (_closing || string.IsNullOrWhiteSpace(_practiceReference)) return;
+            _pkReference = _practiceReference;
             _isPkModeActive = true;
             _pkScores.Clear();
             if (string.IsNullOrWhiteSpace(GetActiveStudentDisplayName()))
@@ -72,6 +75,7 @@ namespace ClassroomAi.Wpf
         private void ExitPkMode()
         {
             _isPkModeActive = false;
+            _pkReference = null;
             _pkScores.Clear();
             if (TogglePkModeButton != null)
                 TogglePkModeButton.Content = "🏆 同句 PK";
@@ -83,7 +87,13 @@ namespace ClassroomAi.Wpf
 
         internal bool RecordPkAttempt(string studentName, PronunciationScoreSummary summary)
         {
-            if (!_isPkModeActive || summary == null) return false;
+            return RecordPkAttemptForReference(studentName, summary, _practiceReference);
+        }
+
+        private bool RecordPkAttemptForReference(string studentName, PronunciationScoreSummary summary, string referenceText)
+        {
+            if (!_isPkModeActive || summary == null ||
+                !string.Equals(_pkReference, referenceText, StringComparison.Ordinal)) return false;
             string name = string.IsNullOrWhiteSpace(studentName)
                 ? $"挑战者 {_pkScores.Count + 1}"
                 : studentName.Trim();
@@ -184,7 +194,7 @@ namespace ClassroomAi.Wpf
             var doc = new TutorTranscriptDocument
             {
                 Title = "同句口语 PK 颁奖台报告",
-                ScenarioLabel = string.IsNullOrWhiteSpace(_practiceReference) ? "同句 PK" : _practiceReference,
+                ScenarioLabel = string.IsNullOrWhiteSpace(_pkReference) ? "同句 PK" : _pkReference,
                 TutorName = _activeTutorName,
                 DifficultyLabel = _difficulty == TutorDifficultyLevel.Beginner ? "启蒙"
                     : (_difficulty == TutorDifficultyLevel.HighSchool ? "高中"
@@ -200,8 +210,8 @@ namespace ClassroomAi.Wpf
                     Role = "Student",
                     SpeakerLabel = $"学生 · {item.StudentName}",
                     StudentName = item.StudentName,
-                    Text = _practiceReference ?? string.Empty,
-                    PracticeReference = _practiceReference ?? string.Empty,
+                    Text = _pkReference ?? string.Empty,
+                    PracticeReference = _pkReference ?? string.Empty,
                     PronunciationOverallScore = item.OverallScore,
                     PronunciationAccuracyScore = item.AccuracyScore,
                     PronunciationCompletenessScore = item.CompletenessScore,
@@ -343,7 +353,7 @@ namespace ClassroomAi.Wpf
                             card.PronunciationSummary = assessment.ScoreSummary;
                             card.StatusText.Text = $"🎵 离线作业评分 {assessment.ScoreSummary.OverallScore:F0} 分 · {assessment.ScoreSummary.GradeTitle}";
                             card.FeedbackPanel.Children.Add(BuildPronunciationScoreCard(assessment.ScoreSummary, referenceText, clip));
-                            RecordPkAttempt(studentName, assessment.ScoreSummary);
+                            RecordPkAttemptForReference(studentName, assessment.ScoreSummary, referenceText);
                             gradedCount++;
                         }
                         else

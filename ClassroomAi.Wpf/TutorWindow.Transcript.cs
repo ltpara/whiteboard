@@ -575,8 +575,8 @@ namespace ClassroomAi.Wpf
                 safeTurns.Add(turn);
 
                 ClassroomRole role = turn.ParseClassroomRole();
-                MessageCard card = AddMessageCard(role, text, editable: role != ClassroomRole.Tutor,
-                    rawTranscript: null, SpeechLanguage.English);
+                MessageCard card = AddMessageCardWithStudent(role, text, editable: role != ClassroomRole.Tutor,
+                    rawTranscript: null, SpeechLanguage.English, turn.StudentName ?? string.Empty);
                 card.Timestamp = turn.Timestamp;
                 card.PracticeReferenceText = turn.PracticeReference;
 

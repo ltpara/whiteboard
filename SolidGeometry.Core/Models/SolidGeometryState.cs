@@ -355,20 +355,33 @@ namespace SolidGeometry.Core.Models
 
         public void SetFaceColor(int faceIndex, string hex)
         {
+            faceIndex = GetCanonicalFaceIndex(faceIndex);
             if (faceIndex < 0 || faceIndex > 63) throw new ArgumentOutOfRangeException(nameof(faceIndex));
+            if (!string.IsNullOrWhiteSpace(hex) && !IsValidHexColor(hex))
+                throw new ArgumentException("颜色格式无效。", nameof(hex));
             if (FaceColors == null) FaceColors = new List<SolidFaceColor>();
-            FaceColors.RemoveAll(item => item.FaceIndex == faceIndex);
+            FaceColors.RemoveAll(item => item != null && GetCanonicalFaceIndex(item.FaceIndex) == faceIndex);
             if (!string.IsNullOrWhiteSpace(hex))
             {
-                if (!IsValidHexColor(hex)) throw new ArgumentException("颜色格式无效。", nameof(hex));
                 FaceColors.Add(new SolidFaceColor(faceIndex, hex.ToUpperInvariant()));
             }
         }
 
         public string GetFaceColorHex(int faceIndex)
         {
-            SolidFaceColor entry = FaceColors?.FirstOrDefault(item => item.FaceIndex == faceIndex);
+            int canonicalIndex = GetCanonicalFaceIndex(faceIndex);
+            SolidFaceColor entry = FaceColors?.FirstOrDefault(item => item != null && item.FaceIndex == canonicalIndex)
+                ?? FaceColors?.LastOrDefault(item => item != null && GetCanonicalFaceIndex(item.FaceIndex) == canonicalIndex);
             return entry != null && IsValidHexColor(entry.ColorHex) ? entry.ColorHex : BaseColorHex;
+        }
+
+        private int GetCanonicalFaceIndex(int faceIndex)
+        {
+            // The smooth shells are single paintable surfaces, independent of mesh tessellation.
+            if (Kind == SolidGeometryKind.Sphere && faceIndex >= 0 && faceIndex < 200) return 0;
+            if (Kind == SolidGeometryKind.Cylinder && faceIndex >= 2 && faceIndex < 30) return 2;
+            if (Kind == SolidGeometryKind.Cone && faceIndex >= 1 && faceIndex < 29) return 1;
+            return faceIndex;
         }
 
         public void ClearFaceColors()

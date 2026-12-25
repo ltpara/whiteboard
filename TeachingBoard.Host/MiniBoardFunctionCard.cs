@@ -234,7 +234,7 @@ namespace TeachingBoard.Host
                 var labelDock = new DockPanel();
                 var valueBox = new TextBox
                 {
-                    Text = param.Value.ToString("0.##", CultureInfo.InvariantCulture),
+                    Text = FormatParameterNumber(param.Value),
                     FontFamily = new FontFamily("Consolas, Segoe UI"),
                     FontSize = 12,
                     FontWeight = FontWeights.Bold,
@@ -294,7 +294,7 @@ namespace TeachingBoard.Host
                     double v = Math.Round(e.NewValue / step) * step;
                     if (Math.Abs(v) < 1e-6) v = 0;
                     _curve.SetParamExpanding(key, v);
-                    SetValueBoxText(valueBox, v.ToString("0.##", CultureInfo.InvariantCulture));
+                    SetValueBoxText(valueBox, FormatParameterNumber(v));
                     _plot.RefreshPlot();
                     UpdateFormulaLabel();
                 };
@@ -305,9 +305,9 @@ namespace TeachingBoard.Host
                     if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                     {
                         double current = _curve.GetParam(key);
-                        if (Math.Abs(parsed - current) < 1e-9)
+                        if (parsed == current)
                         {
-                            SetValueBoxText(valueBox, current.ToString("0.##", CultureInfo.InvariantCulture));
+                            SetValueBoxText(valueBox, FormatParameterNumber(current));
                             return;
                         }
                         _curve.SetParamExpanding(key, parsed);
@@ -325,13 +325,13 @@ namespace TeachingBoard.Host
                         {
                             _suppressSliderEvents = false;
                         }
-                        SetValueBoxText(valueBox, actual.ToString("0.##", CultureInfo.InvariantCulture));
+                        SetValueBoxText(valueBox, FormatParameterNumber(actual));
                         _plot.RefreshPlot();
                         UpdateFormulaLabel();
                     }
                     else
                     {
-                        SetValueBoxText(valueBox, _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture));
+                        SetValueBoxText(valueBox, FormatParameterNumber(_curve.GetParam(key)));
                     }
                 };
 
@@ -356,7 +356,7 @@ namespace TeachingBoard.Host
                     }
                     else if (e.Key == Key.Escape)
                     {
-                        SetValueBoxText(valueBox, _curve.GetParam(key).ToString("0.##", CultureInfo.InvariantCulture));
+                        SetValueBoxText(valueBox, FormatParameterNumber(_curve.GetParam(key)));
                         Keyboard.ClearFocus();
                         e.Handled = true;
                     }
@@ -391,7 +391,7 @@ namespace TeachingBoard.Host
                         }
                         if (_valueBoxes.TryGetValue(spec.Name, out TextBox box))
                         {
-                            SetValueBoxText(box, spec.Value.ToString("0.##", CultureInfo.InvariantCulture));
+                            SetValueBoxText(box, FormatParameterNumber(spec.Value));
                         }
                     }
                 }
@@ -425,6 +425,9 @@ namespace TeachingBoard.Host
                 ? new SolidColorBrush(Color.FromRgb(29, 78, 216))
                 : new SolidColorBrush(Color.FromRgb(30, 41, 59));
         }
+
+        private static string FormatParameterNumber(double value) =>
+            value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture);
 
         private void UpdateFormulaLabel()
         {

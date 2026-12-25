@@ -122,6 +122,7 @@ namespace Whiteboard.App.Tests
                 }
                 if (args.Contains("--function-graphs-only"))
                 {
+                    FunctionDisplaySettingsSurviveBoardRoundTrip();
                     FunctionGraphEditorPreviewsAndValidates();
                     FunctionGraphObjectsEditCopyRenderAndUndo();
                     FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
@@ -139,6 +140,7 @@ namespace Whiteboard.App.Tests
                 }
                 if (args.Contains("--solid-geometry-only"))
                 {
+                    SolidAnimationsCommitInterruptedChanges();
                     BoxRecognitionRejectsChangedSourceStrokes();
                     SolidGeometryObjectsEditCopyRenderAndUndo();
                     SectionPlaneEditsInvalidatePagePreviewKey();
@@ -288,6 +290,8 @@ namespace Whiteboard.App.Tests
                 FunctionGraphEditorPreviewsAndValidates();
                 FunctionGraphObjectsEditCopyRenderAndUndo();
                 FunctionToolHandwritingPrintedPlotSlidersAndBoardIntegration();
+                FunctionDisplaySettingsSurviveBoardRoundTrip();
+                SolidAnimationsCommitInterruptedChanges();
                 FunctionGraphLegacyFallbackAndCorruptionGuard();
                 RulersMoveRotateAndSnapDrawing();
                 ProtractorAndCompassToolsWork();

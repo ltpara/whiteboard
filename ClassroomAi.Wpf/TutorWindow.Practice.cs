@@ -110,13 +110,22 @@ namespace ClassroomAi.Wpf
             }
         }
 
-        private async Task<bool> ProcessPracticeAsync(string recognizedText, AudioClip audio,
+        private Task<bool> ProcessPracticeAsync(string recognizedText, AudioClip audio,
             AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest)
+        {
+            return ProcessRecordedPracticeAsync(recognizedText, audio, quality, referenceText,
+                speechRequest, _practiceRevision, GetActiveStudentDisplayName());
+        }
+
+        private async Task<bool> ProcessRecordedPracticeAsync(string recognizedText, AudioClip audio,
+            AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest,
+            long practiceRevision, string studentName)
         {
             Guid sessionId = _sessionId;
             FollowAlongMatchResult matchResult = TutorK12Helpers.EvaluateFollowAlong(referenceText, recognizedText);
 
-            MessageCard card = AddMessageCard(ClassroomRole.Student, recognizedText, editable: false, rawTranscript: null);
+            MessageCard card = AddMessageCardWithStudent(ClassroomRole.Student, recognizedText,
+                editable: false, rawTranscript: null, SpeechLanguage.English, studentName);
             card.TurnId = speechRequest.TurnId;
 
             PronunciationAssessmentResult assessment = null;
@@ -141,6 +150,11 @@ namespace ClassroomAi.Wpf
                     assessment = null;
                 }
                 if (_closing || !IsCurrentSession(sessionId)) return false;
+                if (practiceRevision != _practiceRevision)
+                {
+                    card.StatusText.Text = "跟读目标已切换，本次评分已取消。";
+                    return false;
+                }
             }
 
             // Case 1: Real Acoustic / Cloud Pronunciation Assessment succeeded
@@ -209,7 +223,7 @@ namespace ClassroomAi.Wpf
                     SessionStatusText.Text = $"🔁 {summary.GradeTitle}（总分 {summary.OverallScore:F0} 分，未达到 75 分及格线），请点击词块听慢速示范重读。";
                 }
 
-                bool keepOpenForPk = RecordPkAttempt(card.StudentName, summary);
+                bool keepOpenForPk = RecordPkAttemptForReference(card.StudentName, summary, referenceText);
                 ConversationScrollViewer.ScrollToEnd();
                 return passed && !keepOpenForPk;
             }
@@ -312,6 +326,7 @@ namespace ClassroomAi.Wpf
                     new ForcedAlignmentRequest(referenceText, audio, sessionId, speechRequest.TurnId),
                     _sessionCancellation.Token);
                 if (_closing || !IsCurrentSession(sessionId)) return fallbackPassed;
+                if (practiceRevision != _practiceRevision) return false;
                 if (alignment.Status == ForcedAlignmentStatus.Completed && alignment.Words.Count > 0)
                 {
                     var wordsWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };

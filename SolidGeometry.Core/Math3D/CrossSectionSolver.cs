@@ -825,6 +825,13 @@ namespace SolidGeometry.Core.Math3D
             return worldNormal.Length > 1e-6;
         }
 
+        public static List<SolidEdgeAnchor> BuildAnchorsFromPlane(Vec3 normal, double planeOffset)
+        {
+            double length = normal.Length;
+            if (length < 1e-6 || double.IsNaN(length) || double.IsInfinity(length)) return null;
+            return PickThreeBestEdgeAnchorsOnPlane(normal / length, planeOffset / length);
+        }
+
         /// <summary>
         /// Solves smooth dragging of a cube edge anchor along its edge and seamlessly across vertices onto adjacent edges.
         /// Uses both endpoint overflow and 2D proximity to adjacent edges so acute projected angles still cross cleanly.

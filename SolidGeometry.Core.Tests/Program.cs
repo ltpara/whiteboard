@@ -45,6 +45,9 @@ namespace SolidGeometry.Core.Tests
                 Console.WriteLine("13. CodeReviewRegressionFixes...");
                 CodeReviewRegressionFixes();
 
+                Console.WriteLine("14. CurvedPaintingAndPerspectiveCutLines...");
+                CurvedPaintingAndPerspectiveCutLines();
+
                 Console.WriteLine("All SolidGeometry.Core standalone verification checks passed.");
                 return 0;
             }
@@ -1125,6 +1128,51 @@ namespace SolidGeometry.Core.Tests
             Assert(stackState.TryGetSectionPlane(out Vec3 stN, out double stD) &&
                 Math.Abs(stN.Z - 1.0) < 1e-6 && Math.Abs(stD - 1.0) < 1e-6,
                 $"SetStackDimensions double-scaled or flipped offset: normal.Z={stN.Z:F4}, offset={stD:F4}.");
+        }
+
+        private static void CurvedPaintingAndPerspectiveCutLines()
+        {
+            foreach (SolidGeometryKind kind in new[] { SolidGeometryKind.Sphere, SolidGeometryKind.Cylinder, SolidGeometryKind.Cone })
+            {
+                SolidGeometryState state = SolidGeometryState.CreateDefault(kind);
+                SolidMesh mesh = SolidMeshCatalog.CreateMesh(state);
+                foreach (SolidMeshFace face in mesh.Faces) state.SetFaceColor(face.FaceIndex, "#EF4444");
+                state.Validate();
+                Assert(state.FaceColors.Count == (kind == SolidGeometryKind.Sphere ? 1 : kind == SolidGeometryKind.Cylinder ? 3 : 2),
+                    "Tessellation created independent paint records for " + kind);
+                Assert(mesh.Faces.All(face => state.GetFaceColorHex(face.FaceIndex) == "#EF4444"), "A curved face did not receive its paint color.");
+                SolidGeometryState restored = SolidGeometryState.FromJson(state.ToJson());
+                Assert(mesh.Faces.All(face => restored.GetFaceColorHex(face.FaceIndex) == "#EF4444"), "Curved colors were lost in JSON.");
+            }
+            var legacySphere = SolidGeometryState.CreateDefault(SolidGeometryKind.Sphere);
+            legacySphere.FaceColors.Add(new SolidFaceColor(10, "#10B981"));
+            legacySphere.FaceColors.Add(new SolidFaceColor(35, "#EF4444"));
+            Assert(legacySphere.GetFaceColorHex(128) == "#EF4444", "Legacy curved colors were not resolved consistently.");
+            legacySphere.SetFaceColor(128, "#2563EB");
+            Assert(legacySphere.FaceColors.Count == 1 && legacySphere.GetFaceColorHex(199) == "#2563EB", "Painting failed to consolidate legacy curved colors.");
+            AssertThrows<ArgumentOutOfRangeException>(() => legacySphere.SetFaceColor(-1, "#EF4444"), "Section caps became paintable.");
+
+            foreach (SolidGeometryKind kind in Enum.GetValues(typeof(SolidGeometryKind)))
+            foreach (bool orthographic in new[] { true, false })
+            {
+                SolidGeometryState state = SolidGeometryState.CreateDefault(kind);
+                if (kind == SolidGeometryKind.StackedCubes) state.SetStackDimensions(5, 5, 5);
+                state.OrthographicProjection = orthographic;
+                var scene = SolidSceneBuilder.Build(state, new Rect2D(0, 0, 480, 360));
+                Vec2 start = new Vec2(scene.Camera.OffsetX - 160, scene.Camera.OffsetY - 40);
+                Vec2 end = new Vec2(scene.Camera.OffsetX + 160, scene.Camera.OffsetY - 40);
+                Assert(scene.Camera.TryBuildPlaneFromScreenCutLine(start, end, out Vec3 normal, out double offset), "Unable to construct a cut plane.");
+                CrossSectionResult section = CrossSectionSolver.ComputePlaneSectionByEquation(SolidMeshCatalog.CreateMesh(state), normal, offset, kind);
+                Assert(section.IsValid && section.WorldPolygon.All(point => Math.Abs(scene.Camera.ProjectToScreen(point).Y - start.Y) < 1e-7),
+                    "Cut projection did not follow the gesture: " + kind + "/" + orthographic);
+                if (kind == SolidGeometryKind.Cube)
+                {
+                    var anchors = CrossSectionSolver.BuildAnchorsFromPlane(normal, offset);
+                    Assert(anchors != null && anchors.Count == 3 && anchors.All(anchor => Math.Abs(Vec3.Dot(normal,
+                        SolidMeshCatalog.EvaluateCubeEdge(anchor.EdgeIndex, anchor.Parameter)) - offset) < 1e-4),
+                        "Cube handles left the perspective cutting plane.");
+                }
+            }
         }
 
         private static bool IsFinite(Vec3 value) =>

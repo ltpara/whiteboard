@@ -107,6 +107,10 @@ namespace ClassroomAi.Wpf
         private DateTime _recordingStartedUtc;
         private string _classroomTopic;
         private string _practiceReference;
+        private long _practiceRevision;
+        private string _recordingStudentName;
+        private string _recordingPracticeReference;
+        private long _recordingPracticeRevision;
         private ClassroomRole _recordingRole;
         private SpeechLanguage _recordingLanguage;
         private SpeechLanguage _selectedLanguage = SpeechLanguage.English;
@@ -1288,6 +1292,7 @@ namespace ClassroomAi.Wpf
 
         private void ExitPracticeMode()
         {
+            _practiceRevision++;
             ExitPkMode();
             _practiceReference = null;
             PracticeReferenceText.Text = string.Empty;
@@ -1316,7 +1321,13 @@ namespace ClassroomAi.Wpf
         private void EnterPracticeMode(string reference)
         {
             if (string.IsNullOrWhiteSpace(reference) || _closing) return;
-            _practiceReference = reference.Trim();
+            string nextReference = reference.Trim();
+            if (!string.Equals(_practiceReference, nextReference, StringComparison.Ordinal))
+            {
+                _practiceRevision++;
+                ExitPkMode();
+            }
+            _practiceReference = nextReference;
             PracticeReferenceText.Text = _practiceReference;
             PracticeMatchSummaryText.Text = "· 点击任意单词可听发音，按下方麦克风跟读整句";
             RenderPracticeWordTiles(TutorK12Helpers.BuildInitialWordTiles(_practiceReference));
@@ -1713,7 +1724,8 @@ namespace ClassroomAi.Wpf
                 return;
             }
 
-            MessageCard card = AddMessageCard(review.Role, edited, editable: true, rawTranscript: review.RawTranscript, review.Language);
+            MessageCard card = AddMessageCardWithStudent(review.Role, edited, editable: true,
+                rawTranscript: review.RawTranscript, review.Language, review.StudentName);
             card.TurnId = review.TurnId;
             bool textUnchanged = string.Equals(
                 (review.RawTranscript ?? string.Empty).Trim(), edited, StringComparison.OrdinalIgnoreCase);
@@ -1800,6 +1812,9 @@ namespace ClassroomAi.Wpf
                 _recordingRole = SelectedRole;
                 _recordingLanguage = SelectedLanguage;
                 _practiceReference = PracticeBanner.Visibility == Visibility.Visible ? _practiceReference : null;
+                _recordingStudentName = GetActiveStudentDisplayName();
+                _recordingPracticeReference = _practiceReference;
+                _recordingPracticeRevision = _practiceRevision;
 
                 _audioCapture.StartRecording();
                 _recordingStartedUtc = DateTime.UtcNow;
@@ -1902,6 +1917,11 @@ namespace ClassroomAi.Wpf
             CancellationToken sessionToken = _sessionCancellation.Token;
             IAudioCaptureService capture = _audioCapture;
             Task previewTask = _previewTask;
+            string studentName = _recordingStudentName;
+            string practiceReference = _recordingPracticeReference;
+            long practiceRevision = _recordingPracticeRevision;
+            ClassroomRole recordingRole = _recordingRole;
+            SpeechLanguage recordingLanguage = _recordingLanguage;
             if (!IsCurrentSession(sessionId) || capture == null) return;
             ReleaseHoldPointerCapture();
             _previewTimer.Stop();
@@ -1960,7 +1980,7 @@ namespace ClassroomAi.Wpf
 
                 AudioQualityReport quality = AudioQualityAnalyzer.Analyze(audio, profile);
                 UpdateQualityAfterRecording(quality);
-                var request = new SpeechRecognitionRequest(audio, _recordingLanguage, sessionId, Guid.NewGuid(), 1);
+                var request = new SpeechRecognitionRequest(audio, recordingLanguage, sessionId, Guid.NewGuid(), 1);
                 SpeechRecognitionResult result = await _services.SpeechRecognition.TranscribeAsync(
                     request, sessionToken);
                 if (!IsCurrentSession(request.SessionId)) return;
@@ -1992,15 +2012,18 @@ namespace ClassroomAi.Wpf
                 }
 
                 LiveVoiceStrip.Visibility = Visibility.Collapsed;
-                if (_practiceReference != null)
+                if (practiceReference != null)
                 {
-                    bool passed = await ProcessPracticeAsync(result.Text, audio, quality, _practiceReference, request);
+                    if (practiceRevision != _practiceRevision) return;
+                    bool passed = await ProcessRecordedPracticeAsync(result.Text, audio, quality,
+                        practiceReference, request, practiceRevision, studentName);
                     keepPracticeMode = !passed;
                 }
                 else if (ConfirmBeforeSendCheckBox.IsChecked == true)
                 {
                     _pendingVoiceReview = new PendingVoiceReview(
-                        _recordingRole, result.DetectedLanguage, request.TurnId, sessionId, result.Text, audio, quality);
+                        recordingRole, result.DetectedLanguage, request.TurnId, sessionId,
+                        result.Text, audio, quality, studentName);
                     RecognitionReviewTextBox.Text = result.Text;
                     RecognitionReviewStrip.Visibility = Visibility.Visible;
                     RecognitionReviewTextBox.Focus();
@@ -2009,14 +2032,15 @@ namespace ClassroomAi.Wpf
                 }
                 else
                 {
-                    ClassroomRole role = _recordingRole;
+                    ClassroomRole role = recordingRole;
                     SpeechLanguage detectedLanguage = result.DetectedLanguage;
                     Guid turnId = request.TurnId;
                     AudioClip spokenAudio = audio;
                     AudioQualityReport spokenQuality = quality;
                     audio = null;
                     request = null;
-                    MessageCard card = AddMessageCard(role, result.Text, editable: true, rawTranscript: result.Text, detectedLanguage);
+                    MessageCard card = AddMessageCardWithStudent(role, result.Text, editable: true,
+                        rawTranscript: result.Text, detectedLanguage, studentName);
                     card.TurnId = turnId;
                     if (spokenAudio != null)
                     {
@@ -2032,7 +2056,7 @@ namespace ClassroomAi.Wpf
             }
             catch (Exception exception)
             {
-                if (!IsCurrentSession(sessionId)) return;
+                if (!IsCurrentSession(sessionId) || practiceRevision != _practiceRevision) return;
                 keepPracticeMode = _practiceReference != null;
                 LiveVoiceStrip.Visibility = Visibility.Collapsed;
                 SessionStatusText.Text = "语音识别失败，可重新录音或切换键盘输入。";
@@ -2043,7 +2067,7 @@ namespace ClassroomAi.Wpf
             {
                 if (IsCurrentSession(sessionId))
                 {
-                    if (!keepPracticeMode && _practiceReference != null)
+                    if (!keepPracticeMode && practiceReference != null && practiceRevision == _practiceRevision && _practiceReference != null)
                         ExitPracticeMode();
                     RestoreRecordControls();
                     TutorAvatar.SetState(TutorAvatarState.Idle);
@@ -4261,6 +4285,12 @@ namespace ClassroomAi.Wpf
         private MessageCard AddMessageCard(ClassroomRole role, string text, bool editable, string rawTranscript,
             SpeechLanguage language = SpeechLanguage.Auto)
         {
+            return AddMessageCardWithStudent(role, text, editable, rawTranscript, language, null);
+        }
+
+        private MessageCard AddMessageCardWithStudent(ClassroomRole role, string text, bool editable, string rawTranscript,
+            SpeechLanguage language, string studentName)
+        {
             if (ConversationPanel.Children.Count == 1 &&
                 ConversationPanel.Children[0] is FrameworkElement first &&
                 string.Equals(first.Tag as string, "WelcomePlaceholder", StringComparison.Ordinal))
@@ -4271,7 +4301,7 @@ namespace ClassroomAi.Wpf
             bool isTutor = role == ClassroomRole.Tutor;
             var card = new MessageCard(role, Guid.NewGuid(), language);
             if (role == ClassroomRole.Student)
-                card.StudentName = GetActiveStudentDisplayName();
+                card.StudentName = studentName ?? GetActiveStudentDisplayName();
 
             var bubble = new Border
             {
@@ -4718,15 +4748,17 @@ namespace ClassroomAi.Wpf
             public string RawTranscript { get; }
             public AudioClip Audio { get; }
             public AudioQualityReport Quality { get; }
+            public string StudentName { get; }
 
             public PendingVoiceReview(ClassroomRole role, SpeechLanguage language, Guid turnId, Guid sessionId,
-                string rawTranscript, AudioClip audio = null, AudioQualityReport quality = null)
+                string rawTranscript, AudioClip audio = null, AudioQualityReport quality = null, string studentName = null)
             {
                 Role = role;
                 Language = language;
                 TurnId = turnId;
                 SessionId = sessionId;
                 RawTranscript = rawTranscript ?? string.Empty;
+                StudentName = studentName;
                 Audio = audio;
                 Quality = quality;
             }

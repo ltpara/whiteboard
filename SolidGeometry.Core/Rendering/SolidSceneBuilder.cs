@@ -165,6 +165,30 @@ namespace SolidGeometry.Core.Rendering
         public Vec2 ScreenToView2D(Vec2 screen) =>
             new Vec2((screen.X - _offsetX) / _scale + _centerX, (screen.Y - _offsetY) / _scale + _centerY);
 
+        public bool TryBuildPlaneFromScreenCutLine(Vec2 screenStart, Vec2 screenEnd,
+            out Vec3 worldNormal, out double planeOffset)
+        {
+            worldNormal = Vec3.Zero;
+            planeOffset = 0;
+            if (_scale <= 0 || double.IsNaN(_scale) || double.IsInfinity(_scale)) return false;
+            Vec2 start = new Vec2((screenStart.X - _offsetX) / _scale, (screenStart.Y - _offsetY) / _scale);
+            Vec2 end = new Vec2((screenEnd.X - _offsetX) / _scale, (screenEnd.Y - _offsetY) / _scale);
+            Vec2 direction = end - start;
+            double directionLength = direction.Length;
+            if (directionLength < 1e-4 || double.IsNaN(directionLength) || double.IsInfinity(directionLength)) return false;
+            Vec2 lineNormal = new Vec2(direction.Y, -direction.X).Normalized();
+            double screenOffset = Vec2.Dot(lineNormal, start);
+            double strength = _perspectiveStrength > 1e-4 ? _perspectiveStrength : 0;
+            // In perspective the cut plane passes through the camera's projection center.
+            Vec3 viewNormal = new Vec3(lineNormal.X,
+                -screenOffset * strength / CameraFocalDistance, -lineNormal.Y);
+            double viewOffset = screenOffset + lineNormal.X * _centerX + lineNormal.Y * _centerY;
+            double length = viewNormal.Length;
+            worldNormal = _orientation.Conjugate().Rotate(viewNormal / length);
+            planeOffset = viewOffset / length;
+            return true;
+        }
+
         public Vec3 WorldToViewNormal(Vec3 worldNormal) => _orientation.Rotate(worldNormal);
     }
 

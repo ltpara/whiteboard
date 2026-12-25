@@ -784,7 +784,7 @@ namespace Whiteboard.App
                 if (FunctionFamilyAnalyzer.TryParseParameterValue(valueBox.Text, out double parsed))
                 {
                     double current = ReadCoefficient(name);
-                    if (Math.Abs(parsed - current) < 1e-9)
+                    if (parsed == current)
                     {
                         SetValueBoxText(valueBox, Format(current));
                         return;
@@ -996,18 +996,19 @@ namespace Whiteboard.App
         private static double ClampLegacyCoeff(double v) => Math.Max(-BoardFunctionGraph.MaximumCoefficientMagnitude, Math.Min(BoardFunctionGraph.MaximumCoefficientMagnitude, v));
 
         private static bool SameCoefficients(BoardFunctionGraph left, BoardFunctionGraph right) =>
-            Math.Abs(left.CoefficientA - right.CoefficientA) < .000001 &&
-            Math.Abs(left.CoefficientB - right.CoefficientB) < .000001 &&
-            Math.Abs(left.CoefficientC - right.CoefficientC) < .000001 &&
+            left.CoefficientA == right.CoefficientA &&
+            left.CoefficientB == right.CoefficientB &&
+            left.CoefficientC == right.CoefficientC &&
             Math.Abs(left.XMinimum - right.XMinimum) < .000001 &&
             Math.Abs(left.XMaximum - right.XMaximum) < .000001 &&
             Math.Abs(left.YMinimum - right.YMinimum) < .000001 &&
             Math.Abs(left.YMaximum - right.YMaximum) < .000001 &&
             left.ShowGrid == right.ShowGrid &&
             left.ShowAxisTicks == right.ShowAxisTicks &&
+            left.UsePiTicks == right.UsePiTicks &&
             string.Equals(left.CurveStateJson ?? string.Empty, right.CurveStateJson ?? string.Empty, StringComparison.Ordinal);
 
-        private static string Format(double value) => value.ToString("0.0#", CultureInfo.InvariantCulture);
+        private static string Format(double value) => value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "R" : "0.0#", CultureInfo.InvariantCulture);
     }
 
     internal sealed class FunctionGraphParameterChangedEventArgs : EventArgs

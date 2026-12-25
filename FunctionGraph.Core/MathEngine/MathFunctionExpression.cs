@@ -159,6 +159,92 @@ namespace FunctionGraph.Core.MathEngine
             return _root.Evaluate(x, parameters);
         }
 
+        internal bool TryGetPolynomialCoefficients(int maximumDegree, IDictionary<string, double> parameters,
+            out double[] coefficients)
+        {
+            return TryBuildPolynomial(_root, maximumDegree, parameters, out coefficients);
+        }
+
+        private static bool TryBuildPolynomial(Node node, int maximumDegree, IDictionary<string, double> parameters,
+            out double[] coefficients)
+        {
+            coefficients = new double[maximumDegree + 1];
+            if (node is ConstantNode || node is ParameterNode)
+            {
+                coefficients[0] = node.Evaluate(0, parameters);
+                return IsFinite(coefficients[0]);
+            }
+            if (node is VariableXNode)
+            {
+                if (maximumDegree < 1) return false;
+                coefficients[1] = 1;
+                return true;
+            }
+            if (node is UnaryNode unary)
+            {
+                if (!TryBuildPolynomial(unary.Operand, maximumDegree, parameters, out coefficients)) return false;
+                if (unary.Operator == '-')
+                    for (int i = 0; i < coefficients.Length; i++) coefficients[i] = -coefficients[i];
+                return true;
+            }
+            if (!(node is BinaryNode binary) ||
+                !TryBuildPolynomial(binary.Left, maximumDegree, parameters, out double[] left) ||
+                !TryBuildPolynomial(binary.Right, maximumDegree, parameters, out double[] right)) return false;
+
+            switch (binary.Operator)
+            {
+                case '+':
+                case '-':
+                    for (int i = 0; i < coefficients.Length; i++)
+                        coefficients[i] = left[i] + (binary.Operator == '+' ? right[i] : -right[i]);
+                    break;
+                case '*':
+                    return TryMultiplyPolynomials(left, right, maximumDegree, out coefficients);
+                case '/':
+                    // A denominator containing x retains its original domain, even if samples cancel it.
+                    if (PolynomialDegree(right) != 0 || right[0] == 0) return false;
+                    for (int i = 0; i < coefficients.Length; i++) coefficients[i] = left[i] / right[0];
+                    break;
+                case '^':
+                    if (PolynomialDegree(right) != 0) return false;
+                    if (PolynomialDegree(left) == 0)
+                    {
+                        coefficients[0] = SafePow(left[0], right[0]);
+                        break;
+                    }
+                    double exponent = right[0];
+                    if (exponent < 0 || exponent > maximumDegree || exponent != Math.Truncate(exponent)) return false;
+                    coefficients[0] = 1;
+                    for (int power = 0; power < (int)exponent; power++)
+                    {
+                        if (!TryMultiplyPolynomials(coefficients, left, maximumDegree, out double[] product)) return false;
+                        coefficients = product;
+                    }
+                    break;
+                default: return false;
+            }
+            return coefficients.All(IsFinite);
+        }
+
+        private static bool TryMultiplyPolynomials(double[] left, double[] right, int maximumDegree, out double[] product)
+        {
+            product = new double[maximumDegree + 1];
+            int leftDegree = PolynomialDegree(left), rightDegree = PolynomialDegree(right);
+            if (leftDegree + rightDegree > maximumDegree) return false;
+            for (int i = 0; i <= leftDegree; i++)
+                for (int j = 0; j <= rightDegree; j++) product[i + j] += left[i] * right[j];
+            return product.All(IsFinite);
+        }
+
+        private static int PolynomialDegree(double[] coefficients)
+        {
+            for (int i = coefficients.Length - 1; i > 0; i--)
+                if (coefficients[i] != 0) return i;
+            return 0;
+        }
+
+        private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+
         private abstract class Node
         {
             public abstract double Evaluate(double x, IDictionary<string, double> p);
@@ -193,6 +279,8 @@ namespace FunctionGraph.Core.MathEngine
             private readonly char _op;
             private readonly Node _operand;
             public UnaryNode(char op, Node operand) { _op = op; _operand = operand; }
+            public char Operator => _op;
+            public Node Operand => _operand;
             public override double Evaluate(double x, IDictionary<string, double> p) =>
                 _op == '-' ? -_operand.Evaluate(x, p) : _operand.Evaluate(x, p);
         }
@@ -203,6 +291,9 @@ namespace FunctionGraph.Core.MathEngine
             private readonly Node _left;
             private readonly Node _right;
             public BinaryNode(char op, Node left, Node right) { _op = op; _left = left; _right = right; }
+            public char Operator => _op;
+            public Node Left => _left;
+            public Node Right => _right;
             public override double Evaluate(double x, IDictionary<string, double> p)
             {
                 double l = _left.Evaluate(x, p);
