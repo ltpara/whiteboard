@@ -1746,6 +1746,7 @@ namespace TeachingBoard.Host
             StandaloneTutorServiceFactory factory)
         {
             DateTime cleanupDeadlineUtc = DateTime.UtcNow.AddSeconds(3);
+            Task initializationServicesCleanupTask = null;
             try
             {
                 if (initializationTask != null)
@@ -1762,7 +1763,8 @@ namespace TeachingBoard.Host
                         {
                             ClassroomAiLog.Error("Tutor initialization did not finish before the host shutdown deadline.",
                                 new TimeoutException("Tutor initialization shutdown wait timed out."));
-                            _ = DisposeServicesWhenInitializationCompletesAsync(initializationTask);
+                            initializationServicesCleanupTask =
+                                DisposeServicesWhenInitializationCompletesAsync(initializationTask);
                         }
                     }
                     catch (Exception ex) { ClassroomAiLog.Error("Tutor initialization failed while closing the host.", ex); }
@@ -1797,6 +1799,19 @@ namespace TeachingBoard.Host
             }
             finally
             {
+                // The factory owns shared services used while CreateServices is still running.
+                // Keep its disposal behind every outstanding initialization/window cleanup task.
+                // App.Application_Exit separately keeps the process shutdown wait bounded.
+                Task[] pendingCleanupTasks = (unusedServicesDisposeTasks ?? Array.Empty<Task>())
+                    .Concat(new[] { initializationTask, tutorWindowCleanupTask, initializationServicesCleanupTask })
+                    .Where(task => task != null)
+                    .ToArray();
+                if (pendingCleanupTasks.Length > 0)
+                {
+                    try { await Task.WhenAll(pendingCleanupTasks).ConfigureAwait(false); }
+                    catch (Exception ex) { ClassroomAiLog.Error("Tutor cleanup tasks failed while closing the host.", ex); }
+                }
+
                 if (factory != null)
                 {
                     try { await Task.Run(() => factory.Dispose()).ConfigureAwait(false); }

@@ -430,8 +430,29 @@ namespace FunctionGraph.Core.MathEngine
                     if (_source[_pos] == '.') hasDot = true;
                     _pos++;
                 }
+
+                // Only consume e/E as an exponent marker when exponent digits follow.
+                // Otherwise it remains available as Euler's number in expressions like 2e.
+                if (!AtEnd && (_source[_pos] == 'e' || _source[_pos] == 'E'))
+                {
+                    int exponentEnd = _pos + 1;
+                    if (exponentEnd < _source.Length &&
+                        (_source[exponentEnd] == '+' || _source[exponentEnd] == '-'))
+                    {
+                        exponentEnd++;
+                    }
+
+                    int exponentDigitsStart = exponentEnd;
+                    while (exponentEnd < _source.Length && char.IsDigit(_source[exponentEnd]))
+                        exponentEnd++;
+
+                    if (exponentEnd > exponentDigitsStart)
+                        _pos = exponentEnd;
+                }
+
                 string token = _source.Substring(start, _pos - start);
-                if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                    double.IsNaN(value) || double.IsInfinity(value))
                     throw Error("数字格式无效");
                 return New(new ConstantNode(value));
             }

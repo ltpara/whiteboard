@@ -1834,7 +1834,9 @@ namespace Whiteboard.App
                 return;
             }
 
-            ResetTeachingTools();
+            Task teachingToolsCleanup = ResetTeachingTools();
+            if (Application.Current is App app)
+                app.RegisterShutdownCleanup(teachingToolsCleanup);
             ResetPlayback();
             _autoSaveTimer.Stop();
             CompleteRecoveryWrite();

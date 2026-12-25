@@ -815,7 +815,12 @@ namespace Whiteboard.App
             }
         }
 
-        private void ResetTranslationTool()
+        private Task ResetTranslationTool()
+        {
+            return ResetTranslationToolAfterTutorCleanup(_tutorWindowCleanupTask);
+        }
+
+        private Task ResetTranslationToolAfterTutorCleanup(Task tutorWindowCleanup)
         {
             DismissQuickTranslateCard();
 
@@ -826,8 +831,9 @@ namespace Whiteboard.App
             _marianPreviewService = null;
             ITranslationService service = _translationService;
             _translationService = null;
-            if (service != null)
-                _ = DisposeTranslationServiceAsync(service);
+            Task translationCleanup = service == null
+                ? Task.CompletedTask
+                : DisposeTranslationServiceAsync(service);
 
             _quickTranslateSpeech = null;
 
@@ -849,18 +855,33 @@ namespace Whiteboard.App
             try { _onnxMathFormulaRecognizer?.Dispose(); }
             catch { }
             _onnxMathFormulaRecognizer = null;
-            if (tutor != null)
-                _ = DisposeSharedTutorAsync(tutor);
+            Task sharedAudioCleanup = DisposeSharedAudioServicesAsync(tutorWindowCleanup);
+            Task sharedTutorCleanup = tutor == null
+                ? Task.CompletedTask
+                : DisposeSharedTutorAfterTutorWindowAsync(tutorWindowCleanup, tutor);
+            return Task.WhenAll(translationCleanup, sharedAudioCleanup, sharedTutorCleanup);
+        }
 
-            if (_tutorWindow == null)
-                DisposeSharedAudioServices();
+        private async Task DisposeSharedTutorAfterTutorWindowAsync(Task tutorWindowCleanup, TutorProcessService tutor)
+        {
+            if (tutorWindowCleanup != null)
+            {
+                try { await tutorWindowCleanup.ConfigureAwait(false); }
+                catch (Exception exception)
+                {
+                    ApplicationLog.Error("Tutor window cleanup failed before shared tutor release.", exception);
+                }
+            }
+
+            await DisposeSharedTutorAsync(tutor).ConfigureAwait(false);
         }
 
         private async Task DisposeTranslationServiceAsync(ITranslationService service)
         {
             try
             {
-                await service.DisposeAsync();
+                await Task.Run(async () => await service.DisposeAsync().ConfigureAwait(false))
+                    .ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -872,7 +893,8 @@ namespace Whiteboard.App
         {
             try
             {
-                await speech.DisposeAsync();
+                await Task.Run(async () => await speech.DisposeAsync().ConfigureAwait(false))
+                    .ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -884,7 +906,8 @@ namespace Whiteboard.App
         {
             try
             {
-                await tutor.DisposeAsync();
+                await Task.Run(async () => await tutor.DisposeAsync().ConfigureAwait(false))
+                    .ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -892,17 +915,12 @@ namespace Whiteboard.App
             }
         }
 
-        private async void MainWindow_Closed(object sender, EventArgs e)
+        private void MainWindow_Closed(object sender, EventArgs e)
         {
             ShutdownTeachingBoardHost();
-            Task tutorCleanup = ResetTutorTool();
-            try { await tutorCleanup; }
-            catch (Exception exception)
-            {
-                ApplicationLog.Error("Failed to finish tutor window cleanup before releasing shared services.", exception);
-            }
-            ResetTranslationTool();
-            DisposeSharedAudioServices();
+            Task cleanupTask = _teachingToolsCleanupTask;
+            if (Application.Current is App app)
+                app.RegisterShutdownCleanup(cleanupTask);
         }
     }
 }

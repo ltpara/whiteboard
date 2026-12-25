@@ -14,6 +14,9 @@ namespace FunctionGraph.Core.Tests
             Console.WriteLine("1. ExpressionParserAndImplicitMultiplication...");
             ExpressionParserAndImplicitMultiplication();
 
+            Console.WriteLine("1a. ScientificNotationAndGeneralExponentFormatting...");
+            ScientificNotationAndGeneralExponentFormatting();
+
             Console.WriteLine("2. LinearQuadraticTrigonometricParameterization...");
             LinearQuadraticTrigonometricParameterization();
 
@@ -62,6 +65,24 @@ namespace FunctionGraph.Core.Tests
             var e4 = MathFunctionExpression.Parse("y = A*sin(ωx + φ) + k");
             var tmap = new Dictionary<string, double> { ["A"] = 3, ["w"] = 2, ["p"] = 0, ["k"] = -1 };
             AssertNear(e4.Evaluate(Math.PI / 4, tmap), 2.0, "3*sin(pi/2)-1=2");
+        }
+
+        private static void ScientificNotationAndGeneralExponentFormatting()
+        {
+            AssertNear(MathFunctionExpression.Parse("1e3").Evaluate(0), 1000.0,
+                "Scientific notation with a positive exponent");
+            AssertNear(MathFunctionExpression.Parse("1.5E+2").Evaluate(0), 150.0,
+                "Scientific notation with an explicit positive exponent sign");
+            AssertNear(MathFunctionExpression.Parse("1e-3*x").Evaluate(1000), 1.0,
+                "Scientific notation with a negative exponent");
+            AssertNear(MathFunctionExpression.Parse("2e*x").Evaluate(3), 6.0 * Math.E,
+                "Euler's number remains available through implicit multiplication");
+
+            FunctionCurveState generalPower = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2.5 + x^20 + x^2 + x^2e3");
+            Assert(generalPower.Family == FunctionFamily.General,
+                "Mixed fractional and large powers should remain General.");
+            Assert(FunctionFamilyAnalyzer.FormatPrintedFormula(generalPower) == "y = x^2.5 + x^20 + x² + x^(2e3)",
+                "Only standalone single-digit powers should use a single superscript digit.");
         }
 
         private static void LinearQuadraticTrigonometricParameterization()

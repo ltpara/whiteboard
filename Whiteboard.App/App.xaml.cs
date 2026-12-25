@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -11,6 +13,8 @@ namespace Whiteboard.App
     public partial class App : Application
     {
         private const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+        private readonly object _shutdownCleanupLock = new object();
+        private readonly List<Task> _shutdownCleanupTasks = new List<Task>();
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
@@ -73,6 +77,38 @@ namespace Whiteboard.App
             string documentPath = e.Args[0];
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
                 new Action(() => home.OpenStartupDocument(documentPath)));
+        }
+
+        internal void RegisterShutdownCleanup(Task cleanupTask)
+        {
+            if (cleanupTask == null || cleanupTask.IsCompleted) return;
+
+            lock (_shutdownCleanupLock)
+            {
+                _shutdownCleanupTasks.RemoveAll(task => task.IsCompleted);
+                _shutdownCleanupTasks.Add(cleanupTask);
+            }
+        }
+
+        private void Application_Exit(object sender, ExitEventArgs e)
+        {
+            Task[] cleanupTasks;
+            lock (_shutdownCleanupLock)
+                cleanupTasks = _shutdownCleanupTasks.ToArray();
+
+            if (cleanupTasks.Length == 0) return;
+
+            try
+            {
+                if (!Task.WhenAll(cleanupTasks).Wait(TimeSpan.FromSeconds(15)))
+                    ApplicationLog.Error("Timed out waiting for window shutdown cleanup.",
+                        new TimeoutException("Window shutdown cleanup exceeded 15 seconds."));
+            }
+            catch (AggregateException exception)
+            {
+                foreach (Exception innerException in exception.Flatten().InnerExceptions)
+                    ApplicationLog.Error("Window shutdown cleanup failed.", innerException);
+            }
         }
 
         private void Application_DispatcherUnhandledException(object sender,

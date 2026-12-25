@@ -363,22 +363,36 @@ namespace Whiteboard.App
             return _sharedSpeechSynthesis;
         }
 
-        private void DisposeSharedAudioServices()
+        private Task DisposeSharedAudioServicesAsync(Task tutorWindowCleanup)
         {
             ISpeechRecognitionService asr = _sharedSpeechRecognition;
             _sharedSpeechRecognition = null;
-            if (asr != null)
-                _ = DisposeSpeechRecognitionAsync(asr);
-
             ILocalSpeechSynthesisService tts = _sharedSpeechSynthesis;
             _sharedSpeechSynthesis = null;
-            if (tts != null)
-                _ = DisposeSpeechSynthesisAsync(tts);
+            return DisposeSharedAudioServicesAfterTutorCleanupAsync(tutorWindowCleanup, asr, tts);
         }
 
-        private async System.Threading.Tasks.Task DisposeSpeechRecognitionAsync(ISpeechRecognitionService service)
+        private async Task DisposeSharedAudioServicesAfterTutorCleanupAsync(Task tutorWindowCleanup,
+            ISpeechRecognitionService asr, ILocalSpeechSynthesisService tts)
         {
-            try { await service.DisposeAsync(); }
+            if (tutorWindowCleanup != null)
+            {
+                try { await tutorWindowCleanup.ConfigureAwait(false); }
+                catch (Exception ex) { ApplicationLog.Error("Tutor window cleanup failed before shared audio release.", ex); }
+            }
+
+            Task recognitionCleanup = asr == null ? Task.CompletedTask : DisposeSpeechRecognitionAsync(asr);
+            Task synthesisCleanup = tts == null ? Task.CompletedTask : DisposeSpeechSynthesisAsync(tts);
+            await Task.WhenAll(recognitionCleanup, synthesisCleanup).ConfigureAwait(false);
+        }
+
+        private async Task DisposeSpeechRecognitionAsync(ISpeechRecognitionService service)
+        {
+            try
+            {
+                await Task.Run(async () => await service.DisposeAsync().ConfigureAwait(false))
+                    .ConfigureAwait(false);
+            }
             catch (Exception ex) { ApplicationLog.Error("Failed to release shared speech recognition service.", ex); }
         }
 

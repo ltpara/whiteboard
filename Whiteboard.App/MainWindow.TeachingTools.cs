@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using Whiteboard.App.Controls;
 using Whiteboard.Core.Commands;
@@ -32,10 +33,13 @@ namespace Whiteboard.App
 
         private void Scratch_Folded(object sender, EventArgs e) => RestoreScratch.Visibility = Visibility.Visible;
 
-        private void ResetTeachingTools()
+        private Task _teachingToolsCleanupTask = Task.CompletedTask;
+
+        private Task ResetTeachingTools()
         {
-            ResetTutorTool();
-            ResetTranslationTool();
+            Task previousCleanup = _teachingToolsCleanupTask;
+            Task tutorCleanup = ResetTutorTool();
+            Task translationCleanup = ResetTranslationToolAfterTutorCleanup(tutorCleanup);
             CaptureTool.Dismiss();
             FocusTool.Dismiss();
             LessonClock.CloseTimer();
@@ -44,6 +48,9 @@ namespace Whiteboard.App
             RestoreScratch.Visibility = Visibility.Collapsed;
             CloseSolidGeometrySketchMode();
             CloseSolidBoxRecognizeMode();
+
+            _teachingToolsCleanupTask = Task.WhenAll(previousCleanup, tutorCleanup, translationCleanup);
+            return _teachingToolsCleanupTask;
         }
 
         private void FocusTool_Click(object sender, RoutedEventArgs e)

@@ -481,11 +481,12 @@ namespace FunctionGraph.Core.MathEngine
             }
 
             string pretty = Regex.Replace(templateText, @"\*(?=[A-Za-z(π])", string.Empty);
-            pretty = pretty.Replace("*", "·")
-                .Replace("^2", "²")
-                .Replace("^3", "³")
-                .Replace("^4", "⁴")
-                .Replace("pi", "π");
+            pretty = pretty.Replace("*", "·");
+            pretty = Regex.Replace(pretty, @"\^([+\-−]?\d+(?:\.\d+)?[eE][+\-−]?\d+)", "^($1)");
+            pretty = Regex.Replace(pretty, @"\^2(?![\d.eE(])", "²");
+            pretty = Regex.Replace(pretty, @"\^3(?![\d.eE(])", "³");
+            pretty = Regex.Replace(pretty, @"\^4(?![\d.eE(])", "⁴");
+            pretty = pretty.Replace("pi", "π");
             pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*\+\s*", " + ");
             pretty = Regex.Replace(pretty, @"(?<=[^\s(+\-^/·])\s*-\s*", " − ");
             pretty = pretty.Replace("-", "−");
