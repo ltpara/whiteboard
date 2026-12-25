@@ -139,7 +139,7 @@ namespace SolidGeometry.Core.Math3D
                 result.IsCurvedBoundary = true;
                 result.CurvedRadius = circleRadius;
                 result.ReferenceRadius = sphereRadius;
-                result.ShapeName = Math.Abs(d) < 0.06 ? "大圆" : "圆形";
+                result.ShapeName = Math.Abs(d) < 1e-3 ? "大圆" : "圆形";
                 result.IsValid = true;
                 return result;
             }
@@ -305,14 +305,28 @@ namespace SolidGeometry.Core.Math3D
                 if (hasFlatBaseChord)
                     return kind == SolidGeometryKind.Cone ? "圆锥曲线截面" : "拱形截面";
 
-                double minX = poly.Min(p => p.X), maxX = poly.Max(p => p.X);
-                double minY = poly.Min(p => p.Y), maxY = poly.Max(p => p.Y);
-                double spanX = Math.Max(1e-5, maxX - minX);
-                double spanY = Math.Max(1e-5, maxY - minY);
-                double aspect = Math.Min(spanX, spanY) / Math.Max(spanX, spanY);
-                return aspect >= 0.90 ? "圆形" : "椭圆";
+                return EstimateBoundaryAxisRatio(poly) <= 1.003 ? "圆形" : "椭圆";
             }
             return $"{n}边形";
+        }
+
+        private static double EstimateBoundaryAxisRatio(IList<Vec2> poly)
+        {
+            if (poly == null || poly.Count < 3) return double.PositiveInfinity;
+            double meanX = poly.Average(p => p.X), meanY = poly.Average(p => p.Y);
+            double xx = 0, yy = 0, xy = 0;
+            foreach (Vec2 point in poly)
+            {
+                double x = point.X - meanX, y = point.Y - meanY;
+                xx += x * x; yy += y * y; xy += x * y;
+            }
+            xx /= poly.Count; yy /= poly.Count; xy /= poly.Count;
+            double trace = xx + yy;
+            double discriminant = Math.Sqrt(Math.Max(0, (xx - yy) * (xx - yy) + 4 * xy * xy));
+            double major = (trace + discriminant) * 0.5;
+            double minor = (trace - discriminant) * 0.5;
+            if (minor <= 1e-10) return double.PositiveInfinity;
+            return Math.Sqrt(Math.Max(1.0, major / minor));
         }
 
         /// <summary>

@@ -890,6 +890,26 @@ namespace SolidGeometry.Wpf
                     ("双曲线面", "ConeHyperbola")
                 };
             }
+            else if (kind == SolidGeometryKind.Cuboid || kind == SolidGeometryKind.StackedCubes)
+            {
+                _sectionPresetHeader.Text = "长方体截面预设";
+                presets = new[] { ("水平矩形", "BoxHorizontalRectangle"), ("竖直矩形", "BoxVerticalRectangle") };
+            }
+            else if (kind == SolidGeometryKind.TriangularPrism)
+            {
+                _sectionPresetHeader.Text = "三棱柱截面预设";
+                presets = new[] { ("三角形", "EquilateralTriangle") };
+            }
+            else if (kind == SolidGeometryKind.TriangularPyramid)
+            {
+                _sectionPresetHeader.Text = "三棱锥截面预设";
+                presets = new[] { ("水平三角形", "EquilateralTriangle") };
+            }
+            else if (kind == SolidGeometryKind.SquarePyramid)
+            {
+                _sectionPresetHeader.Text = "四棱锥截面预设";
+                presets = new[] { ("水平正方形", "BoxHorizontalRectangle") };
+            }
             else
             {
                 _sectionPresetHeader.Text = "经典截面快捷预设";
@@ -954,7 +974,21 @@ namespace SolidGeometry.Wpf
                 ApplyDiscreteEdit("应用" + text + "截面", st =>
                 {
                     if (st.Kind == SolidGeometryKind.Cube && st.UnfoldProgress > 1e-4) st.SetUnfoldProgress(0.0);
-                    st.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(presetKey, st.Kind), 0.0);
+                    List<SolidEdgeAnchor> anchors = CrossSectionSolver.CreatePresetAnchors(presetKey, st.Kind);
+                    if (st.Kind == SolidGeometryKind.StackedCubes)
+                    {
+                        Vec3 p1 = SolidMeshCatalog.EvaluateCubeEdge(anchors[0].EdgeIndex, anchors[0].Parameter);
+                        Vec3 p2 = SolidMeshCatalog.EvaluateCubeEdge(anchors[1].EdgeIndex, anchors[1].Parameter);
+                        Vec3 p3 = SolidMeshCatalog.EvaluateCubeEdge(anchors[2].EdgeIndex, anchors[2].Parameter);
+                        Vec3 normal = Vec3.Cross(p2 - p1, p3 - p1).Normalized();
+                        double support = Math.Abs(normal.X) * st.StackColumns * 0.5 +
+                            Math.Abs(normal.Y) * st.StackRows * 0.5 + Math.Abs(normal.Z) * st.StackLayers * 0.5;
+                        double baseOffset = Vec3.Dot(normal, p1);
+                        double margin = Math.Min(0.12, support * 0.08);
+                        st.SetArbitrarySectionPlane(normal,
+                            SolidGeometryState.Clamp(baseOffset, -support + margin, support - margin), 0, anchors);
+                    }
+                    else st.SetArbitrarySection(anchors, 0.0);
                     if (st.RenderMode == SolidRenderMode.Solid)
                         st.SetRenderMode(SolidRenderMode.Translucent);
                 });

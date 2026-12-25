@@ -521,6 +521,20 @@ namespace SolidGeometry.Core.Models
             if (columns < 1 || columns > 5) throw new ArgumentOutOfRangeException(nameof(columns));
             if (rows < 1 || rows > 5) throw new ArgumentOutOfRangeException(nameof(rows));
             if (layers < 1 || layers > 5) throw new ArgumentOutOfRangeException(nameof(layers));
+            int oldColumns = StackColumns, oldRows = StackRows, oldLayers = StackLayers;
+            if (SectionMode == SolidSectionMode.Arbitrary && TryGetSectionPlane(out Vec3 normal, out double baseOffset))
+            {
+                double oldSupport = Math.Abs(normal.X) * oldColumns * 0.5 + Math.Abs(normal.Y) * oldRows * 0.5 + Math.Abs(normal.Z) * oldLayers * 0.5;
+                double newSupport = Math.Abs(normal.X) * columns * 0.5 + Math.Abs(normal.Y) * rows * 0.5 + Math.Abs(normal.Z) * layers * 0.5;
+                if (oldSupport > 1e-8 && newSupport > 1e-8)
+                {
+                    double margin = Math.Min(0.12, newSupport * 0.08);
+                    double currentOffset = baseOffset + SectionNormalOffset;
+                    SectionPlaneBaseOffset = Clamp((currentOffset / oldSupport) * newSupport,
+                        -newSupport + margin, newSupport - margin);
+                    SectionNormalOffset = 0;
+                }
+            }
             StackColumns = columns;
             StackRows = rows;
             StackLayers = layers;

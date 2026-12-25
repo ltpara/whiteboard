@@ -36,6 +36,8 @@ namespace SolidGeometry.Core.Tests
                 SectionOffsetBoundsPlaneTiltAndAiFusion();
                 Console.WriteLine("10. SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate...");
                 SphereAndAllSolidsSectionPresetsAlwaysValidAndAccurate();
+                Console.WriteLine("10a. CurvedSectionClassificationAndStackResizeRegression...");
+                CurvedSectionClassificationAndStackResizeRegression();
                 Console.WriteLine("11. NonCubeArbitrarySectionUsesPersistedWorldPlane...");
                 NonCubeArbitrarySectionUsesPersistedWorldPlane();
                 Console.WriteLine("12. EverySolidBuildsValidMeshSceneAndThreeViews...");
@@ -800,6 +802,8 @@ namespace SolidGeometry.Core.Tests
                 CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, cylMesh);
                 Assert(sec.IsValid && !sec.ShapeName.EndsWith("边形"),
                     $"Cylinder preset '{preset}' failed or fell back to generic polygon: valid={sec.IsValid}, name='{sec.ShapeName}'.");
+                if (preset == "CylinderTiltedEllipse")
+                    Assert(sec.ShapeName == "椭圆", $"Cylinder tilted ellipse was classified as '{sec.ShapeName}'.");
             }
 
             string[] conePresets = { "ConeAxialTriangle", "ConeHorizontalCircle", "ConeTiltedEllipse", "ConeParabola", "ConeHyperbola" };
@@ -811,6 +815,8 @@ namespace SolidGeometry.Core.Tests
                 CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, coneMesh);
                 Assert(sec.IsValid && !sec.ShapeName.EndsWith("边形"),
                     $"Cone preset '{preset}' failed or fell back to generic polygon: valid={sec.IsValid}, name='{sec.ShapeName}'.");
+                if (preset == "ConeTiltedEllipse")
+                    Assert(sec.ShapeName == "椭圆", $"Cone tilted ellipse was classified as '{sec.ShapeName}'.");
             }
 
             // 3. Polyhedra presets must never produce empty sections on any polyhedron solid
@@ -830,6 +836,51 @@ namespace SolidGeometry.Core.Tests
                     CrossSectionResult sec = CrossSectionSolver.ComputeSection(st, mesh);
                     Assert(sec.IsValid, $"Polyhedron {kind} preset '{preset}' produced an empty cross-section.");
                 }
+            }
+        }
+
+        private static void CurvedSectionClassificationAndStackResizeRegression()
+        {
+            CrossSectionResult nearGreatCircle = CrossSectionSolver.ComputePlaneSectionByEquation(
+                SolidMeshCatalog.CreateMesh(SolidGeometryState.CreateDefault(SolidGeometryKind.Sphere)),
+                Vec3.UnitZ, 0.03, SolidGeometryKind.Sphere);
+            Assert(nearGreatCircle.IsValid && nearGreatCircle.ShapeName == "圆形",
+                "An offset sphere section must not be named a great circle.");
+
+            var stack = SolidGeometryState.CreateDefault(SolidGeometryKind.StackedCubes);
+            stack.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors("EquilateralTriangle", stack.Kind));
+            stack.SetSectionNormalOffset(0.25);
+            stack.SetStackDimensions(1, 1, 1);
+            CrossSectionResult resized = CrossSectionSolver.ComputeSection(stack, SolidMeshCatalog.CreateMesh(stack));
+            Assert(resized.IsValid, "Resizing a stacked solid to 1x1x1 lost its arbitrary section.");
+            Assert(stack.SectionNormalOffset == 0,
+                "Resizing a stack did not materialize the effective cut-plane offset.");
+            double stackSupport = Math.Abs(resized.PlaneNormal.X) * 0.5 +
+                Math.Abs(resized.PlaneNormal.Y) * 0.5 + Math.Abs(resized.PlaneNormal.Z) * 0.5;
+            Assert(Math.Abs(resized.PlaneOffset) < stackSupport,
+                "The resized stack section was not kept inside the solid.");
+
+            SolidGeometryKind[] kinds =
+            {
+                SolidGeometryKind.Cuboid, SolidGeometryKind.StackedCubes,
+                SolidGeometryKind.TriangularPrism, SolidGeometryKind.TriangularPyramid,
+                SolidGeometryKind.SquarePyramid
+            };
+            foreach (SolidGeometryKind kind in kinds)
+            {
+                string preset = kind == SolidGeometryKind.TriangularPrism || kind == SolidGeometryKind.TriangularPyramid
+                    ? "EquilateralTriangle" : "BoxHorizontalRectangle";
+                var state = SolidGeometryState.CreateDefault(kind);
+                state.SetArbitrarySection(CrossSectionSolver.CreatePresetAnchors(preset, kind));
+                CrossSectionResult section = CrossSectionSolver.ComputeSection(state, SolidMeshCatalog.CreateMesh(state));
+                Assert(section.IsValid, $"The curated {kind} section preset is invalid.");
+                string expected = kind == SolidGeometryKind.TriangularPyramid ? "正三角形" :
+                    kind == SolidGeometryKind.Cuboid
+                        ? "矩形" : "正三角形";
+                if (kind == SolidGeometryKind.StackedCubes || kind == SolidGeometryKind.SquarePyramid)
+                    expected = "正方形";
+                Assert(section.ShapeName == expected,
+                    $"The {kind} preset expected '{expected}', got '{section.ShapeName}'.");
             }
         }
 
