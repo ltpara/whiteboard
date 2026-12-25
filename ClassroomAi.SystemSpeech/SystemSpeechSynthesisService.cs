@@ -13,6 +13,8 @@ namespace ClassroomAi.SystemSpeech
     {
         private readonly SystemSpeechSynthesisOptions _options;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
+        private readonly object _disposeLock = new object();
+        private Task _disposeTask;
         private int _disposeRequested;
 
         public SystemSpeechSynthesisService(SystemSpeechSynthesisOptions options = null)
@@ -61,13 +63,26 @@ namespace ClassroomAi.SystemSpeech
 
         public void Dispose()
         {
-            Interlocked.Exchange(ref _disposeRequested, 1);
+            _ = DisposeAsync();
         }
 
         public Task DisposeAsync()
         {
-            Dispose();
-            return Task.CompletedTask;
+            lock (_disposeLock)
+            {
+                if (_disposeTask != null) return _disposeTask;
+
+                Interlocked.Exchange(ref _disposeRequested, 1);
+                _disposeTask = DisposeCoreAsync();
+                return _disposeTask;
+            }
+        }
+
+        private async Task DisposeCoreAsync()
+        {
+            // SynthesizeAsync holds the queue until the SAPI synthesizer and stream are disposed.
+            await _workQueue.WaitAsync().ConfigureAwait(false);
+            _workQueue.Release();
         }
 
         private async Task<SpeechSynthesisResult> SynthesizeCoreAsync(string text,

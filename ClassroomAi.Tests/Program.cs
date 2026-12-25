@@ -6,6 +6,7 @@ using ClassroomAi.Core.Resources;
 using ClassroomAi.Core.Safety;
 using ClassroomAi.Onnx;
 using ClassroomAi.Sherpa;
+using ClassroomAi.SystemSpeech;
 using ClassroomAi.Llm;
 using ClassroomAi.Windows;
 using System;
@@ -98,6 +99,7 @@ internal static partial class Program
             await RunHybridFallbackTests();
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
+            await RunSystemSpeechDisposalTest();
             await RunCancellationTest();
             await RunMissingModelTest();
             RunTutorModelSelectionTests();
@@ -841,6 +843,54 @@ internal static partial class Program
         True(cancellationPropagated, "Speech cancellation propagates");
         Equal(0, unusedFallback.CallCount, "Speech cancellation does not start fallback");
         await cancelledService.DisposeAsync();
+    }
+
+    private static async Task RunSystemSpeechDisposalTest()
+    {
+        var timeout = TimeSpan.FromSeconds(15);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        using var service = new SystemSpeechSynthesisService(new SystemSpeechSynthesisOptions(speedProvider: () =>
+        {
+            // Pause inside the synthesis queue without depending on the speed of the installed voice.
+            started.TrySetResult(true);
+            resume.Wait(timeout);
+            return 1.0f;
+        }));
+        if (service.GetAvailableEnglishVoices().Count == 0)
+        {
+            Console.WriteLine("SAPI_DISPOSAL status=SKIP reason=no_english_voice");
+            return;
+        }
+
+        Task<SpeechSynthesisResult> active = service.SynthesizeAsync("Hello.", CancellationToken.None);
+        Task queued;
+        Task cleanup;
+        try
+        {
+            await started.Task.WaitAsync(timeout);
+            queued = service.SynthesizeAsync("Queued.", CancellationToken.None);
+            cleanup = service.DisposeAsync();
+            True(!cleanup.IsCompleted, "Disposal must wait for the active SAPI operation");
+            True(ReferenceEquals(cleanup, service.DisposeAsync()), "Repeated disposal shares the pending task");
+            Task rejected = service.SynthesizeAsync("New.", CancellationToken.None);
+            True(rejected.IsFaulted && rejected.Exception.InnerException is ObjectDisposedException,
+                "New synthesis must be rejected without waiting for the active operation");
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        Equal("Hello.", (await active.WaitAsync(timeout)).Text, "Active synthesis finishes normally");
+        await cleanup.WaitAsync(timeout);
+        try
+        {
+            await queued.WaitAsync(timeout);
+            throw new InvalidOperationException("Queued synthesis started after disposal was requested.");
+        }
+        catch (ObjectDisposedException) { }
+        Console.WriteLine("SAPI_DISPOSAL status=PASS");
     }
 
     private static void RunCoreTests()
