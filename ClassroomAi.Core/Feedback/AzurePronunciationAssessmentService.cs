@@ -147,26 +147,33 @@ namespace ClassroomAi.Core.Feedback
             using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 timeoutCts.CancelAfter(options.Timeout);
-                using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, options.ResolveEndpointUri()))
+                try
                 {
-                    httpRequest.Headers.Add("Ocp-Apim-Subscription-Key", options.SubscriptionKey);
-                    httpRequest.Headers.Add("Pronunciation-Assessment", assessmentHeader);
-                    httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    httpRequest.Content = new ByteArrayContent(wavBytes);
-                    httpRequest.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(
-                        $"audio/wav; codecs=audio/pcm; samplerate={request.Audio.SampleRate}");
-
-                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
-                        .ConfigureAwait(false);
-                    using (response)
+                    using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, options.ResolveEndpointUri()))
                     {
-                        string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        if (!response.IsSuccessStatusCode)
-                            throw new InvalidOperationException($"Azure pronunciation API returned HTTP {(int)response.StatusCode}.");
+                        httpRequest.Headers.Add("Ocp-Apim-Subscription-Key", options.SubscriptionKey);
+                        httpRequest.Headers.Add("Pronunciation-Assessment", assessmentHeader);
+                        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                        httpRequest.Content = new ByteArrayContent(wavBytes);
+                        httpRequest.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(
+                            $"audio/wav; codecs=audio/pcm; samplerate={request.Audio.SampleRate}");
 
-                        stopwatch.Stop();
-                        return ParseAzureResponse(request, body, stopwatch.Elapsed);
+                        HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
+                            .ConfigureAwait(false);
+                        using (response)
+                        {
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (!response.IsSuccessStatusCode)
+                                throw new InvalidOperationException($"Azure pronunciation API returned HTTP {(int)response.StatusCode}.");
+
+                            stopwatch.Stop();
+                            return ParseAzureResponse(request, body, stopwatch.Elapsed);
+                        }
                     }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Azure pronunciation API timed out after {options.Timeout.TotalSeconds:0.#} seconds.");
                 }
             }
         }

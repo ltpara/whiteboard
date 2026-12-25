@@ -584,6 +584,7 @@ namespace ClassroomAi.Wpf
             private CancellationTokenSource _activeBackgroundCts;
             private Timer _idleTimer;
             private DateTime _lastActivityUtc = DateTime.UtcNow;
+            private int _preemptBackgroundRequests;
 
             public WorkerChannel(
                 Func<string> argumentsFactory,
@@ -770,15 +771,24 @@ namespace ClassroomAi.Wpf
                 // If an interactive request (reply or translation) arrives while a disposable background
                 // task (e.g. ReplyHints) is running, gracefully cancel the background task so it yields
                 // the shared Gemma worker within ~100–300 ms without ever killing the process.
+                bool incrementedPreempt = false;
                 if (priority == TutorWorkPriority.Interactive)
                 {
-                    CancellationTokenSource bgCts;
-                    lock (_stateLock) bgCts = _activeBackgroundCts;
-                    try { bgCts?.Cancel(); }
-                    catch (ObjectDisposedException) { }
+                    Interlocked.Increment(ref _preemptBackgroundRequests);
+                    incrementedPreempt = true;
+                    CancelActiveBackgroundWork();
                 }
 
-                await _queue.EnterAsync((int)priority, token).ConfigureAwait(false);
+                try
+                {
+                    await _queue.EnterAsync((int)priority, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (incrementedPreempt)
+                        Interlocked.Decrement(ref _preemptBackgroundRequests);
+                }
+
                 CancellationTokenSource linkedBgCts = null;
                 try
                 {
@@ -791,7 +801,10 @@ namespace ClassroomAi.Wpf
                     {
                         linkedBgCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                         lock (_stateLock) _activeBackgroundCts = linkedBgCts;
+                        if (Volatile.Read(ref _preemptBackgroundRequests) > 0)
+                            linkedBgCts.Cancel();
                         effectiveToken = linkedBgCts.Token;
+                        effectiveToken.ThrowIfCancellationRequested();
                     }
 
                     return await Task.Run(() => Exchange(request, progress, effectiveToken), effectiveToken).ConfigureAwait(false);
@@ -812,12 +825,32 @@ namespace ClassroomAi.Wpf
                 }
             }
 
+            private void CancelActiveBackgroundWork()
+            {
+                CancellationTokenSource bgCts;
+                lock (_stateLock) bgCts = _activeBackgroundCts;
+                try { bgCts?.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+
             private JsonElement Exchange(object request, IProgress<string> progress, CancellationToken token)
             {
                 EnsureWorkerStarted();
                 Process worker = _worker;
                 int exchangeCompleted = 0;
                 Timer cancelKillTimer = null;
+                var cancelTimerLock = new object();
+                void CompleteExchangeAndStopCancelTimer()
+                {
+                    Timer timerToDispose;
+                    lock (cancelTimerLock)
+                    {
+                        Interlocked.Exchange(ref exchangeCompleted, 1);
+                        timerToDispose = cancelKillTimer;
+                        cancelKillTimer = null;
+                    }
+                    timerToDispose?.Dispose();
+                }
                 try
                 {
                     // System.Text.Json escapes non-ASCII input, including Chinese course titles.
@@ -830,17 +863,20 @@ namespace ClassroomAi.Wpf
                     using (token.Register(() =>
                     {
                         Acknowledge("cancel");
-                        if (Volatile.Read(ref exchangeCompleted) == 0)
+                        lock (cancelTimerLock)
                         {
-                            try
+                            if (Volatile.Read(ref exchangeCompleted) == 0 && cancelKillTimer == null)
                             {
-                                cancelKillTimer = new Timer(_ =>
+                                try
                                 {
-                                    if (Volatile.Read(ref exchangeCompleted) == 0)
-                                        ForceKillWorker(worker);
-                                }, null, _cancelKillTimeoutMs, Timeout.Infinite);
+                                    cancelKillTimer = new Timer(_ =>
+                                    {
+                                        if (Volatile.Read(ref exchangeCompleted) == 0)
+                                            ForceKillWorker(worker);
+                                    }, null, _cancelKillTimeoutMs, Timeout.Infinite);
+                                }
+                                catch { }
                             }
-                            catch { }
                         }
                     }))
                     {
@@ -869,6 +905,7 @@ namespace ClassroomAi.Wpf
                 }
                 catch (OperationCanceledException)
                 {
+                    CompleteExchangeAndStopCancelTimer();
                     bool exited = false;
                     try { exited = worker.HasExited; } catch { exited = true; }
                     if (exited) CloseWorker();
@@ -876,13 +913,13 @@ namespace ClassroomAi.Wpf
                 }
                 catch
                 {
+                    CompleteExchangeAndStopCancelTimer();
                     CloseWorker();
                     throw;
                 }
                 finally
                 {
-                    Interlocked.Exchange(ref exchangeCompleted, 1);
-                    cancelKillTimer?.Dispose();
+                    CompleteExchangeAndStopCancelTimer();
                 }
             }
 
@@ -894,6 +931,7 @@ namespace ClassroomAi.Wpf
                     if (!worker.HasExited)
                         worker.Kill();
                 }
+                catch (ObjectDisposedException) { }
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception) { }
             }
@@ -929,7 +967,16 @@ namespace ClassroomAi.Wpf
             public async Task CloseWorkerAsync()
             {
                 CancelIdleTimer();
-                await _queue.EnterAsync((int)TutorWorkPriority.Interactive, CancellationToken.None).ConfigureAwait(false);
+                Interlocked.Increment(ref _preemptBackgroundRequests);
+                CancelActiveBackgroundWork();
+                try
+                {
+                    await _queue.EnterAsync((int)TutorWorkPriority.Interactive, CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _preemptBackgroundRequests);
+                }
                 try { await Task.Run(CloseWorker).ConfigureAwait(false); }
                 finally { _queue.Release(); }
             }

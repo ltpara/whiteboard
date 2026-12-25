@@ -222,6 +222,12 @@ namespace Whiteboard.App
                 return new SolidRecognitionResult { IsRecognized = false };
             }
 
+            if (!AreRecognitionSourcesCurrent(sourcePage, matchedStrokes, sketchStrokes))
+            {
+                SolidBoxRecognizeOverlay.SetStatus("Source strokes changed during recognition. Please select them again.", isWarning: true);
+                return new SolidRecognitionResult { IsRecognized = false };
+            }
+
             if (unified == null || !unified.IsRecognized || unified.Best == null)
             {
                 SolidBoxRecognizeOverlay.SetStatus("未能识别为标准平面或立体图形，可补画几笔或扩大框选区域重试", isWarning: true);
@@ -288,6 +294,32 @@ namespace Whiteboard.App
                 });
             }
             return compatResult;
+        }
+
+        private static bool AreRecognitionSourcesCurrent(BoardPage page,
+            IReadOnlyList<BoardStroke> sourceStrokes, IReadOnlyList<SketchStroke2D> capturedStrokes)
+        {
+            if (page?.Strokes == null || sourceStrokes == null || capturedStrokes == null)
+                return false;
+            foreach (BoardStroke stroke in sourceStrokes)
+                if (stroke == null || !page.Strokes.Any(current => ReferenceEquals(current, stroke)))
+                    return false;
+
+            List<BoardStroke> currentDrawableStrokes = sourceStrokes
+                .Where(stroke => stroke.Points != null && stroke.Points.Count >= 2)
+                .ToList();
+            if (currentDrawableStrokes.Count != capturedStrokes.Count) return false;
+            for (int strokeIndex = 0; strokeIndex < currentDrawableStrokes.Count; strokeIndex++)
+            {
+                List<BoardStrokePoint> currentPoints = currentDrawableStrokes[strokeIndex].Points;
+                List<Vec2> capturedPoints = capturedStrokes[strokeIndex]?.Points;
+                if (capturedPoints == null || currentPoints.Count != capturedPoints.Count) return false;
+                for (int pointIndex = 0; pointIndex < currentPoints.Count; pointIndex++)
+                    if (currentPoints[pointIndex].X != capturedPoints[pointIndex].X ||
+                        currentPoints[pointIndex].Y != capturedPoints[pointIndex].Y)
+                        return false;
+            }
+            return true;
         }
 
         private BoardElement BuildElementFromUnifiedCandidate(

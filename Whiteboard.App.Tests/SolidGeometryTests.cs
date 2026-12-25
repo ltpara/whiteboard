@@ -19,6 +19,30 @@ namespace Whiteboard.App.Tests
 {
     internal static partial class Program
     {
+        private static void BoxRecognitionRejectsChangedSourceStrokes()
+        {
+            BoardPage page = BoardDocument.CreateNew("box recognition source validation").Pages[0];
+            BoardStroke source = BoardStroke.Create("#FF2563EB", 3);
+            source.Points.Add(new BoardStrokePoint { X = 10, Y = 12 });
+            source.Points.Add(new BoardStrokePoint { X = 32, Y = 44 });
+            page.Strokes.Add(source);
+            var captured = new[]
+            {
+                new SketchStroke2D(source.Points.Select(point => new Vec2(point.X, point.Y)))
+            };
+            var validator = typeof(MainWindow).GetMethod("AreRecognitionSourcesCurrent",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert(validator != null, "The box-recognition source validator is missing.");
+
+            bool IsCurrent() => (bool)validator.Invoke(null, new object[] { page, new[] { source }, captured });
+            Assert(IsCurrent(), "Unchanged recognition source strokes were rejected.");
+            source.Points[0].X += 1;
+            Assert(!IsCurrent(), "A changed recognition source stroke was accepted.");
+            source.Points[0].X -= 1;
+            page.Strokes.Remove(source);
+            Assert(!IsCurrent(), "A removed recognition source stroke was accepted.");
+        }
+
         private static void SolidGeometryObjectsEditCopyRenderAndUndo()
         {
             var document = BoardDocument.CreateNew("立体几何交互验收");

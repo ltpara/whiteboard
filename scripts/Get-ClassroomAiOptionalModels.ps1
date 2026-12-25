@@ -212,10 +212,25 @@ $licenseDirectory = Join-Path $stagedModels "licenses"
 New-Item -ItemType Directory -Path $enDirectory,$zhDirectory,$alignmentDirectory,$tutorDirectory,$extractDirectory,$licenseDirectory -Force | Out-Null
 $backupName = $modelLeafName + ".backup-" + [Guid]::NewGuid().ToString("N")
 $backupDirectory = Join-Path $modelParentDirectory $backupName
-$backupCreated = $false
-$modelInstalled = $false
+$managedSubdirs = @("ASR\en", "ASR\zh", "Alignment", "Tutor", "licenses")
+$installedSubdirs = [System.Collections.Generic.List[string]]::new()
+$backedUpSubdirs = [System.Collections.Generic.List[string]]::new()
 $installedPackagePaths = [System.Collections.Generic.List[string]]::new()
 $backedUpPackagePaths = [System.Collections.Generic.List[string]]::new()
+$rollbackSucceeded = $true
+
+function Resolve-BundledLicensePath([string]$LicenseFileName) {
+    $candidates = @(
+        (Join-Path $PSScriptRoot ("licenses\" + $LicenseFileName)),
+        (Join-Path $repositoryRoot ("ClassroomAi.Onnx\Resources\licenses\" + $LicenseFileName))
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+            return $candidate
+        }
+    }
+    throw "未找到许可证文件 $LicenseFileName，请确认 ModelScripts\licenses 或源码许可证目录完整。"
+}
 
 try {
     $enZip = Get-VerifiedAsset $assets[0]; $zhZip = Get-VerifiedAsset $assets[1]
@@ -233,8 +248,8 @@ try {
     $mfaDirectory = Join-Path $extractDirectory "english-mfa-v3.1.0"
     Get-ChildItem -LiteralPath $mfaDirectory -File | Where-Object { $_.Name -ne "en.wav" } | Copy-Item -Destination $alignmentDirectory
     Copy-Item -LiteralPath $tutorModel -Destination (Join-Path $tutorDirectory $assets[3].Name)
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\Apache-2.0.txt") -Destination $licenseDirectory
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot "ClassroomAi.Onnx\Resources\licenses\CC-BY-4.0.txt") -Destination $licenseDirectory
+    Copy-Item -LiteralPath (Resolve-BundledLicensePath "Apache-2.0.txt") -Destination $licenseDirectory
+    Copy-Item -LiteralPath (Resolve-BundledLicensePath "CC-BY-4.0.txt") -Destination $licenseDirectory
     @'
 # Offline speech recognition model notices
 
@@ -270,9 +285,21 @@ Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/englis
     Write-Package $stagedModels (Join-Path $packageWorkspace $packageOutputNames[1]) @("Tutor/") @("licenses/Apache-2.0.txt", "licenses/TUTOR-NOTICE.md")
     Write-Package $stagedModels (Join-Path $packageWorkspace $packageOutputNames[2]) @("Alignment/") @("licenses/CC-BY-4.0.txt", "licenses/ALIGNMENT-NOTICE.md")
 
-    if (Test-Path -LiteralPath $ModelDirectory -PathType Container) { Move-Item -LiteralPath $ModelDirectory -Destination $backupDirectory; $backupCreated = $true }
-    Move-Item -LiteralPath $stagedModels -Destination $ModelDirectory
-    $modelInstalled = $true
+    New-Item -ItemType Directory -Path $ModelDirectory -Force | Out-Null
+    foreach ($relSubdir in $managedSubdirs) {
+        $targetSubdir = Join-Path $ModelDirectory $relSubdir
+        $stagedSubdir = Join-Path $stagedModels $relSubdir
+        $targetParent = Split-Path -Parent $targetSubdir
+        New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+        if (Test-Path -LiteralPath $targetSubdir -PathType Container) {
+            $backupSubdir = Join-Path $backupDirectory $relSubdir
+            New-Item -ItemType Directory -Path (Split-Path -Parent $backupSubdir) -Force | Out-Null
+            Move-Item -LiteralPath $targetSubdir -Destination $backupSubdir
+            $backedUpSubdirs.Add($relSubdir)
+        }
+        Move-Item -LiteralPath $stagedSubdir -Destination $targetSubdir
+        $installedSubdirs.Add($relSubdir)
+    }
     Test-Manifest (Join-Path $ModelDirectory "ASR\en"); Test-Manifest (Join-Path $ModelDirectory "ASR\zh")
     Test-Manifest (Join-Path $ModelDirectory "Alignment"); Test-Manifest (Join-Path $ModelDirectory "Tutor")
 
@@ -292,12 +319,12 @@ Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/englis
         $installedPackagePaths.Add($packageDestination)
     }
 
-    if ($backupCreated) {
+    if ($backedUpSubdirs.Count -gt 0 -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
         $prefix = [System.IO.Path]::GetFullPath((Split-Path -Parent $ModelDirectory)).TrimEnd('\') + '\'
         if (-not [System.IO.Path]::GetFullPath($backupDirectory).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型备份目录超出预期范围。" }
         try {
             Remove-Item -LiteralPath $backupDirectory -Recurse -Force
-            $backupCreated = $false
+            $backedUpSubdirs.Clear()
         }
         catch {
             Write-Warning "新模型已校验并启用，但旧模型备份未能删除：$backupDirectory"
@@ -305,25 +332,81 @@ Source: https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models/englis
     }
 }
 catch {
+    $rollbackSucceeded = $true
     foreach ($packagePath in $installedPackagePaths) {
-        if (Test-Path -LiteralPath $packagePath -PathType Leaf) {
-            Remove-Item -LiteralPath $packagePath -Force
+        try {
+            if (Test-Path -LiteralPath $packagePath -PathType Leaf) {
+                Remove-Item -LiteralPath $packagePath -Force
+            }
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法移除本次安装的模型包 $packagePath：$($_.Exception.Message)"
         }
     }
     foreach ($packageBackup in $backedUpPackagePaths) {
-        $packageName = Split-Path -Leaf $packageBackup
-        $packageDestination = Join-Path $PackageDirectory $packageName
-        if (-not (Test-Path -LiteralPath $packageDestination)) {
-            Move-Item -LiteralPath $packageBackup -Destination $packageDestination
+        try {
+            $packageName = Split-Path -Leaf $packageBackup
+            $packageDestination = Join-Path $PackageDirectory $packageName
+            if ((Test-Path -LiteralPath $packageBackup -PathType Leaf) -and
+                -not (Test-Path -LiteralPath $packageDestination)) {
+                Move-Item -LiteralPath $packageBackup -Destination $packageDestination
+            }
+            elseif (Test-Path -LiteralPath $packageBackup -PathType Leaf) {
+                throw "旧模型包目标位置已被占用：$packageDestination"
+            }
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法恢复模型包备份 $packageBackup：$($_.Exception.Message)"
         }
     }
-    if ($modelInstalled -and (Test-Path -LiteralPath $ModelDirectory -PathType Container)) {
-        Remove-Item -LiteralPath $ModelDirectory -Recurse -Force
-        $modelInstalled = $false
+    foreach ($relSubdir in $installedSubdirs) {
+        try {
+            $targetSubdir = Join-Path $ModelDirectory $relSubdir
+            if (Test-Path -LiteralPath $targetSubdir -PathType Container) {
+                Remove-Item -LiteralPath $targetSubdir -Recurse -Force
+            }
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法移除本次安装的模型目录 $(Join-Path $ModelDirectory $relSubdir)：$($_.Exception.Message)"
+        }
     }
-    if ($backupCreated -and (Test-Path -LiteralPath $backupDirectory -PathType Container)) {
-        Move-Item -LiteralPath $backupDirectory -Destination $ModelDirectory
-        $backupCreated = $false
+    foreach ($relSubdir in $backedUpSubdirs) {
+        try {
+            $backupSubdir = Join-Path $backupDirectory $relSubdir
+            $targetSubdir = Join-Path $ModelDirectory $relSubdir
+            if (Test-Path -LiteralPath $backupSubdir -PathType Container) {
+                if (Test-Path -LiteralPath $targetSubdir) {
+                    throw "旧模型目录目标位置仍存在：$targetSubdir"
+                }
+                New-Item -ItemType Directory -Path (Split-Path -Parent $targetSubdir) -Force | Out-Null
+                Move-Item -LiteralPath $backupSubdir -Destination $targetSubdir
+            }
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法恢复模型目录备份 $(Join-Path $backupDirectory $relSubdir)：$($_.Exception.Message)"
+        }
+    }
+    if (Test-Path -LiteralPath $backupDirectory -PathType Container) {
+        try {
+            $backupPrefix = [System.IO.Path]::GetFullPath($modelParentDirectory).TrimEnd('\') + '\'
+            $backupFullPath = [System.IO.Path]::GetFullPath($backupDirectory)
+            if (-not $backupFullPath.StartsWith($backupPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "模型备份目录超出预期范围：$backupFullPath"
+            }
+            if ($rollbackSucceeded) {
+                Remove-Item -LiteralPath $backupFullPath -Recurse -Force
+            }
+            else {
+                Write-Warning "回滚未完全成功，保留模型备份以便恢复：$backupFullPath"
+            }
+        }
+        catch {
+            Write-Warning "无法安全清理模型备份目录 $backupDirectory：$($_.Exception.Message)"
+        }
     }
     throw
 }
@@ -333,7 +416,10 @@ finally {
         if (-not [System.IO.Path]::GetFullPath($workspace).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型临时目录超出预期范围。" }
         Remove-Item -LiteralPath $workspace -Recurse -Force
     }
-    if (Test-Path -LiteralPath $packageWorkspace -PathType Container) {
+    if ((Test-Path -LiteralPath $packageWorkspace -PathType Container) -and (-not $rollbackSucceeded)) {
+        Write-Warning "模型包回滚未完全成功，保留暂存备份供手动恢复：$packageWorkspace"
+    }
+    elseif (Test-Path -LiteralPath $packageWorkspace -PathType Container) {
         $prefix = [System.IO.Path]::GetFullPath((Split-Path -Parent $packageWorkspace)).TrimEnd('\') + '\'
         if (-not [System.IO.Path]::GetFullPath($packageWorkspace).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "模型扩展包暂存目录超出预期范围。" }
         Remove-Item -LiteralPath $packageWorkspace -Recurse -Force

@@ -139,7 +139,7 @@ namespace ClassroomAi.Onnx
             lock (_disposeLock)
             {
                 if (_disposeTask != null) return _disposeTask;
-                _disposeTask = DisposeCoreAsync();
+                _disposeTask = Task.Run(DisposeCoreAsync);
                 return _disposeTask;
             }
         }
@@ -497,7 +497,6 @@ namespace ClassroomAi.Onnx
 
         private async Task DisposeCoreAsync()
         {
-            await Task.Yield();
             await _workQueue.WaitAsync().ConfigureAwait(false);
             try
             {

@@ -243,8 +243,12 @@ namespace TeachingBoard.Host
                 return;
             }
             Point current = e.GetPosition(canvas);
-            double nextLeft = Math.Max(0, _startLeft + (current.X - _dragStartOnCanvas.X));
-            double nextTop = Math.Max(56, _startTop + (current.Y - _dragStartOnCanvas.Y));
+            double canvasW = Math.Max(320, canvas.ActualWidth);
+            double canvasH = Math.Max(240, canvas.ActualHeight);
+            double maxLeft = Math.Max(0, canvasW - 120);
+            double maxTop = Math.Max(56, canvasH - 80);
+            double nextLeft = Math.Max(0, Math.Min(maxLeft, _startLeft + (current.X - _dragStartOnCanvas.X)));
+            double nextTop = Math.Max(56, Math.Min(maxTop, _startTop + (current.Y - _dragStartOnCanvas.Y)));
             Canvas.SetLeft(this, nextLeft);
             Canvas.SetTop(this, nextTop);
         }

@@ -95,6 +95,19 @@ namespace SolidGeometry.Core.Tests
             var badColor = state.Clone();
             badColor.BaseColorHex = "red";
             AssertThrows<InvalidOperationException>(badColor.Validate, "Accepted non-hex color.");
+
+            var largeQuaternion = SolidGeometryState.CreateDefault(SolidGeometryKind.Cube);
+            largeQuaternion.OrientationQuaternion = new[] { 1e308, 1e308, 1e308, 1e308 };
+            largeQuaternion.Validate();
+            Quat normalized = largeQuaternion.GetEffectiveOrientation();
+            Vec3 rotated = normalized.Rotate(Vec3.UnitX);
+            Assert(Math.Abs(normalized.W - 0.5) < 1e-12 && Math.Abs(normalized.X - 0.5) < 1e-12 &&
+                Math.Abs(normalized.Y - 0.5) < 1e-12 && Math.Abs(normalized.Z - 0.5) < 1e-12 &&
+                Vec3.Distance(rotated, Vec3.UnitY) < 1e-12,
+                "Large finite quaternion components overflowed during normalization.");
+            SolidGeometryState largeQuaternionRestored = SolidGeometryState.FromJson(largeQuaternion.ToJson());
+            Assert(Vec3.Distance(largeQuaternionRestored.GetEffectiveOrientation().Rotate(Vec3.UnitX), Vec3.UnitY) < 1e-12,
+                "Large finite quaternion orientation was lost after JSON round-trip.");
         }
 
         private static void AllElevenCubeNetsUnfoldCoplanarAndNonOverlapping()

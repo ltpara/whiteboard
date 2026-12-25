@@ -200,9 +200,13 @@ namespace Whiteboard.App
             string preset = (string)item.Tag;
             ApplySelectedRichStyle(run =>
             {
+                if (preset == "None")
+                {
+                    run.Effects = null;
+                    return;
+                }
                 var fx = new BoardTextEffects();
                 run.Effects = fx;
-                if (preset == "None") return;
                 if (preset.Contains("Shadow"))
                 {
                     bool first = preset == "BlueShadow0";

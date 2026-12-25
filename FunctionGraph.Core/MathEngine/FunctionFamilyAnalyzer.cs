@@ -599,19 +599,21 @@ namespace FunctionGraph.Core.MathEngine
                     (prev == '\0' || prev == '+' || prev == '-' || prev == '('))
                 {
                     if (Math.Abs(val - 1.0) < 1e-6 && next != '*') return string.Empty;
-                    if (Math.Abs(val + 1.0) < 1e-6 && next != '*') return "-";
+                    if (Math.Abs(val + 1.0) < 1e-6 && next != '*' && (prev == '\0' || prev == '(')) return "-";
                 }
 
-                bool needsParens = val < 0 && (prev == '^' || prev == '*' || prev == '/' || prev == '+' || prev == '-');
+                bool needsParens = val < 0 &&
+                    (prev == '^' || prev == '*' || prev == '/' || prev == '+' || prev == '-' || next == '^');
                 return needsParens ? "(" + numText + ")" : numText;
             });
 
             // Clean up "+ (-n)" -> "- n", "- (-n)" -> "+ n", "1*x" -> "x"
-            substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)", "- $1");
-            substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)])\s*-\s*\(-(\d+(?:\.\d+)?)\)", " + $1");
-            substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-\s*\(-(\d+(?:\.\d+)?)\)", "$1");
-            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*1\s*\*\s*(?=[A-Za-z(])", string.Empty);
-            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
+            // Preserve parentheses when the negative number is the base of an exponent such as (-2)^2.
+            substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "- $1");
+            substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", " + $1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "$1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])(\s*)1\s*(?:\*\s*)?(?=[A-Za-z(])", "$1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
             return substituted;
         }
 

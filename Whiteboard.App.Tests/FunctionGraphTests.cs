@@ -470,6 +470,48 @@ namespace Whiteboard.App.Tests
             renderedText = string.Concat(tb.Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text));
             Assert(renderedText == "y = e−x", "MathPrintedFormulaView failed parenthesized exponent for e^(−x): " + renderedText);
 
+            formulaView.Formula = "y = x^sin(x)";
+            var exponentRuns = tb.Inlines.OfType<System.Windows.Documents.Run>().ToArray();
+            renderedText = string.Concat(exponentRuns.Select(r => r.Text));
+            var functionExponentRun = exponentRuns.SingleOrDefault(r => r.Text == "sin(x)");
+            Assert(renderedText == "y = xsin(x)" && functionExponentRun != null &&
+                   functionExponentRun.BaselineAlignment == BaselineAlignment.Superscript &&
+                   functionExponentRun.FontSize < formulaView.FormulaFontSize,
+                "MathPrintedFormulaView did not render the complete function call as a raised, smaller exponent: " + renderedText);
+
+            formulaView.Formula = "y = e^−(x + 1)";
+            var signedParenRuns = tb.Inlines.OfType<System.Windows.Documents.Run>().ToArray();
+            renderedText = string.Concat(signedParenRuns.Select(r => r.Text));
+            var signedParenExpRun = signedParenRuns.SingleOrDefault(r => r.Text == "−(x + 1)");
+            Assert(renderedText == "y = e−(x + 1)" && signedParenExpRun != null &&
+                   signedParenExpRun.BaselineAlignment == BaselineAlignment.Superscript &&
+                   signedParenExpRun.FontSize < formulaView.FormulaFontSize,
+                "MathPrintedFormulaView did not render the full signed parenthesized exponent as superscript: " + renderedText);
+
+            var negBaseSumCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x + a^2");
+            negBaseSumCurve.SetParam("a", -2);
+            string negBaseSumFormatted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(negBaseSumCurve);
+            Assert(negBaseSumFormatted == "y = x + (−2)²",
+                "General parameter formatting dropped parentheses before exponent in x + a^2: " + negBaseSumFormatted);
+
+            var negBasePowCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = a^x");
+            negBasePowCurve.SetParam("a", -2);
+            string negBasePowFormatted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(negBasePowCurve);
+            Assert(negBasePowFormatted == "y = (−2)^x",
+                "General parameter formatting dropped parentheses for negative base in a^x: " + negBasePowFormatted);
+
+            var negUnitSubCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x - a(x+1)");
+            negUnitSubCurve.SetParam("a", -1);
+            string negUnitSubFormatted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(negUnitSubCurve);
+            Assert(negUnitSubFormatted == "y = x + (x + 1)",
+                "General parameter formatting emitted malformed double signs in x - a(x+1): " + negUnitSubFormatted);
+
+            var negUnitAddCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x + a(x+1)");
+            negUnitAddCurve.SetParam("a", -1);
+            string negUnitAddFormatted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(negUnitAddCurve);
+            Assert(negUnitAddFormatted == "y = x − (x + 1)",
+                "General parameter formatting emitted malformed double signs in x + a(x+1): " + negUnitAddFormatted);
+
             // Reload trig curve for subsequent whiteboard insertion checks
             ws.LoadFormula("y = 3sin(x + pi/2) + 1", autoPlot: true);
 

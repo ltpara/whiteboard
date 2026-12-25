@@ -26,9 +26,12 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
+import math
 import os
 import pathlib
+import shutil
 import time
 from typing import Dict, List, Optional
 
@@ -275,6 +278,8 @@ class SelectiveLmHeadTrainer(Trainer):
         metric_key_prefix="eval",
     ):
         """Report validation loss as total token CE divided by total valid labels."""
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         self._eval_token_loss_sum = torch.zeros((), dtype=torch.float64, device=self.args.device)
         self._eval_token_count = torch.zeros((), dtype=torch.float64, device=self.args.device)
         self._eval_seen_labels = False
@@ -299,6 +304,11 @@ class SelectiveLmHeadTrainer(Trainer):
             return output
         finally:
             self._collecting_eval_token_loss = False
+            self._eval_token_loss_sum = None
+            self._eval_token_count = None
+            if torch.cuda.is_available():
+                gc.collect()
+                torch.cuda.empty_cache()
 
     def _record_eval_token_stats(self, per_example_loss_sum, per_example_token_count):
         gathered_stats = self.accelerator.gather_for_metrics(
@@ -390,6 +400,124 @@ def build_lora_config(rank: int, alpha: int, dropout: float) -> LoraConfig:
     )
 
 
+class BestAdapterTrackerCallback(TrainerCallback):
+    """Persists the lowest-eval_loss LoRA adapter outside save_total_limit rotation across resumed sessions."""
+
+    def __init__(self, best_adapter_dir: pathlib.Path, state_file: pathlib.Path, tokenizer, stage_name: str,
+                 resume: bool = False):
+        self.best_adapter_dir = best_adapter_dir
+        self.state_file = state_file
+        self.tokenizer = tokenizer
+        self.stage_name = stage_name
+        self.best_eval_loss: Optional[float] = None
+        self.best_step: int = -1
+        if resume and best_adapter_dir.is_dir() and (best_adapter_dir / "adapter_config.json").is_file() and state_file.exists():
+            try:
+                saved = json.loads(state_file.read_text(encoding="utf-8"))
+                val = saved.get("best_eval_loss")
+                if isinstance(val, (int, float)) and math.isfinite(float(val)):
+                    self.best_eval_loss = float(val)
+                step = saved.get("best_step")
+                if isinstance(step, int):
+                    self.best_step = step
+            except Exception:
+                pass
+
+    def on_evaluate(self, args, state, control, metrics=None, model=None, **kwargs):
+        if model is None or not isinstance(metrics, dict):
+            return control
+        eval_loss = metrics.get("eval_loss")
+        try:
+            eval_loss_value = float(eval_loss)
+        except (TypeError, ValueError):
+            return control
+        if not math.isfinite(eval_loss_value):
+            return control
+        if self.best_eval_loss is None or eval_loss_value < self.best_eval_loss:
+            candidate_step = int(state.global_step)
+            tmp_dir = self.best_adapter_dir.with_name(self.best_adapter_dir.name + ".tmp")
+            backup_dir = self.best_adapter_dir.with_name(self.best_adapter_dir.name + ".backup")
+            tmp_state_file = self.state_file.with_name(self.state_file.name + ".tmp")
+            if tmp_dir.exists():
+                shutil.rmtree(tmp_dir)
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            had_previous_adapter = self.best_adapter_dir.exists()
+            try:
+                model.save_pretrained(str(tmp_dir))
+                self.tokenizer.save_pretrained(str(tmp_dir))
+                tmp_state_file.write_text(
+                    json.dumps({"best_eval_loss": eval_loss_value, "best_step": candidate_step}, indent=2),
+                    encoding="utf-8",
+                )
+                if had_previous_adapter:
+                    self.best_adapter_dir.rename(backup_dir)
+                try:
+                    tmp_dir.rename(self.best_adapter_dir)
+                    os.replace(str(tmp_state_file), str(self.state_file))
+                except Exception:
+                    if self.best_adapter_dir.exists():
+                        shutil.rmtree(self.best_adapter_dir)
+                    if had_previous_adapter and backup_dir.exists():
+                        backup_dir.rename(self.best_adapter_dir)
+                    raise
+                self.best_eval_loss = eval_loss_value
+                self.best_step = candidate_step
+                if backup_dir.exists():
+                    try:
+                        shutil.rmtree(backup_dir)
+                    except OSError as cleanup_error:
+                        print(f"[{self.stage_name}] Could not remove previous best adapter backup: {cleanup_error}", flush=True)
+            finally:
+                if tmp_dir.exists():
+                    shutil.rmtree(tmp_dir)
+                if tmp_state_file.exists():
+                    tmp_state_file.unlink()
+            print(
+                f"[{self.stage_name}] Saved new best adapter at step {self.best_step} "
+                f"(eval_loss={self.best_eval_loss:.4f}) -> {self.best_adapter_dir}",
+                flush=True,
+            )
+        return control
+
+
+class CudaCacheHygieneCallback(TrainerCallback):
+    """Keeps frozen multimodal/PLE tables off GPU after accelerator.prepare() and periodically flushes CUDA cache."""
+
+    def __init__(self, every_n_steps: int = 50):
+        self.every_n_steps = max(1, every_n_steps)
+
+    @staticmethod
+    def _flush() -> None:
+        if torch.cuda.is_available():
+            gc.collect()
+            torch.cuda.empty_cache()
+
+    def on_train_begin(self, args, state, control, model=None, **kwargs):
+        if model is not None:
+            offload_unused_and_ple(model)
+        self._flush()
+        if torch.cuda.is_available():
+            a = torch.cuda.memory_allocated() / 1024**3
+            r = torch.cuda.memory_reserved() / 1024**3
+            print(f"[CudaHygiene] Post-prepare offload complete: alloc={a:.2f} GB, reserved={r:.2f} GB", flush=True)
+        return control
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step > 0 and state.global_step % self.every_n_steps == 0:
+            self._flush()
+        return control
+
+    def on_evaluate(self, args, state, control, **kwargs):
+        self._flush()
+        return control
+
+    def on_save(self, args, state, control, **kwargs):
+        self._flush()
+        return control
+
+
 class WallClockStopCallback(TrainerCallback):
     """Gracefully saves a checkpoint and stops training once the wall-clock budget expires."""
 
@@ -457,10 +585,24 @@ def run_stage(
     )
     stage_out_dir.mkdir(parents=True, exist_ok=True)
     final_adapter = stage_out_dir / "final_adapter"
+    best_adapter_dir = stage_out_dir / "best_adapter"
+    best_state_file = stage_out_dir / "best_adapter_state.json"
 
     if resume and final_adapter.exists() and not smoke:
         print(f"[{stage_name}] Already completed ({final_adapter} exists); skipping stage.", flush=True)
         return final_adapter, True
+
+    if not resume:
+        for stale_path in (
+            best_adapter_dir,
+            best_adapter_dir.with_name(best_adapter_dir.name + ".tmp"),
+            best_adapter_dir.with_name(best_adapter_dir.name + ".backup"),
+        ):
+            if stale_path.is_dir():
+                shutil.rmtree(stale_path)
+        for stale_state in (best_state_file, best_state_file.with_name(best_state_file.name + ".tmp")):
+            if stale_state.exists():
+                stale_state.unlink()
 
     latest_ckpt = _latest_checkpoint_dir(stage_out_dir) if resume else None
     if resume and latest_ckpt is not None:
@@ -534,7 +676,10 @@ def run_stage(
         seed=20261222,
     )
 
-    callbacks: List[TrainerCallback] = []
+    callbacks: List[TrainerCallback] = [CudaCacheHygieneCallback(every_n_steps=50)]
+    best_adapter_cb = BestAdapterTrackerCallback(
+        best_adapter_dir, best_state_file, tokenizer, stage_name, resume=resume)
+    callbacks.append(best_adapter_cb)
     wall_clock_cb: Optional[WallClockStopCallback] = None
     if max_hours > 0:
         wall_clock_cb = WallClockStopCallback(time.monotonic() + max_hours * 3600.0)
@@ -577,8 +722,33 @@ def run_stage(
         return None, False
 
     eval_metrics = trainer.evaluate()
-    trainer.model.save_pretrained(str(final_adapter))
-    tokenizer.save_pretrained(str(final_adapter))
+    final_eval_loss = eval_metrics.get("eval_loss") if isinstance(eval_metrics, dict) else None
+    used_best_adapter = False
+    try:
+        final_eval_loss_value = float(final_eval_loss)
+    except (TypeError, ValueError):
+        final_eval_loss_value = float("nan")
+    if (
+        best_adapter_dir.is_dir()
+        and (best_adapter_dir / "adapter_config.json").is_file()
+        and best_adapter_cb.best_eval_loss is not None
+        and math.isfinite(best_adapter_cb.best_eval_loss)
+        and math.isfinite(final_eval_loss_value)
+        and best_adapter_cb.best_eval_loss < final_eval_loss_value
+    ):
+        print(
+            f"[{stage_name}] Exporting best adapter from step {best_adapter_cb.best_step} "
+            f"(eval_loss={best_adapter_cb.best_eval_loss:.4f} vs final={final_eval_loss})",
+            flush=True,
+        )
+        if final_adapter.exists():
+            shutil.rmtree(final_adapter)
+        shutil.copytree(best_adapter_dir, final_adapter)
+        used_best_adapter = True
+    else:
+        trainer.model.save_pretrained(str(final_adapter))
+        tokenizer.save_pretrained(str(final_adapter))
+
     pause_file = stage_out_dir / "pause_state.json"
     if pause_file.exists():
         pause_file.unlink()
@@ -590,10 +760,15 @@ def run_stage(
         "peak_vram_gb": peak_vram,
         "train_metrics": train_result.metrics,
         "eval_metrics": eval_metrics,
+        "best_eval_loss": best_adapter_cb.best_eval_loss,
+        "best_step": best_adapter_cb.best_step,
+        "exported_best_adapter": used_best_adapter,
         "adapter_path": str(final_adapter),
     }
     (stage_out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"[{stage_name}] DONE in {elapsed/60:.1f} min | peak VRAM={peak_vram} GB | eval_loss={eval_metrics.get('eval_loss'):.4f}", flush=True)
+    reported_loss = best_adapter_cb.best_eval_loss if used_best_adapter else final_eval_loss
+    eval_loss_str = f"{reported_loss:.4f}" if isinstance(reported_loss, (int, float)) else "N/A"
+    print(f"[{stage_name}] DONE in {elapsed/60:.1f} min | peak VRAM={peak_vram} GB | eval_loss={eval_loss_str}", flush=True)
     return final_adapter, True
 
 

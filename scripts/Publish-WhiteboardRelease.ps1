@@ -32,11 +32,22 @@ foreach ($nativeOutput in @($binDir, (Join-Path $binDir "TutorHost"),
     & (Join-Path $PSScriptRoot "Copy-MsvcAppLocalRuntime.ps1") -AppOutputDirectory $nativeOutput
 }
 
-$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
-if ($OutputDirectory -eq [IO.Path]::GetPathRoot($OutputDirectory) -or
-    $OutputDirectory -eq [IO.Path]::GetFullPath($repoRoot) -or
-    $OutputDirectory -eq [IO.Path]::GetFullPath($binDir) -or
-    [IO.Path]::GetFullPath($repoRoot).StartsWith($OutputDirectory.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+$OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\', '/')
+$outputRoot = [IO.Path]::GetPathRoot($OutputDirectory).TrimEnd('\', '/')
+$normalizedRepoRoot = [IO.Path]::GetFullPath($repoRoot).TrimEnd('\', '/')
+$normalizedBinDir = [IO.Path]::GetFullPath($binDir).TrimEnd('\', '/')
+$normalizedDefaultOutputDirectory = [IO.Path]::GetFullPath(
+    (Join-Path $repoRoot "dist\Whiteboard-$Configuration-x64")).TrimEnd('\', '/')
+if ([string]::IsNullOrWhiteSpace($OutputDirectory) -or
+    $OutputDirectory -ieq $outputRoot -or
+    $OutputDirectory -ieq $normalizedRepoRoot -or
+    $OutputDirectory -ieq $normalizedBinDir -or
+    ($OutputDirectory.StartsWith($normalizedRepoRoot + '\', [StringComparison]::OrdinalIgnoreCase) -and
+        $OutputDirectory -ine $normalizedDefaultOutputDirectory) -or
+    $normalizedRepoRoot.StartsWith($OutputDirectory + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $normalizedBinDir.StartsWith($OutputDirectory + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    $OutputDirectory.StartsWith($normalizedBinDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw "发布输出目录不能覆盖源码目录、构建目录或磁盘根目录。"
 }
 if (Test-Path -LiteralPath $OutputDirectory) {
@@ -56,14 +67,26 @@ New-Item -ItemType Directory -Path $deployScriptsDir -Force | Out-Null
 $scriptFiles = @(
     "Get-PronunciationScorerModel.ps1",
     "Get-KokoroTtsModel.ps1",
+    "Get-KokoroZhTtsModel.ps1",
     "Get-SenseVoiceAsrModel.ps1",
-    "Get-VoskAsrModel.ps1",
-    "Get-ClassroomAiOptionalModels.ps1"
+    "Get-ClassroomAiOptionalModels.ps1",
+    "Install-ClassroomAiOptionalModelPackage.ps1"
 )
 foreach ($sf in $scriptFiles) {
     $srcScript = Join-Path $PSScriptRoot $sf
     if (Test-Path $srcScript) {
         Copy-Item -Path $srcScript -Destination (Join-Path $deployScriptsDir $sf) -Force
+    }
+}
+$deployLicensesDir = Join-Path $deployScriptsDir "licenses"
+$repoLicensesDir = Join-Path $repoRoot "ClassroomAi.Onnx\Resources\licenses"
+if (Test-Path -LiteralPath $repoLicensesDir -PathType Container) {
+    New-Item -ItemType Directory -Path $deployLicensesDir -Force | Out-Null
+    foreach ($licenseName in @("Apache-2.0.txt", "CC-BY-4.0.txt")) {
+        $srcLicense = Join-Path $repoLicensesDir $licenseName
+        if (Test-Path -LiteralPath $srcLicense -PathType Leaf) {
+            Copy-Item -LiteralPath $srcLicense -Destination (Join-Path $deployLicensesDir $licenseName) -Force
+        }
     }
 }
 

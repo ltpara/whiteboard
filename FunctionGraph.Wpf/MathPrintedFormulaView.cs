@@ -163,11 +163,32 @@ namespace FunctionGraph.Wpf
                         int start = i;
                         if (formula[i] == '-' || formula[i] == '−' || formula[i] == '+')
                             i++;
-                        int numStart = i;
-                        while (i < formula.Length && (char.IsDigit(formula[i]) || formula[i] == '.'))
-                            i++;
-                        if (i == numStart && i < formula.Length)
-                            i++; // Single variable/symbol exponent such as 2^x or e^-x
+                        if (i < formula.Length && formula[i] == '(')
+                        {
+                            int closeIdx = FindMatchingCloseParen(formula, i);
+                            i = closeIdx > i ? closeIdx + 1 : i + 1;
+                        }
+                        else
+                        {
+                            int functionLength = MatchUprightFunctionLength(formula, i);
+                            int functionOpenParen = i + functionLength;
+                            int functionCloseParen = functionLength > 0 && functionOpenParen < formula.Length &&
+                                                     formula[functionOpenParen] == '('
+                                ? FindMatchingCloseParen(formula, functionOpenParen)
+                                : -1;
+                            if (functionCloseParen > functionOpenParen)
+                            {
+                                i = functionCloseParen + 1;
+                            }
+                            else
+                            {
+                                int numStart = i;
+                                while (i < formula.Length && (char.IsDigit(formula[i]) || formula[i] == '.'))
+                                    i++;
+                                if (i == numStart && i < formula.Length)
+                                    i++; // Single variable/symbol exponent such as 2^x or e^-x
+                            }
+                        }
                         expText = formula.Substring(start, i - start);
                     }
                     _textBlock.Inlines.Add(CreateSuperscriptRun(expText, baseSize, fg));

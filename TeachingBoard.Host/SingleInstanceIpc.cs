@@ -18,6 +18,7 @@ namespace TeachingBoard.Host
     internal sealed class SingleInstanceIpc : IDisposable
     {
         public const string MutexName = @"Local\TeachingBoard.Host.SingleInstance.v1";
+        private static readonly string ScopedMutexName = BuildMutexName();
         private const string PipeNamePrefix = "TeachingBoard.Host.Ipc.v1";
         public static string PipeName { get; } = BuildPipeName();
         private const int MaximumPayloadBytes = 16 * 1024;
@@ -30,6 +31,7 @@ namespace TeachingBoard.Host
         private readonly PipeSecurity _pipeSecurity;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private Task _listenTask;
+        private int _disposed;
 
         public bool IsPrimaryInstance { get; }
 
@@ -37,7 +39,7 @@ namespace TeachingBoard.Host
 
         public SingleInstanceIpc()
         {
-            _mutex = new Mutex(true, MutexName, out bool createdNew);
+            _mutex = new Mutex(true, ScopedMutexName, out bool createdNew);
             IsPrimaryInstance = createdNew;
             if (createdNew)
                 _pipeSecurity = CreatePipeSecurity();
@@ -81,10 +83,10 @@ namespace TeachingBoard.Host
                         if (token.IsCancellationRequested) break;
 
                         using (var ms = new MemoryStream())
+                        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                         {
                             try
                             {
-                                using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                                 using (readCts.Token.Register(() =>
                                 {
                                     try { server.Dispose(); } catch { }
@@ -103,7 +105,7 @@ namespace TeachingBoard.Host
                                     }
                                 }
                             }
-                            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                            catch (Exception) when (readCts.IsCancellationRequested && !token.IsCancellationRequested)
                             {
                                 // Drop an incomplete client command and keep accepting later commands.
                                 continue;
@@ -145,6 +147,19 @@ namespace TeachingBoard.Host
             return string.IsNullOrWhiteSpace(userSid)
                 ? $"{PipeNamePrefix}.s{sessionId}"
                 : $"{PipeNamePrefix}.s{sessionId}.{userSid}";
+        }
+
+        private static string BuildMutexName()
+        {
+            int sessionId;
+            using (Process currentProcess = Process.GetCurrentProcess())
+                sessionId = currentProcess.SessionId;
+            string userSid;
+            using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                userSid = identity?.User?.Value;
+            return string.IsNullOrWhiteSpace(userSid)
+                ? MutexName
+                : $"{MutexName}.s{sessionId}.{userSid}";
         }
 
         internal static PipeSecurity CreatePipeSecurity()
@@ -220,8 +235,26 @@ namespace TeachingBoard.Host
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             try { _cts.Cancel(); } catch { }
-            try { _cts.Dispose(); } catch { }
+            Task listenTask = _listenTask;
+            if (listenTask != null)
+            {
+                bool completed = false;
+                try { completed = listenTask.Wait(500); } catch { completed = true; }
+                if (completed)
+                {
+                    try { _cts.Dispose(); } catch { }
+                }
+                else
+                {
+                    listenTask.ContinueWith(_ => { try { _cts.Dispose(); } catch { } }, TaskScheduler.Default);
+                }
+            }
+            else
+            {
+                try { _cts.Dispose(); } catch { }
+            }
             if (IsPrimaryInstance)
             {
                 try { _mutex.ReleaseMutex(); } catch { }

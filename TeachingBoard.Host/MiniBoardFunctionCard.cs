@@ -164,6 +164,7 @@ namespace TeachingBoard.Host
                 _plot.Viewport = viewport.Clone();
             RebuildSliders();
             UpdateFormulaLabel();
+            ApplyTheme(_isDark);
         }
 
         public void ApplyTheme(bool isDark)
@@ -242,7 +243,7 @@ namespace TeachingBoard.Host
                     Padding = new Thickness(4, 0, 4, 0),
                     TextAlignment = TextAlignment.Right,
                     VerticalContentAlignment = VerticalAlignment.Center,
-                    Foreground = _isDark ? new SolidColorBrush(Color.FromRgb(125, 211, 252)) : new SolidColorBrush(Color.FromRgb(37, 99, 235)),
+                    Foreground = _isDark ? new SolidColorBrush(Color.FromRgb(186, 230, 253)) : new SolidColorBrush(Color.FromRgb(37, 99, 235)),
                     Background = _isDark ? new SolidColorBrush(Color.FromRgb(30, 41, 59)) : new SolidColorBrush(Color.FromRgb(248, 250, 252)),
                     BorderBrush = _isDark ? new SolidColorBrush(Color.FromRgb(71, 85, 105)) : new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                     BorderThickness = new Thickness(1),

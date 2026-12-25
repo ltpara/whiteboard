@@ -111,31 +111,38 @@ namespace ClassroomAi.Core.Feedback
             using (var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 timeoutCts.CancelAfter(options.Timeout);
-                using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                try
                 {
-                    httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
-                    httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
-                        .ConfigureAwait(false);
-                    using (response)
+                    using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
                     {
-                        string responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        if (!response.IsSuccessStatusCode)
-                            throw new InvalidOperationException($"Online grammar API returned HTTP {(int)response.StatusCode}.");
+                        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+                        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                        httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-                        string content = ExtractAssistantContent(responseBody);
-                        ValidateCorrectionsContent(content);
-                        IReadOnlyList<GrammarCorrection> modelCorrections = ParseCorrections(request.OriginalText, content);
-                        GrammarFeedbackResult ruleResult = await _ruleChecker.ReviewAsync(request, cancellationToken)
+                        HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
                             .ConfigureAwait(false);
-                        IReadOnlyList<GrammarCorrection> merged = GrammarCorrectionValidator.Merge(
-                            request.OriginalText, ruleResult.Corrections, modelCorrections);
-                        string correctedText = GrammarCorrectionValidator.Apply(request.OriginalText, merged);
-                        stopwatch.Stop();
-                        return new GrammarFeedbackResult(request, merged, correctedText, stopwatch.Elapsed);
+                        using (response)
+                        {
+                            string responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (!response.IsSuccessStatusCode)
+                                throw new InvalidOperationException($"Online grammar API returned HTTP {(int)response.StatusCode}.");
+
+                            string content = ExtractAssistantContent(responseBody);
+                            ValidateCorrectionsContent(content);
+                            IReadOnlyList<GrammarCorrection> modelCorrections = ParseCorrections(request.OriginalText, content);
+                            GrammarFeedbackResult ruleResult = await _ruleChecker.ReviewAsync(request, cancellationToken)
+                                .ConfigureAwait(false);
+                            IReadOnlyList<GrammarCorrection> merged = GrammarCorrectionValidator.Merge(
+                                request.OriginalText, ruleResult.Corrections, modelCorrections);
+                            string correctedText = GrammarCorrectionValidator.Apply(request.OriginalText, merged);
+                            stopwatch.Stop();
+                            return new GrammarFeedbackResult(request, merged, correctedText, stopwatch.Elapsed);
+                        }
                     }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Online grammar API timed out after {options.Timeout.TotalSeconds:0.#} seconds.");
                 }
             }
         }

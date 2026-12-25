@@ -152,23 +152,31 @@ namespace ClassroomAi.Core.Conversation
                     : options.Timeout;
                 timeoutCts.CancelAfter(effectiveTimeout);
 
-                using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
+                try
                 {
-                    httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
-                    httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-                    httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-
-                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
-                        .ConfigureAwait(false);
-                    using (response)
+                    using (var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint))
                     {
-                        if (!response.IsSuccessStatusCode)
-                            throw new InvalidOperationException($"Online reply hint API returned HTTP {(int)response.StatusCode}.");
+                        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
+                        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                        httpRequest.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
 
-                        string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        string content = ExtractAssistantContent(body);
-                        return ParseReplyHints(content);
+                        HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, timeoutCts.Token)
+                            .ConfigureAwait(false);
+                        using (response)
+                        {
+                            if (!response.IsSuccessStatusCode)
+                                throw new InvalidOperationException($"Online reply hint API returned HTTP {(int)response.StatusCode}.");
+
+                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            string content = ExtractAssistantContent(body);
+                            return ParseReplyHints(content);
+                        }
                     }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    throw new TimeoutException(
+                        $"Online reply hint API timed out after {effectiveTimeout.TotalSeconds:0.#} seconds.");
                 }
             }
         }
@@ -355,37 +363,47 @@ namespace ClassroomAi.Core.Conversation
                         ? HttpCompletionOption.ResponseHeadersRead
                         : HttpCompletionOption.ResponseContentRead;
 
-                    HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, completion, timeoutCts.Token)
-                        .ConfigureAwait(false);
-
-                    using (response)
+                    try
                     {
-                        if (!response.IsSuccessStatusCode)
-                        {
-                            string errBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                            throw new InvalidOperationException(
-                                $"Online tutor API returned HTTP {(int)response.StatusCode}: {Truncate(errBody, 160)}");
-                        }
+                        HttpResponseMessage response = await _httpClient.SendAsync(httpRequest, completion, timeoutCts.Token)
+                            .ConfigureAwait(false);
 
-                        string fullText;
-                        if (useStreaming)
+                        using (response)
                         {
-                            fullText = await ReadSseStreamAsync(response, partialText, timeoutCts.Token)
-                                .ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                            fullText = ExtractAssistantContent(body);
-                        }
+                            if (!response.IsSuccessStatusCode)
+                            {
+                                string errBody = await ReadContentStringWithCancellationAsync(response.Content, timeoutCts.Token)
+                                    .ConfigureAwait(false);
+                                throw new InvalidOperationException(
+                                    $"Online tutor API returned HTTP {(int)response.StatusCode}: {Truncate(errBody, 160)}");
+                            }
 
-                        fullText = CleanReply(fullText);
-                        fullText = K12ContentGuard.SanitizeTutorOutput(fullText, request.TutorName, request.ClassroomTopic);
-                        if (string.IsNullOrWhiteSpace(fullText))
-                            throw new InvalidOperationException("Online tutor API returned an empty reply.");
+                            string fullText;
+                            if (useStreaming)
+                            {
+                                fullText = await ReadSseStreamAsync(response, partialText, timeoutCts.Token)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                string body = await ReadContentStringWithCancellationAsync(response.Content, timeoutCts.Token)
+                                    .ConfigureAwait(false);
+                                fullText = ExtractAssistantContent(body);
+                            }
 
-                        stopwatch.Stop();
-                        return new TutorReply(request, fullText, stopwatch.Elapsed);
+                            fullText = CleanReply(fullText);
+                            fullText = K12ContentGuard.SanitizeTutorOutput(fullText, request.TutorName, request.ClassroomTopic);
+                            if (string.IsNullOrWhiteSpace(fullText))
+                                throw new InvalidOperationException("Online tutor API returned an empty reply.");
+
+                            stopwatch.Stop();
+                            return new TutorReply(request, fullText, stopwatch.Elapsed);
+                        }
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                    {
+                        throw new TimeoutException(
+                            $"Online tutor API timed out after {effectiveTimeout.TotalSeconds:0.#} seconds.");
                     }
                 }
             }
@@ -403,6 +421,30 @@ namespace ClassroomAi.Core.Conversation
             return Task.CompletedTask;
         }
 
+        private static async Task<string> ReadContentStringWithCancellationAsync(HttpContent content, CancellationToken token)
+        {
+            if (content == null) return string.Empty;
+            using (Stream stream = await content.ReadAsStreamAsync().ConfigureAwait(false))
+            using (token.Register(() => { try { stream.Dispose(); } catch { } }))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                try
+                {
+                    string text = await reader.ReadToEndAsync().ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    return text;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception) when (token.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(token);
+                }
+            }
+        }
+
         private static async Task<string> ReadSseStreamAsync(
             HttpResponseMessage response, IProgress<string> partialText, CancellationToken token)
         {
@@ -412,46 +454,58 @@ namespace ClassroomAi.Core.Conversation
             using (token.Register(() => { try { stream.Dispose(); } catch { } }))
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
-                string line;
-                while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (line.Length == 0) continue;
-
-                    // Handle non-SSE JSON fallback if a gateway ignores stream=true.
-                    if (sb.Length == 0 && line.TrimStart().StartsWith("{", StringComparison.Ordinal))
+                    string line;
+                    while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
                     {
-                        string rest = await reader.ReadToEndAsync().ConfigureAwait(false);
-                        string single = ExtractAssistantContent(line + rest);
-                        if (!string.IsNullOrEmpty(single))
+                        token.ThrowIfCancellationRequested();
+                        if (line.Length == 0) continue;
+
+                        // Handle non-SSE JSON fallback if a gateway ignores stream=true.
+                        if (sb.Length == 0 && line.TrimStart().StartsWith("{", StringComparison.Ordinal))
                         {
-                            sb.Append(single);
+                            string rest = await reader.ReadToEndAsync().ConfigureAwait(false);
+                            string single = ExtractAssistantContent(line + rest);
+                            if (!string.IsNullOrEmpty(single))
+                            {
+                                sb.Append(single);
+                                if (safeStream != null)
+                                {
+                                    foreach (string safeSegment in safeStream.Push(single))
+                                        partialText.Report(safeSegment);
+                                }
+                            }
+                            break;
+                        }
+
+                        if (!line.StartsWith("data:", StringComparison.Ordinal))
+                            continue;
+
+                        string data = line.Substring(5).Trim();
+                        if (data.Length == 0) continue;
+                        if (string.Equals(data, "[DONE]", StringComparison.Ordinal)) break;
+
+                        string delta = TryExtractDeltaContent(data);
+                        if (!string.IsNullOrEmpty(delta))
+                        {
+                            sb.Append(delta);
                             if (safeStream != null)
                             {
-                                foreach (string safeSegment in safeStream.Push(single))
+                                foreach (string safeSegment in safeStream.Push(delta))
                                     partialText.Report(safeSegment);
                             }
                         }
-                        break;
                     }
-
-                    if (!line.StartsWith("data:", StringComparison.Ordinal))
-                        continue;
-
-                    string data = line.Substring(5).Trim();
-                    if (data.Length == 0) continue;
-                    if (string.Equals(data, "[DONE]", StringComparison.Ordinal)) break;
-
-                    string delta = TryExtractDeltaContent(data);
-                    if (!string.IsNullOrEmpty(delta))
-                    {
-                        sb.Append(delta);
-                        if (safeStream != null)
-                        {
-                            foreach (string safeSegment in safeStream.Push(delta))
-                                partialText.Report(safeSegment);
-                        }
-                    }
+                    token.ThrowIfCancellationRequested();
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception) when (token.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(token);
                 }
             }
 

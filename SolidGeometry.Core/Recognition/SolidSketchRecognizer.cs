@@ -1201,7 +1201,7 @@ namespace SolidGeometry.Core.Recognition
             // 1. Single straight line (handles horizontal, vertical, diagonal, slightly hand-shaken lines, and small end-hooks)
             if (strokes.Count == 1)
             {
-                var rawPts = rawStrokes[0].Points;
+                var rawPts = rawStrokes.First(raw => raw?.Points != null && raw.Points.Count >= 2).Points;
                 Vec2 rawStart = rawPts[0];
                 Vec2 rawEnd = rawPts[rawPts.Count - 1];
                 double endDistRaw = Vec2.Distance(rawStart, rawEnd);

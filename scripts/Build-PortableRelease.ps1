@@ -147,7 +147,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
-        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
     }
     finally {
         $archive.Dispose()

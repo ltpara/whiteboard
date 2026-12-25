@@ -74,8 +74,19 @@ namespace SolidGeometry.Core.Math3D
 
         public Vec3 Normalized()
         {
-            double len = Length;
-            return len > 1e-12 ? new Vec3(X / len, Y / len, Z / len) : Zero;
+            if (double.IsNaN(X) || double.IsInfinity(X) ||
+                double.IsNaN(Y) || double.IsInfinity(Y) ||
+                double.IsNaN(Z) || double.IsInfinity(Z))
+                return Zero;
+
+            double scale = Math.Max(Math.Abs(X), Math.Max(Math.Abs(Y), Math.Abs(Z)));
+            if (scale == 0) return Zero;
+            double x = X / scale;
+            double y = Y / scale;
+            double z = Z / scale;
+            double scaledLength = Math.Sqrt(x * x + y * y + z * z);
+            if (scale < 1e-12 && scale * scaledLength < 1e-12) return Zero;
+            return new Vec3(x / scaledLength, y / scaledLength, z / scaledLength);
         }
 
         /// <summary>
@@ -113,9 +124,22 @@ namespace SolidGeometry.Core.Math3D
 
         public Quat Normalized()
         {
-            double len = Math.Sqrt(W * W + X * X + Y * Y + Z * Z);
-            if (len < 1e-12) return Identity;
-            return new Quat(W / len, X / len, Y / len, Z / len);
+            if (double.IsNaN(W) || double.IsInfinity(W) ||
+                double.IsNaN(X) || double.IsInfinity(X) ||
+                double.IsNaN(Y) || double.IsInfinity(Y) ||
+                double.IsNaN(Z) || double.IsInfinity(Z))
+                return Identity;
+
+            double scale = Math.Max(Math.Max(Math.Abs(W), Math.Abs(X)), Math.Max(Math.Abs(Y), Math.Abs(Z)));
+            if (scale == 0) return Identity;
+
+            double w = W / scale;
+            double x = X / scale;
+            double y = Y / scale;
+            double z = Z / scale;
+            double scaledLength = Math.Sqrt(w * w + x * x + y * y + z * z);
+            if (scale < 1e-12 && scale * scaledLength < 1e-12) return Identity;
+            return new Quat(w / scaledLength, x / scaledLength, y / scaledLength, z / scaledLength);
         }
 
         public Quat Conjugate() => new Quat(W, -X, -Y, -Z);

@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using Whiteboard.Core.Commands;
 using Whiteboard.Core.Models;
@@ -19,6 +20,7 @@ namespace Whiteboard.App
     public partial class MainWindow
     {
         private TutorWindow _tutorWindow;
+        private Task _tutorWindowCleanupTask;
         private ISpeechRecognitionService _sharedSpeechRecognition;
         private ILocalSpeechSynthesisService _sharedSpeechSynthesis;
         private TutorVoiceSettingsStore _sharedVoiceSettings;
@@ -57,12 +59,18 @@ namespace Whiteboard.App
                 return;
             }
 
+            TutorWindowServices services = null;
+            TutorWindow window = null;
             try
             {
-                var window = new TutorWindow(CreateTutorWindowServices()) { Owner = this };
+                services = CreateTutorWindowServices();
+                window = new TutorWindow(services);
+                services = null; // Ownership transferred to TutorWindow.
+                window.Owner = this;
                 _tutorWindow = window;
                 window.Closed += (closedSender, closedArgs) =>
                 {
+                    _tutorWindowCleanupTask = window.ShutdownCleanupTask;
                     if (ReferenceEquals(_tutorWindow, window))
                         _tutorWindow = null;
                     RefreshAiCompanionOrbState();
@@ -75,9 +83,26 @@ namespace Whiteboard.App
             }
             catch (Exception exception)
             {
+                if (window != null)
+                {
+                    if (ReferenceEquals(_tutorWindow, window))
+                        _tutorWindow = null;
+                    try { window.Close(); }
+                    catch (Exception closeEx) { ApplicationLog.Error("Unable to close the failed AI English tutor window.", closeEx); }
+                }
+                else if (services != null)
+                {
+                    _ = DisposeFailedTutorServicesAsync(services);
+                }
                 ApplicationLog.Error("Unable to open the AI English tutor window.", exception);
                 ResourceMessage("AI 英语外教暂时无法启动。请检查本地模型组件和系统语音依赖。");
             }
+        }
+
+        private static async System.Threading.Tasks.Task DisposeFailedTutorServicesAsync(TutorWindowServices services)
+        {
+            try { await services.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception disposeEx) { ApplicationLog.Error("Unable to dispose tutor services after startup failure.", disposeEx); }
         }
 
         private TutorWindowServices CreateTutorWindowServices()
@@ -96,94 +121,138 @@ namespace Whiteboard.App
             TutorProcessService localTutor = GetSharedTutorService();
             TranslationApiSettingsStore apiSettings = GetTranslationApiSettingsStore();
 
-            var onlineConversation = new OpenAiCompatibleConversationService(() => apiSettings.Load());
-            ILocalConversationService conversationService = new FallbackConversationService(
-                onlineConversation,
-                localTutor,
-                canUsePrimary: () => onlineConversation.IsAvailable,
-                onPrimaryFailure: error => ApplicationLog.Error("Online tutor API failed. Using the local tutor.", error),
-                ownsPrimary: true,
-                ownsFallback: false);
+            OpenAiCompatibleConversationService onlineConversation = null;
+            ILocalConversationService conversationService = null;
+            OpenAiCompatibleGrammarFeedbackService onlineGrammar = null;
+            IGrammarFeedbackService grammarService = null;
+            WindowsAudioPlaybackService audioPlayback = null;
+            SherpaForcedAlignmentService forcedAlignment = null;
+            AzurePronunciationAssessmentService azurePronunciation = null;
+            LocalAcousticPronunciationService localPronunciation = null;
+            IPronunciationAssessmentService pronunciationAssessment = null;
 
-            var onlineGrammar = new OpenAiCompatibleGrammarFeedbackService(() => apiSettings.Load());
-            IGrammarFeedbackService grammarService = new FallbackGrammarFeedbackService(
-                onlineGrammar,
-                localTutor,
-                canUsePrimary: () => onlineGrammar.IsAvailable,
-                onPrimaryFailure: error => ApplicationLog.Error("Online grammar API failed. Using the local tutor and grammar rules.", error),
-                ownsPrimary: true,
-                ownsFallback: false);
-
-            ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out _);
-            ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
-                out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
-                out bool hasDedicatedChineseSpeechModel);
-            var audioPlayback = new WindowsAudioPlaybackService();
-            var forcedAlignment = new SherpaForcedAlignmentService(
-                new ForcedAlignmentOptions(alignmentDirectory, expectedSampleRate: 16000));
-
-            string pronunciationDir = Path.Combine(modelRoot, "Pronunciation");
-            string ttsEnDir = Path.Combine(modelRoot, "TTS", "en");
-            var pronunciationSettings = new PronunciationApiSettingsStore(
-                Path.Combine(aiClassroomDir, "pronunciation-api.json"));
-            var azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
-            var localPronunciation = new LocalAcousticPronunciationService(
-                new LocalPronunciationOptions(pronunciationDir, ttsEnDir),
-                fallbackIpaLookup: EnglishDictionaryStore.TryGetNormalizedIpa,
-                preferBritishProvider: () => KokoroEnglishPhonemizer.IsBritishSpeaker(voiceSettings.Load().SpeakerId));
-            IPronunciationAssessmentService pronunciationAssessment = new FallbackPronunciationAssessmentService(
-                azurePronunciation,
-                localPronunciation,
-                canUsePrimary: () => azurePronunciation.IsAvailable,
-                onPrimaryFailure: error => ApplicationLog.Error("Azure pronunciation API failed; falling back to local Wav2Vec2-GOP.", error));
-
-            Func<string> describePronunciationBackend = () =>
+            try
             {
-                AzurePronunciationOptions azure = pronunciationSettings.Load();
-                if (azure != null && azure.IsConfigured) return "online";
-                return LocalPronunciationOptions.IsModelAvailable(pronunciationDir)
-                    ? "本地声学评测 (Wav2Vec2-GOP)"
-                    : string.Empty;
-            };
+                onlineConversation = new OpenAiCompatibleConversationService(() => apiSettings.Load());
+                conversationService = new FallbackConversationService(
+                    onlineConversation,
+                    localTutor,
+                    canUsePrimary: () => onlineConversation.IsAvailable,
+                    onPrimaryFailure: error => ApplicationLog.Error("Online tutor API failed. Using the local tutor.", error),
+                    ownsPrimary: true,
+                    ownsFallback: false);
 
-            var profiles = new FileAudioQualityProfileStore(profilePath);
-            return new TutorWindowServices(
-                GetTranslationService(),
-                recognizer,
-                conversationService,
-                grammarService,
-                speechSynthesis,
-                audioPlayback,
-                forcedAlignment,
-                pronunciationAssessment,
-                profiles,
-                // The UI submits the recording at 45 seconds. Leave time for its dispatcher tick.
-                deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
-                _document?.Title ?? string.Empty,
-                modelRoot,
-                hasEnglishSpeechVoice,
-                ownsConversation: true,
-                openTranslationSettings: OpenTranslationApiSettings,
-                describeTranslationBackend: DescribeTranslationBackend,
-                hasNeuralSpeechModel: hasNeuralSpeechModel,
-                voiceSettings: voiceSettings,
-                hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel,
-                isOnlineApiEnabled: IsOnlineTranslationEnabled,
-                pronunciationSettings: pronunciationSettings,
-                describePronunciationBackend: describePronunciationBackend,
-                insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard,
-                ownsSpeechRecognition: false,
-                ownsSpeechSynthesis: false,
-                getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>(),
-                openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
-                onMinimizedToOrb: RefreshAiCompanionOrbState,
-                openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner),
-                insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
-                setOnlineMode: SetOnlineModeEnabled,
-                getCoursewareContext: BuildLiveCoursewareContextForTutor,
-                getCoursewareStatus: GetLiveCoursewareStatusForTutor,
-                warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground(),
-                dictionaryProvider: new WhiteboardTutorDictionaryProvider());
+                onlineGrammar = new OpenAiCompatibleGrammarFeedbackService(() => apiSettings.Load());
+                grammarService = new FallbackGrammarFeedbackService(
+                    onlineGrammar,
+                    localTutor,
+                    canUsePrimary: () => onlineGrammar.IsAvailable,
+                    onPrimaryFailure: error => ApplicationLog.Error("Online grammar API failed. Using the local tutor and grammar rules.", error),
+                    ownsPrimary: true,
+                    ownsFallback: false);
+
+                ISpeechRecognitionService recognizer = GetSharedSpeechRecognitionService(out _);
+                ILocalSpeechSynthesisService speechSynthesis = GetSharedSpeechSynthesisService(
+                    out bool hasEnglishSpeechVoice, out bool hasNeuralSpeechModel,
+                    out bool hasDedicatedChineseSpeechModel);
+                audioPlayback = new WindowsAudioPlaybackService();
+                forcedAlignment = new SherpaForcedAlignmentService(
+                    new ForcedAlignmentOptions(alignmentDirectory, expectedSampleRate: 16000));
+
+                string pronunciationDir = Path.Combine(modelRoot, "Pronunciation");
+                string ttsEnDir = Path.Combine(modelRoot, "TTS", "en");
+                var pronunciationSettings = new PronunciationApiSettingsStore(
+                    Path.Combine(aiClassroomDir, "pronunciation-api.json"));
+                azurePronunciation = new AzurePronunciationAssessmentService(() => pronunciationSettings.Load());
+                localPronunciation = new LocalAcousticPronunciationService(
+                    new LocalPronunciationOptions(pronunciationDir, ttsEnDir),
+                    fallbackIpaLookup: EnglishDictionaryStore.TryGetNormalizedIpa,
+                    preferBritishProvider: () => KokoroEnglishPhonemizer.IsBritishSpeaker(voiceSettings.Load().SpeakerId));
+                pronunciationAssessment = new FallbackPronunciationAssessmentService(
+                    azurePronunciation,
+                    localPronunciation,
+                    canUsePrimary: () => azurePronunciation.IsAvailable,
+                    onPrimaryFailure: error => ApplicationLog.Error("Azure pronunciation API failed; falling back to local Wav2Vec2-GOP.", error));
+
+                Func<string> describePronunciationBackend = () =>
+                {
+                    AzurePronunciationOptions azure = pronunciationSettings.Load();
+                    if (azure != null && azure.IsConfigured) return "online";
+                    return LocalPronunciationOptions.IsModelAvailable(pronunciationDir)
+                        ? "本地声学评测 (Wav2Vec2-GOP)"
+                        : string.Empty;
+                };
+
+                var profiles = new FileAudioQualityProfileStore(profilePath);
+                return new TutorWindowServices(
+                    GetTranslationService(),
+                    recognizer,
+                    conversationService,
+                    grammarService,
+                    speechSynthesis,
+                    audioPlayback,
+                    forcedAlignment,
+                    pronunciationAssessment,
+                    profiles,
+                    // The UI submits the recording at 45 seconds. Leave time for its dispatcher tick.
+                    deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                    _document?.Title ?? string.Empty,
+                    modelRoot,
+                    hasEnglishSpeechVoice,
+                    ownsConversation: true,
+                    openTranslationSettings: OpenTranslationApiSettings,
+                    describeTranslationBackend: DescribeTranslationBackend,
+                    hasNeuralSpeechModel: hasNeuralSpeechModel,
+                    voiceSettings: voiceSettings,
+                    hasDedicatedChineseSpeechModel: hasDedicatedChineseSpeechModel,
+                    isOnlineApiEnabled: IsOnlineTranslationEnabled,
+                    pronunciationSettings: pronunciationSettings,
+                    describePronunciationBackend: describePronunciationBackend,
+                    insertSummaryToWhiteboard: InsertTutorSummaryToWhiteboard,
+                    ownsSpeechRecognition: false,
+                    ownsSpeechSynthesis: false,
+                    getClassRosterNames: () => Roster?.GetLoadedNames() ?? Array.Empty<string>(),
+                    openTranslationWindow: () => OpenTranslationFromCompanion(dockRight: true),
+                    onMinimizedToOrb: RefreshAiCompanionOrbState,
+                    openClassroomPreflight: owner => OpenClassroomPreflightWindow(owner),
+                    insertWordFlashcard: data => InsertWordFlashcardToWhiteboard(data),
+                    setOnlineMode: SetOnlineModeEnabled,
+                    getCoursewareContext: BuildLiveCoursewareContextForTutor,
+                    getCoursewareStatus: GetLiveCoursewareStatusForTutor,
+                    warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground(),
+                    dictionaryProvider: new WhiteboardTutorDictionaryProvider());
+            }
+            catch
+            {
+                if (pronunciationAssessment != null)
+                {
+                    try { pronunciationAssessment.Dispose(); } catch { }
+                }
+                else
+                {
+                    try { localPronunciation?.Dispose(); } catch { }
+                    try { azurePronunciation?.Dispose(); } catch { }
+                }
+                try { forcedAlignment?.DisposeAsync().GetAwaiter().GetResult(); } catch { }
+                try { audioPlayback?.Dispose(); } catch { }
+                if (grammarService is IDisposable disposableGrammar)
+                {
+                    try { disposableGrammar.Dispose(); } catch { }
+                }
+                else
+                {
+                    try { onlineGrammar?.Dispose(); } catch { }
+                }
+                if (conversationService != null)
+                {
+                    try { conversationService.Dispose(); } catch { }
+                }
+                else
+                {
+                    try { onlineConversation?.Dispose(); } catch { }
+                }
+                throw;
+            }
         }
 
         private sealed class WhiteboardTutorDictionaryProvider : ITutorDictionaryProvider
@@ -532,11 +601,16 @@ namespace Whiteboard.App
             return systemSpeech;
         }
 
-        private void ResetTutorTool()
+        private Task ResetTutorTool()
         {
             TutorWindow window = _tutorWindow;
             _tutorWindow = null;
-            window?.Close();
+            if (window != null)
+            {
+                window.Close();
+                _tutorWindowCleanupTask = window.ShutdownCleanupTask;
+            }
+            return _tutorWindowCleanupTask ?? Task.CompletedTask;
         }
     }
 }

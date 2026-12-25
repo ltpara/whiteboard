@@ -125,9 +125,14 @@ internal static partial class Program
         {
             using var grammar = new OpenAiCompatibleGrammarFeedbackService(ProtocolOptions, client);
             var local = new ProtocolGrammarFallback();
-            using var routed = new FallbackGrammarFeedbackService(grammar, local, () => true, ownsPrimary: false);
+            int reportedTimeouts = 0;
+            using var routed = new FallbackGrammarFeedbackService(
+                grammar, local, () => true,
+                onPrimaryFailure: error => { if (error is TimeoutException) reportedTimeouts++; },
+                ownsPrimary: false);
             await routed.ReviewAsync(new GrammarFeedbackRequest("I have two apple.", ""), CancellationToken.None);
             Equal(1, local.Calls, "Grammar internal timeout must fall back");
+            Equal(1, reportedTimeouts, "Grammar internal timeout must be reported as TimeoutException");
             checks++;
             using var canceled = new CancellationTokenSource();
             canceled.CancelAfter(10);
@@ -182,7 +187,104 @@ internal static partial class Program
             if (emit) True(progress.Chunks.Count > 0, "Interrupted SSE did not exercise emitted progress");
             checks++;
         }
+        {
+            string prefix = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello. \"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"How are you? \"}}]}\n\n";
+            using var cancelCts = new CancellationTokenSource();
+            var firstChunkObserved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var client = new HttpClient(new ProtocolHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ProtocolStalledStream(prefix)) })));
+            using var conversation = new OpenAiCompatibleConversationService(ProtocolOptions, client);
+            var local = new StubConversationService("Fallback should not run.");
+            int primaryFailures = 0;
+            var routed = new FallbackConversationService(
+                conversation, local, () => true,
+                onPrimaryFailure: _ => primaryFailures++,
+                ownsPrimary: false, ownsFallback: false);
+            var progress = new ProtocolSignalProgress(chunk =>
+            {
+                if (!string.IsNullOrEmpty(chunk))
+                    firstChunkObserved.TrySetResult(true);
+            });
+            Task<TutorReply> pendingReply = routed.ReplyAsync(
+                new TutorRequest("Hello.", "Classroom", Array.Empty<ConversationMessage>()),
+                progress, cancelCts.Token);
+            try
+            {
+                await firstChunkObserved.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+                cancelCts.Cancel();
+                throw new InvalidOperationException("The streaming cancellation test did not observe its first chunk.");
+            }
+            cancelCts.Cancel();
+            bool canceledCleanly = false;
+            try { await pendingReply; }
+            catch (OperationCanceledException) { canceledCleanly = true; }
+            True(canceledCleanly, "Canceling a streaming online reply must throw OperationCanceledException");
+            Equal(0, primaryFailures, "User-canceled streaming online reply must not trigger onPrimaryFailure");
+            Equal(0, local.CallCount, "User-canceled streaming online reply must not invoke local fallback");
+            checks++;
+        }
+
         Console.WriteLine("ONLINE_PROTOCOL scenarios=" + checks + " failures=0");
+    }
+
+    private sealed class ProtocolStalledStream : Stream
+    {
+        private readonly byte[] _prefix;
+        private int _offset;
+        private readonly TaskCompletionSource<bool> _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _isDisposed;
+
+        public ProtocolStalledStream(string prefix) => _prefix = Encoding.UTF8.GetBytes(prefix);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _prefix.Length;
+        public override long Position { get => _offset; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count)
+            => ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            if (_isDisposed) throw new ObjectDisposedException(nameof(ProtocolStalledStream));
+            if (_offset < _prefix.Length)
+            {
+                int n = Math.Min(count, _prefix.Length - _offset);
+                Buffer.BlockCopy(_prefix, _offset, buffer, offset, n);
+                _offset += n;
+                return n;
+            }
+            await _disposed.Task.ConfigureAwait(false);
+            throw new ObjectDisposedException(nameof(ProtocolStalledStream));
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_isDisposed) throw new ObjectDisposedException(nameof(ProtocolStalledStream));
+            if (_offset < _prefix.Length)
+            {
+                int n = Math.Min(buffer.Length, _prefix.Length - _offset);
+                _prefix.AsMemory(_offset, n).CopyTo(buffer);
+                _offset += n;
+                return n;
+            }
+            await _disposed.Task.ConfigureAwait(false);
+            throw new ObjectDisposedException(nameof(ProtocolStalledStream));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            _isDisposed = true;
+            _disposed.TrySetResult(true);
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class ProtocolHandler : HttpMessageHandler
@@ -203,6 +305,13 @@ internal static partial class Program
     {
         public readonly List<string> Chunks = new();
         public void Report(string value) { if (!string.IsNullOrWhiteSpace(value)) Chunks.Add(value.Trim()); }
+    }
+
+    private sealed class ProtocolSignalProgress : IProgress<string>
+    {
+        private readonly Action<string> _onReport;
+        public ProtocolSignalProgress(Action<string> onReport) => _onReport = onReport;
+        public void Report(string value) => _onReport(value);
     }
 
     private sealed class ProtocolBrokenStream : MemoryStream

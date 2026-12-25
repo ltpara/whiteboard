@@ -139,6 +139,7 @@ namespace Whiteboard.App.Tests
                 }
                 if (args.Contains("--solid-geometry-only"))
                 {
+                    BoxRecognitionRejectsChangedSourceStrokes();
                     SolidGeometryObjectsEditCopyRenderAndUndo();
                     SectionPlaneEditsInvalidatePagePreviewKey();
                     EverySolidKindRendersToPixels();
@@ -761,11 +762,11 @@ namespace Whiteboard.App.Tests
                 Assert(element.RichText.Paragraphs[0].Runs[0].Underline && element.RichText.Paragraphs[0].Runs[0].Text == "中文",
                     "Vertical text selection did not use original character positions.");
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == "BlueShadow0");
-                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor != null &&
-                    element.RichText.Paragraphs[0].Runs[1].Effects.ShadowColor == null,
+                Assert(element.RichText.Paragraphs[0].Runs[0].Effects?.ShadowColor != null &&
+                    element.RichText.Paragraphs[0].Runs[1].Effects?.ShadowColor == null,
                     "A text effect changed characters outside the selected range.");
                 Call(window, "UndoCanvasText");
-                Assert(element.RichText.Paragraphs[0].Runs[0].Effects.ShadowColor == null,
+                Assert(element.RichText.Paragraphs[0].Runs[0].Effects?.ShadowColor == null,
                     "Undo did not restore selected character effects. " + string.Join(" | ", element.RichText.Paragraphs[0].Runs.Select(r =>
                         r.Text + "/" + r.Effects?.ShadowColor + "/" + r.Underline)));
                 Call(window, "RedoCanvasText");

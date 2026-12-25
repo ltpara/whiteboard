@@ -892,10 +892,15 @@ namespace Whiteboard.App
             }
         }
 
-        private void MainWindow_Closed(object sender, EventArgs e)
+        private async void MainWindow_Closed(object sender, EventArgs e)
         {
             ShutdownTeachingBoardHost();
-            ResetTutorTool();
+            Task tutorCleanup = ResetTutorTool();
+            try { await tutorCleanup; }
+            catch (Exception exception)
+            {
+                ApplicationLog.Error("Failed to finish tutor window cleanup before releasing shared services.", exception);
+            }
             ResetTranslationTool();
             DisposeSharedAudioServices();
         }

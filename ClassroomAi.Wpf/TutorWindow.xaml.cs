@@ -95,8 +95,6 @@ namespace ClassroomAi.Wpf
         private CancellationTokenSource _turnCancellation;
         private CancellationTokenSource _activeSpeechCancellation;
         private CancellationTokenSource _previewCancellation;
-        private CancellationTokenSource _grammarCancellation;
-        private Guid _grammarCancellationTurnId;
         private CancellationTokenSource _translationToggleCancellation;
         private CancellationTokenSource _replyHintCancellation;
         private MessageCard _activeTurnStudentCard;
@@ -907,9 +905,14 @@ namespace ClassroomAi.Wpf
                     {
                         dynamicHints = await hintService.SuggestRepliesAsync(request, hintToken);
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (hintToken.IsCancellationRequested)
                     {
                         return;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // The local tutor can preempt background hints for a new interactive request.
+                        // Keep the local heuristic available when that internal token is canceled.
                     }
                     catch (Exception ex)
                     {
@@ -1382,7 +1385,6 @@ namespace ClassroomAi.Wpf
         {
             if (_isInitializing || _closing || _cards.Count == 0) return;
             _translationToggleCancellation?.Cancel();
-            _translationToggleCancellation?.Dispose();
             var toggleCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
             _translationToggleCancellation = toggleCts;
             Guid session = _sessionId;
@@ -1390,19 +1392,28 @@ namespace ClassroomAi.Wpf
 
             StartOperation(async () =>
             {
-                foreach (MessageCard card in _cards.ToArray())
+                try
                 {
-                    if (token.IsCancellationRequested || !IsCurrentSession(session) ||
-                        ShowTranslationsCheckBox.IsChecked != true)
-                        break;
-                    if (!_cards.Contains(card) || card.IsGenerating) continue;
-                    card.TranslationExpanded = true;
-                    if (!string.IsNullOrWhiteSpace(card.TranslationText.Text))
+                    foreach (MessageCard card in _cards.ToArray())
                     {
-                        card.TranslationPanel.Visibility = Visibility.Visible;
-                        continue;
+                        if (token.IsCancellationRequested || !IsCurrentSession(session) ||
+                            ShowTranslationsCheckBox.IsChecked != true)
+                            break;
+                        if (!_cards.Contains(card) || card.IsGenerating) continue;
+                        card.TranslationExpanded = true;
+                        if (!string.IsNullOrWhiteSpace(card.TranslationText.Text))
+                        {
+                            card.TranslationPanel.Visibility = Visibility.Visible;
+                            continue;
+                        }
+                        await TranslateCardSafelyAsync(card, session, token, card.Language);
                     }
-                    await TranslateCardSafelyAsync(card, session, token, card.Language);
+                }
+                finally
+                {
+                    if (ReferenceEquals(_translationToggleCancellation, toggleCts))
+                        _translationToggleCancellation = null;
+                    toggleCts.Dispose();
                 }
             });
         }
@@ -1623,7 +1634,7 @@ namespace ClassroomAi.Wpf
             _turnCancelledByUser = true;
             _turnCancellation?.Cancel();
             _activeSpeechCancellation?.Cancel();
-            _grammarCancellation?.Cancel();
+            CancelCardGrammarReview(_activeTurnStudentCard);
             _replyHintCancellation?.Cancel();
             _services.AudioPlayback.Stop();
             _playbackTimer.Stop();
@@ -2135,7 +2146,7 @@ namespace ClassroomAi.Wpf
 
                     if (card.Role == ClassroomRole.Student)
                     {
-                        _grammarCancellation?.Cancel();
+                        CancelAllGrammarReviews();
                         _replyHintCancellation?.Cancel();
                         IReadOnlyList<ConversationMessage> previousMessages = BuildConversationHistory();
                         AddHistoryEntry(card.TurnId, ClassroomRole.Student, text);
@@ -2445,21 +2456,32 @@ namespace ClassroomAi.Wpf
             }
         }
 
+        private static void CancelCardGrammarReview(MessageCard card)
+        {
+            if (card == null) return;
+            try { card.GrammarCancellation?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        private void CancelAllGrammarReviews()
+        {
+            foreach (MessageCard card in _cards)
+                CancelCardGrammarReview(card);
+            CancelCardGrammarReview(_activeTurnStudentCard);
+        }
+
         private async Task ReviewInBackgroundAsync(MessageCard card, Guid sessionId, CancellationToken token)
         {
-            if (!IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+            if (card == null || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+            CancelCardGrammarReview(card);
             using (var cancellation = LinkBackgroundTurnToSession(token))
             {
-                _grammarCancellation = cancellation;
-                _grammarCancellationTurnId = card?.TurnId ?? Guid.Empty;
+                card.GrammarCancellation = cancellation;
                 try { await ReviewGrammarAsync(card, sessionId, cancellation.Token); }
                 finally
                 {
-                    if (ReferenceEquals(_grammarCancellation, cancellation))
-                    {
-                        _grammarCancellation = null;
-                        _grammarCancellationTurnId = Guid.Empty;
-                    }
+                    if (ReferenceEquals(card.GrammarCancellation, cancellation))
+                        card.GrammarCancellation = null;
                 }
             }
         }
@@ -3367,6 +3389,7 @@ namespace ClassroomAi.Wpf
             RemoveHistoryFromTurn(card.TurnId, card);
             card.TurnId = Guid.NewGuid();
             card.TranslationCancellation?.Cancel();
+            CancelCardGrammarReview(card);
             card.FeedbackPanel.Children.Clear();
             card.PronunciationPanel?.Children.Clear();
             card.PronunciationSummary = null;
@@ -3792,7 +3815,7 @@ namespace ClassroomAi.Wpf
             try
             {
                 if (_audioCapture.IsRecording) _audioCapture.CancelRecording();
-                await _audioCapture.StopRecordingAsync(CancellationToken.None);
+                await _audioCapture.StopRecordingAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (InvalidOperationException) { }
             catch (Exception exception)
@@ -4056,9 +4079,12 @@ namespace ClassroomAi.Wpf
             base.OnClosing(e);
         }
 
+        private Task _cleanupTask;
+        public Task ShutdownCleanupTask => _cleanupTask ?? Task.CompletedTask;
+
         private void Window_Closed(object sender, EventArgs e)
         {
-            _ = CleanupAsync();
+            _cleanupTask ??= CleanupAsync();
         }
 
         private async Task CleanupAsync()
@@ -4082,27 +4108,31 @@ namespace ClassroomAi.Wpf
                 _translationToggleCancellation?.Cancel();
                 _replyHintCancellation?.Cancel();
                 foreach (MessageCard card in _cards)
+                {
                     card.TranslationCancellation?.Cancel();
+                    CancelCardGrammarReview(card);
+                }
+                CancelCardGrammarReview(_activeTurnStudentCard);
                 _services.AudioPlayback.Stop();
                 _audioCapture?.CancelRecording();
 
                 Task[] pending = _backgroundTasks.Where(task => !task.IsCompleted).ToArray();
                 if (pending.Length > 0)
                 {
-                    try { await Task.WhenAll(pending); }
+                    try { await Task.WhenAll(pending).ConfigureAwait(false); }
                     catch (OperationCanceledException) { }
                     catch (Exception exception) { ClassroomAiLog.Error("A classroom AI task failed during shutdown.", exception); }
                 }
 
                 if (_audioCapture != null)
                 {
-                    await StopCaptureAndDiscardAsync();
+                    await StopCaptureAndDiscardAsync().ConfigureAwait(false);
                     _audioCapture.LevelChanged -= AudioCapture_LevelChanged;
                     _audioCapture.Dispose();
                     _audioCapture = null;
                 }
 
-                try { await _services.DisposeAsync(); }
+                try { await _services.DisposeAsync().ConfigureAwait(false); }
                 catch (Exception exception) { ClassroomAiLog.Error("Unable to release the classroom AI session.", exception); }
             }
             catch (Exception exception)
@@ -4518,7 +4548,7 @@ namespace ClassroomAi.Wpf
             if (_activeTurnStudentCard != null && _activeTurnStudentCard.TurnId == turnId)
             {
                 _turnCancellation?.Cancel();
-                _grammarCancellation?.Cancel();
+                CancelCardGrammarReview(_activeTurnStudentCard);
             }
 
             // Reply hints are generated after a turn has finished, so the active student card
@@ -4538,13 +4568,9 @@ namespace ClassroomAi.Wpf
                 MessageCard item = _cards[index];
                 if (item.TurnId != turnId) continue;
                 item.TranslationCancellation?.Cancel();
+                CancelCardGrammarReview(item);
                 if (item.Container != null) ConversationPanel.Children.Remove(item.Container);
                 _cards.RemoveAt(index);
-            }
-            if (_grammarCancellationTurnId != Guid.Empty &&
-                (_grammarCancellationTurnId == turnId || !_cards.Any(c => c.TurnId == _grammarCancellationTurnId)))
-            {
-                _grammarCancellation?.Cancel();
             }
             if (_cards.Count == 0)
             {
@@ -4569,6 +4595,7 @@ namespace ClassroomAi.Wpf
                 MessageCard card = _cards[index];
                 if (ReferenceEquals(card, retainedCard) || !removedTurnIds.Contains(card.TurnId)) continue;
                 card.TranslationCancellation?.Cancel();
+                CancelCardGrammarReview(card);
                 if (card.Container != null) ConversationPanel.Children.Remove(card.Container);
                 _cards.RemoveAt(index);
             }
@@ -4674,6 +4701,7 @@ namespace ClassroomAi.Wpf
             public bool TranslationExpanded { get; set; }
             public string OriginalTextBeforeEdit { get; set; }
             public CancellationTokenSource TranslationCancellation { get; set; }
+            public CancellationTokenSource GrammarCancellation { get; set; }
             public SpeechLanguage Language { get; }
             public Border Container { get; set; }
             public TextBox SourceTextBox { get; set; }

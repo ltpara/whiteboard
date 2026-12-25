@@ -78,6 +78,7 @@ namespace TeachingBoard.Host
         // AI Box Recognition & Candidate Switching State
         private OnnxSketchShapeClassifier _onnxSketchClassifier;
         private CancellationTokenSource _boxRecognizeCts;
+        private CancellationTokenSource _sketchOverlayRecognizeCts;
         private MiniBoardCanvasItem _lastRecognizedItem;
         private List<Stroke> _lastRecognizedOriginalStrokes;
         private UnifiedSketchRecognitionResult _lastUnifiedRecognitionResult;
@@ -90,6 +91,7 @@ namespace TeachingBoard.Host
         private TutorWindow _tutorWindow;
         private StandaloneTutorServiceFactory _tutorFactory;
         private Task<TutorWindowServices> _tutorInitializationTask;
+        private readonly List<Task> _activeUnusedTutorDisposeTasks = new List<Task>();
         private Task _pendingShutdownCleanupTask;
         private volatile bool _tutorUiConsumerActive;
         private bool _hostClosed;
@@ -216,7 +218,7 @@ namespace TeachingBoard.Host
         {
             bool switchingModule = _hasActivatedModule && mode != _currentMode;
 
-            SolidSketchOverlay.Visibility = Visibility.Collapsed;
+            CloseSketchOverlay(clearStrokes: false);
             CloseBoxRecognizeMode();
             FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
             if (DockEraserPopup != null) DockEraserPopup.IsOpen = false;
@@ -371,8 +373,7 @@ namespace TeachingBoard.Host
             }
             if (SolidSketchOverlay.Visibility == Visibility.Visible)
             {
-                SolidSketchOverlay.Visibility = Visibility.Collapsed;
-                SolidSketchOverlay.ClearStrokes();
+                CloseSketchOverlay(clearStrokes: true);
                 e.Handled = true;
                 return;
             }
@@ -666,16 +667,42 @@ namespace TeachingBoard.Host
 
         // ==================== Solid Geometry Module ====================
 
+        private void CancelSketchOverlayRecognition()
+        {
+            CancellationTokenSource cts = _sketchOverlayRecognizeCts;
+            _sketchOverlayRecognizeCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+            }
+        }
+
+        private void CloseSketchOverlay(bool clearStrokes = true)
+        {
+            CancelSketchOverlayRecognition();
+            SolidSketchOverlay.Visibility = Visibility.Collapsed;
+            if (clearStrokes)
+                SolidSketchOverlay.ClearStrokes();
+        }
+
         private void WireSketchOverlay()
         {
             SolidSketchOverlay.StrokesSubmitted += async (s, strokes) =>
             {
-                await HandleSketchOverlayStrokesAsync(strokes);
+                try
+                {
+                    await HandleSketchOverlayStrokesAsync(strokes);
+                }
+                catch (Exception ex)
+                {
+                    ApplicationLog.Error("MiniBoard sketch overlay handling failed.", ex);
+                    if (!_hostClosed && SolidSketchOverlay.Visibility == Visibility.Visible)
+                        SolidSketchOverlay.SetStatus("识别处理出现异常，已保留笔迹，可继续补画或重试");
+                }
             };
             SolidSketchOverlay.SketchRecognized += (s, e) =>
             {
-                SolidSketchOverlay.Visibility = Visibility.Collapsed;
-                SolidSketchOverlay.ClearStrokes();
+                CloseSketchOverlay(clearStrokes: true);
                 if (e?.RecognizedState != null)
                 {
                     MiniBoardCanvasItem created = InsertSolidGeometryItem(e.RecognizedState.Clone());
@@ -698,37 +725,65 @@ namespace TeachingBoard.Host
             };
             SolidSketchOverlay.InsertPresetRequested += (s, kind) =>
             {
-                SolidSketchOverlay.Visibility = Visibility.Collapsed;
-                SolidSketchOverlay.ClearStrokes();
+                CloseSketchOverlay(clearStrokes: true);
                 InsertSolidGeometryItem(SolidGeometryState.CreateDefault(kind));
             };
             SolidSketchOverlay.ExitRequested += (s, e) =>
             {
-                SolidSketchOverlay.Visibility = Visibility.Collapsed;
-                SolidSketchOverlay.ClearStrokes();
+                CloseSketchOverlay(clearStrokes: true);
             };
         }
 
         private async Task HandleSketchOverlayStrokesAsync(IReadOnlyList<SketchStroke2D> strokes)
         {
-            if (strokes == null || strokes.Count == 0) return;
+            if (_hostClosed || strokes == null || strokes.Count == 0) return;
+
+            CancellationTokenSource previousCts = _sketchOverlayRecognizeCts;
+            var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            _sketchOverlayRecognizeCts = cts;
+            if (previousCts != null)
+            {
+                try { previousCts.Cancel(); } catch { }
+            }
+            CancellationToken token = cts.Token;
 
             SolidSketchOverlay.SetStatus("正在识别手绘图形...");
             UnifiedSketchRecognitionResult unified;
+            bool isStillActive;
+            bool timedOut = false;
+            bool canceled = false;
             try
             {
                 OnnxSketchShapeClassifier classifier = GetOnnxSketchClassifier();
-                unified = await Task.Run(() => ClassifySketchWithGeometricRescue(classifier, strokes));
+                unified = await Task.Run(() => ClassifySketchWithGeometricRescue(classifier, strokes, token), token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                timedOut = ReferenceEquals(_sketchOverlayRecognizeCts, cts) && !_hostClosed;
+                canceled = !timedOut;
+                unified = null;
             }
             catch (Exception ex)
             {
                 ApplicationLog.Error("MiniBoard sketch overlay recognition failed.", ex);
-                SolidSketchOverlay.SetStatus("识别出现异常，已保留笔迹，可继续补画或重试");
+                if (!_hostClosed && ReferenceEquals(_sketchOverlayRecognizeCts, cts))
+                    SolidSketchOverlay.SetStatus("识别出现异常，已保留笔迹，可继续补画或重试");
                 return;
             }
+            finally
+            {
+                isStillActive = ReferenceEquals(_sketchOverlayRecognizeCts, cts);
+                if (isStillActive)
+                    _sketchOverlayRecognizeCts = null;
+                try { cts.Dispose(); } catch { }
+            }
 
-            if (SolidSketchOverlay.Visibility != Visibility.Visible)
+            if (_hostClosed || timedOut || canceled || !isStillActive || SolidSketchOverlay.Visibility != Visibility.Visible)
+            {
+                if (timedOut && isStillActive && !_hostClosed && SolidSketchOverlay.Visibility == Visibility.Visible)
+                    SolidSketchOverlay.SetStatus("识别超时，已保留笔迹，可继续补画或重试");
                 return;
+            }
 
             if (unified == null || !unified.IsRecognized || unified.Best == null)
             {
@@ -934,8 +989,7 @@ namespace TeachingBoard.Host
         {
             GetOnnxSketchClassifier().WarmUpInBackground();
             ApplyCanvasTool(CanvasToolMode.Select);
-            SolidSketchOverlay.Visibility = Visibility.Collapsed;
-            SolidSketchOverlay.ClearStrokes();
+            CloseSketchOverlay(clearStrokes: true);
             FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
             _editingFunctionCard = null;
             SelectCanvasItem(null);
@@ -973,6 +1027,7 @@ namespace TeachingBoard.Host
             }
             catch (Exception ex)
             {
+                if (_hostClosed || SolidBoxRecognizeOverlay.Visibility != Visibility.Visible) return;
                 ApplicationLog.Error("MiniBoard box sketch recognition failed.", ex);
                 SolidBoxRecognizeOverlay.SetBusy(false);
                 SolidBoxRecognizeOverlay.SetStatus("图形识别出现异常，请重新框选重试", isWarning: true);
@@ -981,6 +1036,7 @@ namespace TeachingBoard.Host
 
         private async Task RecognizeBoxedInkStrokesAsync(Rect canvasRect)
         {
+            if (_hostClosed || SolidBoxRecognizeOverlay.Visibility != Visibility.Visible) return;
             List<Stroke> matchedStrokes = FindInkStrokesInRect(AnnotationInkCanvas.Strokes, canvasRect, margin: 6.0);
             if (matchedStrokes.Count == 0)
             {
@@ -1028,14 +1084,15 @@ namespace TeachingBoard.Host
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
-                timedOut = ReferenceEquals(_boxRecognizeCts, cts);
+                timedOut = ReferenceEquals(_boxRecognizeCts, cts) && !_hostClosed;
                 canceled = !timedOut;
                 unified = null;
             }
             catch (Exception ex)
             {
                 ApplicationLog.Error("MiniBoard ONNX sketch classification failed.", ex);
-                if (ReferenceEquals(_boxRecognizeCts, cts))
+                if (!_hostClosed && ReferenceEquals(_boxRecognizeCts, cts) &&
+                    SolidBoxRecognizeOverlay.Visibility == Visibility.Visible)
                 {
                     SolidBoxRecognizeOverlay.SetBusy(false);
                     SolidBoxRecognizeOverlay.SetStatus("图形识别出现异常，请重新框选重试", isWarning: true);
@@ -1050,9 +1107,11 @@ namespace TeachingBoard.Host
                 try { cts.Dispose(); } catch { }
             }
 
-            if (timedOut || canceled || !isStillActive)
+            if (_hostClosed || timedOut || canceled || !isStillActive ||
+                SolidBoxRecognizeOverlay.Visibility != Visibility.Visible)
             {
-                if (timedOut && isStillActive)
+                if (timedOut && isStillActive && !_hostClosed &&
+                    SolidBoxRecognizeOverlay.Visibility == Visibility.Visible)
                 {
                     SolidBoxRecognizeOverlay.SetBusy(false);
                     SolidBoxRecognizeOverlay.SetStatus("识别超时，请重新框选重试", isWarning: true);
@@ -1463,7 +1522,7 @@ namespace TeachingBoard.Host
             ApplyCanvasTool(CanvasToolMode.Select);
             _editingFunctionCard = editingCard;
             CloseBoxRecognizeMode();
-            SolidSketchOverlay.Visibility = Visibility.Collapsed;
+            CloseSketchOverlay(clearStrokes: false);
             EnsureOnnxMathFormulaRecognizerRegistered();
 
             if (initialCurve != null)
@@ -1624,8 +1683,14 @@ namespace TeachingBoard.Host
             {
                 if (tutor != null)
                 {
+                    if (ReferenceEquals(_tutorWindow, tutor))
+                        _tutorWindow = null;
+                    SetTutorUiConsumerActive(false);
+                    _tutorWasMinimizedToOrb = false;
+                    AiTutorFloatingOrb.Visibility = Visibility.Collapsed;
                     try { tutor.Close(); }
                     catch (Exception closeError) { ClassroomAiLog.Error("Unable to close the failed tutor window.", closeError); }
+                    TrackTutorWindowCleanupTask(tutor.ShutdownCleanupTask);
                 }
                 if (ReferenceEquals(_tutorInitializationTask, initializationTask))
                     _tutorInitializationTask = null;
@@ -1638,7 +1703,12 @@ namespace TeachingBoard.Host
             finally
             {
                 if (services != null)
-                    await DisposeUnusedTutorServicesAsync(services);
+                {
+                    Task disposeTask = DisposeUnusedTutorServicesAsync(services);
+                    _activeUnusedTutorDisposeTasks.Add(disposeTask);
+                    try { await disposeTask; }
+                    finally { _activeUnusedTutorDisposeTasks.Remove(disposeTask); }
+                }
             }
         }
 
@@ -1649,22 +1719,109 @@ namespace TeachingBoard.Host
             _tutorFactory?.NotifyUiConsumersChanged();
         }
 
+        private void TrackTutorWindowCleanupTask(Task cleanupTask)
+        {
+            if (cleanupTask == null || cleanupTask.IsCompleted) return;
+            _activeUnusedTutorDisposeTasks.Add(cleanupTask);
+            cleanupTask.ContinueWith(_ =>
+            {
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(() => _activeUnusedTutorDisposeTasks.Remove(cleanupTask)));
+                }
+                catch (InvalidOperationException) { }
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
         private static async Task DisposeUnusedTutorServicesAsync(TutorWindowServices services)
         {
             try { await services.DisposeAsync().ConfigureAwait(false); }
             catch (Exception ex) { ClassroomAiLog.Error("Unable to release unused tutor services.", ex); }
         }
 
-        private static async Task DisposeTutorFactoryAfterInitializationAsync(
-            Task<TutorWindowServices> initializationTask, StandaloneTutorServiceFactory factory)
+        private static async Task DisposeTutorResourcesOnShutdownAsync(
+            Task<TutorWindowServices> initializationTask,
+            Task tutorWindowCleanupTask,
+            Task[] unusedServicesDisposeTasks,
+            StandaloneTutorServiceFactory factory)
         {
+            DateTime cleanupDeadlineUtc = DateTime.UtcNow.AddSeconds(3);
             try
             {
-                TutorWindowServices services = await initializationTask.ConfigureAwait(false);
-                await DisposeUnusedTutorServicesAsync(services).ConfigureAwait(false);
+                if (initializationTask != null)
+                {
+                    try
+                    {
+                        if (await WaitForShutdownTaskAsync(initializationTask, cleanupDeadlineUtc).ConfigureAwait(false))
+                        {
+                            TutorWindowServices services = await initializationTask.ConfigureAwait(false);
+                            if (services != null)
+                                await DisposeUnusedTutorServicesAsync(services).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            ClassroomAiLog.Error("Tutor initialization did not finish before the host shutdown deadline.",
+                                new TimeoutException("Tutor initialization shutdown wait timed out."));
+                            _ = DisposeServicesWhenInitializationCompletesAsync(initializationTask);
+                        }
+                    }
+                    catch (Exception ex) { ClassroomAiLog.Error("Tutor initialization failed while closing the host.", ex); }
+                }
+
+                if (tutorWindowCleanupTask != null)
+                {
+                    try
+                    {
+                        if (await WaitForShutdownTaskAsync(tutorWindowCleanupTask, cleanupDeadlineUtc).ConfigureAwait(false))
+                            await tutorWindowCleanupTask.ConfigureAwait(false);
+                        else
+                            ClassroomAiLog.Error("Tutor window cleanup exceeded the host shutdown deadline.",
+                                new TimeoutException("Tutor window cleanup shutdown wait timed out."));
+                    }
+                    catch (Exception ex) { ClassroomAiLog.Error("Tutor window cleanup failed while closing the host.", ex); }
+                }
+
+                if (unusedServicesDisposeTasks != null && unusedServicesDisposeTasks.Length > 0)
+                {
+                    try
+                    {
+                        Task allUnusedServices = Task.WhenAll(unusedServicesDisposeTasks);
+                        if (await WaitForShutdownTaskAsync(allUnusedServices, cleanupDeadlineUtc).ConfigureAwait(false))
+                            await allUnusedServices.ConfigureAwait(false);
+                        else
+                            ClassroomAiLog.Error("Unused tutor service cleanup exceeded the host shutdown deadline.",
+                                new TimeoutException("Unused tutor cleanup shutdown wait timed out."));
+                    }
+                    catch (Exception ex) { ClassroomAiLog.Error("Unused tutor services cleanup failed while closing the host.", ex); }
+                }
             }
-            catch (Exception ex) { ClassroomAiLog.Error("Tutor initialization failed while closing the host.", ex); }
-            finally { factory?.Dispose(); }
+            finally
+            {
+                if (factory != null)
+                {
+                    try { await Task.Run(() => factory.Dispose()).ConfigureAwait(false); }
+                    catch (Exception ex) { ClassroomAiLog.Error("Unable to dispose tutor service factory while closing the host.", ex); }
+                }
+            }
+        }
+
+        private static async Task<bool> WaitForShutdownTaskAsync(Task task, DateTime deadlineUtc)
+        {
+            if (task == null || task.IsCompleted) return true;
+            TimeSpan remaining = deadlineUtc - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero) return false;
+            Task completed = await Task.WhenAny(task, Task.Delay(remaining)).ConfigureAwait(false);
+            return ReferenceEquals(completed, task);
+        }
+
+        private static Task DisposeServicesWhenInitializationCompletesAsync(Task<TutorWindowServices> initializationTask)
+        {
+            if (initializationTask == null) return Task.CompletedTask;
+            return initializationTask.ContinueWith(async completed =>
+            {
+                if (completed.Status == TaskStatus.RanToCompletion && completed.Result != null)
+                    await DisposeUnusedTutorServicesAsync(completed.Result).ConfigureAwait(false);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default).Unwrap();
         }
 
         private static Task<T> RunOnStaThread<T>(Func<T> work)
@@ -1933,10 +2090,7 @@ namespace TeachingBoard.Host
             if (SolidBoxRecognizeOverlay.Visibility == Visibility.Visible)
                 CloseBoxRecognizeMode();
             if (SolidSketchOverlay.Visibility == Visibility.Visible)
-            {
-                SolidSketchOverlay.Visibility = Visibility.Collapsed;
-                SolidSketchOverlay.ClearStrokes();
-            }
+                CloseSketchOverlay(clearStrokes: true);
             if (FunctionWorkspaceOverlay.Visibility == Visibility.Visible)
             {
                 FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
@@ -2097,7 +2251,7 @@ namespace TeachingBoard.Host
         {
             if (DockEraserPopup != null) DockEraserPopup.IsOpen = false;
             FunctionWorkspaceOverlay.Visibility = Visibility.Collapsed;
-            SolidSketchOverlay.Visibility = Visibility.Collapsed;
+            CloseSketchOverlay(clearStrokes: false);
             CloseBoxRecognizeMode();
             SolidCandidateBar.Hide();
             SetTutorUiConsumerActive(false);
@@ -2112,6 +2266,7 @@ namespace TeachingBoard.Host
         {
             _hostClosed = true;
             SetTutorUiConsumerActive(false);
+            try { CloseSketchOverlay(clearStrokes: false); } catch { }
             try { CloseBoxRecognizeMode(); } catch { }
             try
             {
@@ -2124,15 +2279,25 @@ namespace TeachingBoard.Host
             }
             catch { }
             try { _onnxSketchClassifier?.Dispose(); } catch { }
-            try { _tutorWindow?.Close(); } catch { }
+            TutorWindow tutorWindow = _tutorWindow;
+            _tutorWindow = null;
+            try { tutorWindow?.Close(); } catch { }
+            Task tutorWindowCleanupTask = tutorWindow?.ShutdownCleanupTask;
             Task<TutorWindowServices> initializationTask = _tutorInitializationTask;
             _tutorInitializationTask = null;
+            Task[] unusedServicesDisposeTasks = _activeUnusedTutorDisposeTasks.Count > 0
+                ? _activeUnusedTutorDisposeTasks.ToArray()
+                : null;
+            _activeUnusedTutorDisposeTasks.Clear();
             StandaloneTutorServiceFactory factory = _tutorFactory;
             _tutorFactory = null;
-            if (initializationTask != null)
-                _pendingShutdownCleanupTask = DisposeTutorFactoryAfterInitializationAsync(initializationTask, factory);
-            else
-                factory?.Dispose();
+            if (initializationTask != null || tutorWindowCleanupTask != null ||
+                (unusedServicesDisposeTasks != null && unusedServicesDisposeTasks.Length > 0) ||
+                factory != null)
+            {
+                _pendingShutdownCleanupTask = DisposeTutorResourcesOnShutdownAsync(
+                    initializationTask, tutorWindowCleanupTask, unusedServicesDisposeTasks, factory);
+            }
         }
     }
 }

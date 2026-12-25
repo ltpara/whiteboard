@@ -136,9 +136,8 @@ namespace Whiteboard.App
             if (diag < 16.0) return empty;
 
             var bounds = new Rect2D(minX, minY, Math.Max(4.0, width), Math.Max(4.0, height));
-            Vec2 lineStart = rawStrokes[0].Points[0];
-            var lastStroke = rawStrokes[rawStrokes.Count - 1];
-            Vec2 lineEnd = lastStroke.Points[lastStroke.Points.Count - 1];
+            Vec2 lineStart = allPts[0];
+            Vec2 lineEnd = allPts[allPts.Count - 1];
 
             InferenceSession session = EnsureSession(cancellationToken);
             if (session == null)
@@ -155,18 +154,38 @@ namespace Whiteboard.App
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_disposed || _session == null)
                     return ClassifyGeometricFallback(rawStrokes, bounds, lineStart, lineEnd, cancellationToken);
-                using (var options = new RunOptions())
-                using (cancellationToken.Register(() => options.Terminate = true))
+                var runOptionsLock = new object();
+                bool runOptionsDisposed = false;
+                var options = new RunOptions();
+                try
                 {
-                    try
+                    using (cancellationToken.Register(() =>
                     {
-                        using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs =
-                            _session.Run(inputs, _session.OutputMetadata.Keys.ToArray(), options))
-                            logits = outputs.First().AsEnumerable<float>().ToArray();
+                        lock (runOptionsLock)
+                        {
+                            if (!runOptionsDisposed)
+                                options.Terminate = true;
+                        }
+                    }))
+                    {
+                        try
+                        {
+                            using (IDisposableReadOnlyCollection<DisposableNamedOnnxValue> outputs =
+                                _session.Run(inputs, _session.OutputMetadata.Keys.ToArray(), options))
+                                logits = outputs.First().AsEnumerable<float>().ToArray();
+                        }
+                        catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw new OperationCanceledException(cancellationToken);
+                        }
                     }
-                    catch (OnnxRuntimeException) when (cancellationToken.IsCancellationRequested)
+                }
+                finally
+                {
+                    lock (runOptionsLock)
                     {
-                        throw new OperationCanceledException(cancellationToken);
+                        runOptionsDisposed = true;
+                        options.Dispose();
                     }
                 }
             }

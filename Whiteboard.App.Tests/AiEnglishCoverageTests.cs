@@ -384,13 +384,20 @@ namespace Whiteboard.App.Tests
             Assert(string.Equals(ipcPipeName, launcherPipeName, StringComparison.Ordinal),
                 "SingleInstanceIpc and TeachingBoardLauncher did not agree on the per-user pipe name.");
 
+            string ipcMutexName = (string)ipcType.GetField("ScopedMutexName", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+
             MethodInfo createPipeSecurity = ipcType.GetMethod("CreatePipeSecurity", BindingFlags.Static | BindingFlags.NonPublic);
             var pipeSecurity = (System.IO.Pipes.PipeSecurity)createPipeSecurity.Invoke(null, null);
             System.Security.Principal.SecurityIdentifier currentUser;
+            int currentSessionId;
+            using (var currentProcess = System.Diagnostics.Process.GetCurrentProcess())
+                currentSessionId = currentProcess.SessionId;
             using (var currentIdentity = System.Security.Principal.WindowsIdentity.GetCurrent())
                 currentUser = currentIdentity.User;
             Assert(ipcPipeName.IndexOf(currentUser.Value, StringComparison.Ordinal) >= 0,
                 "IPC pipe name is not scoped to the current Windows user SID.");
+            Assert(ipcMutexName.Contains(".s" + currentSessionId + "." + currentUser.Value),
+                "IPC mutex name is not scoped to the current Windows session and user SID.");
             Assert(pipeSecurity.AreAccessRulesProtected, "The IPC pipe ACL still inherits broad access rules.");
             foreach (System.Security.AccessControl.AuthorizationRule rule in
                 pipeSecurity.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
@@ -450,6 +457,22 @@ namespace Whiteboard.App.Tests
                 }
             }
 
+            MethodInfo disposeLateInitialization = hostType.GetMethod(
+                "DisposeServicesWhenInitializationCompletesAsync", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert(disposeLateInitialization != null,
+                "The host did not expose its late initialization cleanup continuation.");
+            var latePronunciation = new LifecyclePronunciation();
+            var lateServices = new TutorWindowServices(new AiRegressionTranslation(), new CoverageRecognition(),
+                new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, latePronunciation,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "late-init-profiles.json")),
+                _ => new CoverageCapture(), "Coverage", _directory, false);
+            var lateInitialization = new TaskCompletionSource<TutorWindowServices>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task lateCleanup = (Task)disposeLateInitialization.Invoke(null, new object[] { lateInitialization.Task });
+            Assert(!lateCleanup.IsCompleted, "Late initialization cleanup completed before the service result existed.");
+            lateInitialization.SetResult(lateServices);
+            WaitForTask(Task.WhenAll(lateCleanup, latePronunciation.Disposed));
+
             // Verify LinkBackgroundTurnToSession handles disposed turnCts tokens safely on .NET Framework 4.8,
             // and CheckOptionalModels recognizes a flat .gguf model directory.
             string flatTutorModelDir = Path.Combine(_directory, "flat-tutor-model");
@@ -488,8 +511,61 @@ namespace Whiteboard.App.Tests
             finally
             {
                 flatTutorWindow.Close();
+                WaitForTask(flatTutorWindow.ShutdownCleanupTask);
                 WaitForTask(flatModelServices.DisposeAsync());
             }
+
+            // Verify LocalAcousticPronunciationService.DisposeAsync does not deadlock on the WPF UI STA thread.
+            using (var localPron = new ClassroomAi.Onnx.LocalAcousticPronunciationService(
+                new ClassroomAi.Onnx.LocalPronunciationOptions(
+                    Path.Combine(_directory, "empty-pron"), Path.Combine(_directory, "empty-tts"))))
+            {
+                localPron.DisposeAsync().GetAwaiter().GetResult();
+            }
+
+            // Verify OnnxSketchShapeClassifier tolerates leading/trailing null or empty strokes.
+            using (var sketchClassifier = new Whiteboard.App.OnnxSketchShapeClassifier(
+                Path.Combine(_directory, "nonexistent-sketch.onnx")))
+            {
+                var mixedStrokes = new SolidGeometry.Core.Recognition.SketchStroke2D[]
+                {
+                    null,
+                    new SolidGeometry.Core.Recognition.SketchStroke2D(Array.Empty<SolidGeometry.Core.Math3D.Vec2>()),
+                    new SolidGeometry.Core.Recognition.SketchStroke2D(new[]
+                    {
+                        new SolidGeometry.Core.Math3D.Vec2(0, 0),
+                        new SolidGeometry.Core.Math3D.Vec2(120, 0),
+                        new SolidGeometry.Core.Math3D.Vec2(120, 120),
+                        new SolidGeometry.Core.Math3D.Vec2(0, 120),
+                        new SolidGeometry.Core.Math3D.Vec2(0, 0)
+                    }),
+                    new SolidGeometry.Core.Recognition.SketchStroke2D(Array.Empty<SolidGeometry.Core.Math3D.Vec2>()),
+                    null
+                };
+                var mixedRes = sketchClassifier.Classify(mixedStrokes);
+                Assert(mixedRes != null, "OnnxSketchShapeClassifier returned null for mixed valid/empty strokes.");
+            }
+
+            // Verify MiniBoardFunctionCard keeps dark theme styling after UpdateCurve.
+            Type fnCardType = hostAssembly.GetType("TeachingBoard.Host.MiniBoardFunctionCard", throwOnError: true);
+            var paramCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = 2x + 1");
+            var fnCard = Activator.CreateInstance(fnCardType, new object[] { paramCurve, null, true });
+            var updatedCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = x^2 + 3");
+            fnCardType.GetMethod("UpdateCurve").Invoke(fnCard, new object[] { updatedCurve, null });
+            var emptyText = Get<TextBlock>(fnCard, "_emptyParametersText");
+            if (emptyText == null)
+            {
+                var labels = Get<Dictionary<string, TextBlock>>(fnCard, "_parameterLabels");
+                Assert(labels.Count > 0 && labels.Values.All(l => Equals(l.Foreground, Brushes.White)),
+                    "MiniBoardFunctionCard lost dark-mode parameter label color after UpdateCurve.");
+            }
+            var constantCurve = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = sin(x)");
+            constantCurve.Parameters.Clear();
+            fnCardType.GetMethod("UpdateCurve").Invoke(fnCard, new object[] { constantCurve, null });
+            var emptyHint = Get<TextBlock>(fnCard, "_emptyParametersText");
+            Assert(emptyHint != null && emptyHint.Foreground is SolidColorBrush hintBrush &&
+                   hintBrush.Color == Color.FromRgb(203, 213, 225),
+                "MiniBoardFunctionCard lost dark-mode empty-parameter text color after UpdateCurve.");
         }
 
         private static void TutorTopicUpdatesAndHighSchoolHints()

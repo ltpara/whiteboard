@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$PackagePath,
@@ -31,8 +31,15 @@ $archive = [System.IO.Compression.ZipFile]::OpenRead($PackagePath)
 $staging = Join-Path $modelParent ($Component + ".staging-" + [Guid]::NewGuid().ToString("N"))
 $stagedComponent = Join-Path $staging $Component
 $backup = Join-Path $modelParent ($Component + ".backup-" + [Guid]::NewGuid().ToString("N"))
+$licenseStage = Join-Path $staging ("licenses\" + $Component)
+$licenseTarget = Join-Path $ModelDirectory ("licenses\" + $Component)
+$licenseBackup = Join-Path $modelParent ($Component + ".licenses.backup-" + [Guid]::NewGuid().ToString("N"))
 $backupCreated = $false
 $componentInstalled = $false
+$licenseBackupCreated = $false
+$licenseInstalled = $false
+$installedAsrSubdirs = [System.Collections.Generic.List[string]]::new()
+$backedUpAsrSubdirs = [System.Collections.Generic.List[string]]::new()
 
 function Get-RequiredPackageFiles([string]$PackageComponent) {
     switch ($PackageComponent) {
@@ -88,12 +95,14 @@ try {
         throw "模型扩展包文件数量无效。"
     }
     $requiredFiles = @(Get-RequiredPackageFiles $Component)
-    $names = @($entries | ForEach-Object { $_.FullName.TrimEnd('/') })
+    $names = @($entries | ForEach-Object { $_.FullName.Replace('\', '/').TrimEnd('/') })
     foreach ($requiredFile in $requiredFiles) {
         if ($names -notcontains $requiredFile) { throw "模型扩展包缺少必要文件：$requiredFile" }
     }
 
     $allowedPrefix = $Component + "/"
+    $maxUncompressedGiB = if ($Component -eq "Tutor") { 6 } else { 2 }
+    $maxUncompressedBytes = [long]$maxUncompressedGiB * 1073741824L
     $totalLength = 0L
     foreach ($entry in $entries) {
         $entryName = $entry.FullName.Replace('\', '/')
@@ -109,7 +118,7 @@ try {
             throw "模型扩展包不允许符号链接：$($entry.FullName)"
         }
         $totalLength += [long]$entry.Length
-        if ($totalLength -gt 2147483648L) { throw "模型扩展包超过 2 GiB 解压限制。" }
+        if ($totalLength -gt $maxUncompressedBytes) { throw "模型扩展包超过 $maxUncompressedGiB GiB 解压限制。" }
     }
 
     New-Item -ItemType Directory -Path $stagedComponent -Force | Out-Null
@@ -122,8 +131,7 @@ try {
         }
         else {
             $relative = $entryName.Substring("licenses/".Length)
-            $licenseDirectory = Join-Path $stagedComponent "licenses"
-            $destination = [System.IO.Path]::GetFullPath((Join-Path $licenseDirectory ($relative -replace '/', '\')))
+            $destination = [System.IO.Path]::GetFullPath((Join-Path $licenseStage ($relative -replace '/', '\')))
         }
         if (-not $destination.StartsWith($stagingPrefix, [StringComparison]::OrdinalIgnoreCase)) {
             throw "模型扩展包路径越出暂存目录：$($entry.FullName)"
@@ -148,28 +156,172 @@ try {
     }
 
     New-Item -ItemType Directory -Path $modelParent -Force | Out-Null
-    if (Test-Path -LiteralPath $componentRoot -PathType Container) {
-        Move-Item -LiteralPath $componentRoot -Destination $backup
-        $backupCreated = $true
+    if ($Component -eq "ASR") {
+        New-Item -ItemType Directory -Path $componentRoot -Force | Out-Null
+        foreach ($language in @("en", "zh")) {
+            $targetLanguage = Join-Path $componentRoot $language
+            $backupLanguage = Join-Path $backup $language
+            if (Test-Path -LiteralPath $targetLanguage -PathType Container) {
+                New-Item -ItemType Directory -Path $backup -Force | Out-Null
+                Move-Item -LiteralPath $targetLanguage -Destination $backupLanguage
+                $backedUpAsrSubdirs.Add($language)
+                $backupCreated = $true
+            }
+            Move-Item -LiteralPath (Join-Path $stagedComponent $language) -Destination $targetLanguage
+            $installedAsrSubdirs.Add($language)
+        }
     }
-    Move-Item -LiteralPath $stagedComponent -Destination $componentRoot
-    $componentInstalled = $true
-    if ($backupCreated) {
+    else {
+        if (Test-Path -LiteralPath $componentRoot -PathType Container) {
+            Move-Item -LiteralPath $componentRoot -Destination $backup
+            $backupCreated = $true
+        }
+        Move-Item -LiteralPath $stagedComponent -Destination $componentRoot
+        $componentInstalled = $true
+    }
+
+    New-Item -ItemType Directory -Path (Split-Path -Parent $licenseTarget) -Force | Out-Null
+    if (Test-Path -LiteralPath $licenseTarget -PathType Container) {
+        Move-Item -LiteralPath $licenseTarget -Destination $licenseBackup
+        $licenseBackupCreated = $true
+    }
+    Move-Item -LiteralPath $licenseStage -Destination $licenseTarget
+    $licenseInstalled = $true
+
+    if ($Component -ne "ASR" -and $backupCreated) {
         try {
             Remove-Item -LiteralPath $backup -Recurse -Force
             $backupCreated = $false
         }
         catch { Write-Warning "新模型已安装，旧版备份未能删除：$backup" }
     }
+    if ($licenseBackupCreated) {
+        try {
+            Remove-Item -LiteralPath $licenseBackup -Recurse -Force
+            $licenseBackupCreated = $false
+        }
+        catch { Write-Warning "新模型已安装，旧许可文件备份未能删除：$licenseBackup" }
+    }
+    if ($Component -eq "ASR" -and $backupCreated) {
+        try {
+            if (Test-Path -LiteralPath $backup -PathType Container) {
+                $backupPrefix = [System.IO.Path]::GetFullPath($modelParent).TrimEnd('\') + '\'
+                $backupFullPath = [System.IO.Path]::GetFullPath($backup)
+                if (-not $backupFullPath.StartsWith($backupPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "ASR 备份目录超出预期范围：$backupFullPath"
+                }
+                Remove-Item -LiteralPath $backupFullPath -Recurse -Force
+            }
+            $backupCreated = $false
+        }
+        catch { Write-Warning "新模型已安装，旧 ASR 目录备份未能删除：$backup" }
+    }
 }
 catch {
-    if ($componentInstalled -and (Test-Path -LiteralPath $componentRoot -PathType Container)) {
-        Remove-Item -LiteralPath $componentRoot -Recurse -Force
-        $componentInstalled = $false
+    $rollbackSucceeded = $true
+    if ($licenseInstalled) {
+        try {
+            if (Test-Path -LiteralPath $licenseTarget -PathType Container) {
+                Remove-Item -LiteralPath $licenseTarget -Recurse -Force
+            }
+            $licenseInstalled = $false
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法移除本次安装的许可文件：$($_.Exception.Message)"
+        }
     }
-    if ($backupCreated -and (Test-Path -LiteralPath $backup -PathType Container)) {
-        Move-Item -LiteralPath $backup -Destination $componentRoot
-        $backupCreated = $false
+    if ($licenseBackupCreated) {
+        try {
+            if (Test-Path -LiteralPath $licenseBackup -PathType Container) {
+                if (Test-Path -LiteralPath $licenseTarget) { throw "许可文件目标位置仍存在：$licenseTarget" }
+                Move-Item -LiteralPath $licenseBackup -Destination $licenseTarget
+            }
+            $licenseBackupCreated = $false
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法恢复许可文件备份 $licenseBackup：$($_.Exception.Message)"
+        }
+    }
+
+    if ($Component -eq "ASR") {
+        foreach ($language in $installedAsrSubdirs) {
+            try {
+                $targetLanguage = Join-Path $componentRoot $language
+                if (Test-Path -LiteralPath $targetLanguage -PathType Container) {
+                    Remove-Item -LiteralPath $targetLanguage -Recurse -Force
+                }
+            }
+            catch {
+                $rollbackSucceeded = $false
+                Write-Warning "无法移除本次安装的 ASR 目录 $language：$($_.Exception.Message)"
+            }
+        }
+        foreach ($language in $backedUpAsrSubdirs) {
+            try {
+                $backupLanguage = Join-Path $backup $language
+                $targetLanguage = Join-Path $componentRoot $language
+                if (Test-Path -LiteralPath $backupLanguage -PathType Container) {
+                    if (Test-Path -LiteralPath $targetLanguage) { throw "ASR 目录目标位置仍存在：$targetLanguage" }
+                    Move-Item -LiteralPath $backupLanguage -Destination $targetLanguage
+                }
+            }
+            catch {
+                $rollbackSucceeded = $false
+                Write-Warning "无法恢复 ASR 目录备份 $language：$($_.Exception.Message)"
+            }
+        }
+    }
+    elseif ($componentInstalled) {
+        try {
+            if (Test-Path -LiteralPath $componentRoot -PathType Container) {
+                Remove-Item -LiteralPath $componentRoot -Recurse -Force
+            }
+            $componentInstalled = $false
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法移除本次安装的 $Component 模型目录：$($_.Exception.Message)"
+        }
+    }
+    if ($Component -ne "ASR" -and $backupCreated) {
+        try {
+            if (Test-Path -LiteralPath $backup -PathType Container) {
+                if (Test-Path -LiteralPath $componentRoot) { throw "模型目录恢复目标仍存在：$componentRoot" }
+                Move-Item -LiteralPath $backup -Destination $componentRoot
+            }
+            $backupCreated = $false
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法恢复模型备份 $backup：$($_.Exception.Message)"
+        }
+    }
+    elseif ($Component -eq "ASR" -and $backupCreated -and $rollbackSucceeded) {
+        try {
+            if (Test-Path -LiteralPath $backup -PathType Container) {
+                $backupPrefix = [System.IO.Path]::GetFullPath($modelParent).TrimEnd('\') + '\'
+                $backupFullPath = [System.IO.Path]::GetFullPath($backup)
+                if (-not $backupFullPath.StartsWith($backupPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "ASR 备份目录超出预期范围：$backupFullPath"
+                }
+                Remove-Item -LiteralPath $backupFullPath -Recurse -Force
+            }
+            $backupCreated = $false
+        }
+        catch {
+            $rollbackSucceeded = $false
+            Write-Warning "无法清理已恢复的 ASR 备份 $backup：$($_.Exception.Message)"
+        }
+    }
+
+    if (-not $rollbackSucceeded) {
+        foreach ($recoveryPath in @($backup, $licenseBackup)) {
+            if (Test-Path -LiteralPath $recoveryPath) {
+                Write-Warning "回滚未完全成功，保留备份供手动恢复：$recoveryPath"
+            }
+        }
     }
     throw
 }
