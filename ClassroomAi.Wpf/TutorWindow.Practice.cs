@@ -114,14 +114,15 @@ namespace ClassroomAi.Wpf
             AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest)
         {
             return ProcessRecordedPracticeAsync(recognizedText, audio, quality, referenceText,
-                speechRequest, _practiceRevision, GetActiveStudentDisplayName());
+                speechRequest, _practiceRevision, GetActiveStudentDisplayName(), _pkRoundId);
         }
 
         private async Task<bool> ProcessRecordedPracticeAsync(string recognizedText, AudioClip audio,
             AudioQualityReport quality, string referenceText, SpeechRecognitionRequest speechRequest,
-            long practiceRevision, string studentName)
+            long practiceRevision, string studentName, Guid pkRoundId)
         {
             Guid sessionId = _sessionId;
+            if (pkRoundId != _pkRoundId) return false;
             FollowAlongMatchResult matchResult = TutorK12Helpers.EvaluateFollowAlong(referenceText, recognizedText);
 
             MessageCard card = AddMessageCardWithStudent(ClassroomRole.Student, recognizedText,
@@ -155,6 +156,12 @@ namespace ClassroomAi.Wpf
                     card.StatusText.Text = "跟读目标已切换，本次评分已取消。";
                     return false;
                 }
+            }
+
+            if (pkRoundId != _pkRoundId)
+            {
+                card.StatusText.Text = "PK 轮次已切换，本次评分已取消。";
+                return false;
             }
 
             // Case 1: Real Acoustic / Cloud Pronunciation Assessment succeeded
@@ -223,7 +230,7 @@ namespace ClassroomAi.Wpf
                     SessionStatusText.Text = $"🔁 {summary.GradeTitle}（总分 {summary.OverallScore:F0} 分，未达到 75 分及格线），请点击词块听慢速示范重读。";
                 }
 
-                bool keepOpenForPk = RecordPkAttemptForReference(card.StudentName, summary, referenceText);
+                bool keepOpenForPk = RecordPkAttemptForRound(card.StudentName, summary, referenceText, pkRoundId);
                 ConversationScrollViewer.ScrollToEnd();
                 return passed && !keepOpenForPk;
             }
@@ -393,6 +400,7 @@ namespace ClassroomAi.Wpf
             if (!ContainsEnglishWord(text))
                 return;
 
+            Guid turnId = card.TurnId;
             AudioClip audio = card.RecordedPracticeAudio;
             AudioQualityReport quality = card.RecordedAudioQuality ?? AudioQualityAnalyzer.Analyze(audio, null);
             var request = new PronunciationAssessmentRequest(
@@ -413,7 +421,9 @@ namespace ClassroomAi.Wpf
                 return;
             }
 
-            if (_closing || token.IsCancellationRequested || !IsCurrentSession(sessionId) || !_cards.Contains(card))
+            if (_closing || token.IsCancellationRequested || !IsCurrentSession(sessionId) || !_cards.Contains(card) ||
+                card.TurnId != turnId || !string.Equals(card.SourceTextBox.Text.Trim(), text, StringComparison.Ordinal) ||
+                !ReferenceEquals(card.RecordedPracticeAudio, audio))
                 return;
 
             if (assessment == null || assessment.Status != PronunciationAssessmentStatus.Completed ||

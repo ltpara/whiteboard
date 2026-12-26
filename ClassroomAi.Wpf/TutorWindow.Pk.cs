@@ -38,6 +38,7 @@ namespace ClassroomAi.Wpf
 
         private bool _isPkModeActive;
         private string _pkReference;
+        private Guid _pkRoundId;
         private readonly List<PkChallengerScore> _pkScores = new List<PkChallengerScore>();
 
         private void TogglePkModeButton_Click(object sender, RoutedEventArgs e)
@@ -60,6 +61,7 @@ namespace ClassroomAi.Wpf
         {
             if (_closing || string.IsNullOrWhiteSpace(_practiceReference)) return;
             _pkReference = _practiceReference;
+            _pkRoundId = Guid.NewGuid();
             _isPkModeActive = true;
             _pkScores.Clear();
             if (string.IsNullOrWhiteSpace(GetActiveStudentDisplayName()))
@@ -76,6 +78,7 @@ namespace ClassroomAi.Wpf
         {
             _isPkModeActive = false;
             _pkReference = null;
+            _pkRoundId = Guid.Empty;
             _pkScores.Clear();
             if (TogglePkModeButton != null)
                 TogglePkModeButton.Content = "🏆 同句 PK";
@@ -92,7 +95,14 @@ namespace ClassroomAi.Wpf
 
         private bool RecordPkAttemptForReference(string studentName, PronunciationScoreSummary summary, string referenceText)
         {
+            return RecordPkAttemptForRound(studentName, summary, referenceText, _pkRoundId);
+        }
+
+        private bool RecordPkAttemptForRound(string studentName, PronunciationScoreSummary summary,
+            string referenceText, Guid expectedRoundId)
+        {
             if (!_isPkModeActive || summary == null ||
+                expectedRoundId == Guid.Empty || expectedRoundId != _pkRoundId ||
                 !string.Equals(_pkReference, referenceText, StringComparison.Ordinal)) return false;
             string name = string.IsNullOrWhiteSpace(studentName)
                 ? $"挑战者 {_pkScores.Count + 1}"
@@ -235,9 +245,9 @@ namespace ClassroomAi.Wpf
 
         private void ImportWavForAssessment_Click(object sender, RoutedEventArgs e)
         {
-            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating)
+            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating || IsCaptureOrRecognitionBusy())
             {
-                SessionStatusText.Text = "请等待当前对话或播报完成后再导入音频打分。";
+                SessionStatusText.Text = "请等待当前录音、语音识别或对话处理结束后再导入音频打分。";
                 return;
             }
             if (_services.PronunciationAssessment == null)
@@ -283,10 +293,12 @@ namespace ClassroomAi.Wpf
         internal async Task<int> AssessOfflineWavFilesAsync(string[] filePaths, string referenceText, bool loadOffUiThread)
         {
             if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating || _isRestarting ||
+                IsCaptureOrRecognitionBusy() ||
                 filePaths == null || filePaths.Length == 0 || string.IsNullOrWhiteSpace(referenceText))
                 return 0;
 
             Guid sessionId = _sessionId;
+            Guid pkRoundId = _pkRoundId;
             CancellationToken sessionToken = _sessionCancellation.Token;
             int gradedCount = 0;
             _processingTurn = true;
@@ -353,7 +365,7 @@ namespace ClassroomAi.Wpf
                             card.PronunciationSummary = assessment.ScoreSummary;
                             card.StatusText.Text = $"🎵 离线作业评分 {assessment.ScoreSummary.OverallScore:F0} 分 · {assessment.ScoreSummary.GradeTitle}";
                             card.FeedbackPanel.Children.Add(BuildPronunciationScoreCard(assessment.ScoreSummary, referenceText, clip));
-                            RecordPkAttemptForReference(studentName, assessment.ScoreSummary, referenceText);
+                            RecordPkAttemptForRound(studentName, assessment.ScoreSummary, referenceText, pkRoundId);
                             gradedCount++;
                         }
                         else

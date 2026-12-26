@@ -821,6 +821,43 @@ namespace Whiteboard.App.Tests
 
         private static void FunctionParameterTextFormattingPreservesPrecision()
         {
+            var smallCubic = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildCubicCurve(-0.1, 0, 0, 0);
+            var smallCubicWorkspace = new FunctionGraph.Wpf.FunctionToolWorkspace();
+            smallCubicWorkspace.LoadCurveState(smallCubic);
+            var workspaceSliders = Get<Dictionary<string, Slider>>(smallCubicWorkspace, "_paramSliders");
+            workspaceSliders["a"].Value = -0.04;
+            Assert(Math.Abs(smallCubicWorkspace.ActiveCurve.GetParam("a") + 0.04) < 1e-9,
+                "Function tool slider snapped a small cubic coefficient to a tenth or to zero.");
+
+            BoardFunctionGraph smallCubicGraph = MainWindow.BuildBoardFunctionGraphFromCurve(smallCubic);
+            var smallCubicControl = new FunctionGraphControl(smallCubicGraph, 620, 360, slidersEnabled: true);
+            var boardSliders = LogicalDescendants(smallCubicControl).OfType<Slider>();
+            Slider boardASlider = boardSliders.Single(slider => (string)slider.Tag == "a");
+            boardASlider.Value = -0.04;
+            BoardFunctionGraph editedSmallCubic = Get<BoardFunctionGraph>(smallCubicControl, "_graph");
+            FunctionGraph.Core.Models.FunctionCurveState editedCurve =
+                FunctionGraph.Core.Models.FunctionCurveState.FromJson(editedSmallCubic.CurveStateJson);
+            Assert(editedCurve != null && Math.Abs(editedCurve.GetParam("a") + 0.04) < 1e-9,
+                "Board function slider snapped a small cubic coefficient to a tenth or to zero.");
+
+            // Large slider ranges must not leak IEEE-754 trailing 9s into the stored coefficient or printed formula.
+            smallCubicWorkspace.SetActiveParameter("a", 500.0);
+            workspaceSliders["a"].Value = 100.19999999999999;
+            string wsLargePrinted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(smallCubicWorkspace.ActiveCurve);
+            Assert(Math.Abs(smallCubicWorkspace.ActiveCurve.GetParam("a") - 100.2) < 1e-12 &&
+                   wsLargePrinted == "y = 100.2x³",
+                "Function tool slider leaked trailing 9s at large values: " + wsLargePrinted);
+
+            boardASlider.Maximum = 2000;
+            boardASlider.Value = 1010.9999999999999;
+            BoardFunctionGraph largeBoardGraph = Get<BoardFunctionGraph>(smallCubicControl, "_graph");
+            FunctionGraph.Core.Models.FunctionCurveState largeBoardCurve =
+                FunctionGraph.Core.Models.FunctionCurveState.FromJson(largeBoardGraph.CurveStateJson);
+            string boardLargePrinted = FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.FormatPrintedFormula(largeBoardCurve);
+            Assert(largeBoardCurve != null && Math.Abs(largeBoardCurve.GetParam("a") - 1011.0) < 1e-12 &&
+                   boardLargePrinted == "y = 1011x³",
+                "Board function slider leaked trailing 9s at large values: " + boardLargePrinted);
+
             var workspace = new FunctionGraph.Wpf.FunctionToolWorkspace();
             workspace.LoadCurveState(FunctionGraph.Core.MathEngine.FunctionFamilyAnalyzer.BuildLinearCurve(1.0, 0));
             workspace.ActiveCurve.SetParamExpanding("k", 1.234);

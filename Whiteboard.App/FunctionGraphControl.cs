@@ -850,7 +850,7 @@ namespace Whiteboard.App
         private void ApplyDirectParameterValue(string name, double value, Slider slider, TextBox valueBox)
         {
             double current = ReadCoefficient(name);
-            if (Math.Abs(current - value) < 1e-9)
+            if (current == value)
             {
                 SetValueBoxText(valueBox, Format(current));
                 return;
@@ -895,9 +895,10 @@ namespace Whiteboard.App
             if (_suppressSliderEvents || !(sender is Slider slider)) return;
             string name = slider.Tag as string;
             if (string.IsNullOrEmpty(name)) return;
-            double step = slider.TickFrequency > 0 ? slider.TickFrequency : 0.1;
-            double snapped = Math.Round(e.NewValue / step) * step;
-            if (Math.Abs(snapped) < 1e-6) snapped = 0;
+            // Keep fine precision for small coefficients (e.g. -0.04) while stripping
+            // continuous-slider IEEE-754 ULP drift (such as .9999999999999).
+            double snapped = FunctionFamilyAnalyzer.NormalizeSliderValue(
+                e.NewValue, slider.Minimum, slider.Maximum, slider.TickFrequency > 0 ? slider.TickFrequency : 0.1);
             BeginParameterAdjustment(name);
             WriteCoefficient(name, snapped);
             var row = slider.Parent as Grid;
@@ -1008,7 +1009,7 @@ namespace Whiteboard.App
             left.UsePiTicks == right.UsePiTicks &&
             string.Equals(left.CurveStateJson ?? string.Empty, right.CurveStateJson ?? string.Empty, StringComparison.Ordinal);
 
-        private static string Format(double value) => value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "R" : "0.0#", CultureInfo.InvariantCulture);
+        private static string Format(double value) => value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "G15" : "0.0#", CultureInfo.InvariantCulture);
     }
 
     internal sealed class FunctionGraphParameterChangedEventArgs : EventArgs

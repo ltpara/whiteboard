@@ -93,7 +93,7 @@ namespace FunctionGraph.Core.MathEngine
                 double b = curve.GetParam("b", 0.0);
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.LinearIntercept, 0.0, b, "截距 b"));
 
-                double hx = ChooseVisibleHandleX(0.0, spanX * 0.22, viewport, minOffset: 0.8);
+                double hx = ChooseVisibleHandleX(0.0, Math.Min(2.0, spanX * 0.22), viewport, minOffset: 0.8);
                 double hy = k * hx + b;
                 if (hy < viewport.YMin + spanY * 0.08 || hy > viewport.YMax - spanY * 0.08)
                 {
@@ -108,7 +108,7 @@ namespace FunctionGraph.Core.MathEngine
                     {
                         double targetY = b + Math.Sign(k) * spanY * 0.22;
                         double solvedX = (targetY - b) / k;
-                        if (Math.Abs(solvedX) >= 0.45 && solvedX >= viewport.XMin + spanX * 0.08 && solvedX <= viewport.XMax - spanX * 0.08)
+                        if (Math.Abs(solvedX) >= 0.05 && solvedX >= viewport.XMin + spanX * 0.06 && solvedX <= viewport.XMax - spanX * 0.06)
                         {
                             hx = solvedX;
                             hy = k * hx + b;
@@ -128,11 +128,11 @@ namespace FunctionGraph.Core.MathEngine
                 double vy = a * vx * vx + b * vx + c;
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.QuadraticVertex, vx, vy, "顶点"));
 
-                // Keep the opening handle near a consistent vertical distance from the vertex.
-                // A fixed 0.8-unit floor pushes the handle above the plot for larger |a|, making
-                // the coefficient impossible to keep adjusting after the handle disappears.
+                // Keep the opening handle near a consistent vertical distance from the vertex as |a|
+                // grows, while capping its outward spread so wide parabolas stay responsive to drag.
+                double maxArmDx = Math.Max(0.2, Math.Min(1.5, spanX * 0.25));
                 double idealDx = Math.Sqrt(Math.Max(1e-6, spanY * 0.22 / Math.Max(1e-5, Math.Abs(a))));
-                idealDx = Math.Max(0.005, Math.Min(2.5, idealDx));
+                idealDx = Math.Max(0.005, Math.Min(maxArmDx, idealDx));
                 double armX = vx + idealDx;
                 if (armX > viewport.XMax - spanX * 0.08)
                     armX = vx - idealDx;
@@ -180,7 +180,9 @@ namespace FunctionGraph.Core.MathEngine
                         MathFunctionExpression.TryParse(curve.TemplateExpression, out MathFunctionExpression genExpr))
                     {
                         FunctionParameterSpec singleParam = curve.Parameters[0];
-                        double[] candidateXs = { 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 1.5, -1.5 };
+                        string sym = string.IsNullOrWhiteSpace(singleParam.DisplaySymbol) ? singleParam.Name : singleParam.DisplaySymbol;
+                        double[] candidateXs = { 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 1.5, -1.5, 3.0, -3.0, 4.0, -4.0 };
+                        bool added = false;
                         foreach (double cx in candidateXs)
                         {
                             if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
@@ -190,30 +192,99 @@ namespace FunctionGraph.Core.MathEngine
                             if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
                             if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
                             {
-                                string sym = string.IsNullOrWhiteSpace(singleParam.DisplaySymbol) ? singleParam.Name : singleParam.DisplaySymbol;
                                 handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, cx, cy, "参数 " + sym));
+                                added = true;
                                 break;
                             }
+                        }
+
+                        // Fallback scan across the visible viewport so large-parameter curves
+                        // (e.g. y = 20/x) never lose their drag handle.
+                        if (!added)
+                        {
+                            double xStart = viewport.XMin + spanX * 0.06;
+                            double xEnd = viewport.XMax - spanX * 0.06;
+                            double centerX = (viewport.XMin + viewport.XMax) * 0.5;
+                            double centerY = (viewport.YMin + viewport.YMax) * 0.5;
+                            double bestScore = double.MaxValue;
+                            double bestX = double.NaN, bestY = double.NaN;
+                            const int steps = 64;
+                            for (int i = 0; i <= steps; i++)
+                            {
+                                double cx = xStart + (xEnd - xStart) * (i / (double)steps);
+                                double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
+                                if (!IsFinite(cy) || cy < viewport.YMin + spanY * 0.06 || cy > viewport.YMax - spanY * 0.06)
+                                    continue;
+                                if (!HasParameterSensitivity(genExpr, singleParam.Name, cx, singleParam.Value))
+                                    continue;
+                                double dxN = (cx - centerX) / spanX;
+                                double dyN = (cy - centerY) / spanY;
+                                double score = dxN * dxN + dyN * dyN;
+                                if (score < bestScore)
+                                {
+                                    bestScore = score;
+                                    bestX = cx;
+                                    bestY = cy;
+                                }
+                            }
+                            if (!double.IsNaN(bestX))
+                                handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, bestX, bestY, "参数 " + sym));
                         }
                     }
                 }
                 else
                 {
+                    SplitGeneralConstant(curve.TemplateExpression, out string baseExpr, out _);
+                    SplitLeadingScale(baseExpr, out _, out string coreFactor);
+                    MathFunctionExpression.TryParse(coreFactor, out MathFunctionExpression coreParsed);
+
+                    double interceptX = double.NaN, interceptY = double.NaN;
                     double y0 = FunctionFamilyAnalyzer.EvaluateCurve(curve, 0.0);
-                    if (!double.IsNaN(y0) && !double.IsInfinity(y0))
+                    if (IsFinite(y0) &&
+                        0.0 >= viewport.XMin + spanX * 0.06 && 0.0 <= viewport.XMax - spanX * 0.06 &&
+                        y0 >= viewport.YMin + spanY * 0.06 && y0 <= viewport.YMax - spanY * 0.06)
                     {
-                        handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, 0.0, y0, "常数项"));
+                        interceptX = 0.0;
+                        interceptY = y0;
+                    }
+                    else
+                    {
+                        // For curves undefined at x = 0 (e.g. ln(x), x + 1/x), place the vertical-shift
+                        // handle at a textbook anchor point such as (1, f(1)).
+                        double[] interceptCandidates = { 1.0, -1.0, 2.0, -2.0, 0.5, -0.5 };
+                        foreach (double cx in interceptCandidates)
+                        {
+                            if (cx < viewport.XMin + spanX * 0.06 || cx > viewport.XMax - spanX * 0.06) continue;
+                            double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
+                            if (IsFinite(cy) && cy >= viewport.YMin + spanY * 0.08 && cy <= viewport.YMax - spanY * 0.08)
+                            {
+                                interceptX = cx;
+                                interceptY = cy;
+                                break;
+                            }
+                        }
+                    }
+                    if (!double.IsNaN(interceptX))
+                    {
+                        handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralIntercept, interceptX, interceptY, "常数项"));
                     }
 
-                    // Choose a visible x away from 0 to adjust the leading coefficient of x
-                    double[] candidateXs = { 1.0, -1.0, 1.5, -1.5, 0.8, -0.8, 2.0, -2.0 };
+                    // Choose a visible x where the core factor is nonzero (avoiding zeros such as ln(1) = 0)
+                    // and spaced apart from the intercept handle.
+                    double[] candidateXs = { 1.0, -1.0, 2.5, -2.5, 2.0, -2.0, 1.5, -1.5, 3.0, -3.0, 0.5, -0.5, 4.0, -4.0 };
                     double bestX = double.NaN, bestY = double.NaN;
                     foreach (double cx in candidateXs)
                     {
-                        if (cx < viewport.XMin + spanX * 0.08 || cx > viewport.XMax - spanX * 0.08) continue;
+                        if (cx < viewport.XMin + spanX * 0.06 || cx > viewport.XMax - spanX * 0.06) continue;
+                        if (!double.IsNaN(interceptX) && Math.Abs(cx - interceptX) / spanX < 0.07) continue;
+                        if (coreParsed != null)
+                        {
+                            double coreVal = coreParsed.Evaluate(cx);
+                            if (!IsFinite(coreVal) || Math.Abs(coreVal) < 0.25) continue;
+                        }
                         double cy = FunctionFamilyAnalyzer.EvaluateCurve(curve, cx);
-                        if (double.IsNaN(cy) || double.IsInfinity(cy)) continue;
-                        if (cy >= viewport.YMin + spanY * 0.1 && cy <= viewport.YMax - spanY * 0.1)
+                        if (!IsFinite(cy)) continue;
+                        if (cy >= viewport.YMin + spanY * 0.08 && cy <= viewport.YMax - spanY * 0.08)
                         {
                             bestX = cx;
                             bestY = cy;
@@ -392,11 +463,20 @@ namespace FunctionGraph.Core.MathEngine
                 if (curve.Parameters != null && curve.Parameters.Count == 1)
                     return CurveDragHandleKind.GeneralScale;
 
-                // Near y-axis -> shift constant term; on left/right wings -> adjust leading x coefficient!
+                // Near y-axis (or near a zero of the core factor such as x=1 for ln(x)) -> shift constant term;
+                // on responsive wings -> adjust leading x coefficient.
                 double centerBand = Math.Max(0.55, Math.Min(1.1, spanX * 0.08));
-                return Math.Abs(startWorldX) > centerBand
-                    ? CurveDragHandleKind.GeneralScale
-                    : CurveDragHandleKind.GeneralIntercept;
+                if (Math.Abs(startWorldX) <= centerBand)
+                    return CurveDragHandleKind.GeneralIntercept;
+                SplitGeneralConstant(curve.TemplateExpression, out string bodyBaseExpr, out _);
+                SplitLeadingScale(bodyBaseExpr, out _, out string bodyCoreFactor);
+                if (MathFunctionExpression.TryParse(bodyCoreFactor, out MathFunctionExpression bodyCoreParsed))
+                {
+                    double coreAtStart = bodyCoreParsed.Evaluate(startWorldX);
+                    if (!IsFinite(coreAtStart) || Math.Abs(coreAtStart) < 0.2)
+                        return CurveDragHandleKind.GeneralIntercept;
+                }
+                return CurveDragHandleKind.GeneralScale;
             }
 
             return requested;
@@ -485,7 +565,7 @@ namespace FunctionGraph.Core.MathEngine
             switch (curve.Family)
             {
                 case FunctionFamily.Linear:
-                    return ApplyLinearDrag(curve, init, session.HandleKind, curWorldX, curWorldY, dx, dy);
+                    return ApplyLinearDrag(curve, init, session, curWorldX, curWorldY, dx, dy);
                 case FunctionFamily.Quadratic:
                     return ApplyQuadraticDrag(curve, session, curWorldX, curWorldY, dx, dy);
                 case FunctionFamily.Trigonometric:
@@ -498,12 +578,13 @@ namespace FunctionGraph.Core.MathEngine
         private static bool ApplyLinearDrag(
             FunctionCurveState curve,
             FunctionCurveState init,
-            CurveDragHandleKind kind,
+            CurveDragSession session,
             double curX,
             double curY,
             double dx,
             double dy)
         {
+            CurveDragHandleKind kind = session.HandleKind;
             double k0 = init.GetParam("k", 1.0);
             double b0 = init.GetParam("b", 0.0);
 
@@ -516,11 +597,15 @@ namespace FunctionGraph.Core.MathEngine
 
             if (kind == CurveDragHandleKind.LinearSlope)
             {
+                double startAbsX = Math.Max(0.05, Math.Abs(session.StartWorldX));
+                double minDenom = Math.Max(0.05, Math.Min(0.2, startAbsX * 0.25));
                 double denom = curX;
-                if (Math.Abs(denom) < 0.35)
-                    denom = denom >= 0 ? 0.35 : -0.35;
+                if (Math.Abs(denom) < minDenom)
+                    denom = denom >= 0 ? minDenom : -minDenom;
+                double rawK = (curY - b0) / denom;
                 double limit = DynamicDragLimit(k0, 100.0);
-                double kNew = ClampAndRound((curY - b0) / denom, -limit, limit, 0.1);
+                double step = Math.Abs(rawK) < 1.0 ? 0.01 : 0.1;
+                double kNew = ClampAndRound(rawK, -limit, limit, step);
                 return SetIfChanged(curve, "k", kNew);
             }
 
@@ -559,13 +644,18 @@ namespace FunctionGraph.Core.MathEngine
                 double rawA = height / (distance * distance);
                 double limit = DynamicDragLimit(a0, 50.0);
                 double boundedA = Math.Max(-limit, Math.Min(limit, rawA));
-                double aNew = a0 + RoundClean(boundedA - a0, 0.1);
+                double step = Math.Abs(boundedA) < 1.0 ? 0.01 : 0.1;
+                double deltaA = RoundClean(boundedA - a0, step);
+                double aNew = a0 + deltaA;
                 aNew = Math.Max(-limit, Math.Min(limit, aNew));
-                if (aNew != a0 && Math.Abs(aNew) < 0.1)
-                    aNew = height >= 0 ? 0.1 : -0.1;
+                if (aNew != a0 && Math.Abs(aNew) < 0.01)
+                    aNew = height >= 0 ? 0.01 : -0.01;
 
-                double bNew = aNew == a0 ? b0 : -2.0 * aNew * vx0;
-                double cNew = aNew == a0 ? c0 : aNew * vx0 * vx0 + vy0;
+                // Apply coefficient changes relative to the original curve to preserve its vertex
+                // and any fine precision entered in the original coefficients.
+                double appliedDeltaA = aNew - a0;
+                double bNew = b0 - 2.0 * appliedDeltaA * vx0;
+                double cNew = c0 + appliedDeltaA * vx0 * vx0;
                 bool changed = SetIfChanged(curve, "a", aNew);
                 changed |= SetIfChanged(curve, "b", bNew);
                 changed |= SetIfChanged(curve, "c", cNew);
@@ -611,9 +701,10 @@ namespace FunctionGraph.Core.MathEngine
                 double grabSign = session.StartWorldY >= k0 ? 1.0 : -1.0;
                 double rawAmp = (curY - k0) * grabSign * (a0 >= 0 ? 1.0 : -1.0);
                 double amplitudeLimit = DynamicDragLimit(a0, 100.0);
-                double aNew = ClampAndRound(rawAmp, -amplitudeLimit, amplitudeLimit, 0.1);
-                if (Math.Abs(aNew) < 0.1)
-                    aNew = rawAmp >= 0 ? 0.1 : -0.1;
+                double ampStep = Math.Abs(rawAmp) < 1.0 ? 0.05 : 0.1;
+                double aNew = ClampAndRound(rawAmp, -amplitudeLimit, amplitudeLimit, ampStep);
+                if (Math.Abs(aNew) < 0.05)
+                    aNew = rawAmp >= 0 ? 0.05 : -0.05;
                 return SetIfChanged(curve, "A", aNew);
             }
 
@@ -629,7 +720,9 @@ namespace FunctionGraph.Core.MathEngine
                 if (minDist < 1e-4) minDist = 1e-4;
                 if (dist * sign < minDist)
                     dist = sign * minDist;
-                double wNew = ClampAndRound(Math.Abs(session.ReferenceDeltaAngle / dist), 0.05, frequencyLimit, 0.1);
+                double rawW = Math.Abs(session.ReferenceDeltaAngle / dist);
+                double wStep = rawW < 1.0 ? 0.05 : 0.1;
+                double wNew = ClampAndRound(rawW, 0.05, frequencyLimit, wStep);
                 if (w0 < 0) wNew = -wNew;
                 double pNew = WrapPhase(session.AnchorAngle - wNew * session.AnchorX);
                 pNew = SnapPhase(pNew);
@@ -665,15 +758,33 @@ namespace FunctionGraph.Core.MathEngine
 
                 if (session.HandleKind == CurveDragHandleKind.GeneralScale)
                 {
-                    double x = curX;
-                    if (Math.Abs(x) < 0.45)
-                        x = x >= 0 ? 0.45 : -0.45;
-                    double rest = b * x * x + c * x + d;
-                    double rawA = (curY - rest) / (x * x * x);
-                    double limit = DynamicDragLimit(session.CubicA, 50.0);
-                    a = ClampAndRound(rawA, -limit, limit, 0.1);
-                    if (Math.Abs(a) < 0.1)
-                        a = rawA >= 0 ? 0.1 : -0.1;
+                    double startX = session.StartWorldX;
+                    if (Math.Abs(startX) < 0.005)
+                        startX = startX >= 0 ? 0.005 : -0.005;
+                    double startAbsX = Math.Abs(startX);
+                    double cubicStartY = session.CubicA * startX * startX * startX;
+                    double cubicTargetY = cubicStartY + dy;
+
+                    double effX = startX;
+                    // Allow intuitive horizontal squeezing/widening on the same branch so teachers
+                    // can sweep cleanly across [-20, 20] even when the cubic is steep past |a| > 2.
+                    // Clamp signed x along the start side (so crossing x = 0 stays smoothly clamped
+                    // at minAbsX instead of jumping back to startX), and fall back to startX only
+                    // when flipping sign through y = 0 (where 0/effX^3 == 0/startX^3 is continuous).
+                    if (cubicTargetY * cubicStartY > 0)
+                    {
+                        double startSign = startX >= 0 ? 1.0 : -1.0;
+                        double signedCurX = curX * startSign;
+                        double minAbsX = Math.Max(0.005, startAbsX * 0.35);
+                        double maxAbsX = Math.Max(startAbsX * 3.0, 4.0);
+                        double clampedAbsX = Math.Max(minAbsX, Math.Min(maxAbsX, signedCurX));
+                        effX = startSign * clampedAbsX;
+                    }
+
+                    double rawA = cubicTargetY / (effX * effX * effX);
+                    double limit = FunctionParameterSpec.MaximumParameterMagnitude;
+                    double step = Math.Abs(rawA) < 1.0 ? 0.01 : 0.1;
+                    a = ClampAndRound(rawA, -limit, limit, step);
                 }
                 else if (session.HandleKind == CurveDragHandleKind.CubicQuadratic)
                 {
@@ -787,10 +898,11 @@ namespace FunctionGraph.Core.MathEngine
                     return false;
 
                 double rawScale = (curY - session.GeneralInitialConstant) / coreVal;
-                double scaleLimit = DynamicDragLimit(session.GeneralInitialScale, 12.0);
-                double newScale = ClampAndRound(rawScale, -scaleLimit, scaleLimit, 0.1);
-                if (Math.Abs(newScale) < 0.1)
-                    newScale = rawScale >= 0 ? 0.1 : -0.1;
+                double scaleLimit = DynamicDragLimit(session.GeneralInitialScale, 20.0);
+                double scaleStep = Math.Abs(rawScale) < 1.0 ? 0.05 : 0.1;
+                double newScale = ClampAndRound(rawScale, -scaleLimit, scaleLimit, scaleStep);
+                if (Math.Abs(newScale) < 0.05)
+                    newScale = rawScale >= 0 ? 0.05 : -0.05;
 
                 string scaledBase;
                 if (Math.Abs(newScale - 1.0) < 1e-6) scaledBase = session.GeneralCoreFactor;
@@ -827,7 +939,7 @@ namespace FunctionGraph.Core.MathEngine
                 b = curve.GetParam("b", 0.0);
                 c = curve.GetParam("c", 0.0);
                 d = curve.GetParam("d", 0.0);
-                return Math.Abs(a) >= 1e-5;
+                return true;
             }
             return TryExtractCubic(curve, out a, out b, out c, out d);
         }
@@ -923,7 +1035,7 @@ namespace FunctionGraph.Core.MathEngine
             bool hasC = HasCubicParam(curve, "c");
             bool hasD = HasCubicParam(curve, "d");
 
-            double xInf = -b / (3.0 * a);
+            double xInf = Math.Abs(a) > 1e-5 ? -b / (3.0 * a) : 0.0;
             double yInf = ((a * xInf + b) * xInf + c) * xInf + d;
 
             if (hasB && hasC && hasD)
@@ -965,9 +1077,22 @@ namespace FunctionGraph.Core.MathEngine
                 }
             }
 
-            // Pick a well-spaced visible outer-wing point for leading x^3 coefficient a
-            double[] aCandidates = { 1.4, -1.4, 1.2, -1.2, 1.6, -1.6, 1.9, -1.9, 2.4, -2.4, 1.0, -1.0, 0.85, -0.85 };
-            if (TryPickCubicHandle(aCandidates, 0.5, 0.10, out double ax, out double ay))
+            // Keep the leading-coefficient handle on screen as |a| grows, while capping its
+            // outward x-position at 1.0 (where y = a*1^3 = a) so vertical drag is 1:1 and stays
+            // responsive across small |a| without ever exceeding IsVisible's 6% margin.
+            double maxVisibleX = Math.Max(0.005, spanX * 0.42);
+            double maxPreferredX = Math.Min(1.0, maxVisibleX);
+            double adaptiveAX = Math.Abs(a) >= 1e-12
+                ? Math.Pow(Math.Max(0.1, spanY * 0.22) / Math.Abs(a), 1.0 / 3.0)
+                : maxPreferredX;
+            adaptiveAX = Math.Max(0.005, Math.Min(maxPreferredX, adaptiveAX));
+            double[] aCandidates =
+            {
+                adaptiveAX, -adaptiveAX,
+                1.0, -1.0, 1.25, -1.25, 1.4, -1.4, 1.2, -1.2, 1.6, -1.6, 1.9, -1.9,
+                2.4, -2.4, 0.85, -0.85
+            };
+            if (TryPickCubicHandle(aCandidates, 0.005, 0.10, out double ax, out double ay))
             {
                 handles.Add(new CurveDragHandle(CurveDragHandleKind.GeneralScale, ax, ay, "三次项 a"));
             }

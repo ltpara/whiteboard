@@ -1671,9 +1671,9 @@ namespace FunctionGraph.Wpf
             slider.ValueChanged += (s, e) =>
             {
                 if (_suppressSliderEvents || _activeCurve == null) return;
-                double v = Math.Round(e.NewValue / step) * step;
-                if (Math.Abs(v) < 1e-6) v = 0;
-                v = Math.Max(spec.Minimum, Math.Min(spec.Maximum, v));
+                // Keep fine precision for small coefficients (e.g. -0.04) while stripping
+                // continuous-slider IEEE-754 ULP drift (such as .9999999999999).
+                double v = FunctionFamilyAnalyzer.NormalizeSliderValue(e.NewValue, spec.Minimum, spec.Maximum, step);
                 _activeCurve.SetParam(pName, v);
                 SetParameterValueBoxText(valueBox, FormatParamValue(pName, v));
                 UpdateLiveCurveVisuals();
@@ -1727,7 +1727,7 @@ namespace FunctionGraph.Wpf
             {
                 if (_activeCurve == null) return;
                 double cur = _activeCurve.GetParam(pName, spec.DefaultValue);
-                double next = Math.Round((cur - step) / step) * step;
+                double next = Math.Round(Math.Round((cur - step) / step) * step, 4);
                 if (Math.Abs(next) < 1e-6) next = 0;
                 SetActiveParameter(pName, next);
             };
@@ -1735,7 +1735,7 @@ namespace FunctionGraph.Wpf
             {
                 if (_activeCurve == null) return;
                 double cur = _activeCurve.GetParam(pName, spec.DefaultValue);
-                double next = Math.Round((cur + step) / step) * step;
+                double next = Math.Round(Math.Round((cur + step) / step) * step, 4);
                 if (Math.Abs(next) < 1e-6) next = 0;
                 SetActiveParameter(pName, next);
             };
@@ -2068,13 +2068,13 @@ namespace FunctionGraph.Wpf
                     if (Math.Abs(value - sp.Target) < 0.006) return sp.Label;
                 }
             }
-            return value.ToString(Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
+            return value.ToString(Math.Abs(value) < 0.01 ? "G15" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
 
         private static string FormatNumber(double value)
         {
             if (value == 0) return "0";
-            return value.ToString(Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
+            return value.ToString(Math.Abs(value) < 0.01 ? "G15" : "0.##", CultureInfo.InvariantCulture).Replace("-", "−");
         }
 
         private static Color ParseColor(string hex)

@@ -111,6 +111,7 @@ namespace ClassroomAi.Wpf
         private string _recordingStudentName;
         private string _recordingPracticeReference;
         private long _recordingPracticeRevision;
+        private Guid _recordingPkRoundId;
         private ClassroomRole _recordingRole;
         private SpeechLanguage _recordingLanguage;
         private SpeechLanguage _selectedLanguage = SpeechLanguage.English;
@@ -1815,6 +1816,7 @@ namespace ClassroomAi.Wpf
                 _recordingStudentName = GetActiveStudentDisplayName();
                 _recordingPracticeReference = _practiceReference;
                 _recordingPracticeRevision = _practiceRevision;
+                _recordingPkRoundId = _pkRoundId;
 
                 _audioCapture.StartRecording();
                 _recordingStartedUtc = DateTime.UtcNow;
@@ -1920,6 +1922,7 @@ namespace ClassroomAi.Wpf
             string studentName = _recordingStudentName;
             string practiceReference = _recordingPracticeReference;
             long practiceRevision = _recordingPracticeRevision;
+            Guid pkRoundId = _recordingPkRoundId;
             ClassroomRole recordingRole = _recordingRole;
             SpeechLanguage recordingLanguage = _recordingLanguage;
             if (!IsCurrentSession(sessionId) || capture == null) return;
@@ -2016,7 +2019,7 @@ namespace ClassroomAi.Wpf
                 {
                     if (practiceRevision != _practiceRevision) return;
                     bool passed = await ProcessRecordedPracticeAsync(result.Text, audio, quality,
-                        practiceReference, request, practiceRevision, studentName);
+                        practiceReference, request, practiceRevision, studentName, pkRoundId);
                     keepPracticeMode = !passed;
                 }
                 else if (ConfirmBeforeSendCheckBox.IsChecked == true)
@@ -2067,7 +2070,8 @@ namespace ClassroomAi.Wpf
             {
                 if (IsCurrentSession(sessionId))
                 {
-                    if (!keepPracticeMode && practiceReference != null && practiceRevision == _practiceRevision && _practiceReference != null)
+                    if (!keepPracticeMode && practiceReference != null && practiceRevision == _practiceRevision &&
+                        pkRoundId == _pkRoundId && _practiceReference != null)
                         ExitPracticeMode();
                     RestoreRecordControls();
                     TutorAvatar.SetState(TutorAvatarState.Idle);
@@ -2082,6 +2086,9 @@ namespace ClassroomAi.Wpf
             CalibrateButton.IsEnabled = MicrophoneSelector.Items.Count > 0 && !_isCalibrating;
             ApplyRecordButtonVisual(RecordButtonVisualState.Idle);
         }
+
+        private bool IsCaptureOrRecognitionBusy() =>
+            _recordButtonState != RecordButtonVisualState.Idle || _audioCapture?.IsRecording == true;
 
         private void SetCaptureControlsEnabled(bool enabled)
         {

@@ -126,6 +126,7 @@ namespace SolidGeometry.Wpf
         private bool _animatingView;
         private SolidGeometryState _animStartSnapshot;
         private string _animOperation;
+        private SolidGeometryState _pendingPointerInputStart;
 
         public SolidGeometryViewport(SolidGeometryState state = null, bool interactive = true)
         {
@@ -293,6 +294,7 @@ namespace SolidGeometry.Wpf
                 PickedAnchorCountChanged?.Invoke(this, 0);
                 InteractionModeChanged?.Invoke(this, value);
                 RefreshVisuals();
+                CommitPendingPointerInput();
             }
         }
 
@@ -309,6 +311,7 @@ namespace SolidGeometry.Wpf
         public void SetState(SolidGeometryState state)
         {
             StopAnimation(commit: false);
+            _pendingPointerInputStart = null;
             _state = (state ?? SolidGeometryState.CreateDefault()).Clone();
             RefreshVisuals();
         }
@@ -316,8 +319,8 @@ namespace SolidGeometry.Wpf
         public void AnimateUnfoldTo(double targetProgress, string operationName = null)
         {
             if (_state.Kind != SolidGeometryKind.Cube) return;
-            StopAnimation(commit: true);
-            _animStartSnapshot = _state.Clone();
+            SolidGeometryState previous = StopAnimationForReplacement();
+            _animStartSnapshot = previous;
             _animUnfoldFrom = _state.UnfoldProgress;
             _animUnfoldTo = SolidGeometryState.Clamp(targetProgress, 0.0, 1.0);
             _animDurationMs = 600.0;
@@ -328,6 +331,7 @@ namespace SolidGeometry.Wpf
             if (Math.Abs(_animUnfoldTo - _animUnfoldFrom) < 1e-4)
             {
                 _animatingUnfold = false;
+                CommitAnimationSnapshotIfChanged();
                 return;
             }
             _animTimer.Start();
@@ -335,8 +339,7 @@ namespace SolidGeometry.Wpf
 
         public void AnimateToViewPreset(SolidViewPreset preset, bool resetZoom = false)
         {
-            StopAnimation(commit: true);
-            _animStartSnapshot = _state.Clone();
+            _animStartSnapshot = StopAnimationForReplacement();
             if (resetZoom && Math.Abs(_state.EffectiveZoom - SolidGeometryState.DefaultZoomScale) > 1e-3)
             {
                 _state.SetZoomScale(SolidGeometryState.DefaultZoomScale);
@@ -356,12 +359,75 @@ namespace SolidGeometry.Wpf
             _animTimer.Start();
         }
 
+        private SolidGeometryState StopAnimationForReplacement()
+        {
+            SolidGeometryState previous = _pendingPointerInputStart?.Clone() ??
+                (((_animatingUnfold || _animatingView) && _animStartSnapshot != null)
+                    ? _animStartSnapshot.Clone()
+                    : _state.Clone());
+            StopAnimation(commit: false);
+            _pendingPointerInputStart = null;
+            return previous;
+        }
+
+        private void PrepareForPointerInput()
+        {
+            if (!_animatingUnfold && !_animatingView) return;
+            _pendingPointerInputStart = _pendingPointerInputStart?.Clone() ??
+                (_animStartSnapshot?.Clone() ?? _state.Clone());
+            StopAnimation(commit: false);
+        }
+
+        private SolidGeometryState TakePointerInputStartState()
+        {
+            SolidGeometryState previous = _pendingPointerInputStart ?? _state;
+            _pendingPointerInputStart = null;
+            return previous.Clone();
+        }
+
+        private void CommitPendingPointerInput()
+        {
+            SolidGeometryState previous = TakePointerInputStartState();
+            if (!StatesEquivalent(previous, _state))
+                StateCommitted?.Invoke(this,
+                    new SolidGeometryStateChangedEventArgs(previous, _state, "停止立体动画"));
+        }
+
+        private void CommitPointerInput(SolidGeometryState previous, string operation)
+        {
+            if (previous != null && !StatesEquivalent(previous, _state))
+                RaiseDiscreteChange(previous, operation);
+        }
+
+        private void CommitAnimationSnapshotIfChanged()
+        {
+            SolidGeometryState previous = _animStartSnapshot;
+            string operation = _animOperation;
+            _animStartSnapshot = null;
+            _animOperation = null;
+            if (previous != null && !StatesEquivalent(previous, _state))
+                StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(previous, _state, operation));
+        }
+
         // Programmatic rotation entry points (compatible with automated verification tests)
         public void BeginRotationEdit()
         {
             if (!_interactive || _gestureStartState != null) return;
+            if (_pendingPointerInputStart != null)
+            {
+                BeginPointerRotationEdit();
+                return;
+            }
             StopAnimation(commit: true);
             _gestureStartState = _state.Clone();
+            _gestureOperation = "旋转立体";
+            InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
+        }
+
+        private void BeginPointerRotationEdit()
+        {
+            if (!_interactive || _gestureStartState != null) return;
+            _gestureStartState = TakePointerInputStartState();
             _gestureOperation = "旋转立体";
             InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
         }
@@ -461,7 +527,7 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
-            StopAnimation(commit: true);
+            PrepareForPointerInput();
             Point pos = e.GetPosition(this);
             Vec2 vPos = new Vec2(pos.X, pos.Y);
             EnsureSceneUpToDate();
@@ -471,14 +537,14 @@ namespace SolidGeometry.Wpf
             {
                 if (e.ClickCount >= 2)
                 {
+                    SolidGeometryState prev = TakePointerInputStartState();
                     if (Math.Abs(_state.EffectiveZoom - SolidGeometryState.DefaultZoomScale) > 1e-3)
                     {
-                        SolidGeometryState prev = _state.Clone();
                         _state.SetZoomScale(SolidGeometryState.DefaultZoomScale);
                         ShowTransientZoomBadge();
                         RefreshVisuals();
-                        RaiseDiscreteChange(prev, "重置立体缩放");
                     }
+                    CommitPointerInput(prev, "重置立体缩放");
                     e.Handled = true;
                     return;
                 }
@@ -488,7 +554,7 @@ namespace SolidGeometry.Wpf
                 _zoomDragStartScale = _state.EffectiveZoom;
                 _showZoomBadge = true;
                 _zoomBadgeTimer.Stop();
-                _gestureStartState = _state.Clone();
+                _gestureStartState = TakePointerInputStartState();
                 _gestureOperation = "缩放立体图形";
                 InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
                 CaptureMouse();
@@ -504,12 +570,12 @@ namespace SolidGeometry.Wpf
                 int faceIdx = SolidSceneBuilder.HitTestFace(_lastScene, vPos);
                 if (faceIdx >= 0)
                 {
-                    SolidGeometryState prev = _state.Clone();
+                    SolidGeometryState prev = TakePointerInputStartState();
                     if (_state.RenderMode == SolidRenderMode.Wireframe)
                         _state.SetRenderMode(SolidRenderMode.Translucent);
                     _state.SetFaceColor(faceIdx, _activePaintColorHex);
                     RefreshVisuals();
-                    RaiseDiscreteChange(prev, "单面填色");
+                    CommitPointerInput(prev, "单面填色");
                     e.Handled = true;
                     return;
                 }
@@ -547,7 +613,7 @@ namespace SolidGeometry.Wpf
                     : -1;
                 if (anchorIdx >= 0)
                 {
-                    _gestureStartState = _state.Clone();
+                    _gestureStartState = TakePointerInputStartState();
                     // If the plane was shifted along its normal, materialize the shifted boundary into 3 edge anchors
                     // so dragging starts seamlessly from the exact rendered handle position with zero jump.
                     if (Math.Abs(_state.SectionNormalOffset) > 1e-4)
@@ -574,7 +640,7 @@ namespace SolidGeometry.Wpf
                     Vec2 axis2D = (tip - origin).Normalized();
                     _normalDragAxis2D = axis2D.LengthSquared < 0.01 ? new Vec2(0, -1) : axis2D;
                     (_normalDragMinOffset, _normalDragMaxOffset) = CrossSectionSolver.GetValidNormalOffsetRange(_state);
-                    _gestureStartState = _state.Clone();
+                    _gestureStartState = TakePointerInputStartState();
                     _gestureOperation = "平移切面";
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_gestureStartState, _state, _gestureOperation));
                     CaptureMouse();
@@ -586,7 +652,7 @@ namespace SolidGeometry.Wpf
 
             // 5. Default: direct single-finger / left-drag 360-degree rotation!
             _lastPointer = pos;
-            BeginRotationEdit();
+            BeginPointerRotationEdit();
             CaptureMouse();
             Cursor = Cursors.SizeAll;
             e.Handled = true;
@@ -716,8 +782,8 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
-            StopAnimation(commit: true);
-            SolidGeometryState prev = _state.Clone();
+            PrepareForPointerInput();
+            SolidGeometryState prev = TakePointerInputStartState();
             double step = e.Delta > 0 ? 1.10 : (1.0 / 1.10);
             double nextZoom = SolidGeometryState.Clamp(_state.EffectiveZoom * step,
                 SolidGeometryState.MinZoomScale, SolidGeometryState.MaxZoomScale);
@@ -726,11 +792,12 @@ namespace SolidGeometry.Wpf
                 _state.SetZoomScale(nextZoom);
                 ShowTransientZoomBadge();
                 RefreshVisuals();
-                RaiseDiscreteChange(prev, "缩放立体图形");
+                CommitPointerInput(prev, "缩放立体图形");
             }
             else
             {
                 ShowTransientZoomBadge();
+                CommitPointerInput(prev, "缩放立体图形");
             }
             e.Handled = true;
         }
@@ -788,6 +855,7 @@ namespace SolidGeometry.Wpf
             if (e.Key == Key.Escape && _interactionMode != SolidViewportInteractionMode.Rotate)
             {
                 InteractionMode = SolidViewportInteractionMode.Rotate;
+                CommitPendingPointerInput();
                 e.Handled = true;
                 return;
             }
@@ -816,7 +884,7 @@ namespace SolidGeometry.Wpf
                 _draggedAnchorIndex = -1;
                 _draggingNormalHandle = false;
                 _draggingZoomHandle = false;
-                StopAnimation(commit: true);
+                PrepareForPointerInput();
 
                 var pts = _activeTouches.Values.ToArray();
                 double dist = (pts[0] - pts[1]).Length;
@@ -825,7 +893,7 @@ namespace SolidGeometry.Wpf
                     _isPinchZooming = true;
                     _pinchStartDistance = dist;
                     _pinchStartZoom = _state.EffectiveZoom;
-                    _pinchStartState = _state.Clone();
+                    _pinchStartState = TakePointerInputStartState();
                     _showZoomBadge = true;
                     _zoomBadgeTimer.Stop();
                     InteractionStarted?.Invoke(this, new SolidGeometryStateChangedEventArgs(_pinchStartState, _state, "双指缩放立体"));
@@ -911,6 +979,7 @@ namespace SolidGeometry.Wpf
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
+            bool cancelledLineCut = _isLineCutting;
             _isLineCutting = false;
             _draggedAnchorIndex = -1;
             _draggingNormalHandle = false;
@@ -918,6 +987,7 @@ namespace SolidGeometry.Wpf
             if (_gestureStartState != null) EndRotationEdit();
             UpdateCursor();
             base.OnLostMouseCapture(e);
+            if (cancelledLineCut) CommitPendingPointerInput();
         }
 
         private void TryAddPickedSectionAnchor(SolidEdgeAnchor anchor)
@@ -955,7 +1025,7 @@ namespace SolidGeometry.Wpf
                 return;
             }
 
-            SolidGeometryState prev = _state.Clone();
+            SolidGeometryState prev = TakePointerInputStartState();
             _state.SetArbitrarySection(_pickedAnchors, 0.0);
             if (_state.RenderMode == SolidRenderMode.Solid)
                 _state.SetRenderMode(SolidRenderMode.Translucent);
@@ -965,7 +1035,7 @@ namespace SolidGeometry.Wpf
             _transientHint = null;
             InteractionMode = SolidViewportInteractionMode.Rotate;
             RefreshVisuals();
-            RaiseDiscreteChange(prev, "三点绘制任意切面");
+            CommitPointerInput(prev, "三点绘制任意切面");
         }
 
         private void CommitLineCut(Point start, Point end)
@@ -975,6 +1045,7 @@ namespace SolidGeometry.Wpf
             {
                 _transientHint = "切割线过短，请划过立方体";
                 RefreshVisuals();
+                CommitPendingPointerInput();
                 return;
             }
             bool hasPlane = _lastScene.Camera.TryBuildPlaneFromScreenCutLine(
@@ -986,10 +1057,10 @@ namespace SolidGeometry.Wpf
             {
                 _transientHint = "未切中立方体，请重新划过模型内部";
                 RefreshVisuals();
+                CommitPendingPointerInput();
                 return;
             }
 
-            SolidGeometryState prev = _state.Clone();
             SolidMesh targetMesh = SolidMeshCatalog.CreateMesh(_state);
             CrossSectionResult targetSection = CrossSectionSolver.ComputePlaneSectionByEquation(
                 targetMesh, worldNormal, planeOffset, _state.Kind);
@@ -997,8 +1068,10 @@ namespace SolidGeometry.Wpf
             {
                 _transientHint = "切线没有穿过实体，请重新划过模型内部";
                 RefreshVisuals();
+                CommitPendingPointerInput();
                 return;
             }
+            SolidGeometryState prev = TakePointerInputStartState();
             _state.SetArbitrarySectionPlane(worldNormal, planeOffset, 0.0,
                 _state.Kind == SolidGeometryKind.Cube ? anchors : null);
             if (_state.RenderMode == SolidRenderMode.Solid)
@@ -1006,7 +1079,7 @@ namespace SolidGeometry.Wpf
             _transientHint = null;
             InteractionMode = SolidViewportInteractionMode.Rotate;
             RefreshVisuals();
-            RaiseDiscreteChange(prev, "划线绘制任意切面");
+            CommitPointerInput(prev, "划线绘制任意切面");
         }
 
         private void AnimTimer_Tick(object sender, EventArgs e)
@@ -1040,7 +1113,13 @@ namespace SolidGeometry.Wpf
             }
         }
 
-        public void CommitPendingAnimation() => StopAnimation(commit: true);
+        public void CommitPendingAnimation()
+        {
+            if (_animatingUnfold || _animatingView)
+                StopAnimation(commit: true);
+            else
+                CommitPendingPointerInput();
+        }
 
         private void StopAnimation(bool commit)
         {
@@ -1050,10 +1129,17 @@ namespace SolidGeometry.Wpf
             string op = _animOperation;
             _animatingUnfold = false;
             _animatingView = false;
-            _animStartSnapshot = null;
-            _animOperation = null;
             if (commit && prev != null && !StatesEquivalent(prev, _state))
+            {
+                _animStartSnapshot = null;
+                _animOperation = null;
                 StateCommitted?.Invoke(this, new SolidGeometryStateChangedEventArgs(prev, _state, op));
+            }
+            else if (!commit || prev == null || StatesEquivalent(prev, _state))
+            {
+                _animStartSnapshot = null;
+                _animOperation = null;
+            }
         }
 
         private void RaiseDiscreteChange(SolidGeometryState previous, string operation)

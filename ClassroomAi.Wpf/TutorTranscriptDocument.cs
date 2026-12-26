@@ -375,6 +375,7 @@ namespace ClassroomAi.Wpf
                             {
                                 Role = role.ToString(),
                                 SpeakerLabel = label,
+                                StudentName = role == ClassroomRole.Student ? ExtractStudentName(GetSpeakerToken(m)) : string.Empty,
                                 Timestamp = DateTimeOffset.Now,
                                 Text = content
                             };
@@ -433,6 +434,14 @@ namespace ClassroomAi.Wpf
             return !string.IsNullOrEmpty(b) ? b.Trim() : match.Groups["prefix"].Value.Trim();
         }
 
+        private static string ExtractStudentName(string token)
+        {
+            Match match = Regex.Match(token ?? string.Empty,
+                @"^(?:学生|Student)\s*[·•|:：\-—]\s*(?<name>.+?)\s*$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return match.Success ? match.Groups["name"].Value.Trim() : string.Empty;
+        }
+
         private static bool TryClassifySpeakerTag(string token, out ClassroomRole role, out string label)
         {
             role = ClassroomRole.Student;
@@ -442,7 +451,8 @@ namespace ClassroomAi.Wpf
             string t = token.Trim();
             if (t.StartsWith("学生", StringComparison.OrdinalIgnoreCase) ||
                 t.Equals("Student", StringComparison.OrdinalIgnoreCase) ||
-                t.Equals("S", StringComparison.OrdinalIgnoreCase))
+                t.Equals("S", StringComparison.OrdinalIgnoreCase) ||
+                Regex.IsMatch(t, @"^Student\s*[·•|:：\-—]\s*.+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             {
                 role = ClassroomRole.Student;
                 label = "学生";

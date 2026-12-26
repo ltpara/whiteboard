@@ -24,17 +24,20 @@ namespace FunctionGraph.Core.MathEngine
         private readonly string[] _parametersUsed;
         private readonly string[] _functionsUsed;
 
-        private MathFunctionExpression(Node root, IEnumerable<string> parametersUsed, IEnumerable<string> functionsUsed, string canonicalSource)
+        private MathFunctionExpression(Node root, IEnumerable<string> parametersUsed, IEnumerable<string> functionsUsed,
+            bool usesVariableX, string canonicalSource)
         {
             _root = root;
             _parametersUsed = parametersUsed.ToArray();
             _functionsUsed = functionsUsed.ToArray();
+            UsesVariableX = usesVariableX;
             CanonicalSource = canonicalSource;
         }
 
         public string CanonicalSource { get; }
         public IReadOnlyList<string> ParametersUsed => _parametersUsed;
         public IReadOnlyList<string> FunctionsUsed => _functionsUsed;
+        public bool UsesVariableX { get; }
 
         public static string CleanSource(string input)
         {
@@ -137,7 +140,8 @@ namespace FunctionGraph.Core.MathEngine
             parser.SkipWhitespace();
             if (!parser.AtEnd)
                 throw parser.Error("表达式中存在无法识别的内容");
-            return new MathFunctionExpression(root, parser.ParametersUsed, parser.FunctionsUsed, cleaned);
+            return new MathFunctionExpression(root, parser.ParametersUsed, parser.FunctionsUsed,
+                parser.UsesVariableX, cleaned);
         }
 
         public static bool TryParse(string source, out MathFunctionExpression expression)
@@ -353,11 +357,13 @@ namespace FunctionGraph.Core.MathEngine
             private readonly List<string> _paramsUsed = new List<string>();
             private readonly HashSet<string> _paramSet = new HashSet<string>(StringComparer.Ordinal);
             private readonly HashSet<string> _funcSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            private bool _usesVariableX;
 
             public Parser(string source) => _source = source;
             public bool AtEnd => _pos >= _source.Length;
             public IEnumerable<string> ParametersUsed => _paramsUsed;
             public IEnumerable<string> FunctionsUsed => _funcSet;
+            public bool UsesVariableX => _usesVariableX;
 
             public Node ParseExpression()
             {
@@ -478,7 +484,10 @@ namespace FunctionGraph.Core.MathEngine
                 {
                     _pos++;
                     if (ch == 'x' || ch == 'X')
+                    {
+                        _usesVariableX = true;
                         return New(new VariableXNode());
+                    }
                     if (ch == 'e')
                         return New(new ConstantNode(Math.E));
                     string paramName = ch.ToString();

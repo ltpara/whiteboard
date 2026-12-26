@@ -51,6 +51,11 @@ namespace FunctionGraph.Core.Tests
             Console.WriteLine("14. PolynomialDomainsAndSmallCoefficientsStayFaithful...");
             PolynomialDomainsAndSmallCoefficientsStayFaithful();
 
+            Console.WriteLine("15. QuadraticOpeningPreservesVertexPrecision...");
+            QuadraticOpeningPreservesVertexPrecision();
+            Console.WriteLine("16. QuadraticRootsRemainStableAcrossScales...");
+            QuadraticRootsRemainStableAcrossScales();
+
             Console.WriteLine("All FunctionGraph.Core standalone verification checks passed.");
             return 0;
         }
@@ -400,6 +405,83 @@ namespace FunctionGraph.Core.Tests
             }
         }
 
+        private static void QuadraticOpeningPreservesVertexPrecision()
+        {
+            var viewport = new FunctionViewportState();
+            foreach (double[] coefficients in new[]
+            {
+                new[] { 1.0, -2.0, 1.000001 },
+                new[] { 1.000001, -2.000002, 1.000002 },
+                new[] { -1.0, 2.0, -0.999999 },
+                new[] { 1.0, -2.0 / 3.0, 1.0 / 9.0 + 1e-6 },
+                new[] { 1.0, 0.0, 1e-12 }
+            })
+            {
+                var curve = FunctionFamilyAnalyzer.BuildQuadraticCurve(
+                    coefficients[0], coefficients[1], coefficients[2]);
+                double vertexX = -coefficients[1] / (2.0 * coefficients[0]);
+                double vertexY = FunctionFamilyAnalyzer.EvaluateCurve(curve, vertexX);
+                CurveDragHandle handle = FunctionCurveDragEngine.GetControlHandles(curve, viewport)
+                    .Single(h => h.Kind == CurveDragHandleKind.QuadraticOpening);
+                CurveDragSession drag = FunctionCurveDragEngine.BeginDrag(
+                    curve, handle.Kind, handle.X, handle.Y, viewport);
+                double deltaA = Math.Sign(coefficients[0]) * 0.1;
+                double targetY = handle.Y + deltaA * Math.Pow(handle.X - vertexX, 2);
+
+                Assert(FunctionCurveDragEngine.ApplyDrag(curve, drag, handle.X, targetY),
+                    "The quadratic opening gesture did not change the coefficient.");
+                Assert(Math.Abs(curve.GetParam("a") - coefficients[0] - deltaA) < 1e-12,
+                    "The quadratic opening gesture discarded precision in the original leading coefficient.");
+                Assert(Math.Abs(2.0 * curve.GetParam("a") * vertexX + curve.GetParam("b")) < 1e-12 &&
+                       Math.Abs(FunctionFamilyAnalyzer.EvaluateCurve(curve, vertexX) - vertexY) < 1e-13,
+                    "The quadratic opening gesture moved the original vertex.");
+            }
+        }
+
+        private static void QuadraticRootsRemainStableAcrossScales()
+        {
+            var viewport = new FunctionViewportState();
+            foreach (double scale in new[] { 1.0, 1e-7, 1e-200 })
+            {
+                foreach (double root in new[] { 0.0, -5.0, -10.0, -13.0 })
+                {
+                    var curve = FunctionFamilyAnalyzer.BuildQuadraticCurve(
+                        scale, -2.0 * root * scale, root * root * scale);
+                    FunctionKeyPoint[] roots = FunctionFamilyAnalyzer.ComputeKeyPoints(curve, viewport)
+                        .Where(p => p.Kind == FunctionKeyPointKind.XIntercept).ToArray();
+                    Assert(roots.Length == 1 && Math.Abs(roots[0].X - root) < 1e-12,
+                        $"A repeated root was split or omitted at scale {scale} and x={root}.");
+                }
+
+                var distinctCurve = FunctionFamilyAnalyzer.BuildQuadraticCurve(scale, 0.0, -1e-20 * scale);
+                FunctionKeyPoint[] distinctRoots = FunctionFamilyAnalyzer.ComputeKeyPoints(distinctCurve, viewport)
+                    .Where(p => p.Kind == FunctionKeyPointKind.XIntercept).OrderBy(p => p.X).ToArray();
+                Assert(distinctRoots.Length == 2 && Math.Abs(distinctRoots[0].X + 1e-10) < 1e-22 &&
+                       Math.Abs(distinctRoots[1].X - 1e-10) < 1e-22,
+                    "A small positive discriminant was incorrectly treated as a repeated root.");
+
+                var noRootCurve = FunctionFamilyAnalyzer.BuildQuadraticCurve(scale, 0.0, 1e-20 * scale);
+                Assert(!FunctionFamilyAnalyzer.ComputeKeyPoints(noRootCurve, viewport)
+                        .Any(p => p.Kind == FunctionKeyPointKind.XIntercept),
+                    "A small negative discriminant produced a real root.");
+            }
+
+            foreach (double constant in new[] { 25.0 - 1e-10, 25.0 + 1e-10 })
+            {
+                var curve = FunctionFamilyAnalyzer.BuildQuadraticCurve(1.0, 10.0, constant);
+                int rootCount = FunctionFamilyAnalyzer.ComputeKeyPoints(curve, viewport)
+                    .Count(p => p.Kind == FunctionKeyPointKind.XIntercept);
+                Assert(rootCount == (constant < 25.0 ? 2 : 0),
+                    "The discriminant error bound swallowed a resolvable difference from a repeated root.");
+            }
+
+            var tinyCurve = FunctionFamilyAnalyzer.BuildQuadraticCurve(1e-200, 2e-200, 0.0);
+            FunctionKeyPoint tinyVertex = FunctionFamilyAnalyzer.ComputeKeyPoints(tinyCurve, viewport)
+                .Single(p => p.Kind == FunctionKeyPointKind.Vertex);
+            Assert(tinyVertex.X == -1.0 && Math.Abs(tinyVertex.Y + 1e-200) < 1e-212,
+                "The vertex of a tiny-coefficient quadratic underflowed to the y-intercept.");
+        }
+
         private static void FrequencyAndLargeCoefficientDragsStayInRange()
         {
             FunctionCurveState trig = FunctionFamilyAnalyzer.BuildTrigonometricCurve("sin", 1, 0.05, 0, 0);
@@ -435,6 +517,72 @@ namespace FunctionGraph.Core.Tests
             Assert(Math.Abs(highTrig.GetParam("w") - 10.0) <= 0.3,
                 $"High-frequency trig collapsed unexpectedly: {highTrig.GetParam("w")}");
 
+            // The cubic leading-term handle must remain visible as a grows, and dragging it
+            // must use the same range as the parameter controls instead of stopping at 50.
+            FunctionCurveState largeCubic = FunctionFamilyAnalyzer.BuildCubicCurve(100, 0, 0, 0);
+            var standardCubicViewport = new FunctionViewportState
+                { XMin = -6, XMax = 6, YMin = -4, YMax = 6 };
+            CurveDragHandle largeCubicHandle = FunctionCurveDragEngine.GetControlHandles(
+                    largeCubic, standardCubicViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.GeneralScale);
+            Assert(Math.Abs(largeCubicHandle.X) < 0.5,
+                "The cubic leading-term handle did not move inward to remain visible for a=100.");
+            CurveDragSession largeCubicDrag = FunctionCurveDragEngine.BeginDrag(
+                largeCubic, largeCubicHandle.Kind, largeCubicHandle.X, largeCubicHandle.Y, standardCubicViewport);
+            double largerCubicA = 250;
+            double largerCubicY = largeCubicHandle.Y +
+                (largerCubicA - 100) * Math.Pow(largeCubicHandle.X, 3);
+            Assert(FunctionCurveDragEngine.ApplyDrag(
+                    largeCubic, largeCubicDrag, largeCubicHandle.X, largerCubicY),
+                "Dragging the visible cubic coefficient handle did not increase a beyond 100.");
+            AssertNear(largeCubic.GetParam("a"), largerCubicA,
+                "Cubic coefficient handle drag beyond the old limit");
+
+            FunctionCurveState smallCubic = FunctionFamilyAnalyzer.BuildCubicCurve(-0.1, 0, 0, 0);
+            CurveDragHandle smallCubicHandle = FunctionCurveDragEngine.GetControlHandles(
+                    smallCubic, standardCubicViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession smallCubicDrag = FunctionCurveDragEngine.BeginDrag(
+                smallCubic, smallCubicHandle.Kind, smallCubicHandle.X, smallCubicHandle.Y, standardCubicViewport);
+            double smallCubicTarget = -0.04;
+            double smallCubicTargetY = smallCubicHandle.Y +
+                (smallCubicTarget + 0.1) * Math.Pow(smallCubicHandle.X, 3);
+            Assert(FunctionCurveDragEngine.ApplyDrag(
+                    smallCubic, smallCubicDrag, smallCubicHandle.X, smallCubicTargetY),
+                "Dragging a small cubic coefficient was ignored.");
+            AssertNear(smallCubic.GetParam("a"), smallCubicTarget,
+                "Cubic curve drag near zero must retain a small nonzero coefficient");
+
+            FunctionCurveState zeroCrossingCubic = FunctionFamilyAnalyzer.BuildCubicCurve(0.1, 0, 0, 0);
+            CurveDragHandle zeroCrossingHandle = FunctionCurveDragEngine.GetControlHandles(
+                    zeroCrossingCubic, standardCubicViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession zeroCrossingDrag = FunctionCurveDragEngine.BeginDrag(
+                zeroCrossingCubic, zeroCrossingHandle.Kind, zeroCrossingHandle.X,
+                zeroCrossingHandle.Y, standardCubicViewport);
+            Assert(FunctionCurveDragEngine.ApplyDrag(zeroCrossingCubic, zeroCrossingDrag,
+                    zeroCrossingHandle.X, 0.0) && Math.Abs(zeroCrossingCubic.GetParam("a")) < 1e-8,
+                "Dragging the cubic coefficient through zero snapped back to ±0.1.");
+            Assert(FunctionGraph.Core.MathEngine.FunctionCurveDragEngine.GetControlHandles(
+                    zeroCrossingCubic, standardCubicViewport)
+                    .Any(handle => handle.Kind == CurveDragHandleKind.GeneralScale),
+                "The cubic coefficient handle disappeared when a reached zero.");
+            Assert(FunctionCurveDragEngine.ApplyDrag(zeroCrossingCubic, zeroCrossingDrag,
+                    zeroCrossingHandle.X, -0.1 * Math.Pow(zeroCrossingHandle.X, 3)) &&
+                   Math.Abs(zeroCrossingCubic.GetParam("a") + 0.1) < 1e-8,
+                "Dragging the cubic coefficient through zero did not continue to negative values.");
+
+            FunctionCurveState nearAxisCubic = FunctionFamilyAnalyzer.BuildCubicCurve(0.1, 0, 0, 0);
+            CurveDragHandle nearAxisHandle = FunctionCurveDragEngine.GetControlHandles(
+                    nearAxisCubic, standardCubicViewport)
+                .Single(handle => handle.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession nearAxisDrag = FunctionCurveDragEngine.BeginDrag(
+                nearAxisCubic, nearAxisHandle.Kind, nearAxisHandle.X, nearAxisHandle.Y, standardCubicViewport);
+            Assert(FunctionCurveDragEngine.ApplyDrag(nearAxisCubic, nearAxisDrag, 0.005, -nearAxisHandle.Y),
+                "Dragging the cubic scale handle across the y-axis was ignored.");
+            AssertNear(nearAxisCubic.GetParam("a"), -0.1,
+                "Cubic drag across the y-axis unexpectedly amplified the coefficient");
+
             FunctionCurveState cubic = FunctionFamilyAnalyzer.BuildCubicCurve(500, 0, 0, 0);
             var cubicViewport = new FunctionViewportState { XMin = -5, XMax = 5, YMin = -10000, YMax = 10000 };
             CurveDragHandle scaleHandle = FunctionCurveDragEngine.GetControlHandles(cubic, cubicViewport)
@@ -449,6 +597,148 @@ namespace FunctionGraph.Core.Tests
             Assert(FunctionCurveDragEngine.ApplyDrag(cubic, scaleDrag, scaleHandle.X, targetY),
                 "A small cubic scale adjustment did not move the coefficient.");
             AssertNear(cubic.GetParam("a"), targetA, "Small adjustment to a high cubic coefficient");
+
+            // Small cubic coefficients must keep a bounded handle x (no outward drift to x=4.8)
+            // so dragging does not decelerate drastically as |a| shrinks or switch mode at a=0.
+            foreach (double smallA in new[] { 1.0, 0.1, 0.02, 0.0, -0.04 })
+            {
+                FunctionCurveState smallCurve = FunctionFamilyAnalyzer.BuildCubicCurve(smallA, 0, 0, 0);
+                CurveDragHandle handle = FunctionCurveDragEngine.GetControlHandles(smallCurve, standardCubicViewport)
+                    .Single(h => h.Kind == CurveDragHandleKind.GeneralScale);
+                Assert(Math.Abs(handle.X) <= 1.2501,
+                    $"Small cubic handle drifted too far outward at a={smallA}: x={handle.X}");
+                CurveDragSession drag = FunctionCurveDragEngine.BeginDrag(
+                    smallCurve, handle.Kind, handle.X, handle.Y, standardCubicViewport);
+                Assert(drag.GeneralIsCubic, $"Cubic drag lost cubic session mode at a={smallA}.");
+                Assert(FunctionCurveDragEngine.ApplyDrag(smallCurve, drag, handle.X, handle.Y + 4.0),
+                    $"Vertical drag at a={smallA} had no effect.");
+                double deltaA = Math.Abs(smallCurve.GetParam("a") - smallA);
+                Assert(deltaA >= 1.5,
+                    $"Vertical drag at a={smallA} was too slow (deltaA={deltaA}, handleX={handle.X}).");
+            }
+
+            // Large quadratic opening drag and slider normalization must not leak IEEE-754 trailing 9s.
+            FunctionCurveState largeQuad = FunctionFamilyAnalyzer.BuildQuadraticCurve(100.3, 0, 0);
+            CurveDragHandle largeQuadHandle = FunctionCurveDragEngine.GetControlHandles(largeQuad, standardCubicViewport)
+                .Single(h => h.Kind == CurveDragHandleKind.QuadraticOpening);
+            CurveDragSession largeQuadDrag = FunctionCurveDragEngine.BeginDrag(
+                largeQuad, largeQuadHandle.Kind, largeQuadHandle.X, largeQuadHandle.Y, standardCubicViewport);
+            double quadTargetY = largeQuadHandle.Y - 0.1 * largeQuadHandle.X * largeQuadHandle.X;
+            Assert(FunctionCurveDragEngine.ApplyDrag(largeQuad, largeQuadDrag, largeQuadHandle.X, quadTargetY),
+                "Large quadratic opening drag failed.");
+            string largeQuadPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(largeQuad);
+            Assert(!largeQuadPrinted.Contains("9999") && !largeQuadPrinted.Contains("00000"),
+                "Large quadratic drag leaked floating-point noise: " + largeQuadPrinted);
+
+            AssertNear(FunctionFamilyAnalyzer.NormalizeSliderValue(100.19999999999999, -20, 500, 0.1), 100.2,
+                "Slider normalization cleans trailing 9s");
+            AssertNear(FunctionFamilyAnalyzer.NormalizeSliderValue(1010.9999999999999, -20, 2000, 0.1), 1011.0,
+                "Slider normalization cleans integer trailing 9s");
+            AssertNear(FunctionFamilyAnalyzer.NormalizeSliderValue(-0.04, -20, 20, 0.1), -0.04,
+                "Slider normalization preserves small hundredth coefficients");
+            AssertNear(FunctionFamilyAnalyzer.NormalizeSliderValue(0.005, -0.1, 0.1, 0.1), 0.005,
+                "Slider normalization increases precision on narrow ranges");
+
+            FunctionCurveState noisyCubic = FunctionFamilyAnalyzer.BuildCubicCurve(100.19999999999999, 0, 0, 0);
+            string noisyCubicPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(noisyCubic);
+            Assert(noisyCubicPrinted == "y = 100.2x³",
+                "Printed formula leaked IEEE-754 trailing 9s: " + noisyCubicPrinted);
+
+            // Classroom drag coverage across ALL families:
+            // 1. Cubic horizontal squeezing/widening smoothly covers [-20, 20] in one gesture past ±2.
+            FunctionCurveState steepPosCubic = FunctionFamilyAnalyzer.BuildCubicCurve(2.0, 0, 0, 0);
+            CurveDragHandle steepPosHandle = FunctionCurveDragEngine.GetControlHandles(steepPosCubic, standardCubicViewport)
+                .Single(h => h.Kind == CurveDragHandleKind.GeneralScale);
+            AssertNear(steepPosHandle.X, 1.0, "Cubic handle stays at x=1 for a=2");
+            CurveDragSession steepPosDrag = FunctionCurveDragEngine.BeginDrag(
+                steepPosCubic, steepPosHandle.Kind, steepPosHandle.X, steepPosHandle.Y, standardCubicViewport);
+            Assert(FunctionCurveDragEngine.ApplyDrag(steepPosCubic, steepPosDrag, 0.46, steepPosHandle.Y),
+                "Horizontal inward drag on cubic past a=2 had no effect.");
+            Assert(steepPosCubic.GetParam("a") >= 20.0,
+                $"Horizontal inward drag on cubic past a=2 did not reach 20: got {steepPosCubic.GetParam("a")}");
+
+            FunctionCurveState steepNegCubic = FunctionFamilyAnalyzer.BuildCubicCurve(-2.0, 0, 0, 0);
+            CurveDragHandle steepNegHandle = FunctionCurveDragEngine.GetControlHandles(steepNegCubic, standardCubicViewport)
+                .Single(h => h.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession steepNegDrag = FunctionCurveDragEngine.BeginDrag(
+                steepNegCubic, steepNegHandle.Kind, steepNegHandle.X, steepNegHandle.Y, standardCubicViewport);
+            Assert(FunctionCurveDragEngine.ApplyDrag(steepNegCubic, steepNegDrag, 0.46, steepNegHandle.Y),
+                "Horizontal inward drag on negative cubic past a=-2 had no effect.");
+            Assert(steepNegCubic.GetParam("a") <= -20.0,
+                $"Horizontal inward drag on negative cubic past a=-2 did not reach -20: got {steepNegCubic.GetParam("a")}");
+            // Continuing horizontally across x = 0 must remain clamped smoothly without jumping back to -2.
+            FunctionCurveDragEngine.ApplyDrag(steepNegCubic, steepNegDrag, 0.1, steepNegHandle.Y);
+            double aBeforeAxis = steepNegCubic.GetParam("a");
+            FunctionCurveDragEngine.ApplyDrag(steepNegCubic, steepNegDrag, -0.05, steepNegHandle.Y);
+            double aAfterAxis = steepNegCubic.GetParam("a");
+            AssertNear(aAfterAxis, aBeforeAxis,
+                "Crossing x = 0 during cubic horizontal squeeze must not jump back to startX");
+
+            FunctionCurveState flattenCubic = FunctionFamilyAnalyzer.BuildCubicCurve(1.0, 0, 0, 0);
+            CurveDragHandle flattenHandle = FunctionCurveDragEngine.GetControlHandles(flattenCubic, standardCubicViewport)
+                .Single(h => h.Kind == CurveDragHandleKind.GeneralScale);
+            CurveDragSession flattenDrag = FunctionCurveDragEngine.BeginDrag(
+                flattenCubic, flattenHandle.Kind, flattenHandle.X, flattenHandle.Y, standardCubicViewport);
+            Assert(FunctionCurveDragEngine.ApplyDrag(flattenCubic, flattenDrag, 2.0, flattenHandle.Y),
+                "Horizontal outward drag on cubic did not flatten a.");
+            Assert(flattenCubic.GetParam("a") > 0.05 && flattenCubic.GetParam("a") < 0.2,
+                $"Horizontal outward drag on cubic flattened to unexpected value: {flattenCubic.GetParam("a")}");
+
+            // 2. Linear steep slope handle stays visible at k=20 and single drag reaches k>=20.
+            var defaultVp = new FunctionViewportState { XMin = -6, XMax = 6, YMin = -5, YMax = 5 };
+            FunctionCurveState steepLine = FunctionFamilyAnalyzer.BuildLinearCurve(20.0, 0.0);
+            CurveDragHandle steepLineHandle = FunctionCurveDragEngine.GetControlHandles(steepLine, defaultVp)
+                .Single(h => h.Kind == CurveDragHandleKind.LinearSlope);
+            Assert(steepLineHandle.Y >= defaultVp.YMin && steepLineHandle.Y <= defaultVp.YMax &&
+                   steepLineHandle.X >= defaultVp.XMin && steepLineHandle.X <= defaultVp.XMax,
+                $"Steep linear slope handle disappeared off screen for k=20: ({steepLineHandle.X}, {steepLineHandle.Y})");
+            FunctionCurveState unitLine = FunctionFamilyAnalyzer.BuildLinearCurve(1.0, 0.0);
+            CurveDragHandle unitLineHandle = FunctionCurveDragEngine.GetControlHandles(unitLine, defaultVp)
+                .Single(h => h.Kind == CurveDragHandleKind.LinearSlope);
+            CurveDragSession unitLineDrag = FunctionCurveDragEngine.BeginDrag(
+                unitLine, unitLineHandle.Kind, unitLineHandle.X, unitLineHandle.Y, defaultVp);
+            Assert(FunctionCurveDragEngine.ApplyDrag(unitLine, unitLineDrag, 0.2, 4.5),
+                "Inward linear slope drag did not update k.");
+            Assert(unitLine.GetParam("k") >= 20.0,
+                $"Single linear slope drag could not reach k=20: got {unitLine.GetParam("k")}");
+
+            // 3. Quadratic wide parabola keeps handle compact and retains fine opening coefficients < 0.1.
+            FunctionCurveState wideQuad = FunctionFamilyAnalyzer.BuildQuadraticCurve(0.1, 0, 0);
+            CurveDragHandle wideQuadHandle = FunctionCurveDragEngine.GetControlHandles(wideQuad, defaultVp)
+                .Single(h => h.Kind == CurveDragHandleKind.QuadraticOpening);
+            Assert(Math.Abs(wideQuadHandle.X) <= 1.5001,
+                $"Wide quadratic opening handle drifted too far outward: x={wideQuadHandle.X}");
+            CurveDragSession wideQuadDrag = FunctionCurveDragEngine.BeginDrag(
+                wideQuad, wideQuadHandle.Kind, wideQuadHandle.X, wideQuadHandle.Y, defaultVp);
+            double targetWideY = wideQuadHandle.Y + (0.05 - 0.1) * wideQuadHandle.X * wideQuadHandle.X;
+            Assert(FunctionCurveDragEngine.ApplyDrag(wideQuad, wideQuadDrag, wideQuadHandle.X, targetWideY),
+                "Fine quadratic opening drag to 0.05 had no effect.");
+            AssertNear(wideQuad.GetParam("a"), 0.05, "Fine quadratic opening coefficient preserved");
+
+            // 4. Logarithmic ln(x) exposes both working intercept and working scale handles (never dead at x=1).
+            FunctionCurveState lnCurve = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = ln(x)");
+            List<CurveDragHandle> lnHandles = FunctionCurveDragEngine.GetControlHandles(lnCurve, defaultVp);
+            CurveDragHandle lnIntercept = lnHandles.SingleOrDefault(h => h.Kind == CurveDragHandleKind.GeneralIntercept);
+            CurveDragHandle lnScale = lnHandles.SingleOrDefault(h => h.Kind == CurveDragHandleKind.GeneralScale);
+            Assert(lnIntercept != null && lnScale != null,
+                "y = ln(x) must expose both intercept and scale drag handles.");
+            Assert(Math.Abs(Math.Log(lnScale.X)) >= 0.25,
+                $"y = ln(x) placed its scale handle at a near-zero point x={lnScale.X}.");
+            CurveDragSession lnScaleDrag = FunctionCurveDragEngine.BeginDrag(
+                lnCurve, lnScale.Kind, lnScale.X, lnScale.Y, defaultVp);
+            Assert(FunctionCurveDragEngine.ApplyDrag(lnCurve, lnScaleDrag, lnScale.X, lnScale.Y * 2.0),
+                "Dragging y = ln(x) scale handle failed.");
+            AssertNear(FunctionFamilyAnalyzer.EvaluateCurve(lnCurve, lnScale.X), lnScale.Y * 2.0,
+                "Scaled y = ln(x) passes through dragged point");
+
+            // 5. Large-k inverse proportional y = 20/x keeps a visible parameter handle.
+            FunctionCurveState largeInv = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("y = k/x");
+            largeInv.SetParamExpanding("k", 20.0);
+            List<CurveDragHandle> largeInvHandles = FunctionCurveDragEngine.GetControlHandles(largeInv, defaultVp);
+            Assert(largeInvHandles.Any(h => h.Kind == CurveDragHandleKind.GeneralScale &&
+                                            h.X >= defaultVp.XMin && h.X <= defaultVp.XMax &&
+                                            h.Y >= defaultVp.YMin && h.Y <= defaultVp.YMax),
+                "Large-k inverse proportional y = 20/x lost its visible drag handle.");
         }
 
         private static void SymbolicClassificationAsinLgPrecisionAndGeneralDrag()
@@ -724,6 +1014,35 @@ namespace FunctionGraph.Core.Tests
                 "Constant division stopped being recognized as a polynomial.");
             Assert(FunctionFamilyAnalyzer.TryParseParameterValue("1e-12", out double tinyParameter) && tinyParameter == 1e-12,
                 "Manual parameter input discarded a nonzero small value.");
+            Assert(!FunctionFamilyAnalyzer.TryParseParameterValue("1+1e-8*x", out _) &&
+                   !FunctionFamilyAnalyzer.TryParseParameterValue("1e-8*x", out _) &&
+                   !FunctionFamilyAnalyzer.TryParseParameterValue("x*(x-1.234567)", out _),
+                "A nonconstant expression was accepted as a function parameter value.");
+            FunctionCurveState parameterizedTiny = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("a*x");
+            parameterizedTiny.SetParam("a", 1e-8);
+            string parameterizedTinyPrinted = FunctionFamilyAnalyzer.FormatPrintedFormula(parameterizedTiny);
+            Assert(MathFunctionExpression.TryParse(parameterizedTinyPrinted, out MathFunctionExpression parameterizedTinyDisplay) &&
+                   Math.Abs(parameterizedTinyDisplay.Evaluate(100) - 1e-6) < 1e-15,
+                "Substituting a small parameter corrupted the printed formula: " + parameterizedTinyPrinted);
+
+            FunctionViewportState keyPointViewport = new FunctionViewportState();
+            FunctionCurveState tinyLinear = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("1e-7*x-1e-7");
+            List<FunctionKeyPoint> tinyLinearPoints = FunctionFamilyAnalyzer.ComputeKeyPoints(tinyLinear, keyPointViewport);
+            Assert(tinyLinearPoints.Any(point => point.Kind == FunctionKeyPointKind.XIntercept && Math.Abs(point.X - 1.0) < 1e-9),
+                "A small-coefficient linear function lost its x-intercept.");
+            FunctionCurveState tinyQuadratic = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("1e-7*x^2-1e-7");
+            List<FunctionKeyPoint> tinyQuadraticPoints = FunctionFamilyAnalyzer.ComputeKeyPoints(tinyQuadratic, keyPointViewport);
+            Assert(tinyQuadraticPoints.Any(point => point.Kind == FunctionKeyPointKind.Vertex) &&
+                   tinyQuadraticPoints.Count(point => point.Kind == FunctionKeyPointKind.XIntercept) == 2 &&
+                   tinyQuadraticPoints.All(point => !double.IsNaN(point.X) && !double.IsInfinity(point.X) &&
+                                                    !double.IsNaN(point.Y) && !double.IsInfinity(point.Y)),
+                "A small-coefficient quadratic function lost its vertex or real roots.");
+            FunctionCurveState underflowQuadratic = FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("1e-200*x^2-1e-200");
+            List<FunctionKeyPoint> underflowQuadraticPoints = FunctionFamilyAnalyzer.ComputeKeyPoints(underflowQuadratic, keyPointViewport);
+            Assert(underflowQuadraticPoints.Count(point => point.Kind == FunctionKeyPointKind.XIntercept) == 2 &&
+                   underflowQuadraticPoints.Where(point => point.Kind == FunctionKeyPointKind.XIntercept)
+                       .OrderBy(point => point.X).Select(point => point.X).SequenceEqual(new[] { -1.0, 1.0 }),
+                "Scaling small quadratic coefficients underflowed the discriminant and removed real roots.");
             Assert(FunctionFamilyAnalyzer.AnalyzeAndBuildCurve("1e308*x").Family == FunctionFamily.General,
                 "A coefficient beyond the parameter controls' range was converted into an editable model.");
             foreach (string source in new[] { "k*x+1e-7*x^2", "k*x+b+1e-8*b*x", "a*x^2+b*x+c+1e-8*b*x^2",

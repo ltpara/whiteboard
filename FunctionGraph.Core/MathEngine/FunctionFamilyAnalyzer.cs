@@ -187,14 +187,9 @@ namespace FunctionGraph.Core.MathEngine
             try
             {
                 MathFunctionExpression expr = MathFunctionExpression.Parse(normalized);
-                if (expr.ParametersUsed.Count > 0) return false;
-                // Ensure the expression is constant (does not depend on variable x)
+                if (expr.ParametersUsed.Count > 0 || expr.UsesVariableX) return false;
                 double v0 = expr.Evaluate(0.0);
-                double v1 = expr.Evaluate(1.234567);
-                if (double.IsNaN(v0) || double.IsInfinity(v0) || double.IsNaN(v1) || double.IsInfinity(v1))
-                    return false;
-                if (Math.Abs(v0 - v1) > 1e-7)
-                    return false;
+                if (double.IsNaN(v0) || double.IsInfinity(v0)) return false;
                 if (Math.Abs(v0) > FunctionParameterSpec.MaximumParameterMagnitude)
                     return false;
                 value = v0;
@@ -563,10 +558,10 @@ namespace FunctionGraph.Core.MathEngine
                 double k = curve.GetParam("k", 1);
                 double b = curve.GetParam("b", 0);
                 points.Add(new FunctionKeyPoint(0, b, $"截距 (0, {FormatNumPlain(b)})", FunctionKeyPointKind.YIntercept));
-                if (Math.Abs(k) > 1e-5)
+                if (k != 0.0)
                 {
                     double x0 = -b / k;
-                    if (Math.Abs(x0) > 1e-5)
+                    if (x0 != 0.0)
                         points.Add(new FunctionKeyPoint(x0, 0, $"零点 ({FormatNumPlain(x0)}, 0)", FunctionKeyPointKind.XIntercept));
                 }
             }
@@ -575,24 +570,43 @@ namespace FunctionGraph.Core.MathEngine
                 double a = curve.GetParam("a", 1);
                 double b = curve.GetParam("b", 0);
                 double c = curve.GetParam("c", 0);
-                if (Math.Abs(a) > 1e-6)
+                if (a != 0.0)
                 {
                     double vx = -b / (2 * a);
-                    double vy = c - b * b / (4 * a);
+                    double vy = c + b * vx / 2.0;
                     points.Add(new FunctionKeyPoint(vx, vy, $"顶点 ({FormatNumPlain(vx)}, {FormatNumPlain(vy)})", FunctionKeyPointKind.Vertex));
                     points.Add(new FunctionKeyPoint(vx, 0, $"对称轴 x = {FormatNumPlain(vx)}", FunctionKeyPointKind.AxisOfSymmetry));
 
-                    double delta = b * b - 4 * a * c;
-                    if (delta > 1e-6)
+                    double coefficientScale = Math.Max(Math.Abs(a), Math.Max(Math.Abs(b), Math.Abs(c)));
+                    double scaledA = a / coefficientScale;
+                    double scaledB = b / coefficientScale;
+                    double scaledC = c / coefficientScale;
+                    double bSquared = scaledB * scaledB;
+                    double fourAC = 4 * scaledA * scaledC;
+                    double delta = bSquared - fourAC;
+                    // Bound the rounding error from scaling and multiplication. A relative bound
+                    // preserves distinct roots when all coefficients or the discriminant are tiny.
+                    double deltaTolerance = 8.0 * 2.2204460492503131e-16 *
+                        (Math.Abs(bSquared) + Math.Abs(fourAC));
+                    if (delta > deltaTolerance)
                     {
                         double sqrtD = Math.Sqrt(delta);
-                        double r1 = (-b - sqrtD) / (2 * a);
-                        double r2 = (-b + sqrtD) / (2 * a);
-                        points.Add(new FunctionKeyPoint(r1, 0, $"({FormatNumPlain(r1)}, 0)", FunctionKeyPointKind.XIntercept));
-                        points.Add(new FunctionKeyPoint(r2, 0, $"({FormatNumPlain(r2)}, 0)", FunctionKeyPointKind.XIntercept));
+                        double q = scaledB >= 0
+                            ? -0.5 * (scaledB + sqrtD)
+                            : -0.5 * (scaledB - sqrtD);
+                        double r1 = q / scaledA;
+                        double r2 = q == 0 ? r1 : scaledC / q;
+                        if (!double.IsNaN(r1) && !double.IsInfinity(r1))
+                            points.Add(new FunctionKeyPoint(r1, 0, $"({FormatNumPlain(r1)}, 0)", FunctionKeyPointKind.XIntercept));
+                        if (!double.IsNaN(r2) && !double.IsInfinity(r2))
+                            points.Add(new FunctionKeyPoint(r2, 0, $"({FormatNumPlain(r2)}, 0)", FunctionKeyPointKind.XIntercept));
+                    }
+                    else if (Math.Abs(delta) <= deltaTolerance && !double.IsNaN(vx) && !double.IsInfinity(vx))
+                    {
+                        points.Add(new FunctionKeyPoint(vx, 0, $"({FormatNumPlain(vx)}, 0)", FunctionKeyPointKind.XIntercept));
                     }
                 }
-                if (Math.Abs(a) <= 1e-6 || Math.Abs(-b / (2 * a)) >= 1e-4)
+                if (a == 0.0 || -b / (2 * a) != 0.0)
                     points.Add(new FunctionKeyPoint(0, c, $"(0, {FormatNumPlain(c)})", FunctionKeyPointKind.YIntercept));
             }
             else if (curve.Family == FunctionFamily.Trigonometric)
@@ -798,7 +812,7 @@ namespace FunctionGraph.Core.MathEngine
             substituted = Regex.Replace(substituted, @"\+\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "- $1");
             substituted = Regex.Replace(substituted, @"(?<=[A-Za-z0-9)\uE003])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", " + $1");
             substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-\s*\(-(\d+(?:\.\d+)?)\)(?!\s*\^)", "$1");
-            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])(\s*)1\s*(?:\*\s*)?(?=[A-Za-z(])", "$1");
+            substituted = Regex.Replace(substituted, @"(?<=^|[+\-(])(\s*)1(?![eE][+\-]?\d)\s*(?:\*\s*)?(?=[A-Za-z(])", "$1");
             substituted = Regex.Replace(substituted, @"(?<=^|[(])\s*-1\s*\*\s*(?=[A-Za-z(])", "-");
 
             if (maskedScientificLiterals.Count > 0)
@@ -1145,6 +1159,25 @@ namespace FunctionGraph.Core.MathEngine
             return sign + FormatNumber(abs);
         }
 
+        public static double NormalizeSliderValue(double value, double minimum, double maximum, double step = 0.1)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) return 0.0;
+            double clamped = Math.Max(minimum, Math.Min(maximum, value));
+            if (minimum <= 0.0 && maximum >= 0.0 && Math.Abs(clamped) < 1e-9)
+                return 0.0;
+
+            double span = Math.Max(1e-9, maximum - minimum);
+            int decimals = 2;
+            if (span < 2.0)
+            {
+                int extra = (int)Math.Ceiling(-Math.Log10(span / 200.0));
+                decimals = Math.Max(2, Math.Min(6, extra));
+            }
+            double rounded = Math.Round(clamped, decimals, MidpointRounding.AwayFromZero);
+            rounded = Math.Max(minimum, Math.Min(maximum, rounded));
+            return minimum <= 0.0 && maximum >= 0.0 && Math.Abs(rounded) < 1e-9 ? 0.0 : rounded;
+        }
+
         private static string FormatNumber(double value)
         {
             return FormatNumPlain(value).Replace("-", "−");
@@ -1152,7 +1185,7 @@ namespace FunctionGraph.Core.MathEngine
 
         private static string FormatNumPlain(double value)
         {
-            return value == 0 ? "0" : value.ToString("R", CultureInfo.InvariantCulture);
+            return value == 0 ? "0" : value.ToString("G15", CultureInfo.InvariantCulture);
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, MathFunctionExpression> ExpressionCache =

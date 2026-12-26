@@ -291,8 +291,7 @@ namespace TeachingBoard.Host
                 slider.ValueChanged += (s, e) =>
                 {
                     if (_suppressSliderEvents) return;
-                    double v = Math.Round(e.NewValue / step) * step;
-                    if (Math.Abs(v) < 1e-6) v = 0;
+                    double v = FunctionFamilyAnalyzer.NormalizeSliderValue(e.NewValue, slider.Minimum, slider.Maximum, step);
                     _curve.SetParamExpanding(key, v);
                     SetValueBoxText(valueBox, FormatParameterNumber(v));
                     _plot.RefreshPlot();
@@ -427,7 +426,7 @@ namespace TeachingBoard.Host
         }
 
         private static string FormatParameterNumber(double value) =>
-            value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "R" : "0.##", CultureInfo.InvariantCulture);
+            value.ToString(value != 0 && Math.Abs(value) < 0.01 ? "G15" : "0.##", CultureInfo.InvariantCulture);
 
         private void UpdateFormulaLabel()
         {

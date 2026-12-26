@@ -126,9 +126,15 @@ namespace ClassroomAi.Wpf
 
         private void LessonExitButton_Click(object sender, RoutedEventArgs e)
         {
-            _lessonReaderSentences.Clear();
-            if (LessonReaderBanner != null) LessonReaderBanner.Visibility = Visibility.Collapsed;
+            ClearLessonReaderMode();
             SessionStatusText.Text = "已退出课文逐句领读模式。";
+        }
+
+        private void ClearLessonReaderMode()
+        {
+            _lessonReaderSentences.Clear();
+            _lessonReaderIndex = 0;
+            if (LessonReaderBanner != null) LessonReaderBanner.Visibility = Visibility.Collapsed;
         }
 
         private void TranscriptMenuButton_Click(object sender, RoutedEventArgs e)
@@ -327,9 +333,9 @@ namespace ClassroomAi.Wpf
 
         private void ImportTranscript_Click(object sender, RoutedEventArgs e)
         {
-            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating)
+            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating || IsCaptureOrRecognitionBusy())
             {
-                SessionStatusText.Text = "请等待当前对话或语音播报结束后再导入记录。";
+                SessionStatusText.Text = "请等待当前录音、语音识别或对话处理结束后再导入记录。";
                 return;
             }
 
@@ -540,7 +546,16 @@ namespace ClassroomAi.Wpf
             if (imported == null || imported.Turns == null || imported.Turns.Count == 0)
                 return 0;
 
+            var safeTurns = imported.Turns
+                .Where(turn => turn != null && !HasSensitiveTranscriptContent(turn) &&
+                    !string.IsNullOrWhiteSpace(turn.Text))
+                .ToList();
+            if (safeTurns.Count == 0)
+                return 0;
+
+            DismissPendingVoiceReview(null);
             ExitPracticeMode();
+            ClearLessonReaderMode();
             try { _replyHintCancellation?.Cancel(); }
             catch (ObjectDisposedException) { }
             _replyHintCancellation = null;
@@ -558,21 +573,16 @@ namespace ClassroomAi.Wpf
             _cards.Clear();
             ConversationPanel.Children.Clear();
 
-            if (imported.EnergyStars > 0)
+            if (!imported.ImportedAsLessonMaterial)
             {
-                _energyStars = imported.EnergyStars;
+                _energyStars = Math.Max(0, imported.EnergyStars);
                 UpdateEnergyStarDisplay();
             }
 
             int added = 0;
-            var safeTurns = new List<TutorTranscriptTurn>();
-            foreach (TutorTranscriptTurn turn in imported.Turns)
+            foreach (TutorTranscriptTurn turn in safeTurns)
             {
-                if (turn == null || HasSensitiveTranscriptContent(turn)) continue;
                 string text = (turn.Text ?? string.Empty).Trim();
-                if (text.Length == 0) continue;
-
-                safeTurns.Add(turn);
 
                 ClassroomRole role = turn.ParseClassroomRole();
                 MessageCard card = AddMessageCardWithStudent(role, text, editable: role != ClassroomRole.Tutor,
@@ -687,7 +697,7 @@ namespace ClassroomAi.Wpf
                 if (lastTutor != null)
                     UpdateReplyHintChips(lastTutor.Text);
                 if (imported.ImportedAsLessonMaterial)
-                    StartLessonReaderMode(safeTurns.Select(t => t.Text));
+                    StartLessonReaderMode(safeTurns.Select(t => (t.Text ?? string.Empty).Trim()));
                 ConversationScrollViewer.ScrollToEnd();
             }
 

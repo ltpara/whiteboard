@@ -53,6 +53,10 @@ namespace Whiteboard.App.Tests
                 DictionaryInflectedLookupAndSpellingFilters, TutorWordSpotlightUsesSentenceContext,
                 TutorRecordingKeepsStudentIdentity, TutorPracticeResultsRespectTargetChanges,
                 TutorPkTargetsRemainConsistent, TutorImportedTranscriptKeepsStudentNames,
+                TutorImportDuringRecognitionIsRejected, TutorImportIsTransactionalAndResetsArchiveState,
+                TutorImportClearsPendingVoiceReview,
+                ConversationPronunciationScoreRejectsEditedTurn, PkRestartRejectsPreviousRoundAssessment,
+                WavImportIsRejectedDuringMicrophoneRecording,
                 TranslationWindowShutdownCleanupAwaitsPendingOperations,
                 FunctionGraphParameterTextCommitsRoundedSnapAndEndsGesture,
                 OfflineWavBatchContinuesAfterInvalidFile, OfflineWavBatchRejectsOldSession, ContinuousDialogueSubmitsAfterSpeechAndCancelsListen,
@@ -944,6 +948,199 @@ namespace Whiteboard.App.Tests
                     "Exiting practice retained PK state.");
             }
             finally { tutor.Close(); }
+        }
+
+        private static void TutorImportDuringRecognitionIsRejected()
+        {
+            var recognition = new CoverageRecognition { Delay = true };
+            var tutor = CreateCoverageTutor(recognition, new CoverageCapture());
+            Task finish = null;
+            try
+            {
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                finish = (Task)Call(tutor, "FinishRecordingAsync");
+                Assert(!finish.IsCompleted && (bool)Call(tutor, "IsCaptureOrRecognitionBusy"),
+                    "Speech recognition was not marked as an active import blocker.");
+                Guid sessionId = Get<Guid>(tutor, "_sessionId");
+                Call(tutor, "ImportTranscript_Click", tutor, new RoutedEventArgs());
+                Assert(Get<Guid>(tutor, "_sessionId") == sessionId && (bool)Call(tutor, "IsCaptureOrRecognitionBusy"),
+                    "Transcript import changed the session while ASR was in flight.");
+
+                recognition.Complete("I have three books.");
+                WaitForTask(finish);
+                WaitAiBackground(tutor);
+            }
+            finally
+            {
+                if (finish != null && !finish.IsCompleted)
+                {
+                    recognition.Complete("I have three books.");
+                    WaitForTask(finish);
+                }
+                tutor.Close();
+                WaitForTask(tutor.ShutdownCleanupTask);
+            }
+        }
+
+        private static void ConversationPronunciationScoreRejectsEditedTurn()
+        {
+            var pronunciation = new CoveragePronunciation { Delay = true, Summary = CoverageScore() };
+            var tutor = CreateCoverageTutor(new CoverageRecognition(), new CoverageCapture(), pronunciation);
+            try
+            {
+                AudioClip audio = WavAudioClipLoader.LoadFromBytes(BuildMinimalPcm16Wav(16000, 16000));
+                object card = Call(tutor, "AddMessageCard", ClassroomRole.Student,
+                    "I have three books.", true, null, SpeechLanguage.English);
+                card.GetType().GetProperty("RecordedPracticeAudio").SetValue(card, audio);
+                card.GetType().GetProperty("RecordedAudioQuality").SetValue(card, AudioQualityAnalyzer.Analyze(audio, null));
+                Guid oldTurnId = AiCardProperty<Guid>(card, "TurnId");
+                Task scoring = (Task)Call(tutor, "ScoreSpokenConversationCardAsync", card,
+                    Get<Guid>(tutor, "_sessionId"), CancellationToken.None);
+                Assert(!scoring.IsCompleted, "The conversation-card score did not enter its delayed assessment.");
+
+                AiCardProperty<TextBox>(card, "SourceTextBox").Text = "I like apples.";
+                card.GetType().GetProperty("TurnId").SetValue(card, Guid.NewGuid());
+                pronunciation.Complete();
+                WaitForTask(scoring);
+
+                Assert(AiCardProperty<Guid>(card, "TurnId") != oldTurnId &&
+                    AiCardProperty<PronunciationScoreSummary>(card, "PronunciationSummary") == null &&
+                    AiCardProperty<string>(card, "PracticeReferenceText") == null,
+                    "A delayed score was applied after its student sentence changed.");
+            }
+            finally { tutor.Close(); WaitForTask(tutor.ShutdownCleanupTask); }
+        }
+
+        private static void TutorImportClearsPendingVoiceReview()
+        {
+            var recognition = new CoverageRecognition { Delay = true };
+            var tutor = CreateCoverageTutor(recognition, new CoverageCapture());
+            Task finish = null;
+            try
+            {
+                tutor.ConfirmBeforeSendCheckBox.IsChecked = true;
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                finish = (Task)Call(tutor, "FinishRecordingAsync");
+                Assert(!finish.IsCompleted, "Recognition did not enter its delayed state.");
+                recognition.Complete("I have three books.");
+                WaitForTask(finish);
+                Assert(tutor.RecognitionReviewStrip.Visibility == Visibility.Visible &&
+                       Get<object>(tutor, "_pendingVoiceReview") != null,
+                    "The completed recognition did not open voice review.");
+
+                var imported = new TutorTranscriptDocument();
+                imported.Turns.Add(new TutorTranscriptTurn
+                {
+                    Role = "Tutor", SpeakerLabel = "外教 Emma", Text = "The weather is sunny."
+                });
+                Assert(tutor.LoadImportedTranscript(imported) == 1 &&
+                       tutor.RecognitionReviewStrip.Visibility == Visibility.Collapsed &&
+                       Get<object>(tutor, "_pendingVoiceReview") == null &&
+                       string.IsNullOrEmpty(tutor.RecognitionReviewTextBox.Text),
+                    "Import left a stale voice-review prompt from the replaced session.");
+
+                Call(tutor, "CommitPendingVoiceReview");
+                Assert(tutor.BuildTranscriptDocument().StudentTurnCount == 0,
+                    "A voice review from the replaced session entered the imported transcript.");
+            }
+            finally
+            {
+                if (finish != null && !finish.IsCompleted)
+                {
+                    recognition.Complete("I have three books.");
+                    WaitForTask(finish);
+                }
+                tutor.Close();
+                WaitForTask(tutor.ShutdownCleanupTask);
+            }
+        }
+
+        private static void PkRestartRejectsPreviousRoundAssessment()
+        {
+            foreach (bool restartDuringRecognition in new[] { false, true })
+            {
+                var recognition = new CoverageRecognition { Delay = restartDuringRecognition };
+                var pronunciation = new CoveragePronunciation { Delay = !restartDuringRecognition, Summary = CoverageScore() };
+                var tutor = CreateCoverageTutor(recognition, new CoverageCapture(), pronunciation);
+                Task finish = null;
+                bool released = false;
+                try
+                {
+                    const string sentence = "I have three books.";
+                    tutor.EnterPracticeModeFromExternal(sentence);
+                    tutor.ActiveStudentTextBox.Text = "Alice";
+                    tutor.StartPkMode();
+                    WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                    finish = (Task)Call(tutor, "FinishRecordingAsync");
+                    Assert(!finish.IsCompleted, "The recorded PK attempt did not pause at the controlled service.");
+
+                    Call(tutor, "ExitPkMode");
+                    tutor.StartPkMode();
+                    Guid newRoundId = Get<Guid>(tutor, "_pkRoundId");
+                    if (restartDuringRecognition) recognition.Complete(sentence);
+                    else pronunciation.Complete();
+                    released = true;
+                    WaitForTask(finish);
+
+                    Assert(Get<bool>(tutor, "_isPkModeActive") && Get<Guid>(tutor, "_pkRoundId") == newRoundId &&
+                           Get<string>(tutor, "_practiceReference") == sentence &&
+                           tutor.PracticeBanner.Visibility == Visibility.Visible,
+                        "Finishing the old recording closed or replaced the reopened PK round.");
+                    Assert(!Get<IEnumerable>(tutor, "_pkScores").Cast<object>().Any() &&
+                           Get<int>(tutor, "_energyStars") == 0 &&
+                           tutor.BuildTranscriptDocument().Turns.All(turn => !turn.PronunciationOverallScore.HasValue),
+                        "An assessment from the previous PK round applied scores or rewards to the reopened round.");
+                    Assert(Get<object>(tutor, "_recordButtonState").ToString() == "Idle" &&
+                           tutor.SendTextButton.IsEnabled && tutor.MicrophoneSelector.IsEnabled,
+                        "The stale recording did not restore the capture controls.");
+                }
+                finally
+                {
+                    if (finish != null && !finish.IsCompleted && !released)
+                    {
+                        if (restartDuringRecognition) recognition.Complete("I have three books.");
+                        else pronunciation.Complete();
+                        WaitForTask(finish);
+                    }
+                    tutor.Close();
+                    WaitForTask(tutor.ShutdownCleanupTask);
+                }
+            }
+        }
+
+        private static void WavImportIsRejectedDuringMicrophoneRecording()
+        {
+            var recognition = new CoverageRecognition { Delay = true };
+            var capture = new CoverageCapture();
+            var tutor = CreateCoverageTutor(recognition, capture);
+            Task finish = null;
+            try
+            {
+                WaitForTask((Task)Call(tutor, "StartRecordingAsync"));
+                Assert((bool)Call(tutor, "IsCaptureOrRecognitionBusy"), "Active microphone capture was not marked busy.");
+                string wavPath = Path.Combine(_directory, "capture-import-guard.wav");
+                File.WriteAllBytes(wavPath, BuildMinimalPcm16Wav(16000, 16000));
+                Task<int> batch = tutor.AssessOfflineWavFilesAsync(new[] { wavPath }, "I have three books.");
+                Assert(batch.IsCompleted && batch.Result == 0 && capture.IsRecording,
+                    "WAV grading interfered with an active microphone recording.");
+
+                finish = (Task)Call(tutor, "FinishRecordingAsync");
+                Assert(!finish.IsCompleted && (bool)Call(tutor, "IsCaptureOrRecognitionBusy"),
+                    "The recording pipeline was not marked busy while ASR was pending.");
+                recognition.Complete("I have three books.");
+                WaitForTask(finish);
+                WaitAiBackground(tutor);
+            }
+            finally
+            {
+                if (finish != null && !finish.IsCompleted)
+                {
+                    recognition.Complete("I have three books.");
+                    WaitForTask(finish);
+                }
+                tutor.Close();
+                WaitForTask(tutor.ShutdownCleanupTask);
+            }
         }
 
         private static void OfflineWavBatchContinuesAfterInvalidFile()
