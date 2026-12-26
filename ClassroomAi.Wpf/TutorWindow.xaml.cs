@@ -181,9 +181,11 @@ namespace ClassroomAi.Wpf
             };
             _recordingClockTimer.Tick += RecordingClockTimer_Tick;
 
+            // 40 ms = 25 Hz, matching AudioWaveform.GetRmsEnvelope's 25 fps blocks so every
+            // envelope sample reaches the avatar's lip sync without being skipped or held.
             _playbackTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromMilliseconds(80)
+                Interval = TimeSpan.FromMilliseconds(40)
             };
             _playbackTimer.Tick += PlaybackTimer_Tick;
 

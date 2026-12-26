@@ -103,17 +103,32 @@
                             <EllipseGeometry Center="86,86" RadiusX="86" RadiusY="86" />
                         </Canvas.Clip>
 
-                        <Image x:Name="PortraitImage" Width="172" Height="172" Stretch="UniformToFill"
-                               RenderOptions.BitmapScalingMode="HighQuality"
-                               RenderTransformOrigin="0.5,0.5">
-                            <Image.RenderTransform>
+                        <!-- Base portrait + alpha-masked local-repaint patches (mouth / blink).
+                             All layers share one rig transform so patches stay pixel-aligned with the base.
+                             Patch frames are transparent outside the mouth/eye ellipse: switching them can
+                             never alter (or flicker) any pixel outside the repainted region. -->
+                        <Grid x:Name="PortraitRig" Width="172" Height="172" RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
                                 <TransformGroup>
                                     <ScaleTransform x:Name="PortraitScale" ScaleX="1.085" ScaleY="1.085" />
                                     <RotateTransform x:Name="PortraitRotate" Angle="0" />
                                     <TranslateTransform x:Name="PortraitShift" X="0" Y="0" />
                                 </TransformGroup>
-                            </Image.RenderTransform>
-                        </Image>
+                            </Grid.RenderTransform>
+
+                            <Image x:Name="PortraitImage" Width="172" Height="172" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+
+                            <!-- Mouth lip-sync crossfade layers (Back = previous shape, Front = incoming shape) -->
+                            <Image x:Name="MouthFrameBack" Width="172" Height="172" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" Opacity="0" IsHitTestVisible="False" />
+                            <Image x:Name="MouthFrameFront" Width="172" Height="172" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" Opacity="0" IsHitTestVisible="False" />
+
+                            <!-- Blink patch layer (eyes only) -->
+                            <Image x:Name="BlinkFrameImage" Width="172" Height="172" Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="HighQuality" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
                     </Canvas>
 
                     <!-- Subtle Inner Studio Glass Rim Light -->

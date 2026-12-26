@@ -41,6 +41,62 @@ namespace ClassroomAi.Wpf
         private static readonly Lazy<ImageSource> MaleScholarPortrait =
             new Lazy<ImageSource>(() => LoadPortrait("ai_tutor_male_scholar.png"));
 
+        // Local-repaint patch frames (alpha-masked: opaque only inside the mouth / eye ellipses,
+        // transparent everywhere else, so every pixel outside the repainted region is the untouched
+        // base portrait and switching frames can never flicker the rest of the artwork).
+        // Each character's base portrait already represents one mouth shape:
+        //   female   base = clenched-teeth smile (narrow, matches Small) → patches: closed / small(→Open) / wide
+        //   sporty   base = clenched-teeth grin  (narrow, matches Small) → patches: closed / small(→Open) / wide
+        //   scholar   base = closed gentle smile                          → patches: small / open / wide
+        // plus one blink patch per character. The female / sporty 3D artwork's neutral smile opens
+        // less than their mouth_small.png patch (which clearly shows the oral cavity), so the base
+        // is mapped to Small and the "small" patch carries the mid-open Open state there — that
+        // keeps Closed → Small → Open → Wide strictly monotonic in opening.
+        private sealed class AvatarFrameSet
+        {
+            public readonly Lazy<ImageSource> MouthClosed;
+            public readonly Lazy<ImageSource> MouthSmall;
+            public readonly Lazy<ImageSource> MouthOpen;
+            public readonly Lazy<ImageSource> MouthWide;
+            public readonly Lazy<ImageSource> Blink;
+
+            public AvatarFrameSet(string assetPrefix)
+            {
+                MouthClosed = new Lazy<ImageSource>(() => LoadPortrait("Frames/" + assetPrefix + "_mouth_closed.png"));
+                MouthSmall = new Lazy<ImageSource>(() => LoadPortrait("Frames/" + assetPrefix + "_mouth_small.png"));
+                MouthOpen = new Lazy<ImageSource>(() => LoadPortrait("Frames/" + assetPrefix + "_mouth_open.png"));
+                MouthWide = new Lazy<ImageSource>(() => LoadPortrait("Frames/" + assetPrefix + "_mouth_wide.png"));
+                Blink = new Lazy<ImageSource>(() => LoadPortrait("Frames/" + assetPrefix + "_blink.png"));
+            }
+        }
+
+        private static readonly AvatarFrameSet FemaleFrames = new AvatarFrameSet("ai_tutor_female");
+        private static readonly AvatarFrameSet MaleSportyFrames = new AvatarFrameSet("ai_tutor_male_sporty");
+        private static readonly AvatarFrameSet MaleScholarFrames = new AvatarFrameSet("ai_tutor_male_scholar");
+
+        private enum MouthShape
+        {
+            Closed = 0,
+            Small = 1,
+            Open = 2,
+            Wide = 3
+        }
+
+        // Mouth-shape boundaries over the normalized openness (0..1). Hysteresis margin keeps the
+        // frame from chattering when the smoothed level sits right on a boundary.
+        private const double SmallThreshold = 0.13;
+        private const double OpenThreshold = 0.44;
+        private const double WideThreshold = 0.76;
+        private const double ShapeHysteresis = 0.035;
+        // Crossfade time between mouth patches — very short, just long enough to hide the hard cut.
+        private const double MouthCrossfadeSeconds = 0.045;
+
+        // Blink timing (seconds)
+        private const double BlinkFadeInSeconds = 0.038;
+        private const double BlinkHoldSeconds = 0.082;
+        private const double BlinkFadeOutSeconds = 0.070;
+        private const double BlinkTotalSeconds = BlinkFadeInSeconds + BlinkHoldSeconds + BlinkFadeOutSeconds;
+
         private static readonly Brush IdleDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
         private static readonly Brush IdleBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(147, 197, 253)));
         private static readonly Brush IdleRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(95, 96, 165, 250)));
@@ -88,6 +144,31 @@ namespace ClassroomAi.Wpf
         private double _thinkingAlpha;
         private double _auraEnergy;
         private double _ripplePhase;
+
+        // ---- Lip sync (mouth patch frames) + blink patch state ----
+        private AvatarFrameSet _frames = FemaleFrames;
+        private MouthShape _baseMouthShape = MouthShape.Small;
+        // True for female / sporty: their base smile IS the Small shape and the patch file named
+        // "mouth_small.png" actually depicts the wider, oral-cavity-visible Open shape.
+        private bool _smallPatchIsOpenShape = true;
+
+        // Latest raw speaking level from the playback timer (40 ms cadence = 25 fps envelope samples).
+        private double _speechRawLevel;
+        private double _mouthSampleDelta;
+        private double _mouthOpenness;
+        private MouthShape _mouthShape = MouthShape.Closed;
+        private bool _mouthShapeValid;
+
+        // Two-layer crossfade between mouth patches: Back holds the previous patch, Front the incoming one.
+        private ImageSource _mouthVisibleSource;
+        private ImageSource _mouthPendingSource;
+        private double _mouthFadeElapsed;
+        private bool _mouthFadeActive;
+
+        // Random blink scheduling (kept subtle and independent of the avatar state).
+        private ImageSource _blinkSource;
+        private double _nextBlinkTime = 1.6;
+        private double _blinkStartTime = -1.0;
 
         public TutorAvatarControl()
         {
@@ -153,17 +234,27 @@ namespace ClassroomAi.Wpf
                 case TutorCharacterKind.MaleSporty:
                     PortraitImage.Source = MaleSportyPortrait.Value;
                     _portraitBaseScale = MaleSportyPortraitBaseScale;
+                    _frames = MaleSportyFrames;
+                    _baseMouthShape = MouthShape.Small; // base artwork: clenched-teeth smile, narrower than mouth_small.png
+                    _smallPatchIsOpenShape = true;
                     break;
                 case TutorCharacterKind.MaleBritish:
                     PortraitImage.Source = MaleScholarPortrait.Value;
                     _portraitBaseScale = MaleScholarPortraitBaseScale;
+                    _frames = MaleScholarFrames;
+                    _baseMouthShape = MouthShape.Closed; // base artwork: closed gentle smile
+                    _smallPatchIsOpenShape = false;
                     break;
                 default:
                     PortraitImage.Source = FemalePortrait.Value;
                     _portraitBaseScale = FemalePortraitBaseScale;
+                    _frames = FemaleFrames;
+                    _baseMouthShape = MouthShape.Small; // base artwork: clenched-teeth smile, narrower than mouth_small.png
+                    _smallPatchIsOpenShape = true;
                     break;
             }
 
+            ResetFrameOverlays();
             ApplyVisualRig();
         }
 
@@ -175,6 +266,7 @@ namespace ClassroomAi.Wpf
 
         public void SetState(TutorAvatarState state)
         {
+            TutorAvatarState previousState = _state;
             _state = state;
             if (state != TutorAvatarState.Celebrating)
                 _celebrationSecondsRemaining = 0;
@@ -182,6 +274,28 @@ namespace ClassroomAi.Wpf
                 _targetListeningLevel = 0;
             if (state != TutorAvatarState.Speaking)
                 _targetSpeakingLevel = 0;
+
+            if (state != TutorAvatarState.Speaking)
+            {
+                // Natural smiling base mouth outside of speech.
+                _speechRawLevel = 0;
+                _mouthSampleDelta = 0;
+                _mouthOpenness = 0;
+                _mouthShapeValid = false;
+                DriveMouthTarget(null);
+            }
+            else if (previousState != TutorAvatarState.Speaking)
+            {
+                // Start each utterance from closed lips; the incoming 25 fps envelope drives it open.
+                _speechRawLevel = 0;
+                _mouthSampleDelta = 0;
+                _mouthOpenness = 0;
+                _mouthShape = MouthShape.Closed;
+                _mouthShapeValid = true;
+                DriveMouthTarget(ResolveMouthFrame(_mouthShape));
+            }
+            if (!_isRenderingHooked)
+                CommitMouthVisible();
 
             ApplyStateChrome(state);
 
@@ -208,20 +322,34 @@ namespace ClassroomAi.Wpf
             if (_state != TutorAvatarState.Speaking)
             {
                 _targetSpeakingLevel = 0;
+                _speechRawLevel = 0;
+                _mouthSampleDelta = 0;
+                DriveMouthTarget(null);
                 if (!_isRenderingHooked)
                 {
                     _portraitScale = 1.0;
                     _auraEnergy = 0;
+                    CommitMouthVisible();
                     ApplyVisualRig();
                 }
                 return;
             }
+
+            // Keep the unclamped envelope (TTS RMS * 8) for lip sync: the arrival rate is 25 fps,
+            // the same cadence the playback timer samples _speechLevels at.
+            double raw = double.IsNaN(level) || double.IsInfinity(level)
+                ? 0.0
+                : Math.Max(0.0, Math.Min(level, 1.6));
+            _mouthSampleDelta = raw - _speechRawLevel;
+            _speechRawLevel = raw;
 
             _targetSpeakingLevel = Clamp01(level);
             if (!_isRenderingHooked)
             {
                 _portraitScale = 1.006 + _targetSpeakingLevel * 0.020;
                 _auraEnergy = _targetSpeakingLevel;
+                UpdateMouthLipsync(0.04);
+                CommitMouthVisible();
                 ApplyVisualRig();
             }
         }
@@ -398,6 +526,9 @@ namespace ClassroomAi.Wpf
             _celebrateAlpha = LerpExp(_celebrateAlpha, targetCelebrateAlpha, 9.0, dt);
             _thinkingAlpha = LerpExp(_thinkingAlpha, targetThinkingAlpha, 9.0, dt);
 
+            UpdateMouthLipsync(dt);
+            UpdateBlink(t);
+
             double auraRate = targetAura > _auraEnergy ? 18.0 : 9.0;
             _auraEnergy = LerpExp(_auraEnergy, targetAura, auraRate, dt);
 
@@ -411,6 +542,215 @@ namespace ClassroomAi.Wpf
             {
                 _ripplePhase = 0;
             }
+        }
+
+        // ==================== Lip-sync mouth patches & blink ====================
+
+        private static double MouthThresholdForShape(MouthShape shape)
+        {
+            switch (shape)
+            {
+                case MouthShape.Small: return SmallThreshold;
+                case MouthShape.Open: return OpenThreshold;
+                case MouthShape.Wide: return WideThreshold;
+                default: return 0.0;
+            }
+        }
+
+        private static MouthShape QuantizeMouthShape(double openness)
+        {
+            if (openness < SmallThreshold) return MouthShape.Closed;
+            if (openness < OpenThreshold) return MouthShape.Small;
+            if (openness < WideThreshold) return MouthShape.Open;
+            return MouthShape.Wide;
+        }
+
+        private ImageSource ResolveMouthFrame(MouthShape shape)
+        {
+            // The base artwork already shows one shape natively; no overlay is needed for it.
+            if (shape == _baseMouthShape) return null;
+            switch (shape)
+            {
+                case MouthShape.Closed: return _frames.MouthClosed.Value;
+                case MouthShape.Small: return _frames.MouthSmall.Value;
+                // For female / sporty the base already serves Small, so the "small" patch file is
+                // the mid-open Open shape (no dedicated mouth_open.png exists for those two).
+                case MouthShape.Open:
+                    return _smallPatchIsOpenShape ? _frames.MouthSmall.Value : _frames.MouthOpen.Value;
+                default: return _frames.MouthWide.Value;
+            }
+        }
+
+        private void UpdateMouthLipsync(double dt)
+        {
+            if (_state == TutorAvatarState.Speaking)
+            {
+                // Soft-knee the raw envelope so normal speech spreads across small/open/wide
+                // instead of pinning at the top (raw RMS * 8 sits in ~0.3..1.6).
+                double target = Math.Tanh(_speechRawLevel / 0.9);
+
+                // Rising edges open the mouth faster than falling edges close it (natural attack/release).
+                double edge = Math.Min(1.0, Math.Abs(_mouthSampleDelta) / 0.25);
+                double rate = _mouthSampleDelta > 0.0
+                    ? 22.0 + edge * 30.0
+                    : 12.0 + edge * 18.0;
+                _mouthOpenness = LerpExp(_mouthOpenness, target, rate, dt);
+                if (_speechRawLevel < 0.02 && _mouthOpenness < 0.03)
+                    _mouthOpenness = 0.0;
+
+                MouthShape wanted = QuantizeMouthShape(_mouthOpenness);
+                if (_mouthShapeValid && wanted != _mouthShape)
+                {
+                    // Hysteresis: only step across a boundary after clearing it by a small margin.
+                    if ((int)wanted > (int)_mouthShape)
+                    {
+                        if (_mouthOpenness < MouthThresholdForShape(wanted) + ShapeHysteresis)
+                            wanted = _mouthShape;
+                    }
+                    else if (_mouthOpenness > MouthThresholdForShape(_mouthShape) - ShapeHysteresis)
+                    {
+                        wanted = _mouthShape;
+                    }
+                }
+                _mouthShape = wanted;
+                _mouthShapeValid = true;
+                DriveMouthTarget(ResolveMouthFrame(_mouthShape));
+            }
+            else
+            {
+                _mouthOpenness = 0.0;
+                _mouthShapeValid = false;
+                DriveMouthTarget(null); // back to the base portrait's natural mouth
+            }
+
+            if (_mouthFadeActive)
+            {
+                _mouthFadeElapsed += dt;
+                double p = Clamp01(_mouthFadeElapsed / MouthCrossfadeSeconds);
+                ApplyMouthFade(p * p * (3.0 - 2.0 * p));
+                if (p >= 1.0)
+                    CommitMouthVisible();
+            }
+        }
+
+        private void DriveMouthTarget(ImageSource target)
+        {
+            if (_mouthFadeActive)
+            {
+                if (ReferenceEquals(target, _mouthPendingSource)) return;
+                CommitMouthVisible(); // settle the in-flight fade before starting the next brief one
+            }
+            if (ReferenceEquals(target, _mouthVisibleSource)) return;
+
+            // Back = whatever is currently visible (previous patch, or nothing when base is visible),
+            // Front = the incoming patch. The incoming patch fades in over the previous one, so the
+            // opaque mouth interior crossfades directly without showing the base through it.
+            MouthFrameBack.Source = _mouthVisibleSource;
+            MouthFrameBack.Opacity = _mouthVisibleSource != null ? 1.0 : 0.0;
+            MouthFrameFront.Source = target;
+            MouthFrameFront.Opacity = 0.0;
+            _mouthPendingSource = target;
+            _mouthFadeElapsed = 0.0;
+            _mouthFadeActive = true;
+        }
+
+        private void ApplyMouthFade(double eased)
+        {
+            if (_mouthPendingSource != null)
+                MouthFrameFront.Opacity = eased;
+            else
+                MouthFrameBack.Opacity = 1.0 - eased; // fading back to the base artwork mouth
+        }
+
+        private void CommitMouthVisible()
+        {
+            // Only meaningful while a fade is in flight: if none is active the layers already
+            // match _mouthVisibleSource (DriveMouthTarget returned early or never started), so
+            // committing would wrongly clear the visible patch (e.g. repeated SetSpeakingLevel
+            // calls in the same shape while the render loop is not hooked).
+            if (!_mouthFadeActive) return;
+            _mouthVisibleSource = _mouthPendingSource;
+            _mouthPendingSource = null;
+            _mouthFadeActive = false;
+            MouthFrameBack.Source = null;
+            MouthFrameBack.Opacity = 0.0;
+            MouthFrameFront.Source = _mouthVisibleSource;
+            MouthFrameFront.Opacity = _mouthVisibleSource != null ? 1.0 : 0.0;
+        }
+
+        private void HideMouthImmediately()
+        {
+            _mouthFadeActive = false;
+            _mouthVisibleSource = null;
+            _mouthPendingSource = null;
+            MouthFrameBack.Source = null;
+            MouthFrameBack.Opacity = 0.0;
+            MouthFrameFront.Source = null;
+            MouthFrameFront.Opacity = 0.0;
+        }
+
+        private void ResetFrameOverlays()
+        {
+            HideMouthImmediately();
+            _mouthOpenness = 0.0;
+            _mouthShapeValid = false;
+            _mouthShape = MouthShape.Closed;
+            _speechRawLevel = 0.0;
+            _mouthSampleDelta = 0.0;
+
+            _blinkSource = null;
+            _blinkStartTime = -1.0;
+            BlinkFrameImage.Source = null;
+            BlinkFrameImage.Opacity = 0.0;
+            _nextBlinkTime = _elapsedSeconds + 1.3 + _rng.NextDouble() * 1.8;
+        }
+
+        private void UpdateBlink(double t)
+        {
+            // Blink patch fades in fast, holds briefly, fades out — a natural ~190 ms blink.
+            if (_blinkStartTime < 0.0)
+            {
+                BlinkFrameImage.Opacity = 0.0;
+                if (t < _nextBlinkTime) return;
+
+                if (_blinkSource == null)
+                    _blinkSource = _frames.Blink.Value;
+                if (_blinkSource == null)
+                {
+                    _nextBlinkTime = t + 3.0; // assets missing in this host: skip gracefully
+                    return;
+                }
+
+                BlinkFrameImage.Source = _blinkSource;
+                _blinkStartTime = t;
+            }
+
+            double e = t - _blinkStartTime;
+            double opacity;
+            if (e < BlinkFadeInSeconds)
+            {
+                opacity = e / BlinkFadeInSeconds;
+            }
+            else if (e < BlinkFadeInSeconds + BlinkHoldSeconds)
+            {
+                opacity = 1.0;
+            }
+            else if (e < BlinkTotalSeconds)
+            {
+                opacity = 1.0 - (e - BlinkFadeInSeconds - BlinkHoldSeconds) / BlinkFadeOutSeconds;
+            }
+            else
+            {
+                opacity = 0.0;
+                _blinkStartTime = -1.0;
+                // Schedule the next blink; occasionally follow with a quick second blink.
+                double gap = 2.4 + _rng.NextDouble() * 2.9;
+                if (_rng.NextDouble() < 0.12)
+                    gap = 0.22 + _rng.NextDouble() * 0.14;
+                _nextBlinkTime = t + gap;
+            }
+
+            BlinkFrameImage.Opacity = Clamp01(opacity);
         }
 
         private void SnapRigToCurrentState()
