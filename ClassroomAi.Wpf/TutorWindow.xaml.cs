@@ -135,6 +135,8 @@ namespace ClassroomAi.Wpf
         private bool _tutorReplyInProgress;
         private bool _speechWarmupCompleted;
         private string _speechWarmupError;
+        private bool _localTutorWarmupPending;
+        private bool _localTutorWarmupReady;
         private string _lastSpeechEngineName;
         private bool _lastSpeechUsedFallback;
         private string _lastSpeechFallbackReason;
@@ -209,8 +211,56 @@ namespace ClassroomAi.Wpf
 
         private void StartLocalTutorWarmupInBackground()
         {
-            if (!_hasTutorModel || _services.WarmUpLocalTutor == null) return;
+            if (!_hasTutorModel || _closing) return;
             if (_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled()) return;
+            if (_localTutorWarmupPending || _localTutorWarmupReady) return;
+
+            if (_services.WarmUpLocalTutorAsync != null)
+            {
+                _localTutorWarmupPending = true;
+                UpdateLocalTutorWarmupStatusIfIdle();
+                CancellationToken token = _windowCancellation.Token;
+                // Intentionally detached from _backgroundTasks so session resets ("新对话") never stall
+                // waiting for cold GGUF loading; window shutdown cancels token and MainWindow disposal
+                // cleanly shuts down the shared worker process.
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _services.WarmUpLocalTutorAsync(token).ConfigureAwait(false);
+                        if (_closing || token.IsCancellationRequested) return;
+                        _ = Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_closing || token.IsCancellationRequested) return;
+                            _localTutorWarmupPending = false;
+                            _localTutorWarmupReady = true;
+                            UpdateLocalTutorWarmupStatusIfIdle();
+                        }));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        _localTutorWarmupPending = false;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        _localTutorWarmupPending = false;
+                    }
+                    catch (Exception exception)
+                    {
+                        ClassroomAiLog.Error("Background local tutor warm-up failed.", exception);
+                        if (_closing || token.IsCancellationRequested) return;
+                        _ = Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_closing || token.IsCancellationRequested) return;
+                            _localTutorWarmupPending = false;
+                            UpdateLocalTutorWarmupStatusIfIdle();
+                        }));
+                    }
+                });
+                return;
+            }
+
+            if (_services.WarmUpLocalTutor == null) return;
             try
             {
                 _services.WarmUpLocalTutor();
@@ -219,6 +269,33 @@ namespace ClassroomAi.Wpf
             {
                 ClassroomAiLog.Error("Background local tutor warm-up failed.", exception);
             }
+        }
+
+        private void UpdateLocalTutorWarmupStatusIfIdle()
+        {
+            if (_closing || _processingTurn || _tutorReplyInProgress || _isCalibrating || _isRestarting)
+                return;
+            if (_audioCapture != null && _audioCapture.IsRecording)
+                return;
+            if (_selectedRole != ClassroomRole.Student)
+                return;
+            if (_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled())
+                return;
+            if (!HasAnySpeechModel || !HasEnglishAsr || !HasTutorEngine ||
+                !_services.HasEnglishSpeechVoice || MicrophoneSelector.Items.Count == 0)
+                return;
+
+            SessionStatusText.Text = FormatIdleStudentReadyStatus();
+        }
+
+        private string FormatIdleStudentReadyStatus()
+        {
+            bool isOnline = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+            if (!isOnline && _localTutorWarmupPending)
+                return "外教正在准备，可直接点击下方蓝色麦克风开始对话…";
+            if (!isOnline && _localTutorWarmupReady)
+                return $"外教已准备好，点击下方蓝色麦克风与 {_activeTutorName} 对话吧！";
+            return $"点击下方蓝色麦克风，直接开口与 {_activeTutorName} 对话吧！";
         }
 
         private void StartSpeechWarmupInBackground()
@@ -699,7 +776,7 @@ namespace ClassroomAi.Wpf
             else
             {
                 SessionStatusText.Text = _selectedRole == ClassroomRole.Student
-                    ? $"点击下方蓝色麦克风，直接开口与 {_activeTutorName} 对话吧！"
+                    ? FormatIdleStudentReadyStatus()
                     : "当前为教师记录模式，发言将作为后续对话的课堂上下文。";
                 MicReadyDot.Fill = MicReadyGreen;
             }
@@ -2274,7 +2351,10 @@ namespace ClassroomAi.Wpf
                             card.StatusText.Text = "已发送";
 
                         bool onlineApiActive = _services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled();
+                        bool onlinePronunciationActive = !string.IsNullOrEmpty(
+                            TutorK12Helpers.FormatOnlineEngineTag(GetPronunciationBackendDescription()));
                         int grammarReviewStarted = 0;
+                        int pronunciationScoreStarted = 0;
                         void TryStartGrammarReviewNow()
                         {
                             if (token.IsCancellationRequested || _closing || !IsCurrentSession(sessionId)) return;
@@ -2284,6 +2364,26 @@ namespace ClassroomAi.Wpf
                                 if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
                                 StartOperation(() => ReviewInBackgroundAsync(card, sessionId, token));
                             }));
+                        }
+                        void TryStartPronunciationScoreNow()
+                        {
+                            if (card.RecordedPracticeAudio == null || token.IsCancellationRequested ||
+                                _closing || !IsCurrentSession(sessionId)) return;
+                            if (Interlocked.Exchange(ref pronunciationScoreStarted, 1) != 0) return;
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
+                                StartOperation(() => ScoreSpokenConversationCardAsync(card, sessionId, token));
+                            }));
+                        }
+
+                        // Surface listen-and-compare controls immediately on the student's spoken card.
+                        if (card.RecordedPracticeAudio != null)
+                        {
+                            bool scoreImmediately = onlineApiActive || onlinePronunciationActive;
+                            PreparePendingSpokenCardActionBar(card, scoreImmediately);
+                            if (scoreImmediately)
+                                TryStartPronunciationScoreNow();
                         }
 
                         // Online APIs handle concurrent requests cleanly: run full LLM grammar review
@@ -2361,8 +2461,7 @@ namespace ClassroomAi.Wpf
                             {
                                 if (_closing || !IsCurrentSession(sessionId) || token.IsCancellationRequested) return;
                                 EnsureTutorTranslationStartedOnUiThread();
-                                if (card.RecordedPracticeAudio != null)
-                                    StartOperation(() => ScoreSpokenConversationCardAsync(card, sessionId, token));
+                                TryStartPronunciationScoreNow();
 
                                 if (onlineApiActive)
                                 {
@@ -2414,7 +2513,8 @@ namespace ClassroomAi.Wpf
                         }))
                         {
                             _activeSpeechCancellation = speechCts;
-                            Task playbackTask = PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token, isStreamingWithLlm: true);
+                            Task playbackTask = PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token,
+                                isStreamingWithLlm: true, onFirstClipPlaying: TryStartPronunciationScoreNow);
                             bool playbackAwaited = false;
                             var streamGate = new object();
                             bool streamAcceptingChunks = true;
@@ -2552,6 +2652,9 @@ namespace ClassroomAi.Wpf
 
                                 MarkReplyFinished();
                                 speechStream.CompleteInput();
+                                // Kick off pronunciation scoring as soon as reply generation completes
+                                // (or earlier when the first clip starts playing) instead of waiting for all TTS chunks.
+                                TryStartPronunciationScoreNow();
                                 // Prioritize tutor subtitle translation IMMEDIATELY once reply text is ready (without waiting
                                 // for TTS synthesis or sitting behind slow LLM grammar review — instant rule grammar already ran at t=0!),
                                 // so Chinese subtitles appear WHILE the tutor is still reading aloud instead of after audio ends.
@@ -3189,7 +3292,7 @@ namespace ClassroomAi.Wpf
         }
 
         private async Task PlaySpeechStreamAsync(SpeechStreamSession speechStream, Guid sessionId,
-            CancellationToken token, bool isStreamingWithLlm)
+            CancellationToken token, bool isStreamingWithLlm, Action onFirstClipPlaying = null)
         {
             _tutorReplyInProgress = true;
             _playbackInterruptedByUser = false;
@@ -3224,6 +3327,7 @@ namespace ClassroomAi.Wpf
                         RecordButton.IsEnabled = true;
                         SessionStatusText.Text = $"{_activeTutorName} 正在朗读，点击按钮可随时打断。";
                         _playbackTimer.Start();
+                        try { onFirstClipPlaying?.Invoke(); } catch { }
                     }
 
                     await _services.AudioPlayback.PlayAsync(speech.Audio, token);

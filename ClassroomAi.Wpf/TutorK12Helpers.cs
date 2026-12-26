@@ -372,29 +372,12 @@ namespace ClassroomAi.Wpf
         }
 
         /// <summary>
-        /// Formats any provider/engine label for end-user UI. Online services still collapse to
-        /// "online"; local engines get a short explicit tag so users can tell whether a result came
-        /// from Gemma / HY-MT / Marian / the offline acoustic scorer.
+        /// Formats any provider/engine label for end-user UI: only active online cloud services
+        /// display "online"; all local/offline models stay clean and display nothing.
         /// </summary>
         public static string FormatEngineDisplayTag(string rawProviderOrEngine)
         {
-            string onlineTag = FormatOnlineEngineTag(rawProviderOrEngine);
-            if (!string.IsNullOrEmpty(onlineTag)) return onlineTag;
-            if (string.IsNullOrWhiteSpace(rawProviderOrEngine)) return string.Empty;
-            string text = rawProviderOrEngine.Trim();
-            if (text.Contains("已回退")) return string.Empty;
-            if (text.IndexOf("HY-MT", StringComparison.OrdinalIgnoreCase) >= 0 || text.Contains("混元"))
-                return "本地 HY-MT";
-            if (text.IndexOf("Marian", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "离线 Marian";
-            if (text.IndexOf("Gemma", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "本地 Gemma";
-            if (text.IndexOf("Qwen", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "本地 Qwen";
-            if (text.Contains("声学") || text.IndexOf("GOP", StringComparison.OrdinalIgnoreCase) >= 0)
-                return "离线声学评测";
-            if (text.Contains("短语")) return "课堂短语";
-            return string.Empty;
+            return FormatOnlineEngineTag(rawProviderOrEngine);
         }
 
         private static string CleanToken(string raw)

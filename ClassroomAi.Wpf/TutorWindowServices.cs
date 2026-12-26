@@ -3,6 +3,7 @@ using ClassroomAi.Core.Feedback;
 using ClassroomAi.Core.Speech;
 using ClassroomAi.Core.Translation;
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ClassroomAi.Wpf
@@ -47,6 +48,7 @@ namespace ClassroomAi.Wpf
         public Func<string, bool, CoursewareContextResult> GetCoursewareContext { get; }
         public Func<(int ActivePageNumber, int PageCount, string Title)> GetCoursewareStatus { get; }
         public Action WarmUpLocalTutor { get; }
+        public Func<CancellationToken, Task> WarmUpLocalTutorAsync { get; }
         public ITutorDictionaryProvider DictionaryProvider { get; }
 
         public TutorWindowServices(ITranslationService translation,
@@ -78,7 +80,8 @@ namespace ClassroomAi.Wpf
             Func<(int ActivePageNumber, int PageCount, string Title)> getCoursewareStatus = null,
             Action warmUpLocalTutor = null,
             ITutorDictionaryProvider dictionaryProvider = null,
-            bool ownsTranslation = false)
+            bool ownsTranslation = false,
+            Func<CancellationToken, Task> warmUpLocalTutorAsync = null)
         {
             Translation = translation ?? throw new ArgumentNullException(nameof(translation));
             SpeechRecognition = speechRecognition ?? throw new ArgumentNullException(nameof(speechRecognition));
@@ -114,6 +117,7 @@ namespace ClassroomAi.Wpf
             GetCoursewareContext = getCoursewareContext;
             GetCoursewareStatus = getCoursewareStatus;
             WarmUpLocalTutor = warmUpLocalTutor;
+            WarmUpLocalTutorAsync = warmUpLocalTutorAsync;
             DictionaryProvider = dictionaryProvider;
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit AI classroom model directory is required.", nameof(modelDirectory));

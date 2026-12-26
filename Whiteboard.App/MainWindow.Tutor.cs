@@ -228,6 +228,7 @@ namespace Whiteboard.App
                     getCoursewareContext: BuildLiveCoursewareContextForTutor,
                     getCoursewareStatus: GetLiveCoursewareStatusForTutor,
                     warmUpLocalTutor: () => localTutor.WarmUpTutorInBackground(),
+                    warmUpLocalTutorAsync: token => localTutor.WarmUpTutorAsync(token),
                     dictionaryProvider: new WhiteboardTutorDictionaryProvider());
             }
             catch

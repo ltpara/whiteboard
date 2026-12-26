@@ -170,6 +170,7 @@ namespace TeachingBoard.Host
                     getCoursewareContext: null,
                     getCoursewareStatus: null,
                     warmUpLocalTutor: () => _sharedLocalTutor.WarmUpTutorInBackground(),
+                    warmUpLocalTutorAsync: token => _sharedLocalTutor.WarmUpTutorAsync(token),
                     dictionaryProvider: new StandaloneDictionaryProvider(),
                     ownsTranslation: !ReferenceEquals(translation, _sharedLocalTutor));
             }

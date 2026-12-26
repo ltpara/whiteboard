@@ -190,6 +190,159 @@ namespace Whiteboard.App.Tests
                     "Streamed tutor speech dropped one or more sentences: " + spokenAll);
             }
             finally { streamTutor.Close(); WaitForTask(streamTutor.ShutdownCleanupTask); }
+
+            // Plan A: offline free-speaking pronunciation scoring starts as soon as the first clip plays
+            // (without waiting for the second TTS sentence to finish synthesizing), and the student bubble
+            // already displays playback/demo controls while waiting.
+            var gatedTts = new SecondSentenceGatedSpeechService();
+            var gatedPron = new CoveragePronunciation { Summary = thingSummary };
+            var planAConv = new BurstStreamingConversationService(new[]
+            {
+                "Hello! Nice to meet you too.",
+                " What would you like to talk about today?"
+            });
+            var planATutor = new TutorWindow(new TutorWindowServices(
+                new AiRegressionTranslation(), new CoverageRecognition(), planAConv,
+                new ClassroomAi.Core.Feedback.RuleBasedGrammarFeedbackService(),
+                gatedTts, new StubPhase3AudioPlaybackService(), null, gatedPron,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "plan-a-profiles.json")),
+                _ => new CoverageCapture(), "PlanA", _directory, true));
+            planATutor.Show(); planATutor.Hide();
+            SetAiField(planATutor, "_hasSenseVoiceModel", true);
+            SetAiField(planATutor, "_hasTutorModel", true);
+            try
+            {
+                AudioClip spokenClip = WavAudioClipLoader.LoadFromBytes(BuildMinimalPcm16Wav(16000, 16000));
+                object studentCard = Call(planATutor, "AddMessageCard", ClassroomRole.Student,
+                    "Hello Emma!", true, null, SpeechLanguage.English);
+                studentCard.GetType().GetProperty("RecordedPracticeAudio").SetValue(studentCard, spokenClip);
+                Task turnTask = (Task)Call(planATutor, "ProcessIncomingAsync", studentCard,
+                    SpeechLanguage.English, Get<Guid>(planATutor, "_sessionId"));
+
+                // Wait until the second TTS sentence is blocked in synthesis; by then the first clip has
+                // already started playing, so pronunciation scoring must already have run and completed!
+                WaitForTask(gatedTts.SecondSentenceBlocked.Task);
+                DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+                while (AiCardProperty<ClassroomAi.Core.Feedback.PronunciationScoreSummary>(studentCard, "PronunciationSummary") == null &&
+                       DateTime.UtcNow < deadline)
+                {
+                    WaitForTask(Task.Delay(25));
+                }
+                Assert(AiCardProperty<ClassroomAi.Core.Feedback.PronunciationScoreSummary>(studentCard, "PronunciationSummary") != null,
+                    "Plan A must start and complete pronunciation scoring once the first clip plays, before all TTS chunks finish.");
+                gatedTts.ReleaseSecondSentence();
+                WaitForTask(turnTask);
+            }
+            finally
+            {
+                gatedTts.ReleaseSecondSentence();
+                planATutor.Close();
+                WaitForTask(planATutor.ShutdownCleanupTask);
+            }
+
+            // Local tutor warm-up readiness: offline mode shows "外教正在准备" -> "外教已准备好"
+            // without blocking user controls; online mode never starts local warm-up.
+            var warmupGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int offlineWarmupCalls = 0;
+            var offlineWarmupTutor = new TutorWindow(new TutorWindowServices(
+                new AiRegressionTranslation(), new CoverageRecognition(), new CoverageConversation(),
+                new ClassroomAi.Core.Feedback.RuleBasedGrammarFeedbackService(),
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, null,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "warmup-offline-profiles.json")),
+                _ => new CoverageCapture(), "WarmupOffline", _directory, true,
+                warmUpLocalTutorAsync: async ct =>
+                {
+                    Interlocked.Increment(ref offlineWarmupCalls);
+                    using (ct.Register(() => warmupGate.TrySetCanceled()))
+                        await warmupGate.Task.ConfigureAwait(false);
+                }));
+            offlineWarmupTutor.Show(); offlineWarmupTutor.Hide();
+            try
+            {
+                SetAiField(offlineWarmupTutor, "_hasSenseVoiceModel", true);
+                SetAiField(offlineWarmupTutor, "_hasTutorModel", true);
+                offlineWarmupTutor.MicrophoneSelector.ItemsSource = new[] { new AudioInputDevice(0, "Test Mic", Guid.Empty) };
+                offlineWarmupTutor.MicrophoneSelector.SelectedIndex = 0;
+                Call(offlineWarmupTutor, "UpdateFeatureReadiness");
+                Call(offlineWarmupTutor, "StartLocalTutorWarmupInBackground");
+                DateTime startDeadline = DateTime.UtcNow.AddSeconds(2);
+                while (Volatile.Read(ref offlineWarmupCalls) == 0 && DateTime.UtcNow < startDeadline)
+                    WaitForTask(Task.Delay(15));
+                Assert(Volatile.Read(ref offlineWarmupCalls) == 1 &&
+                    offlineWarmupTutor.SessionStatusText.Text.Contains("外教正在准备") &&
+                    offlineWarmupTutor.RecordButton.IsEnabled,
+                    "Offline warm-up shows preparing status while keeping controls usable.");
+                warmupGate.TrySetResult(true);
+                DateTime warmupDeadline = DateTime.UtcNow.AddSeconds(3);
+                while (!offlineWarmupTutor.SessionStatusText.Text.Contains("外教已准备好") &&
+                       DateTime.UtcNow < warmupDeadline)
+                {
+                    WaitForTask(Task.Delay(25));
+                }
+                Assert(offlineWarmupTutor.SessionStatusText.Text.Contains("外教已准备好"),
+                    "Offline warm-up transitions status to ready once local model is loaded: " +
+                    offlineWarmupTutor.SessionStatusText.Text);
+            }
+            finally
+            {
+                warmupGate.TrySetResult(true);
+                offlineWarmupTutor.Close();
+                WaitForTask(offlineWarmupTutor.ShutdownCleanupTask);
+            }
+
+            int onlineWarmupCalls = 0;
+            var onlineWarmupTutor = new TutorWindow(new TutorWindowServices(
+                new AiRegressionTranslation(), new CoverageRecognition(), new CoverageConversation(),
+                new ClassroomAi.Core.Feedback.RuleBasedGrammarFeedbackService(),
+                new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, null,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "warmup-online-profiles.json")),
+                _ => new CoverageCapture(), "WarmupOnline", _directory, true,
+                isOnlineApiEnabled: () => true,
+                warmUpLocalTutorAsync: ct =>
+                {
+                    Interlocked.Increment(ref onlineWarmupCalls);
+                    return Task.CompletedTask;
+                }));
+            onlineWarmupTutor.Show(); onlineWarmupTutor.Hide();
+            try
+            {
+                SetAiField(onlineWarmupTutor, "_hasTutorModel", true);
+                Call(onlineWarmupTutor, "StartLocalTutorWarmupInBackground");
+                Assert(onlineWarmupCalls == 0,
+                    "Online mode must not warm up the local tutor model.");
+            }
+            finally
+            {
+                onlineWarmupTutor.Close();
+                WaitForTask(onlineWarmupTutor.ShutdownCleanupTask);
+            }
+        }
+
+        private sealed class SecondSentenceGatedSpeechService : ILocalSpeechSynthesisService
+        {
+            private int _count;
+            public readonly TaskCompletionSource<bool> SecondSentenceBlocked =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _releaseSecond =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public void ReleaseSecondSentence() => _releaseSecond.TrySetResult(true);
+
+            public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken cancellationToken)
+            {
+                int n = Interlocked.Increment(ref _count);
+                if (n >= 2)
+                {
+                    SecondSentenceBlocked.TrySetResult(true);
+                    using (cancellationToken.Register(() => _releaseSecond.TrySetCanceled()))
+                        await _releaseSecond.Task.ConfigureAwait(false);
+                }
+                AudioClip clip = WavAudioClipLoader.LoadFromBytes(BuildMinimalPcm16Wav(16000, 1600));
+                return new SpeechSynthesisResult(clip, text, TimeSpan.Zero, "GatedTts");
+            }
+
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
         }
 
         private sealed class RecordingSpeechSynthesisService : ILocalSpeechSynthesisService

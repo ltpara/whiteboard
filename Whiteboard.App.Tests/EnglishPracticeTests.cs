@@ -172,12 +172,12 @@ namespace Whiteboard.App.Tests
                 legacyCards[0].RichText != null && legacyCards[0].RichText.Paragraphs[1].Runs[0].Text == "/ˈæpl/",
                 "Legacy ASCII phonetics must be normalized to IPA on generated word cards.");
             Assert(TutorK12Helpers.FormatOnlineEngineTag("本地 Gemma4") == string.Empty &&
-                TutorK12Helpers.FormatEngineDisplayTag("本地 Gemma4") == "本地 Gemma" &&
-                TutorK12Helpers.FormatEngineDisplayTag("本地 HY-MT") == "本地 HY-MT" &&
-                TutorK12Helpers.FormatEngineDisplayTag("离线 Marian") == "离线 Marian" &&
+                TutorK12Helpers.FormatEngineDisplayTag("本地 Gemma4") == string.Empty &&
+                TutorK12Helpers.FormatEngineDisplayTag("本地 HY-MT") == string.Empty &&
+                TutorK12Helpers.FormatEngineDisplayTag("离线 Marian") == string.Empty &&
                 TutorK12Helpers.FormatEngineDisplayTag("在线 API (deepseek-chat)") == "online" &&
-                TutorK12Helpers.FormatEngineDisplayTag("本地声学评测 (Wav2Vec2-GOP)") == "离线声学评测",
-                "Engine display tags must distinguish local engines while keeping online-mode detection strict.");
+                TutorK12Helpers.FormatEngineDisplayTag("本地声学评测 (Wav2Vec2-GOP)") == string.Empty,
+                "Only online services display 'online'; all offline/local engines must display nothing.");
 
             // Editor window & Chinese dictation window work through offline neural TTS without Windows voice packs.
             var neuralEditor = new EnglishWordPracticeEditorWindow(null,

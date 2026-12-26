@@ -408,6 +408,61 @@ namespace ClassroomAi.Wpf
                 : SecondaryTextBrush;
         }
 
+        private void PreparePendingSpokenCardActionBar(MessageCard card, bool scoringImmediately)
+        {
+            if (card == null || card.RecordedPracticeAudio == null || card.PronunciationPanel == null)
+                return;
+            string text = (card.SourceTextBox?.Text ?? string.Empty).Trim();
+            bool hasEnglish = ContainsEnglishWord(text);
+            if (!hasEnglish || _services.PronunciationAssessment == null)
+            {
+                RenderFallbackPronunciationBar(card, hasEnglish ? text : null, card.RecordedPracticeAudio, statusMessage: null);
+                return;
+            }
+
+            string pendingHint = scoringImmediately
+                ? "正在分析音素发音准确度…"
+                : "已收音，外教开口朗读时自动完成发音打分…";
+            RenderPendingPronunciationBar(card, text, card.RecordedPracticeAudio, pendingHint);
+        }
+
+        private void RenderPendingPronunciationBar(MessageCard card, string referenceText, AudioClip studentAudio, string statusHint)
+        {
+            if (card == null || card.PronunciationPanel == null) return;
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = statusHint,
+                FontSize = 11.5,
+                Foreground = SecondaryTextBrush,
+                TextWrapping = TextWrapping.Wrap
+            });
+            WrapPanel compareRow = BuildListenAndCompareActionBar(referenceText, studentAudio, new Thickness(0, 6, 0, 0));
+            if (compareRow.Children.Count > 0)
+                stack.Children.Add(compareRow);
+
+            card.PronunciationPanel.Children.Clear();
+            card.PronunciationPanel.Children.Add(new Border
+            {
+                Background = TipStripBgBrush,
+                BorderBrush = DividerBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 6, 0, 0),
+                Child = stack
+            });
+            if (IsConversationNearBottom())
+                ConversationScrollViewer.ScrollToEnd();
+        }
+
+        private bool IsConversationNearBottom()
+        {
+            if (ConversationScrollViewer == null) return true;
+            return ConversationScrollViewer.ScrollableHeight <= 0 ||
+                   ConversationScrollViewer.VerticalOffset >= ConversationScrollViewer.ScrollableHeight - 60;
+        }
+
         private async Task ScoreSpokenConversationCardAsync(MessageCard card, Guid sessionId, System.Threading.CancellationToken token)
         {
             if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || card == null || !_cards.Contains(card) ||
@@ -427,6 +482,9 @@ namespace ClassroomAi.Wpf
                 RenderFallbackPronunciationBar(card, hasEnglish ? text : null, audio, statusMessage: null);
                 return;
             }
+
+            if (card.PronunciationSummary == null)
+                RenderPendingPronunciationBar(card, text, audio, "正在分析音素发音准确度…");
 
             AudioQualityReport quality = card.RecordedAudioQuality ?? AudioQualityAnalyzer.Analyze(audio, null);
             var request = new PronunciationAssessmentRequest(
@@ -474,7 +532,8 @@ namespace ClassroomAi.Wpf
             {
                 card.FeedbackPanel.Children.Add(scoreCard);
             }
-            ConversationScrollViewer.ScrollToEnd();
+            if (IsConversationNearBottom())
+                ConversationScrollViewer.ScrollToEnd();
         }
 
         private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText,
@@ -731,7 +790,8 @@ namespace ClassroomAi.Wpf
             {
                 card.PronunciationPanel.Children.Add(compareRow);
             }
-            ConversationScrollViewer.ScrollToEnd();
+            if (IsConversationNearBottom())
+                ConversationScrollViewer.ScrollToEnd();
         }
 
         private WrapPanel BuildListenAndCompareActionBar(string referenceText, AudioClip studentAudio, Thickness margin)
