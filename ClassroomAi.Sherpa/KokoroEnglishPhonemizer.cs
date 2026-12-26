@@ -1340,9 +1340,10 @@ namespace ClassroomAi.Sherpa
                 if (split <= start) split = ipa.LastIndexOf(' ', end, MaxPhonemesPerChunk);
                 if (split <= start) split = end;
 
+                bool consumeDelimiter = split < ipa.Length && (ipa[split] == ',' || ipa[split] == ' ');
                 string piece = ipa.Substring(start, split - start + (split < ipa.Length && ipa[split] == ',' ? 1 : 0)).Trim();
                 if (piece.Length > 0) chunks.Add(piece);
-                start = split + 1;
+                start = consumeDelimiter ? split + 1 : split;
             }
             return chunks;
         }

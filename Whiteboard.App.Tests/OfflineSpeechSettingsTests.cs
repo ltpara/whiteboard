@@ -1,5 +1,6 @@
 using ClassroomAi.Core.Conversation;
 using ClassroomAi.Core.Speech;
+using ClassroomAi.Windows;
 using ClassroomAi.Wpf;
 using System;
 using System.Collections.Generic;
@@ -158,6 +159,80 @@ namespace Whiteboard.App.Tests
                     "Tutor recording limit is no longer capped at 45 seconds.");
             }
             finally { practiceTutor.Close(); }
+
+            // Background-thread streamed reply must never drop trailing sentences before CompleteInput().
+            var recordingTts = new RecordingSpeechSynthesisService();
+            var burstConv = new BurstStreamingConversationService(new[]
+            {
+                "Hello! It is nice to meet you too.",
+                " I am ready to help you learn today.",
+                " What topic would you like to work on first?"
+            });
+            var streamTutor = new TutorWindow(new TutorWindowServices(
+                new AiRegressionTranslation(), new CoverageRecognition(), burstConv,
+                new ClassroomAi.Core.Feedback.RuleBasedGrammarFeedbackService(),
+                recordingTts, new StubPhase3AudioPlaybackService(), null, null,
+                new FileAudioQualityProfileStore(Path.Combine(_directory, "stream-tts-profiles.json")),
+                _ => new CoverageCapture(), "Streaming", _directory, true));
+            streamTutor.Show(); streamTutor.Hide();
+            SetAiField(streamTutor, "_hasSenseVoiceModel", true);
+            SetAiField(streamTutor, "_hasTutorModel", true);
+            try
+            {
+                object card = Call(streamTutor, "AddMessageCard", ClassroomRole.Student,
+                    "Hello Emma!", true, null, SpeechLanguage.English);
+                WaitForTask((Task)Call(streamTutor, "ProcessIncomingAsync", card,
+                    SpeechLanguage.English, Get<Guid>(streamTutor, "_sessionId")));
+                string spokenAll = string.Join(" ", recordingTts.SynthesizedTexts);
+                Assert(spokenAll.Contains("nice to meet you too") &&
+                    spokenAll.Contains("ready to help you learn today") &&
+                    spokenAll.Contains("work on first"),
+                    "Streamed tutor speech dropped one or more sentences: " + spokenAll);
+            }
+            finally { streamTutor.Close(); WaitForTask(streamTutor.ShutdownCleanupTask); }
+        }
+
+        private sealed class RecordingSpeechSynthesisService : ILocalSpeechSynthesisService
+        {
+            public readonly List<string> SynthesizedTexts = new List<string>();
+            private readonly object _gate = new object();
+
+            public Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (_gate) SynthesizedTexts.Add(text ?? string.Empty);
+                AudioClip clip = WavAudioClipLoader.LoadFromBytes(BuildMinimalPcm16Wav(16000, 1600));
+                return Task.FromResult(new SpeechSynthesisResult(clip, text, TimeSpan.Zero, "TestTts"));
+            }
+
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
+        }
+
+        private sealed class BurstStreamingConversationService : ILocalConversationService
+        {
+            private readonly string[] _chunks;
+
+            public BurstStreamingConversationService(string[] chunks) => _chunks = chunks;
+
+            public Task<TutorReply> ReplyAsync(TutorRequest request, CancellationToken cancellationToken) =>
+                ReplyAsync(request, null, cancellationToken);
+
+            public Task<TutorReply> ReplyAsync(TutorRequest request, IProgress<string> partialText, CancellationToken cancellationToken)
+            {
+                return Task.Run(() =>
+                {
+                    // Emit all sentences in a fast background burst and return immediately — this
+                    // reliably triggered the old Progress<T> async Post race that dropped trailing sentences.
+                    foreach (string chunk in _chunks)
+                        partialText?.Report(chunk);
+                    string full = string.Concat(_chunks).Trim();
+                    return new TutorReply(request, full, TimeSpan.FromMilliseconds(5));
+                }, cancellationToken);
+            }
+
+            public void Dispose() { }
+            public Task DisposeAsync() => Task.CompletedTask;
         }
 
         private static string ExtractButtonLabel(Button button)

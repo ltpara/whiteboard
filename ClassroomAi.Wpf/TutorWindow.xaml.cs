@@ -2416,29 +2416,68 @@ namespace ClassroomAi.Wpf
                             _activeSpeechCancellation = speechCts;
                             Task playbackTask = PlaySpeechStreamAsync(speechStream, sessionId, speechCts.Token, isStreamingWithLlm: true);
                             bool playbackAwaited = false;
+                            var streamGate = new object();
+                            bool streamAcceptingChunks = true;
                             try
                             {
-                                var progress = new Progress<string>(chunk =>
+                                // Use synchronous IProgress<string> so every streamed chunk reaches
+                                // streamSafetyBuffer and speechStream BEFORE ReplyAsync can return.
+                                // Standard Progress<T> posts asynchronously to WPF Dispatcher, which
+                                // allowed await ReplyAsync / IsGenerating=false / CompleteInput() to
+                                // race ahead of trailing chunks and silently drop the last sentence(s).
+                                IProgress<string> progress = new SynchronousProgress<string>(chunk =>
                                 {
-                                    if (!IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested || streamBlockedBySafety) return;
-                                    IReadOnlyList<string> safeSentences = streamSafetyBuffer.Push(chunk);
-                                    if (streamSafetyBuffer.IsBlocked)
+                                    if (string.IsNullOrEmpty(chunk)) return;
+                                    IReadOnlyList<string> safeSentences = null;
+                                    bool newlyBlocked = false;
+                                    lock (streamGate)
                                     {
-                                        streamBlockedBySafety = true;
-                                        tutorCard.SourceTextBox.Text = K12ContentGuard.BuildSafeRedirect(CurrentTopic);
-                                        ConversationScrollViewer.ScrollToEnd();
+                                        if (!streamAcceptingChunks || !IsCurrentSession(sessionId) ||
+                                            token.IsCancellationRequested || streamBlockedBySafety)
+                                            return;
+                                        safeSentences = streamSafetyBuffer.Push(chunk);
+                                        if (streamSafetyBuffer.IsBlocked)
+                                        {
+                                            streamBlockedBySafety = true;
+                                            newlyBlocked = true;
+                                        }
+                                        else
+                                        {
+                                            foreach (string safeSegment in safeSentences)
+                                            {
+                                                string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeSegment);
+                                                if (!string.IsNullOrEmpty(safeSpeech))
+                                                {
+                                                    streamedAnySentence = true;
+                                                    speechStream.EnqueueSentence(safeSpeech);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (newlyBlocked)
+                                    {
+                                        string redirect = K12ContentGuard.BuildSafeRedirect(CurrentTopic);
+                                        Dispatcher.BeginInvoke(new Action(() =>
+                                        {
+                                            if (_closing || !IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested)
+                                                return;
+                                            tutorCard.SourceTextBox.Text = redirect;
+                                            ConversationScrollViewer.ScrollToEnd();
+                                        }));
                                         return;
                                     }
-                                    foreach (string safeSegment in safeSentences)
+
+                                    if (safeSentences != null && safeSentences.Count > 0)
                                     {
-                                        tutorCard.SourceTextBox.AppendText(safeSegment);
-                                        ConversationScrollViewer.ScrollToEnd();
-                                        string safeSpeech = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeSegment);
-                                        if (!string.IsNullOrEmpty(safeSpeech))
+                                        string displayAppend = string.Concat(safeSentences);
+                                        Dispatcher.BeginInvoke(new Action(() =>
                                         {
-                                            streamedAnySentence = true;
-                                            speechStream.EnqueueSentence(safeSpeech);
-                                        }
+                                            if (_closing || !IsCurrentSession(sessionId) || !tutorCard.IsGenerating || token.IsCancellationRequested)
+                                                return;
+                                            tutorCard.SourceTextBox.AppendText(displayAppend);
+                                            ConversationScrollViewer.ScrollToEnd();
+                                        }));
                                     }
                                 });
 
@@ -2463,6 +2502,7 @@ namespace ClassroomAi.Wpf
                                 }
                                 finally
                                 {
+                                    lock (streamGate) { streamAcceptingChunks = false; }
                                     tutorCard.IsGenerating = false;
                                 }
 
@@ -2478,24 +2518,29 @@ namespace ClassroomAi.Wpf
                                 bool deferOfflineHints = !(_services.IsOnlineApiEnabled != null && _services.IsOnlineApiEnabled());
                                 UpdateReplyHintChips(reply.Text, text, deferDynamicHint: deferOfflineHints);
 
-                                if (string.Equals(reply.Text, K12ContentGuard.BuildSafeRedirect(CurrentTopic), StringComparison.Ordinal))
-                                    streamBlockedBySafety = true;
-
-                                if (streamedAnySentence && !streamBlockedBySafety)
+                                bool needFullFallbackEnqueue;
+                                lock (streamGate)
                                 {
-                                    string safeTailSegment = streamSafetyBuffer.Flush();
-                                    if (streamSafetyBuffer.IsBlocked)
-                                    {
+                                    if (string.Equals(reply.Text, K12ContentGuard.BuildSafeRedirect(CurrentTopic), StringComparison.Ordinal))
                                         streamBlockedBySafety = true;
-                                    }
-                                    else
+
+                                    if (streamedAnySentence && !streamBlockedBySafety)
                                     {
-                                        string tail = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeTailSegment);
-                                        if (!string.IsNullOrEmpty(tail))
-                                            speechStream.EnqueueSentence(tail);
+                                        string safeTailSegment = streamSafetyBuffer.Flush();
+                                        if (streamSafetyBuffer.IsBlocked)
+                                        {
+                                            streamBlockedBySafety = true;
+                                        }
+                                        else
+                                        {
+                                            string tail = K12ContentGuard.SanitizeStreamSentenceForSpeech(safeTailSegment);
+                                            if (!string.IsNullOrEmpty(tail))
+                                                speechStream.EnqueueSentence(tail);
+                                        }
                                     }
+                                    needFullFallbackEnqueue = !streamedAnySentence || streamBlockedBySafety;
                                 }
-                                if (!streamedAnySentence || streamBlockedBySafety)
+                                if (needFullFallbackEnqueue)
                                 {
                                     foreach (string sentence in SpeechSentenceSplitter.SplitIntoSentences(reply.Text))
                                     {
@@ -3230,6 +3275,18 @@ namespace ClassroomAi.Wpf
                         RestoreRecordControls();
                 }
             }
+        }
+
+        private sealed class SynchronousProgress<T> : IProgress<T>
+        {
+            private readonly Action<T> _handler;
+
+            public SynchronousProgress(Action<T> handler)
+            {
+                _handler = handler ?? throw new ArgumentNullException(nameof(handler));
+            }
+
+            public void Report(T value) => _handler(value);
         }
 
         private sealed class SpeechStreamSession : IDisposable
