@@ -145,7 +145,7 @@ namespace TeachingBoard.Host
                     pronunciationAssessment: pronunciation,
                     audioProfiles: profiles,
                     createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
-                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 615)),
                     classroomTopic: classroomTopic ?? string.Empty,
                     modelDirectory: _modelRoot,
                     hasEnglishSpeechVoice: _hasEnglishVoice,
@@ -264,6 +264,10 @@ namespace TeachingBoard.Host
             }
 
             string ttsEnDir = Path.Combine(_modelRoot, "TTS", "en");
+            string sharedModelRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ltpara", "Whiteboard", "Models", "ClassroomAi");
+            ttsEnDir = OfflineSpeechSynthesisOptions.ResolveModelDirectory(ttsEnDir,
+                Path.Combine(sharedModelRoot, "TTS", "en"));
             if (OfflineSpeechSynthesisOptions.IsModelAvailable(ttsEnDir))
             {
                 try
@@ -290,13 +294,16 @@ namespace TeachingBoard.Host
                             modelKind: kind,
                             speakerIdProvider: () => _voiceSettings.Load().SpeakerId,
                             speedProvider: () => _voiceSettings.GetEffectiveSpeed(),
-                            chineseSpeakerIdProvider: () => _voiceSettings.Load().ChineseSpeakerId));
+                            chineseSpeakerIdProvider: () => _voiceSettings.Load().ChineseSpeakerId,
+                            silenceScaleProvider: () => _voiceSettings.Load().SilenceScale));
 
                     _hasEnglishVoice = true;
                     _hasNeuralSpeech = true;
 
                     ILocalSpeechSynthesisService primarySpeech = offlineSpeech;
                     string ttsZhDir = Path.Combine(_modelRoot, "TTS", "zh");
+                    ttsZhDir = OfflineSpeechSynthesisOptions.ResolveModelDirectory(ttsZhDir,
+                        Path.Combine(sharedModelRoot, "TTS", "zh"));
                     if (OfflineSpeechSynthesisOptions.IsModelAvailable(ttsZhDir))
                     {
                         try
@@ -319,7 +326,8 @@ namespace TeachingBoard.Host
                                     modelKind: zhKind,
                                     speakerIdProvider: () => _voiceSettings.Load().ChineseSpeakerId,
                                     speedProvider: () => _voiceSettings.GetEffectiveSpeed(),
-                                    chineseSpeakerIdProvider: () => _voiceSettings.Load().ChineseSpeakerId));
+                                    chineseSpeakerIdProvider: () => _voiceSettings.Load().ChineseSpeakerId,
+                                    silenceScaleProvider: () => _voiceSettings.Load().SilenceScale));
                             primarySpeech = new LanguageRoutingSpeechSynthesisService(offlineSpeech, offlineChinese);
                             _hasDedicatedChineseSpeech = true;
                         }
@@ -329,7 +337,8 @@ namespace TeachingBoard.Host
                         }
                     }
 
-                    _sharedTts = new FallbackSpeechSynthesisService(primarySpeech, systemSpeech);
+                    _sharedTts = new FallbackSpeechSynthesisService(primarySpeech, systemSpeech,
+                        onPrimaryFailure: error => ClassroomAiLog.Error("Offline neural TTS failed; using Windows speech.", error));
                     return;
                 }
                 catch (Exception ex)

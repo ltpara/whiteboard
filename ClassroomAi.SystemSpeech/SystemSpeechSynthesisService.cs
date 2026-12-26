@@ -184,7 +184,7 @@ namespace ClassroomAi.SystemSpeech
                     TimeSpan.FromSeconds((double)format.DataLength /
                         (format.SampleRate * format.Channels * format.BitsPerSample / 8.0)));
                 stopwatch.Stop();
-                return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed);
+                return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed, "Windows 系统语音");
             }
         }
 

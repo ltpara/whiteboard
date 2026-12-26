@@ -43,6 +43,15 @@ namespace Whiteboard.App.Tests
                 new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             try
             {
+                if (args.Contains("--offline-tts-model-only"))
+                {
+                    int index = Array.IndexOf(args, "--offline-tts-model-only");
+                    if (index + 1 >= args.Length)
+                        throw new ArgumentException("Supply the path to the built TeachingBoard.Host.exe.");
+                    OfflineSpeechHostsUseInstalledModels(args[index + 1]);
+                    Console.WriteLine("Offline speech host model checks passed.");
+                    return 0;
+                }
                 int hostTestIndex = Array.IndexOf(args, "--teaching-board-host-only");
                 if (hostTestIndex >= 0)
                 {
@@ -175,6 +184,7 @@ namespace Whiteboard.App.Tests
                 if (args.Contains("--english-only"))
                 {
                     EnglishDictionaryCardsAndDictationRoundTrip();
+                    WordFlashcardsKeepFlipActionsInTeachingMode();
                     Console.WriteLine("English dictionary and dictation checks passed.");
                     return 0;
                 }
@@ -328,6 +338,7 @@ namespace Whiteboard.App.Tests
                 HanziStrokeOrderLoadsOfflineAndSteps();
                 PoemLayoutMaskAndDictationWorkTogether();
                 EnglishDictionaryCardsAndDictationRoundTrip();
+                WordFlashcardsKeepFlipActionsInTeachingMode();
                 ScienceToolsExposePeriodicTableAndEditableEquations();
                 PhysicsDiagramTemplatesAreEditableAndRenderable();
                 GeographyMapsAndGlobesAreInteractiveAndEditable();

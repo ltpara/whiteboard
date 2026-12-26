@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,6 +37,9 @@ namespace ClassroomAi.Core.Conversation
             ThrowIfDisposing();
             if (_englishService is ISpeechSynthesisWarmup enWarmup)
                 await enWarmup.WarmUpAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_chineseService is ISpeechSynthesisWarmup zhWarmup)
+                await zhWarmup.WarmUpAsync(cancellationToken).ConfigureAwait(false);
         }
 
         public Task<SpeechSynthesisResult> SynthesizeAsync(string text, CancellationToken cancellationToken)
@@ -59,13 +63,17 @@ namespace ClassroomAi.Core.Conversation
         {
             var stopwatch = Stopwatch.StartNew();
             var clips = new List<AudioClip>(runs.Count);
+            var results = new List<SpeechSynthesisResult>(runs.Count);
             foreach ((string segment, bool isChinese) in runs)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ILocalSpeechSynthesisService target = isChinese ? _chineseService : _englishService;
                 SpeechSynthesisResult part = await target.SynthesizeAsync(segment, cancellationToken).ConfigureAwait(false);
                 if (part?.Audio != null)
+                {
                     clips.Add(part.Audio);
+                    results.Add(part);
+                }
             }
 
             if (clips.Count == 0)
@@ -73,7 +81,12 @@ namespace ClassroomAi.Core.Conversation
 
             AudioClip merged = clips.Count == 1 ? clips[0] : ConcatenatePcmClips(clips, interClipPauseMs: 110);
             stopwatch.Stop();
-            return new SpeechSynthesisResult(merged, originalText, stopwatch.Elapsed);
+            string engines = string.Join(" / ", results.Select(r => r.EngineName)
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct());
+            string reasons = string.Join(" / ", results.Where(r => r.UsedFallback)
+                .Select(r => r.FallbackReason).Where(reason => !string.IsNullOrWhiteSpace(reason)).Distinct());
+            return new SpeechSynthesisResult(merged, originalText, stopwatch.Elapsed,
+                engines, results.Any(r => r.UsedFallback), reasons);
         }
 
         /// <summary>

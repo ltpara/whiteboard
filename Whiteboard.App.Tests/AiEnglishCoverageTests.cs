@@ -31,6 +31,7 @@ namespace Whiteboard.App.Tests
                 TranslationToolIsNonModalAndTeachingScoped, TranslationWindowVoiceSwapAndInsertWorkTogether,
                 SelectedCanvasTextOneClickTranslationAndAppendUndo, TutorTranscriptDocxTxtJsonRoundTripAndLessonImport,
                 TutorSummaryInsertUndoAndPreparationModeAccess, EnglishDictionaryCardsAndDictationRoundTrip,
+                WordFlashcardsKeepFlipActionsInTeachingMode,
                 PronunciationSettingsStoreEncryptsAndRoundTrips })
             {
                 try { check(); Console.WriteLine("AI_SUITE_PASS " + check.Method.Name); }
@@ -56,6 +57,8 @@ namespace Whiteboard.App.Tests
                 TutorImportDuringRecognitionIsRejected, TutorImportIsTransactionalAndResetsArchiveState,
                 TutorImportClearsPendingVoiceReview,
                 ConversationPronunciationScoreRejectsEditedTurn, PkRestartRejectsPreviousRoundAssessment,
+                OfflineSpeechSettingsAndStatusAreVisible,
+                TutorReadinessDistinguishesRecognitionSpeechAndConversation,
                 WavImportIsRejectedDuringMicrophoneRecording,
                 TranslationWindowShutdownCleanupAwaitsPendingOperations,
                 FunctionGraphParameterTextCommitsRoundedSnapAndEndsGesture,
@@ -80,13 +83,13 @@ namespace Whiteboard.App.Tests
 
         private static TutorWindow CreateCoverageTutor(CoverageRecognition recognition, CoverageCapture capture,
             IPronunciationAssessmentService pronunciation = null, CoverageConversation conversation = null,
-            ITutorDictionaryProvider dictionary = null)
+            ITutorDictionaryProvider dictionary = null, TutorVoiceSettingsStore voiceSettings = null)
         {
             var tutor = new TutorWindow(new TutorWindowServices(new AiRegressionTranslation(), recognition,
                 conversation ?? new CoverageConversation(), new RuleBasedGrammarFeedbackService(),
                 new StubPhase3SpeechSynthesisService(), new StubPhase3AudioPlaybackService(), null, pronunciation,
                 new FileAudioQualityProfileStore(Path.Combine(_directory, "coverage-profiles.json")), _ => capture,
-                "Coverage", _directory, false, dictionaryProvider: dictionary));
+                "Coverage", _directory, false, dictionaryProvider: dictionary, voiceSettings: voiceSettings));
             tutor.Show(); tutor.Hide();
             SetAiField(tutor, "_hasSenseVoiceModel", true);
             SetAiField(tutor, "_hasTutorModel", true);

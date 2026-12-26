@@ -29,6 +29,8 @@ namespace ClassroomAi.Sherpa
         public Func<int> SpeakerIdProvider { get; }
         public Func<int> ChineseSpeakerIdProvider { get; }
         public Func<float> SpeedProvider { get; }
+        public float SilenceScale { get; }
+        public Func<float> SilenceScaleProvider { get; }
 
         public OfflineSpeechSynthesisOptions(
             string modelDirectory,
@@ -46,14 +48,19 @@ namespace ClassroomAi.Sherpa
             OfflineTtsModelKind modelKind = OfflineTtsModelKind.Auto,
             Func<int> speakerIdProvider = null,
             Func<float> speedProvider = null,
-            Func<int> chineseSpeakerIdProvider = null)
+            Func<int> chineseSpeakerIdProvider = null,
+            float silenceScale = 0.6f,
+            Func<float> silenceScaleProvider = null)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit speech synthesis model directory is required.", nameof(modelDirectory));
             if (numberOfThreads < 1 || numberOfThreads > 64)
                 throw new ArgumentOutOfRangeException(nameof(numberOfThreads));
             if (speakerId < 0) throw new ArgumentOutOfRangeException(nameof(speakerId));
-            if (speed < 0.5f || speed > 2.0f) throw new ArgumentOutOfRangeException(nameof(speed));
+            if (float.IsNaN(speed) || float.IsInfinity(speed) || speed < 0.5f || speed > 2.0f)
+                throw new ArgumentOutOfRangeException(nameof(speed));
+            if (float.IsNaN(silenceScale) || float.IsInfinity(silenceScale) || silenceScale < 0.1f || silenceScale > 2.0f)
+                throw new ArgumentOutOfRangeException(nameof(silenceScale));
             if (maximumCharacters < 1 || maximumCharacters > 10000)
                 throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
             if (string.IsNullOrWhiteSpace(modelFileName))
@@ -77,6 +84,8 @@ namespace ClassroomAi.Sherpa
             SpeakerIdProvider = speakerIdProvider;
             ChineseSpeakerIdProvider = chineseSpeakerIdProvider;
             SpeedProvider = speedProvider;
+            SilenceScale = silenceScale;
+            SilenceScaleProvider = silenceScaleProvider;
         }
 
         public static string ResolveModelFileName(string modelDirectory)
@@ -88,6 +97,13 @@ namespace ClassroomAi.Sherpa
             if (File.Exists(Path.Combine(modelDirectory, "model.onnx")))
                 return "model.onnx";
             return null;
+        }
+
+        public static string ResolveModelDirectory(string preferredDirectory, string fallbackDirectory)
+        {
+            if (IsModelAvailable(preferredDirectory)) return preferredDirectory;
+            if (IsModelAvailable(fallbackDirectory)) return fallbackDirectory;
+            return preferredDirectory;
         }
 
         public static OfflineTtsModelKind DetectModelKind(string modelDirectory)

@@ -26,14 +26,22 @@ namespace ClassroomAi.Wpf
         public int SpeakerId { get; }
         public int ChineseSpeakerId { get; }
         public float Speed { get; }
+        public float SilenceScale { get; }
 
         public TutorVoiceSettings(int speakerId, float speed, int chineseSpeakerId = 4)
+            : this(speakerId, speed, chineseSpeakerId, 0.6f)
+        {
+        }
+
+        public TutorVoiceSettings(int speakerId, float speed, int chineseSpeakerId, float silenceScale)
         {
             SpeakerId = Math.Max(0, speakerId);
             ChineseSpeakerId = chineseSpeakerId >= 0 && chineseSpeakerId <= 102 ? chineseSpeakerId : 4;
             Speed = float.IsNaN(speed) || float.IsInfinity(speed)
                 ? 0.95f
                 : Math.Max(0.70f, Math.Min(1.30f, speed));
+            SilenceScale = float.IsNaN(silenceScale) || float.IsInfinity(silenceScale)
+                ? 0.6f : Math.Max(0.25f, Math.Min(1.0f, silenceScale));
         }
     }
 
@@ -135,7 +143,8 @@ namespace ClassroomAi.Wpf
                 {
                     SpeakerId = settings.SpeakerId,
                     ChineseSpeakerId = settings.ChineseSpeakerId,
-                    Speed = settings.Speed
+                    Speed = settings.Speed,
+                    SilenceScale = settings.SilenceScale
                 };
                 string temporaryPath = _filePath + ".tmp." + Guid.NewGuid().ToString("N");
                 try
@@ -170,7 +179,7 @@ namespace ClassroomAi.Wpf
                     VoiceSettingsFile data = JsonSerializer.Deserialize<VoiceSettingsFile>(json,
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (data != null)
-                        return new TutorVoiceSettings(data.SpeakerId, data.Speed, data.ChineseSpeakerId);
+                        return new TutorVoiceSettings(data.SpeakerId, data.Speed, data.ChineseSpeakerId, data.SilenceScale);
                 }
                 catch (Exception ex)
                 {
@@ -187,6 +196,7 @@ namespace ClassroomAi.Wpf
         {
             public int SpeakerId { get; set; } = 21;
             public int ChineseSpeakerId { get; set; } = 4;
+            public float SilenceScale { get; set; } = 0.6f;
             public float Speed { get; set; } = 0.95f;
         }
     }

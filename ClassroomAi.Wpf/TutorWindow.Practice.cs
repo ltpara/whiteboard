@@ -175,6 +175,12 @@ namespace ClassroomAi.Wpf
                 TrimOldPracticeAudioClips();
                 bool passed = summary.IsPassing;
                 int stars = summary.RewardStars;
+                if (passed && matchResult.MatchRatio < 1.0 && !string.IsNullOrWhiteSpace(referenceText))
+                {
+                    // Acoustic scoring confirmed the target word/sentence (ASR on isolated short words
+                    // like "thing" can drift to "sing"/"see"); show the verified target text cleanly.
+                    card.SourceTextBox.Text = referenceText;
+                }
 
                 card.StatusText.Text = passed
                     ? $"🎯 发音 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F0} · 完整 {summary.CompletenessScore:F0} · 流利 {summary.FluencyScore:F0}）✓"
@@ -189,7 +195,8 @@ namespace ClassroomAi.Wpf
                             ? $"⚠️ {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（{summary.WeakOrOmittedWordCount} 个词未达标，请点击红/黄词听慢速示范并重读）"
                             : $"· {summary.GradeTitle} · 总分 {summary.OverallScore:F1} 分（准确 {summary.AccuracyScore:F1} / 完整 {summary.CompletenessScore:F1} / 流利 {summary.FluencyScore:F1}，点击词块听示范重读）"));
 
-                Border scoreCard = BuildPronunciationScoreCard(summary, referenceText, audio, isFreeSpeaking: false);
+                Border scoreCard = BuildPronunciationScoreCard(summary, referenceText, audio, isFreeSpeaking: false,
+                    asrTranscriptNote: matchResult.MatchRatio < 1.0 ? recognizedText : null);
                 if (card.PronunciationPanel != null)
                 {
                     card.PronunciationPanel.Children.Clear();
@@ -238,11 +245,26 @@ namespace ClassroomAi.Wpf
             // Case 2: Audio rejected (silence / clipped / too short) — never fabricate a score or award stars
             if (assessment != null && assessment.Status == PronunciationAssessmentStatus.AudioRejected)
             {
+                card.PracticeReferenceText = referenceText;
+                card.RecordedPracticeAudio = audio;
+                TrimOldPracticeAudioClips();
                 RenderPracticeWordTiles(matchResult.Words);
                 card.StatusText.Text = "🎤 录音未通过音量检测";
                 PracticeMatchSummaryText.Text = "· 未检测到清晰人声，请靠近麦克风重新跟读";
                 TutorAvatar.SetState(TutorAvatarState.Encouraging);
                 SessionStatusText.Text = assessment.StatusMessage;
+
+                var rejectedStack = new StackPanel();
+                rejectedStack.Children.Add(new TextBlock
+                {
+                    Text = "🎤 " + assessment.StatusMessage,
+                    FontSize = 12.5,
+                    Foreground = ScoreRedTextBrush,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                WrapPanel rejectedActions = BuildListenAndCompareActionBar(referenceText, audio, new Thickness(0, 6, 0, 0));
+                if (rejectedActions.Children.Count > 0)
+                    rejectedStack.Children.Add(rejectedActions);
 
                 var rejectedBox = new Border
                 {
@@ -252,13 +274,7 @@ namespace ClassroomAi.Wpf
                     CornerRadius = new CornerRadius(12),
                     Padding = new Thickness(12, 9, 12, 9),
                     Margin = new Thickness(0, 6, 0, 0),
-                    Child = new TextBlock
-                    {
-                        Text = "🎤 " + assessment.StatusMessage,
-                        FontSize = 12.5,
-                        Foreground = ScoreRedTextBrush,
-                        TextWrapping = TextWrapping.Wrap
-                    }
+                    Child = rejectedStack
                 };
                 card.FeedbackPanel.Children.Add(rejectedBox);
                 ConversationScrollViewer.ScrollToEnd();
@@ -266,6 +282,9 @@ namespace ClassroomAi.Wpf
             }
 
             // Case 3: Graceful fallback when pronunciation scorer model is not installed
+            card.PracticeReferenceText = referenceText;
+            card.RecordedPracticeAudio = audio;
+            TrimOldPracticeAudioClips();
             RenderPracticeWordTiles(matchResult.Words);
             bool fallbackPassed = matchResult.TotalCount > 0 && matchResult.MatchRatio >= 0.85;
             PracticeMatchSummaryText.Text = fallbackPassed
@@ -313,6 +332,9 @@ namespace ClassroomAi.Wpf
                     Margin = new Thickness(0, 4, 0, 0)
                 });
             }
+            WrapPanel fallbackActions = BuildListenAndCompareActionBar(referenceText, audio, new Thickness(0, 6, 0, 0));
+            if (fallbackActions.Children.Count > 0)
+                stack.Children.Add(fallbackActions);
             box.Child = stack;
             card.FeedbackPanel.Children.Add(box);
 
@@ -389,19 +411,23 @@ namespace ClassroomAi.Wpf
         private async Task ScoreSpokenConversationCardAsync(MessageCard card, Guid sessionId, System.Threading.CancellationToken token)
         {
             if (!IsCurrentSession(sessionId) || token.IsCancellationRequested || card == null || !_cards.Contains(card) ||
-                card.Role != ClassroomRole.Student || card.RecordedPracticeAudio == null ||
-                _services.PronunciationAssessment == null)
+                card.Role != ClassroomRole.Student || card.RecordedPracticeAudio == null)
                 return;
 
             using var cancellation = LinkBackgroundTurnToSession(token);
             token = cancellation.Token;
 
             string text = card.SourceTextBox.Text.Trim();
-            if (!ContainsEnglishWord(text))
-                return;
-
             Guid turnId = card.TurnId;
             AudioClip audio = card.RecordedPracticeAudio;
+            bool hasEnglish = ContainsEnglishWord(text);
+
+            if (!hasEnglish || _services.PronunciationAssessment == null)
+            {
+                RenderFallbackPronunciationBar(card, hasEnglish ? text : null, audio, statusMessage: null);
+                return;
+            }
+
             AudioQualityReport quality = card.RecordedAudioQuality ?? AudioQualityAnalyzer.Analyze(audio, null);
             var request = new PronunciationAssessmentRequest(
                 text, audio, quality, sessionId, card.TurnId, text, _difficulty);
@@ -418,7 +444,7 @@ namespace ClassroomAi.Wpf
             catch (Exception ex)
             {
                 ClassroomAiLog.Error("Free-speaking pronunciation assessment failed.", ex);
-                return;
+                assessment = null;
             }
 
             if (_closing || token.IsCancellationRequested || !IsCurrentSession(sessionId) || !_cards.Contains(card) ||
@@ -429,27 +455,7 @@ namespace ClassroomAi.Wpf
             if (assessment == null || assessment.Status != PronunciationAssessmentStatus.Completed ||
                 assessment.ScoreSummary == null)
             {
-                if (assessment != null && !string.IsNullOrWhiteSpace(assessment.StatusMessage) && card.PronunciationPanel != null)
-                {
-                    card.PronunciationPanel.Children.Clear();
-                    card.PronunciationPanel.Children.Add(new Border
-                    {
-                        Background = TipStripBgBrush,
-                        BorderBrush = DividerBrush,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(10),
-                        Padding = new Thickness(10, 6, 10, 6),
-                        Margin = new Thickness(0, 6, 0, 0),
-                        Child = new TextBlock
-                        {
-                            Text = "🎤 发音评测提示：" + assessment.StatusMessage,
-                            FontSize = 11.5,
-                            Foreground = SecondaryTextBrush,
-                            TextWrapping = TextWrapping.Wrap
-                        }
-                    });
-                    ConversationScrollViewer.ScrollToEnd();
-                }
+                RenderFallbackPronunciationBar(card, text, audio, assessment?.StatusMessage);
                 return;
             }
 
@@ -471,7 +477,8 @@ namespace ClassroomAi.Wpf
             ConversationScrollViewer.ScrollToEnd();
         }
 
-        private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText, AudioClip studentAudio = null, bool isFreeSpeaking = false)
+        private Border BuildPronunciationScoreCard(PronunciationScoreSummary summary, string referenceText,
+            AudioClip studentAudio = null, bool isFreeSpeaking = false, string asrTranscriptNote = null)
         {
             bool hasWeakWords = summary.WeakOrOmittedWordCount > 0;
             bool severeWeak = summary.OverallScore < 60.0 ||
@@ -625,9 +632,12 @@ namespace ClassroomAi.Wpf
                     Margin = new Thickness(0, 0, 0, 2)
                 });
             }
+            string referenceLine = (isFreeSpeaking ? "🎤 评测原句：" : "🎯 目标句：") + referenceText;
+            if (!isFreeSpeaking && !string.IsNullOrWhiteSpace(asrTranscriptNote))
+                referenceLine += $"（听写参考：{asrTranscriptNote} · 已按目标音素声学打分）";
             titleStack.Children.Add(new TextBlock
             {
-                Text = (isFreeSpeaking ? "🎤 评测原句：" : "🎯 目标句：") + referenceText,
+                Text = referenceLine,
                 FontSize = 11.5,
                 Foreground = SecondaryTextBrush,
                 TextWrapping = TextWrapping.Wrap
@@ -644,48 +654,7 @@ namespace ClassroomAi.Wpf
             stack.Children.Add(barsPanel);
 
             // 2.5. K12 A/B Listen-and-Compare Action Bar (Student Original Recording vs Slow Standard Demo)
-            var compareRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var actionChipStyle = (Style)FindResource("BubbleActionButton");
-            if (studentAudio != null)
-            {
-                var replayMineBtn = new Button
-                {
-                    Content = "🎧 听我的录音",
-                    Style = actionChipStyle,
-                    Height = _largeTextMode ? 34 : 28,
-                    FontSize = _largeTextMode ? 13 : 11.5,
-                    Padding = new Thickness(10, 0, 10, 0),
-                    Margin = new Thickness(0, 0, 6, 4),
-                    ToolTip = "回放刚才自己的跟读原声，和标准音做听辨对比"
-                };
-                replayMineBtn.Click += (s, e) => PlayStudentPracticeAudio(studentAudio);
-                compareRow.Children.Add(replayMineBtn);
-            }
-            if (!string.IsNullOrWhiteSpace(referenceText))
-            {
-                var slowDemoBtn = new Button
-                {
-                    Content = "🐢 听标准示范",
-                    Style = actionChipStyle,
-                    Height = _largeTextMode ? 34 : 28,
-                    FontSize = _largeTextMode ? 13 : 11.5,
-                    Padding = new Thickness(10, 0, 10, 0),
-                    Margin = new Thickness(0, 0, 0, 4),
-                    ToolTip = "0.78x 慢速播放整句标准发音"
-                };
-                slowDemoBtn.Click += (s, e) =>
-                {
-                    if (_closing || _processingTurn || _isCalibrating || _isRestarting) return;
-                    if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
-                    {
-                        StopTutorPlayback();
-                        return;
-                    }
-                    SessionStatusText.Text = "🐢 正在慢速示范标准读音…";
-                    StartOperation(() => SpeakReplyAsync(referenceText, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
-                };
-                compareRow.Children.Add(slowDemoBtn);
-            }
+            WrapPanel compareRow = BuildListenAndCompareActionBar(referenceText, studentAudio, new Thickness(0, 0, 0, 8));
             if (compareRow.Children.Count > 0)
                 stack.Children.Add(compareRow);
 
@@ -723,6 +692,100 @@ namespace ClassroomAi.Wpf
 
             root.Child = stack;
             return root;
+        }
+
+        private void RenderFallbackPronunciationBar(MessageCard card, string referenceText, AudioClip studentAudio, string statusMessage)
+        {
+            if (card == null || card.PronunciationPanel == null) return;
+            WrapPanel compareRow = BuildListenAndCompareActionBar(referenceText, studentAudio,
+                new Thickness(0, string.IsNullOrWhiteSpace(statusMessage) ? 6 : 6, 0, 0));
+            bool hasTip = !string.IsNullOrWhiteSpace(statusMessage);
+            if (!hasTip && compareRow.Children.Count == 0) return;
+
+            card.PronunciationPanel.Children.Clear();
+            if (hasTip)
+            {
+                var tipStack = new StackPanel();
+                tipStack.Children.Add(new TextBlock
+                {
+                    Text = "🎤 发音评测提示：" + statusMessage,
+                    FontSize = 11.5,
+                    Foreground = SecondaryTextBrush,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (compareRow.Children.Count > 0)
+                    tipStack.Children.Add(compareRow);
+
+                card.PronunciationPanel.Children.Add(new Border
+                {
+                    Background = TipStripBgBrush,
+                    BorderBrush = DividerBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0, 6, 0, 0),
+                    Child = tipStack
+                });
+            }
+            else
+            {
+                card.PronunciationPanel.Children.Add(compareRow);
+            }
+            ConversationScrollViewer.ScrollToEnd();
+        }
+
+        private WrapPanel BuildListenAndCompareActionBar(string referenceText, AudioClip studentAudio, Thickness margin)
+        {
+            var compareRow = new WrapPanel { Margin = margin };
+            var actionChipStyle = (Style)FindResource("BubbleActionButton");
+            double iconSize = _largeTextMode ? 16 : 14;
+            if (studentAudio != null)
+            {
+                var replayMineBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Headphones, "听我的录音", withBadge: true, iconSize: iconSize),
+                    Style = actionChipStyle,
+                    Height = _largeTextMode ? 36 : 30,
+                    FontSize = _largeTextMode ? 13 : 12,
+                    Padding = new Thickness(7, 0, 11, 0),
+                    Margin = new Thickness(0, 0, 8, 4),
+                    Background = Brushes.White,
+                    BorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(191, 219, 254))),
+                    Foreground = Freeze(new SolidColorBrush(Color.FromRgb(30, 64, 175))),
+                    ToolTip = "回放刚才自己的原声录音，和标准音做听辨对比"
+                };
+                replayMineBtn.Click += (s, e) => PlayStudentPracticeAudio(studentAudio);
+                compareRow.Children.Add(replayMineBtn);
+            }
+            if (!string.IsNullOrWhiteSpace(referenceText))
+            {
+                var slowDemoBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.StandardDemo, "听标准示范", withBadge: true, iconSize: iconSize),
+                    Style = actionChipStyle,
+                    Height = _largeTextMode ? 36 : 30,
+                    FontSize = _largeTextMode ? 13 : 12,
+                    Padding = new Thickness(7, 0, 11, 0),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Background = Brushes.White,
+                    BorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(167, 243, 208))),
+                    Foreground = Freeze(new SolidColorBrush(Color.FromRgb(6, 95, 70))),
+                    ToolTip = "0.78x 慢速播放整句标准发音"
+                };
+                slowDemoBtn.Click += (s, e) =>
+                {
+                    if (_closing || _processingTurn || _isCalibrating || _isRestarting) return;
+                    if (_services.AudioPlayback.IsPlaying || _tutorReplyInProgress)
+                    {
+                        StopTutorPlayback();
+                        return;
+                    }
+                    SessionStatusText.Text = "正在慢速示范标准读音…";
+                    StartOperation(() => SpeakReplyAsync(referenceText, _sessionId, _sessionCancellation.Token, speedOverride: 0.78f));
+                };
+                compareRow.Children.Add(slowDemoBtn);
+            }
+            return compareRow;
         }
 
         private static UIElement BuildScoreProgressRow(string label, double score)

@@ -25,6 +25,25 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 4 && args[0] == "--offline-tutor-smoke")
+            {
+                await RunInstalledOfflineTutorSmokeAsync(args[1], args[2], args[3]);
+                return 0;
+            }
+            if (args.Length == 3 && args[0] == "--tts-model-smoke")
+            {
+                await RunOfflineSpeechModelSmokeAsync(args[1], args[2]);
+                return 0;
+            }
+            if (args.Contains("--tts-only"))
+            {
+                RunKokoroPhonemizerTests();
+                RunOfflineSpeechOptionsTests();
+                await RunSpeechSynthesisFallbackTest();
+                await RunSpeechDiagnosticsTests();
+                Console.WriteLine("Offline speech regression checks passed.");
+                return 0;
+            }
             if (args.Length == 4 && args[0] == "--tutor-eval")
                 return await EvaluateTutorAsync(args[1], args[2], args[3]);
             if (args.Length == 4 && args[0] == "--translator-eval")
@@ -92,6 +111,7 @@ internal static partial class Program
             RunCoreTests();
             RunPlanBUpgradeTests();
             RunKokoroPhonemizerTests();
+            RunOfflineSpeechOptionsTests();
             await RunGrammarAndOnlineFallbackTests();
             await RunOnlineProtocolTests();
             RunK12SafetyGuardTests();
@@ -99,6 +119,7 @@ internal static partial class Program
             await RunHybridFallbackTests();
             await RunAudioQualityTests();
             await RunSpeechSynthesisFallbackTest();
+            await RunSpeechDiagnosticsTests();
             await RunSystemSpeechDisposalTest();
             await RunSystemSpeechCancellationRaceTest();
             await RunCancellationTest();
@@ -1487,6 +1508,10 @@ internal static partial class Program
                 "six s ˈ ɪ k s",
                 "first f ˈ ɜ ɹ s t",
                 "hello h ə l ˈ O",
+                "and ˈ æ n d",
+                "to t ˈ u",
+                "of ˈ ʌ v",
+                "for f ˈ ɔ ɹ",
                 "no n ˈ O"
             }, Encoding.UTF8);
 
@@ -1503,6 +1528,15 @@ internal static partial class Program
             // Dialect selection
             Equal("wˈɔɾəɹ", phonemizer.PhonemizeText("water", isBritish: false), "US dialect pronunciation");
             Equal("wˈɔːtə", phonemizer.PhonemizeText("water", isBritish: true), "UK dialect pronunciation");
+            Equal("wˈɔɾəɹ ənd wˈɔɾəɹ", phonemizer.PhonemizeText("water and water", false),
+                "Sentence conjunction uses its weak form");
+            Equal("ˈænd", phonemizer.PhonemizeText("and", false), "Isolated conjunction keeps its strong form");
+            Equal("ˈænd wˈɔɾəɹ", phonemizer.PhonemizeText("AND water", false), "Explicit emphasis keeps its strong form");
+            Equal("tə wˈɔɾəɹ", phonemizer.PhonemizeText("to water", false), "Weak to before consonant");
+            Equal("tu ˈɛmə", phonemizer.PhonemizeText("to Emma", false), "To before vowel stays clear");
+            Equal("fə wˈɔːtə", phonemizer.PhonemizeText("for water", true), "British weak for before consonant");
+            Equal("fəɹ ˈɛmə", phonemizer.PhonemizeText("for Emma", true), "British linking r before vowel");
+            Equal("əv wˈɔɾəɹ", phonemizer.PhonemizeText("of water", false), "Sentence preposition uses its weak form");
 
             // Morphological inflections (never skipped!)
             Equal("stˈudᵊnts", phonemizer.PhonemizeText("students", isBritish: false), "Regular voiceless plural -s");
@@ -1523,6 +1557,10 @@ internal static partial class Program
             // Multi-sentence chunking
             int[][] chunks = phonemizer.PhonemizeToCodepoints("Hello students! No worries.", isBritish: false);
             Equal(2, chunks.Length, "Splits into two sentence phoneme chunks");
+            Equal(1, phonemizer.PhonemizeToCodepoints("Mr. Smith is a student.", false).Length,
+                "Honorific abbreviation does not reset sentence prosody");
+            Equal(1, phonemizer.PhonemizeToCodepoints("The U.S. student needs water.", false).Length,
+                "Dotted acronym does not split a sentence");
 
             // Chinese & mixed Chinese-English Kokoro phonemizer (including Mandarin tone sandhi)
             string zhPath = Path.Combine(dir, "lexicon-zh.txt");

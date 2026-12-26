@@ -368,36 +368,8 @@ namespace Whiteboard.App
             CanvasTextQuickBar.Visibility = Visibility.Visible;
             UpdateAiOrbSelectedPracticeState();
 
-            // Position capsule directly above (or below if near top edge) the selected canvas element
-            FrameworkElement visual = BoardCanvas?.Children.OfType<FrameworkElement>()
-                .FirstOrDefault(v => v.Tag as string == element.Id);
-            if (visual != null && BoardLayoutGrid != null && BoardLayoutGrid.ActualWidth > 100 &&
-                PresentationSource.FromVisual(visual) != null && PresentationSource.FromVisual(BoardLayoutGrid) != null)
-            {
-                try
-                {
-                    Point topLeft = visual.TransformToAncestor(BoardLayoutGrid).Transform(new Point(0, 0));
-                    Point bottomRight = visual.TransformToAncestor(BoardLayoutGrid)
-                        .Transform(new Point(visual.ActualWidth > 0 ? visual.ActualWidth : element.Width,
-                                             visual.ActualHeight > 0 ? visual.ActualHeight : element.Height));
-                    double barWidth = isImage ? 356 : (isFlashcard ? 344 : 308);
-                    double barHeight = 46;
-                    double left = (topLeft.X + bottomRight.X - barWidth) * 0.5;
-                    double top = topLeft.Y - barHeight - 10;
-                    if (top < 10) top = bottomRight.Y + 10;
-
-                    left = Math.Max(12, Math.Min(Math.Max(12, BoardLayoutGrid.ActualWidth - barWidth - 12), left));
-                    top = Math.Max(10, Math.Min(Math.Max(10, BoardLayoutGrid.ActualHeight - barHeight - 70), top));
-                    CanvasTextQuickBar.Margin = new Thickness(left, top, 0, 0);
-                    CanvasTextQuickBar.HorizontalAlignment = HorizontalAlignment.Left;
-                    CanvasTextQuickBar.VerticalAlignment = VerticalAlignment.Top;
-                    return;
-                }
-                catch
-                {
-                }
-            }
-
+            // Keep the quick action bar anchored at a fixed top-center position (matching SolidCandidateBar)
+            // so selecting, flipping, or dragging flashcards / text never causes the control bar to jump around.
             CanvasTextQuickBar.Margin = new Thickness(0, 14, 0, 0);
             CanvasTextQuickBar.HorizontalAlignment = HorizontalAlignment.Center;
             CanvasTextQuickBar.VerticalAlignment = VerticalAlignment.Top;

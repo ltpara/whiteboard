@@ -24,6 +24,7 @@ namespace ClassroomAi.Sherpa
         private KokoroEnglishPhonemizer _kokoroPhonemizer;
         private Task _disposeTask;
         private int _disposeRequested;
+        private bool _warmupCompleted;
 
         public OfflineSpeechSynthesisService(OfflineSpeechSynthesisOptions options)
         {
@@ -41,7 +42,19 @@ namespace ClassroomAi.Sherpa
                 await Task.Run(() =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    GetOrCreateTts();
+                    OfflineTts tts = GetOrCreateTts();
+                    if (_warmupCompleted) return;
+                    string sample = _options.Language.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "你好。" : "Hello.";
+                    OfflineTtsGeneratedAudio generated = GenerateAudio(tts, sample, ResolveSpeakerId(tts, sample), ResolveSpeed());
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (generated == null || generated.SampleRate <= 0 || generated.NumSamples <= 0)
+                            throw new InvalidOperationException("The offline speech synthesis warm-up returned no audio.");
+                    }
+                    finally { generated?.Dispose(); }
+                    _warmupCompleted = true;
                 }, CancellationToken.None).ConfigureAwait(false);
             }
             finally
@@ -106,7 +119,7 @@ namespace ClassroomAi.Sherpa
                 var audio = new AudioClip(wave, generated.SampleRate, 1, 16,
                     TimeSpan.FromSeconds((double)generated.NumSamples / generated.SampleRate));
                 stopwatch.Stop();
-                return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed);
+                return new SpeechSynthesisResult(audio, text, stopwatch.Elapsed, ResolveModelKind().ToString());
             }
             finally
             {
@@ -125,15 +138,36 @@ namespace ClassroomAi.Sherpa
                     var genConfig = new OfflineTtsGenerationConfig
                     {
                         Sid = speakerId,
-                        Speed = speed,
-                        SilenceScale = 0.25f,
+                        Speed = ResolveEffectiveKokoroSpeed(speed, phonemeCodepoints),
+                        SilenceScale = ResolveSilenceScale(),
                         PhonemeCodepoints = phonemeCodepoints
                     };
                     return tts.GenerateWithConfig(string.Empty, genConfig, null);
                 }
             }
 
-            return tts.Generate(text, speed, speakerId);
+            return tts.GenerateWithConfig(text, new OfflineTtsGenerationConfig
+            {
+                Sid = speakerId,
+                Speed = speed,
+                SilenceScale = ResolveSilenceScale()
+            }, null);
+        }
+
+        internal static float ResolveEffectiveKokoroSpeed(float requestedSpeed, int[][] phonemeCodepoints)
+        {
+            if (phonemeCodepoints != null &&
+                phonemeCodepoints.Length == 1 &&
+                phonemeCodepoints[0] != null &&
+                phonemeCodepoints[0].Length > 0 &&
+                phonemeCodepoints[0].Length <= 8)
+            {
+                // Kokoro v1.0 stretches its leading pad frame on ultra-short isolated utterances
+                // (e.g. "thing", "think", "three", "book", "cat") at slow speed (< 0.95), causing
+                // the vocoder to hallucinate a phantom leading vowel/article ("a", "I", "the").
+                return Math.Max(requestedSpeed, 0.95f);
+            }
+            return requestedSpeed;
         }
 
         private int ResolveSpeakerId(OfflineTts tts, string text)
@@ -165,6 +199,17 @@ namespace ClassroomAi.Sherpa
             return Math.Max(0.6f, Math.Min(1.6f, requested));
         }
 
+        private float ResolveSilenceScale()
+        {
+            float requested = _options.SilenceScaleProvider != null
+                ? _options.SilenceScaleProvider() : _options.SilenceScale;
+            if (float.IsNaN(requested) || float.IsInfinity(requested)) return _options.SilenceScale;
+            return Math.Max(0.1f, Math.Min(2.0f, requested));
+        }
+
+        private OfflineTtsModelKind ResolveModelKind() => _options.ModelKind == OfflineTtsModelKind.Auto
+            ? OfflineSpeechSynthesisOptions.DetectModelKind(_options.ModelDirectory) : _options.ModelKind;
+
         private OfflineTts GetOrCreateTts()
         {
             if (_tts != null) return _tts;
@@ -180,9 +225,7 @@ namespace ClassroomAi.Sherpa
                 : ResolveSafePath(_options.DictDirectoryName);
             string lexiconPaths = ResolveLexiconPaths(_options.LexiconFileName);
 
-            OfflineTtsModelKind kind = _options.ModelKind == OfflineTtsModelKind.Auto
-                ? OfflineSpeechSynthesisOptions.DetectModelKind(_options.ModelDirectory)
-                : _options.ModelKind;
+            OfflineTtsModelKind kind = ResolveModelKind();
 
             if (!File.Exists(modelPath) || !File.Exists(tokensPath) ||
                 (kind != OfflineTtsModelKind.Kokoro && !string.IsNullOrWhiteSpace(dataDirectory) && !Directory.Exists(dataDirectory)))
@@ -192,7 +235,7 @@ namespace ClassroomAi.Sherpa
             config.Model.NumThreads = _options.NumberOfThreads;
             config.Model.Provider = "cpu";
             config.Model.Debug = 0;
-            config.SilenceScale = 0.25f;
+            config.SilenceScale = _options.SilenceScale;
 
             KokoroEnglishPhonemizer phonemizer = null;
             if (kind == OfflineTtsModelKind.Kokoro)

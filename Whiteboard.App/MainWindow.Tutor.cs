@@ -202,8 +202,8 @@ namespace Whiteboard.App
                     forcedAlignment,
                     pronunciationAssessment,
                     profiles,
-                    // The UI submits the recording at 45 seconds. Leave time for its dispatcher tick.
-                    deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                    // The UI submits the recording at the 10-minute safety guard. Leave time for its dispatcher tick.
+                    deviceNumber => new WindowsAudioCaptureService(new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 615)),
                     _document?.Title ?? string.Empty,
                     modelRoot,
                     hasEnglishSpeechVoice,
@@ -577,7 +577,8 @@ namespace Whiteboard.App
                             modelKind: kind,
                             speakerIdProvider: () => voiceSettings.Load().SpeakerId,
                             speedProvider: () => voiceSettings.GetEffectiveSpeed(),
-                            chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId));
+                            chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId,
+                            silenceScaleProvider: () => voiceSettings.Load().SilenceScale));
                     hasEnglishSpeechVoice = true;
                     hasNeuralSpeechModel = true;
 
@@ -605,7 +606,8 @@ namespace Whiteboard.App
                                     modelKind: zhKind,
                                     speakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId,
                                     speedProvider: () => voiceSettings.GetEffectiveSpeed(),
-                                    chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId));
+                                    chineseSpeakerIdProvider: () => voiceSettings.Load().ChineseSpeakerId,
+                                    silenceScaleProvider: () => voiceSettings.Load().SilenceScale));
                             primarySpeech = new LanguageRoutingSpeechSynthesisService(offlineSpeech, offlineChineseSpeech);
                             hasDedicatedChineseSpeechModel = true;
                         }
@@ -615,7 +617,8 @@ namespace Whiteboard.App
                         }
                     }
 
-                    return new FallbackSpeechSynthesisService(primarySpeech, systemSpeech);
+                    return new FallbackSpeechSynthesisService(primarySpeech, systemSpeech,
+                        onPrimaryFailure: error => ApplicationLog.Error("Offline neural TTS failed; using Windows speech.", error));
                 }
                 catch (Exception exception)
                 {

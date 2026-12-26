@@ -14,7 +14,7 @@ namespace ClassroomAi.Onnx
             string modelDirectory,
             string optionalLexiconDirectory = null,
             int numberOfThreads = 4,
-            double maximumDurationSeconds = 30.0)
+            double maximumDurationSeconds = 60.0)
         {
             if (string.IsNullOrWhiteSpace(modelDirectory))
                 throw new ArgumentException("An explicit pronunciation model directory is required.", nameof(modelDirectory));
@@ -23,7 +23,7 @@ namespace ClassroomAi.Onnx
                 ? null
                 : Path.GetFullPath(optionalLexiconDirectory);
             NumberOfThreads = Math.Max(1, Math.Min(8, numberOfThreads));
-            MaximumDurationSeconds = Math.Max(5.0, Math.Min(60.0, maximumDurationSeconds));
+            MaximumDurationSeconds = Math.Max(5.0, Math.Min(90.0, maximumDurationSeconds));
         }
 
         public static string ResolveModelFile(string modelDirectory)

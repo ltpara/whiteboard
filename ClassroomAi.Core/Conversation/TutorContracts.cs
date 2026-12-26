@@ -131,12 +131,24 @@ namespace ClassroomAi.Core.Conversation
         public AudioClip Audio { get; }
         public string Text { get; }
         public TimeSpan Elapsed { get; }
+        public string EngineName { get; }
+        public bool UsedFallback { get; }
+        public string FallbackReason { get; }
 
         public SpeechSynthesisResult(AudioClip audio, string text, TimeSpan elapsed)
+            : this(audio, text, elapsed, null)
+        {
+        }
+
+        public SpeechSynthesisResult(AudioClip audio, string text, TimeSpan elapsed,
+            string engineName, bool usedFallback = false, string fallbackReason = null)
         {
             Audio = audio ?? throw new ArgumentNullException(nameof(audio));
             Text = text ?? string.Empty;
             Elapsed = elapsed;
+            EngineName = engineName ?? string.Empty;
+            UsedFallback = usedFallback;
+            FallbackReason = fallbackReason ?? string.Empty;
         }
     }
 

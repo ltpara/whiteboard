@@ -25,6 +25,10 @@ namespace ClassroomAi.Sherpa
         private static readonly Regex DecimalRegex = new Regex(@"\b(\d+)\.(\d+)\b", RegexOptions.Compiled);
         private static readonly Regex NumberRegex = new Regex(@"\b(\d{1,9})\b", RegexOptions.Compiled);
         private static readonly Regex TokenRegex = new Regex(@"[A-Za-z]+(?:['-][A-Za-z]+)*|[,.;:!?—…()""]", RegexOptions.Compiled);
+        private static readonly HashSet<string> SentenceAbbreviations = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "e.g", "i.e", "no", "fig"
+        };
 
         private static readonly string[] SmallNumbers =
         {
@@ -444,6 +448,21 @@ namespace ClassroomAi.Sherpa
         private string ResolveWord(string word, string nextWord, bool isBritish)
         {
             if (string.IsNullOrEmpty(word)) return string.Empty;
+
+            // Keep isolated vocabulary and explicitly capitalized emphasis in their strong forms.
+            if (!string.IsNullOrEmpty(nextWord) && !IsAllUpperAscii(word))
+            {
+                string lowerFunctionWord = word.ToLowerInvariant();
+                if (lowerFunctionWord == "and") return "ənd";
+                if (lowerFunctionWord == "of") return "əv";
+                if (lowerFunctionWord == "to" || lowerFunctionWord == "for")
+                {
+                    string nextIpa = LookupDirect(nextWord, isBritish);
+                    bool beforeVowel = !string.IsNullOrEmpty(nextIpa) && StartsWithVowelSound(nextIpa);
+                    if (lowerFunctionWord == "to") return beforeVowel ? "tu" : "tə";
+                    return !isBritish || beforeVowel ? "fəɹ" : "fə";
+                }
+            }
 
             // Natural unstressed English articles.
             if (string.Equals(word, "a", StringComparison.Ordinal))
@@ -1267,6 +1286,7 @@ namespace ClassroomAi.Sherpa
                 current.Append(ch);
                 if (ch == '.' || ch == '!' || ch == '?' || ch == ';')
                 {
+                    if (ch == '.' && IsAbbreviationPeriod(text, i)) continue;
                     bool followedBySpaceOrEnd = i + 1 >= text.Length || char.IsWhiteSpace(text[i + 1]) ||
                         text[i + 1] == '"' || text[i + 1] == ')' || IsCjkIdeograph(text[i + 1]);
                     if (followedBySpaceOrEnd)
@@ -1276,6 +1296,16 @@ namespace ClassroomAi.Sherpa
 
             FlushSentence(current, result);
             return result;
+        }
+
+        private static bool IsAbbreviationPeriod(string text, int periodIndex)
+        {
+            int start = periodIndex - 1;
+            while (start >= 0 && (char.IsLetter(text[start]) || text[start] == '.')) start--;
+            start++;
+            if (start >= periodIndex) return false;
+            string token = text.Substring(start, periodIndex - start);
+            return SentenceAbbreviations.Contains(token) || token.IndexOf('.') >= 0;
         }
 
         private static void FlushSentence(StringBuilder current, List<string> output)

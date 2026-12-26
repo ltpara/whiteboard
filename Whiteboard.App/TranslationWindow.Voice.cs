@@ -58,7 +58,7 @@ namespace Whiteboard.App
 
             _voiceLimitTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromSeconds(45)
+                Interval = TimeSpan.FromSeconds(600)
             };
             _voiceLimitTimer.Tick += VoiceLimitTimer_Tick;
 

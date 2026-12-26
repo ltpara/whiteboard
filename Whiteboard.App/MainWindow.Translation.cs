@@ -138,7 +138,7 @@ namespace Whiteboard.App
                     speechSynthesis: speechSynthesis,
                     audioPlayback: audioPlayback,
                     createAudioCapture: deviceNumber => new WindowsAudioCaptureService(
-                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 60)),
+                        new WindowsAudioOptions(deviceNumber, maximumDurationSeconds: 615)),
                     resolveCaptureDeviceNumber: ResolveDefaultMicrophoneDeviceNumber,
                     hasSpeechRecognitionModel: hasAnyAsr,
                     hasSpeechSynthesis: hasEnglishSpeechVoice || hasNeuralSpeechModel || hasDedicatedChineseSpeechModel,

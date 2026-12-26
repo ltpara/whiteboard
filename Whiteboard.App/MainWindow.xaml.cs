@@ -7358,6 +7358,7 @@ namespace Whiteboard.App
                 Pivot = source.Pivot,
                 Opacity = source.Opacity,
                 Content = source.Content,
+                FlashcardPayload = source.FlashcardPayload,
                 FillColor = source.FillColor,
                 TextColor = source.TextColor,
                 FontSize = source.FontSize,

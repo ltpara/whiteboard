@@ -11,7 +11,7 @@ namespace ClassroomAi.Core.Speech
     public static class SpeechSentenceSplitter
     {
         private const int MinimumChunkLength = 18;
-        private const int SoftClauseSplitLength = 110;
+        private const int SoftClauseSplitLength = 180;
 
         private static readonly HashSet<string> Abbreviations = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -150,6 +150,14 @@ namespace ClassroomAi.Core.Speech
                 string token = text.Substring(start, dotIndex - start);
                 if (token.Length == 1 && char.IsUpper(token[0]))
                     return true; // Single-letter initial like "J. Smith"
+                string[] initials = token.Split('.');
+                if (initials.Length > 1 && Array.TrueForAll(initials,
+                    initial => initial.Length == 1 && char.IsUpper(initial[0])))
+                {
+                    int next = dotIndex + 1;
+                    while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                    if (next < text.Length && char.IsLower(text[next])) return true;
+                }
                 return Abbreviations.Contains(token);
             }
 

@@ -73,6 +73,7 @@ namespace ClassroomAi.Wpf
         private static readonly Brush BadgeOtherFg = Freeze(new SolidColorBrush(Color.FromRgb(15, 118, 110)));
 
         private static readonly double[] WaveBarWeights = { 0.45, 0.72, 0.95, 0.65, 1.0, 0.78, 0.88, 0.60, 0.42 };
+        private const int RecordingSafetyLimitSeconds = 600;
 
         private readonly TutorWindowServices _services;
         private readonly RuleBasedGrammarFeedbackService _instantRuleGrammar =
@@ -132,6 +133,11 @@ namespace ClassroomAi.Wpf
         private bool _hasEnglishSpeechModel;
         private bool _hasTutorModel;
         private bool _tutorReplyInProgress;
+        private bool _speechWarmupCompleted;
+        private string _speechWarmupError;
+        private string _lastSpeechEngineName;
+        private bool _lastSpeechUsedFallback;
+        private string _lastSpeechFallbackReason;
         private bool _holdPointerActive;
 
         internal bool IsTutorReplyInProgress => _tutorReplyInProgress || _processingTurn;
@@ -171,7 +177,7 @@ namespace ClassroomAi.Wpf
 
             _recordingLimitTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromSeconds(45)
+                Interval = TimeSpan.FromSeconds(RecordingSafetyLimitSeconds)
             };
             _recordingLimitTimer.Tick += RecordingLimitTimer_Tick;
 
@@ -224,6 +230,12 @@ namespace ClassroomAi.Wpf
                 try
                 {
                     await warmup.WarmUpAsync(token).ConfigureAwait(false);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_closing) return;
+                        _speechWarmupCompleted = true;
+                        UpdateSpeechEngineStatus();
+                    });
                 }
                 catch (OperationCanceledException)
                 {
@@ -234,6 +246,12 @@ namespace ClassroomAi.Wpf
                 catch (Exception exception)
                 {
                     ClassroomAiLog.Error("Background neural speech warm-up failed.", exception);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_closing) return;
+                        _speechWarmupError = exception.Message;
+                        UpdateSpeechEngineStatus();
+                    });
                 }
             });
             _backgroundTasks.Add(warmupTask);
@@ -483,7 +501,8 @@ namespace ClassroomAi.Wpf
                     // Migrate saved Chinese speaker ID cleanly when switching between v1.0 and v1.1-zh.
                     try
                     {
-                        _services.VoiceSettings.Save(new TutorVoiceSettings(matchEn.SpeakerId, currentVoice.Speed, matchZh.SpeakerId));
+                        _services.VoiceSettings.Save(new TutorVoiceSettings(matchEn.SpeakerId, currentVoice.Speed,
+                            matchZh.SpeakerId, currentVoice.SilenceScale));
                     }
                     catch { }
                 }
@@ -491,6 +510,8 @@ namespace ClassroomAi.Wpf
                 ChineseVoicePresetSelector.SelectedItem = matchZh;
                 VoiceSpeedSlider.Value = Math.Max(VoiceSpeedSlider.Minimum, Math.Min(VoiceSpeedSlider.Maximum, currentVoice.Speed));
                 VoiceSpeedValueText.Text = $"{VoiceSpeedSlider.Value:0.00}x";
+                VoiceSilenceSlider.Value = currentVoice.SilenceScale;
+                VoiceSilenceValueText.Text = $"{VoiceSilenceSlider.Value:0.00}x";
             }
             else
             {
@@ -500,9 +521,37 @@ namespace ClassroomAi.Wpf
                 VoiceSpeedValueText.Text = "0.95x";
             }
             NeuralVoiceControlsPanel.Visibility = _services.HasNeuralSpeechModel ? Visibility.Visible : Visibility.Collapsed;
-            if (DrawerVoiceEngineBanner != null)
-                DrawerVoiceEngineBanner.Visibility = Visibility.Collapsed;
-            DrawerVoiceEngineText.Text = string.Empty;
+            UpdateSpeechEngineStatus();
+        }
+
+        private void UpdateSpeechEngineStatus(SpeechSynthesisResult speech = null)
+        {
+            if (DrawerVoiceEngineBanner == null || DrawerVoiceEngineText == null || _closing) return;
+            if (speech != null)
+            {
+                _lastSpeechEngineName = speech.EngineName;
+                _lastSpeechUsedFallback = speech.UsedFallback;
+                _lastSpeechFallbackReason = speech.FallbackReason;
+                if (!speech.UsedFallback && !string.IsNullOrWhiteSpace(speech.EngineName))
+                    _speechWarmupError = null;
+            }
+
+            DrawerVoiceEngineBanner.Visibility = Visibility.Visible;
+            if (_lastSpeechUsedFallback)
+                DrawerVoiceEngineText.Text = "本次朗读已降级为 Windows 系统语音，离线神经语音合成失败。";
+            else if (!string.IsNullOrWhiteSpace(_lastSpeechEngineName))
+                DrawerVoiceEngineText.Text = _lastSpeechEngineName == "Windows 系统语音"
+                    ? "当前朗读使用 Windows 系统语音。"
+                    : $"当前朗读使用 {_lastSpeechEngineName} 离线神经语音。";
+            else if (!string.IsNullOrWhiteSpace(_speechWarmupError))
+                DrawerVoiceEngineText.Text = "离线神经语音预热失败，朗读时将尝试恢复或使用系统语音。";
+            else if (_services.HasNeuralSpeechModel)
+                DrawerVoiceEngineText.Text = _speechWarmupCompleted
+                    ? "离线神经语音已就绪，朗读无需联网。"
+                    : "已检测到离线神经语音模型，正在准备。";
+            else
+                DrawerVoiceEngineText.Text = "未检测到离线神经语音模型，当前使用 Windows 系统语音。";
+            DrawerVoiceEngineText.ToolTip = _lastSpeechUsedFallback ? _lastSpeechFallbackReason : _speechWarmupError;
         }
 
         private void RefreshMicrophones()
@@ -632,15 +681,15 @@ namespace ClassroomAi.Wpf
 
             var messages = new List<string>();
             if (!HasAnySpeechModel)
-                messages.Add("离线语音包未安装，可先用键盘输入");
+                messages.Add("离线语音识别模型未安装，可先用键盘输入");
             else if (!HasEnglishAsr)
-                messages.Add("英语语音包未安装");
+                messages.Add("英语语音识别模型未安装");
             if (!HasTutorEngine)
-                messages.Add("未检测到本地外教模型包且未配置在线 API");
+                messages.Add("本地外教对话模型未安装，请安装后开始离线对话");
             if (!_services.HasEnglishSpeechVoice)
                 messages.Add("无可用英语语音，回复将以字幕显示");
             if (!hasMicrophone)
-                messages.Add("未检测到麦克风，可使用键盘输入");
+                messages.Add("未检测到可用麦克风，请连接或启用录音设备，也可用键盘输入");
 
             if (messages.Count > 0)
             {
@@ -752,7 +801,8 @@ namespace ClassroomAi.Wpf
             if (_services.VoiceSettings != null)
             {
                 TutorVoiceSettings current = _services.VoiceSettings.Load();
-                _services.VoiceSettings.Save(new TutorVoiceSettings(current.SpeakerId, speed, current.ChineseSpeakerId));
+                _services.VoiceSettings.Save(new TutorVoiceSettings(current.SpeakerId, speed,
+                    current.ChineseSpeakerId, current.SilenceScale));
             }
         }
 
@@ -1179,6 +1229,14 @@ namespace ClassroomAi.Wpf
             SaveVoiceSettingsFromDrawer();
         }
 
+        private void VoiceSilenceSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (VoiceSilenceValueText != null)
+                VoiceSilenceValueText.Text = $"{e.NewValue:0.00}x";
+            if (_isInitializing || _closing || _services.VoiceSettings == null) return;
+            SaveVoiceSettingsFromDrawer();
+        }
+
         private void SaveVoiceSettingsFromDrawer()
         {
             if (_services.VoiceSettings == null) return;
@@ -1186,9 +1244,10 @@ namespace ClassroomAi.Wpf
             int speakerId = (VoicePresetSelector.SelectedItem as TutorVoicePreset)?.SpeakerId ?? 21;
             int chineseSpeakerId = (ChineseVoicePresetSelector.SelectedItem as TutorVoicePreset)?.SpeakerId ?? defaultZh;
             float speed = (float)Math.Round(VoiceSpeedSlider.Value, 2);
+            float silenceScale = (float)Math.Round(VoiceSilenceSlider.Value, 2);
             try
             {
-                _services.VoiceSettings.Save(new TutorVoiceSettings(speakerId, speed, chineseSpeakerId));
+                _services.VoiceSettings.Save(new TutorVoiceSettings(speakerId, speed, chineseSpeakerId, silenceScale));
             }
             catch (Exception ex)
             {
@@ -1836,7 +1895,7 @@ namespace ClassroomAi.Wpf
                 CalibrateButton.IsEnabled = false;
                 LiveVoiceStrip.Visibility = Visibility.Visible;
                 TranscriptPreviewText.Text = "正在聆听，请直接说话…";
-                RecordingTimerText.Text = "00:00 / 00:45";
+                RecordingTimerText.Text = "00:00";
                 SessionStatusText.Text = _practiceReference == null
                     ? "正在收音，说完点击红色按钮即可识别。"
                     : "请朗读上方跟读目标句，读完点击停止。";
@@ -1911,8 +1970,8 @@ namespace ClassroomAi.Wpf
                 return;
             }
             TimeSpan elapsed = DateTime.UtcNow - _recordingStartedUtc;
-            int seconds = Math.Min(45, Math.Max(0, (int)elapsed.TotalSeconds));
-            RecordingTimerText.Text = $"00:{seconds:00} / 00:45";
+            int totalSeconds = Math.Min(RecordingSafetyLimitSeconds, Math.Max(0, (int)elapsed.TotalSeconds));
+            RecordingTimerText.Text = $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
         }
 
         private async Task FinishRecordingAsync()
@@ -1985,7 +2044,13 @@ namespace ClassroomAi.Wpf
 
                 AudioQualityReport quality = AudioQualityAnalyzer.Analyze(audio, profile);
                 UpdateQualityAfterRecording(quality);
-                var request = new SpeechRecognitionRequest(audio, recordingLanguage, sessionId, Guid.NewGuid(), 1);
+                // Force dedicated English ASR during English follow-along practice so isolated words
+                // like "thing" do not fall back to multilingual auto-detect hallucinations.
+                SpeechLanguage effectiveLanguage = !string.IsNullOrWhiteSpace(practiceReference) &&
+                    ContainsEnglishWord(practiceReference) && HasEnglishAsr
+                    ? SpeechLanguage.English
+                    : recordingLanguage;
+                var request = new SpeechRecognitionRequest(audio, effectiveLanguage, sessionId, Guid.NewGuid(), 1);
                 SpeechRecognitionResult result = await _services.SpeechRecognition.TranscribeAsync(
                     request, sessionToken);
                 if (!IsCurrentSession(request.SessionId)) return;
@@ -2122,7 +2187,7 @@ namespace ClassroomAi.Wpf
         {
             _recordingLimitTimer.Stop();
             if (_audioCapture == null || _recordButtonState != RecordButtonVisualState.Recording) return;
-            SessionStatusText.Text = "单次录音已达 45 秒上限，正在自动识别…";
+            SessionStatusText.Text = "单次录音已达 10 分钟安全上限，正在自动识别…";
             StartOperation(FinishRecordingAsync);
         }
 
@@ -2600,9 +2665,11 @@ namespace ClassroomAi.Wpf
                 if (card.ReadTranslationButton != null)
                 {
                     bool hasText = !string.IsNullOrWhiteSpace(result.TranslatedText);
-                    card.ReadTranslationButton.Content = ContainsChineseCharacters(result.TranslatedText)
-                        ? "🔊 读中文"
-                        : "🔊 读英文";
+                    string readLabel = ContainsChineseCharacters(result.TranslatedText)
+                        ? "读中文"
+                        : "读英文";
+                    card.ReadTranslationButton.Content = TutorActionIcons.BuildButtonContent(
+                        TutorActionIconKind.Speaker, readLabel, withBadge: false, iconSize: 13.5);
                     card.ReadTranslationButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
                 }
                 string engineTag = TutorK12Helpers.FormatEngineDisplayTag(result.ProviderName);
@@ -3097,6 +3164,8 @@ namespace ClassroomAi.Wpf
                     SpeechSynthesisResult speech = await speechStream.DequeueAudioAsync(token);
                     if (speech == null) break;
                     if (_closing || !IsCurrentSession(sessionId)) return;
+
+                    UpdateSpeechEngineStatus(speech);
 
                     _speechLevels = speech.Audio.BitsPerSample == 16
                         ? AudioWaveform.GetRmsEnvelope(speech.Audio, speech.Audio.SampleRate * speech.Audio.Channels / 25)
@@ -4447,12 +4516,12 @@ namespace ClassroomAi.Wpf
             };
             card.ReadTranslationButton = new Button
             {
-                Content = "🔊 读中文",
+                Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Speaker, "读中文", withBadge: false, iconSize: 13.5),
                 Style = chipStyle,
                 Tag = card,
-                Height = 24,
+                Height = 25,
                 FontSize = 11.5,
-                Padding = new Thickness(8, 0, 8, 0),
+                Padding = new Thickness(8, 0, 9, 0),
                 Visibility = Visibility.Collapsed,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
@@ -4489,13 +4558,19 @@ namespace ClassroomAi.Wpf
 
             if (isTutor)
             {
-                var replayBtn = new Button { Content = "🔊 朗读", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                var replayBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Speaker, "朗读", withBadge: false, iconSize: 14),
+                    Style = chipStyle,
+                    Tag = card,
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
                 replayBtn.Click += ReplayTutor_Click;
                 card.NormalActionsPanel.Children.Add(replayBtn);
 
                 var slowReplayBtn = new Button
                 {
-                    Content = "🐢 慢速",
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.SlowSpeed, "慢速", withBadge: false, iconSize: 14),
                     Style = chipStyle,
                     Tag = card,
                     Margin = new Thickness(0, 0, 6, 0),
@@ -4504,18 +4579,35 @@ namespace ClassroomAi.Wpf
                 slowReplayBtn.Click += SlowReplayTutor_Click;
                 card.NormalActionsPanel.Children.Add(slowReplayBtn);
 
-                var transBtn = new Button { Content = "译文", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                var transBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Translate, "译文", withBadge: false, iconSize: 14),
+                    Style = chipStyle,
+                    Tag = card,
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
                 transBtn.Click += ToggleCardTranslation_Click;
                 card.NormalActionsPanel.Children.Add(transBtn);
 
                 if (HasEnglishAsr && MicrophoneSelector.Items.Count > 0)
                 {
-                    var practiceBtn = new Button { Content = "🎤 跟读", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0) };
+                    var practiceBtn = new Button
+                    {
+                        Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Microphone, "跟读", withBadge: false, iconSize: 14),
+                        Style = chipStyle,
+                        Tag = card,
+                        Margin = new Thickness(0, 0, 6, 0)
+                    };
                     practiceBtn.Click += FollowAlong_Click;
                     card.NormalActionsPanel.Children.Add(practiceBtn);
                 }
 
-                var copyBtn = new Button { Content = "复制", Style = chipStyle, Tag = card };
+                var copyBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Copy, "复制", withBadge: false, iconSize: 14),
+                    Style = chipStyle,
+                    Tag = card
+                };
                 copyBtn.Click += CopyCardText_Click;
                 card.NormalActionsPanel.Children.Add(copyBtn);
             }
@@ -4523,13 +4615,20 @@ namespace ClassroomAi.Wpf
             {
                 if (editable)
                 {
-                    var editBtn = new Button { Content = "✏ 订正", Style = chipStyle, Tag = card, Margin = new Thickness(0, 0, 6, 0), ToolTip = "手动修改识别文字并重新发送" };
+                    var editBtn = new Button
+                    {
+                        Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Edit, "订正", withBadge: false, iconSize: 13.5),
+                        Style = chipStyle,
+                        Tag = card,
+                        Margin = new Thickness(0, 0, 6, 0),
+                        ToolTip = "手动修改识别文字并重新发送"
+                    };
                     editBtn.Click += EditCard_Click;
                     card.NormalActionsPanel.Children.Add(editBtn);
 
                     var redoBtn = new Button
                     {
-                        Content = "↺ 撤回重说",
+                        Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.UndoRedo, "撤回重说", withBadge: false, iconSize: 13.5),
                         Style = chipStyle,
                         Tag = card,
                         Margin = new Thickness(0, 0, 6, 0),
@@ -4540,7 +4639,12 @@ namespace ClassroomAi.Wpf
                     redoBtn.Click += RedoStudentTurn_Click;
                     card.NormalActionsPanel.Children.Add(redoBtn);
                 }
-                var transBtn = new Button { Content = "译文", Style = chipStyle, Tag = card };
+                var transBtn = new Button
+                {
+                    Content = TutorActionIcons.BuildButtonContent(TutorActionIconKind.Translate, "译文", withBadge: false, iconSize: 13.5),
+                    Style = chipStyle,
+                    Tag = card
+                };
                 transBtn.Click += ToggleCardTranslation_Click;
                 card.NormalActionsPanel.Children.Add(transBtn);
             }

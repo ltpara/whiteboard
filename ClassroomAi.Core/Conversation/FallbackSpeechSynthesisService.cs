@@ -12,16 +12,23 @@ namespace ClassroomAi.Core.Conversation
     {
         private readonly ILocalSpeechSynthesisService _primary;
         private readonly ILocalSpeechSynthesisService _fallback;
+        private readonly Action<Exception> _onPrimaryFailure;
         private readonly SemaphoreSlim _workQueue = new SemaphoreSlim(1, 1);
         private readonly object _disposeLock = new object();
         private Task _disposeTask;
         private int _disposeRequested;
 
         public FallbackSpeechSynthesisService(ILocalSpeechSynthesisService primary,
-            ILocalSpeechSynthesisService fallback)
+            ILocalSpeechSynthesisService fallback) : this(primary, fallback, null)
+        {
+        }
+
+        public FallbackSpeechSynthesisService(ILocalSpeechSynthesisService primary,
+            ILocalSpeechSynthesisService fallback, Action<Exception> onPrimaryFailure)
         {
             _primary = primary ?? throw new ArgumentNullException(nameof(primary));
             _fallback = fallback ?? throw new ArgumentNullException(nameof(fallback));
+            _onPrimaryFailure = onPrimaryFailure;
             if (ReferenceEquals(primary, fallback))
                 throw new ArgumentException("The primary and fallback speech services must be different instances.");
         }
@@ -63,9 +70,15 @@ namespace ClassroomAi.Core.Conversation
                 catch (Exception primaryError)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Diagnostics must not prevent the recovery engine from speaking.
+                    try { _onPrimaryFailure?.Invoke(primaryError); }
+                    catch { }
                     try
                     {
-                        return await _fallback.SynthesizeAsync(text, cancellationToken).ConfigureAwait(false);
+                        SpeechSynthesisResult result = await _fallback.SynthesizeAsync(text, cancellationToken)
+                            .ConfigureAwait(false);
+                        return new SpeechSynthesisResult(result.Audio, result.Text, result.Elapsed,
+                            result.EngineName, usedFallback: true, fallbackReason: primaryError.Message);
                     }
                     catch (OperationCanceledException)
                     {

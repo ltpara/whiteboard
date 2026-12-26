@@ -379,6 +379,9 @@ namespace ClassroomAi.Wpf
                                 TextWrapping = TextWrapping.Wrap,
                                 Margin = new Thickness(0, 4, 0, 0)
                             });
+                            WrapPanel fallbackActions = BuildListenAndCompareActionBar(referenceText, clip, new Thickness(0, 6, 0, 0));
+                            if (fallbackActions.Children.Count > 0)
+                                card.FeedbackPanel.Children.Add(fallbackActions);
                         }
                     }
                     catch (OperationCanceledException) when (!IsCurrentSession(sessionId))
