@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
+using System.IO.Packaging;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Threading;
+using System.Windows.Media.Imaging;
 
 namespace ClassroomAi.Wpf
 {
@@ -15,72 +17,159 @@ namespace ClassroomAi.Wpf
 
     public partial class TutorAvatarControl : UserControl
     {
+        // The portrait artwork is a 1:1 square with a circular painting inscribed in it,
+        // but each asset leaves a different amount of baked-in decoration around that circle:
+        //   female  ~96.3% clean radius (thin white halo ring at the rim)
+        //   sporty  ~99.7% clean radius (full-bleed painting)
+        //   scholar ~91.3% clean radius (wide cream dashed frame + stars around the circle)
+        // The rig also offsets the whole portrait by up to ~2.7px (Thinking / Speaking) and
+        // ~5.1px at peak of the Celebrating hop (anim scale 1.034 there), so the per-character
+        // base zoom must satisfy:  baseScale * animScale * cleanRadius * 86 >= 86 + shift.
+        // Required minimums: female 1.071, sporty 1.034, scholar 1.130; rounded up so ~2px of
+        // headroom remains for antialias blending and the ~7px rim jitter in the scholar artwork.
+        private const double FemalePortraitBaseScale = 1.085;
+        private const double MaleSportyPortraitBaseScale = 1.05;
+        private const double MaleScholarPortraitBaseScale = 1.15;
+
+        // Lazily resolved so that constructing the type (or running in hosts without a full
+        // WPF Application, e.g. tests / designers) never touches the pack:// scheme at static
+        // initialization time; the bitmaps load on first use in SetCharacter.
+        private static readonly Lazy<ImageSource> FemalePortrait =
+            new Lazy<ImageSource>(() => LoadPortrait("ai_tutor_female.png"));
+        private static readonly Lazy<ImageSource> MaleSportyPortrait =
+            new Lazy<ImageSource>(() => LoadPortrait("ai_tutor_male_sporty.png"));
+        private static readonly Lazy<ImageSource> MaleScholarPortrait =
+            new Lazy<ImageSource>(() => LoadPortrait("ai_tutor_male_scholar.png"));
+
         private static readonly Brush IdleDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(148, 163, 184)));
-        private static readonly Brush IdleRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(26, 59, 130, 246)));
         private static readonly Brush IdleBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(147, 197, 253)));
+        private static readonly Brush IdleRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(95, 96, 165, 250)));
 
         private static readonly Brush ListeningDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(244, 63, 94)));
-        private static readonly Brush ListeningRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(44, 251, 113, 133)));
         private static readonly Brush ListeningBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(251, 113, 133)));
+        private static readonly Brush ListeningRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(145, 244, 63, 94)));
 
         private static readonly Brush ThinkingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(124, 58, 237)));
-        private static readonly Brush ThinkingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(36, 139, 92, 246)));
         private static readonly Brush ThinkingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(196, 181, 253)));
+        private static readonly Brush ThinkingRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(130, 139, 92, 246)));
 
         private static readonly Brush SpeakingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(34, 197, 94)));
-        private static readonly Brush SpeakingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(42, 34, 197, 94)));
         private static readonly Brush SpeakingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(74, 222, 128)));
+        private static readonly Brush SpeakingRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(150, 34, 197, 94)));
 
         private static readonly Brush CelebratingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(245, 158, 11)));
-        private static readonly Brush CelebratingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(52, 251, 191, 36)));
         private static readonly Brush CelebratingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(251, 191, 36)));
+        private static readonly Brush CelebratingRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(165, 251, 191, 36)));
 
         private static readonly Brush EncouragingDotBrush = Freeze(new SolidColorBrush(Color.FromRgb(220, 38, 38)));
-        private static readonly Brush EncouragingRingBrush = Freeze(new SolidColorBrush(Color.FromArgb(44, 239, 68, 68)));
         private static readonly Brush EncouragingBorderBrush = Freeze(new SolidColorBrush(Color.FromRgb(248, 113, 113)));
+        private static readonly Brush EncouragingRingStroke = Freeze(new SolidColorBrush(Color.FromArgb(135, 239, 68, 68)));
 
-        private readonly DispatcherTimer _ambientTimer;
-        private TutorAvatarState _state;
-        private int _tickCount;
-        private int _celebrateTicksRemaining;
+        private readonly Stopwatch _clock = new Stopwatch();
+        private readonly Random _rng = new Random(2026);
+        private bool _isRenderingHooked;
+        private double _lastTimestampSeconds;
+        private double _elapsedSeconds;
+
+        private TutorAvatarState _state = TutorAvatarState.Idle;
+        private double _celebrationSecondsRemaining;
+
+        private double _targetListeningLevel;
+        private double _targetSpeakingLevel;
+
+        // Smoothed 60fps whole-portrait rig state (breathe, sway, lean-in, speech pulse, celebratory hop)
+        private double _portraitBaseScale = FemalePortraitBaseScale;
+        private double _portraitScale = 1.0;
+        private double _portraitRotate;
+        private double _portraitShiftX;
+        private double _portraitShiftY;
+
+        private double _celebrateAlpha;
+        private double _thinkingAlpha;
+        private double _auraEnergy;
+        private double _ripplePhase;
 
         public TutorAvatarControl()
         {
             InitializeComponent();
-            _ambientTimer = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromMilliseconds(120)
-            };
-            _ambientTimer.Tick += AmbientTimer_Tick;
-            Loaded += (s, e) => _ambientTimer.Start();
-            Unloaded += (s, e) => _ambientTimer.Stop();
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
             SetCharacter(TutorCharacterKind.FemaleAcademy);
             SetState(TutorAvatarState.Idle);
+            SnapRigToCurrentState();
+        }
+
+        private static ImageSource LoadPortrait(string fileName)
+        {
+            try
+            {
+                // Touching PackUriHelper.UriSchemePack runs PackUriHelper's static constructor, which
+                // registers the "pack://" scheme with System.Uri. Without this, creating a pack:// URI
+                // outside a normal Application startup (unit test host, designer, automation) throws
+                // "The URI prefix is not recognized".
+                _ = PackUriHelper.UriSchemePack;
+
+                var uri = new Uri(
+                    "pack://application:,,,/ClassroomAi.Wpf;component/Assets/Avatars/" + fileName,
+                    UriKind.Absolute);
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.UriSource = uri;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.EndInit();
+                bitmap.Freeze();
+                return bitmap;
+            }
+            catch (Exception ex)
+            {
+                // Keep the control usable (empty medallion) instead of crashing the host when the
+                // artwork resource cannot be resolved in the current environment.
+                Debug.WriteLine("TutorAvatarControl: failed to load portrait '" + fileName + "': " + ex.Message);
+                return null;
+            }
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            if (_isRenderingHooked) return;
+            _clock.Restart();
+            _lastTimestampSeconds = 0;
+            CompositionTarget.Rendering += OnCompositionTargetRendering;
+            _isRenderingHooked = true;
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (!_isRenderingHooked) return;
+            CompositionTarget.Rendering -= OnCompositionTargetRendering;
+            _clock.Stop();
+            _isRenderingHooked = false;
         }
 
         public void SetCharacter(TutorCharacterKind kind)
         {
-            bool isFemale = kind == TutorCharacterKind.FemaleAcademy;
-            bool isMaleUs = kind == TutorCharacterKind.MaleSporty;
-            bool isMaleUk = kind == TutorCharacterKind.MaleBritish;
+            switch (kind)
+            {
+                case TutorCharacterKind.MaleSporty:
+                    PortraitImage.Source = MaleSportyPortrait.Value;
+                    _portraitBaseScale = MaleSportyPortraitBaseScale;
+                    break;
+                case TutorCharacterKind.MaleBritish:
+                    PortraitImage.Source = MaleScholarPortrait.Value;
+                    _portraitBaseScale = MaleScholarPortraitBaseScale;
+                    break;
+                default:
+                    PortraitImage.Source = FemalePortrait.Value;
+                    _portraitBaseScale = FemalePortraitBaseScale;
+                    break;
+            }
 
-            FemaleBackHair.Visibility = isFemale ? Visibility.Visible : Visibility.Collapsed;
-            FemaleFrontHair.Visibility = isFemale ? Visibility.Visible : Visibility.Collapsed;
-            FemaleOutfit.Visibility = isFemale ? Visibility.Visible : Visibility.Collapsed;
-
-            MaleUsBackHair.Visibility = isMaleUs ? Visibility.Visible : Visibility.Collapsed;
-            MaleUsFrontHair.Visibility = isMaleUs ? Visibility.Visible : Visibility.Collapsed;
-            MaleUsOutfit.Visibility = isMaleUs ? Visibility.Visible : Visibility.Collapsed;
-
-            MaleUkBackHair.Visibility = isMaleUk ? Visibility.Visible : Visibility.Collapsed;
-            MaleUkFrontHair.Visibility = isMaleUk ? Visibility.Visible : Visibility.Collapsed;
-            MaleUkOutfit.Visibility = isMaleUk ? Visibility.Visible : Visibility.Collapsed;
-            BritishGlasses.Visibility = isMaleUk ? Visibility.Visible : Visibility.Collapsed;
+            ApplyVisualRig();
         }
 
         public void TriggerCelebration(int durationMs = 2000)
         {
-            _celebrateTicksRemaining = Math.Max(8, durationMs / 120);
+            _celebrationSecondsRemaining = Math.Max(0.9, durationMs / 1000.0);
             SetState(TutorAvatarState.Celebrating);
         }
 
@@ -88,197 +177,372 @@ namespace ClassroomAi.Wpf
         {
             _state = state;
             if (state != TutorAvatarState.Celebrating)
-                _celebrateTicksRemaining = 0;
+                _celebrationSecondsRemaining = 0;
+            if (state != TutorAvatarState.Listening)
+                _targetListeningLevel = 0;
+            if (state != TutorAvatarState.Speaking)
+                _targetSpeakingLevel = 0;
 
-            // Reset shared overlays
-            EyesGroup.Visibility = Visibility.Visible;
-            HappyEyesGroup.Visibility = Visibility.Collapsed;
-            CelebrateMouth.Visibility = Visibility.Collapsed;
-            CelebrationOverlay.Visibility = Visibility.Collapsed;
-            ThinkingBadge.Visibility = Visibility.Collapsed;
-            HeadTiltTransform.Angle = 0;
-            BrowsShift.Y = 0;
+            ApplyStateChrome(state);
 
-            switch (state)
-            {
-                case TutorAvatarState.Listening:
-                    StateText.Text = "正在认真听你说…";
-                    StatusDot.Fill = ListeningDotBrush;
-                    OuterPulseRing.Fill = ListeningRingBrush;
-                    InnerPulseRing.Fill = ListeningRingBrush;
-                    PortraitRing.BorderBrush = ListeningBorderBrush;
-                    SmileMouth.Visibility = Visibility.Visible;
-                    SpeakingMouth.Visibility = Visibility.Collapsed;
-                    HeadTiltTransform.Angle = -3.5;
-                    BrowsShift.Y = -2.0;
-                    SetPulseScale(0.99, 1.0, 0.48);
-                    break;
+            if (state == TutorAvatarState.Speaking)
+                _targetSpeakingLevel = Math.Max(_targetSpeakingLevel, 0.22);
 
-                case TutorAvatarState.Thinking:
-                    StateText.Text = "正在组织回复…";
-                    StatusDot.Fill = ThinkingDotBrush;
-                    OuterPulseRing.Fill = ThinkingRingBrush;
-                    InnerPulseRing.Fill = ThinkingRingBrush;
-                    PortraitRing.BorderBrush = ThinkingBorderBrush;
-                    ThinkingBadge.Visibility = Visibility.Visible;
-                    SmileMouth.Visibility = Visibility.Visible;
-                    SpeakingMouth.Visibility = Visibility.Collapsed;
-                    HeadTiltTransform.Angle = 4.5;
-                    BrowsShift.Y = -1.5;
-                    SetPulseScale(0.96, 0.98, 0.42);
-                    break;
-
-                case TutorAvatarState.Speaking:
-                    StateText.Text = "正在朗读…";
-                    StatusDot.Fill = SpeakingDotBrush;
-                    OuterPulseRing.Fill = SpeakingRingBrush;
-                    InnerPulseRing.Fill = SpeakingRingBrush;
-                    PortraitRing.BorderBrush = SpeakingBorderBrush;
-                    BrowsShift.Y = -1.2;
-                    SetSpeakingLevel(0.14);
-                    break;
-
-                case TutorAvatarState.Celebrating:
-                    StateText.Text = "达标通过";
-                    StatusDot.Fill = CelebratingDotBrush;
-                    OuterPulseRing.Fill = CelebratingRingBrush;
-                    InnerPulseRing.Fill = CelebratingRingBrush;
-                    PortraitRing.BorderBrush = CelebratingBorderBrush;
-                    EyesGroup.Visibility = Visibility.Collapsed;
-                    HappyEyesGroup.Visibility = Visibility.Visible;
-                    SmileMouth.Visibility = Visibility.Collapsed;
-                    SpeakingMouth.Visibility = Visibility.Collapsed;
-                    CelebrateMouth.Visibility = Visibility.Visible;
-                    CelebrationOverlay.Visibility = Visibility.Visible;
-                    BrowsShift.Y = -2.5;
-                    SetPulseScale(1.04, 1.02, 0.62);
-                    break;
-
-                case TutorAvatarState.Encouraging:
-                    StateText.Text = "发现语法错误 · 请看红框纠正";
-                    StatusDot.Fill = EncouragingDotBrush;
-                    OuterPulseRing.Fill = EncouragingRingBrush;
-                    InnerPulseRing.Fill = EncouragingRingBrush;
-                    PortraitRing.BorderBrush = EncouragingBorderBrush;
-                    SmileMouth.Visibility = Visibility.Visible;
-                    SpeakingMouth.Visibility = Visibility.Collapsed;
-                    HeadTiltTransform.Angle = -2.5;
-                    SetPulseScale(0.98, 0.99, 0.44);
-                    break;
-
-                default:
-                    StateText.Text = "随时准备对话";
-                    StatusDot.Fill = IdleDotBrush;
-                    OuterPulseRing.Fill = IdleRingBrush;
-                    InnerPulseRing.Fill = IdleRingBrush;
-                    PortraitRing.BorderBrush = IdleBorderBrush;
-                    SmileMouth.Visibility = Visibility.Visible;
-                    SpeakingMouth.Visibility = Visibility.Collapsed;
-                    SetPulseScale(0.93, 0.95, 0.25);
-                    break;
-            }
+            if (!_isRenderingHooked)
+                SnapRigToCurrentState();
         }
 
         public void SetListeningLevel(double level)
         {
             if (_state != TutorAvatarState.Listening) return;
-            double normalized = Math.Max(0, Math.Min(1, level));
-            double outer = 0.97 + normalized * 0.14;
-            double inner = 0.98 + normalized * 0.09;
-            SetPulseScale(outer, inner, 0.35 + normalized * 0.55);
-            CharacterFloatTransform.Y = -normalized * 3.0;
+            _targetListeningLevel = Clamp01(level);
+            if (!_isRenderingHooked)
+            {
+                _auraEnergy = _targetListeningLevel;
+                ApplyVisualRig();
+            }
         }
 
         public void SetSpeakingLevel(double level)
         {
             if (_state != TutorAvatarState.Speaking)
             {
-                if (_state != TutorAvatarState.Celebrating)
-                    SmileMouth.Visibility = Visibility.Visible;
-                SpeakingMouth.Visibility = Visibility.Collapsed;
-                return;
-            }
-
-            double normalized = Math.Max(0, Math.Min(1, level));
-            if (normalized < 0.05)
-            {
-                SmileMouth.Visibility = Visibility.Visible;
-                SpeakingMouth.Visibility = Visibility.Collapsed;
-                SetPulseScale(0.96, 0.98, 0.35);
-                return;
-            }
-
-            SmileMouth.Visibility = Visibility.Collapsed;
-            SpeakingMouth.Visibility = Visibility.Visible;
-            double width = 16 + normalized * 9;
-            double height = 5 + normalized * 12;
-            SpeakingMouth.Width = width;
-            SpeakingMouth.Height = height;
-            Canvas.SetLeft(SpeakingMouth, 76 - width / 2.0);
-            Canvas.SetTop(SpeakingMouth, 86 - height / 2.0);
-            SpeakingMouth.CornerRadius = new CornerRadius(Math.Max(3, height * 0.5));
-            CharacterFloatTransform.Y = -normalized * 2.2;
-            SetPulseScale(0.97 + normalized * 0.13, 0.98 + normalized * 0.08, 0.35 + normalized * 0.50);
-        }
-
-        private void AmbientTimer_Tick(object sender, EventArgs e)
-        {
-            _tickCount++;
-
-            // Gentle periodic natural eye blink (~every 3.5 seconds).
-            if (_state != TutorAvatarState.Celebrating)
-            {
-                int blinkPhase = _tickCount % 28;
-                EyeBlinkScale.ScaleY = blinkPhase == 0 ? 0.10 : 1.0;
-            }
-
-            if (_state == TutorAvatarState.Celebrating)
-            {
-                double bounce = Math.Sin(_tickCount * 0.85);
-                CharacterFloatTransform.Y = -Math.Abs(bounce) * 4.5;
-                HeadTiltTransform.Angle = bounce * 3.2;
-                Star1Shift.Y = -Math.Abs(Math.Sin(_tickCount * 0.55)) * 8;
-                Star2Shift.Y = -Math.Abs(Math.Cos(_tickCount * 0.60)) * 9;
-                Star3Shift.Y = -Math.Abs(Math.Sin(_tickCount * 0.50 + 1.0)) * 7;
-                Star4Shift.Y = -Math.Abs(Math.Cos(_tickCount * 0.55 + 0.8)) * 7;
-
-                if (_celebrateTicksRemaining > 0)
+                _targetSpeakingLevel = 0;
+                if (!_isRenderingHooked)
                 {
-                    _celebrateTicksRemaining--;
-                    if (_celebrateTicksRemaining == 0)
-                    {
-                        CharacterFloatTransform.Y = 0;
-                        SetState(TutorAvatarState.Idle);
-                    }
+                    _portraitScale = 1.0;
+                    _auraEnergy = 0;
+                    ApplyVisualRig();
                 }
+                return;
             }
-            else if (_state == TutorAvatarState.Thinking)
+
+            _targetSpeakingLevel = Clamp01(level);
+            if (!_isRenderingHooked)
             {
-                int dotPhase = _tickCount % 3;
-                ThinkDot1.Opacity = dotPhase == 0 ? 1.0 : 0.3;
-                ThinkDot2.Opacity = dotPhase == 1 ? 1.0 : 0.3;
-                ThinkDot3.Opacity = dotPhase == 2 ? 1.0 : 0.3;
-                double wave = 0.5 + 0.5 * Math.Sin(_tickCount * 0.45);
-                CharacterFloatTransform.Y = Math.Sin(_tickCount * 0.3) * 1.8;
-                SetPulseScale(0.95 + wave * 0.06, 0.97 + wave * 0.04, 0.28 + wave * 0.25);
-            }
-            else if (_state == TutorAvatarState.Idle || _state == TutorAvatarState.Encouraging)
-            {
-                double breathe = Math.Sin(_tickCount * 0.22);
-                CharacterFloatTransform.Y = breathe * 1.6;
-                SetPulseScale(0.92 + (0.5 + 0.5 * breathe) * 0.03, 0.94 + (0.5 + 0.5 * breathe) * 0.02, 0.22 + (0.5 + 0.5 * breathe) * 0.12);
+                _portraitScale = 1.006 + _targetSpeakingLevel * 0.020;
+                _auraEnergy = _targetSpeakingLevel;
+                ApplyVisualRig();
             }
         }
 
-        private void SetPulseScale(double outerScale, double innerScale, double opacity)
+        private void ApplyStateChrome(TutorAvatarState state)
         {
+            bool showWaveBars = state == TutorAvatarState.Listening || state == TutorAvatarState.Speaking;
+            StatusDot.Visibility = showWaveBars ? Visibility.Collapsed : Visibility.Visible;
+            WaveBarsPanel.Visibility = showWaveBars ? Visibility.Visible : Visibility.Collapsed;
+
+            switch (state)
+            {
+                case TutorAvatarState.Listening:
+                    StateText.Text = "正在认真听你说…";
+                    StatusDot.Fill = ListeningDotBrush;
+                    SetWaveBarBrush(ListeningDotBrush);
+                    PortraitRing.BorderBrush = ListeningBorderBrush;
+                    OuterPulseRing.Stroke = ListeningRingStroke;
+                    AudioRippleRing.Stroke = ListeningRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(244, 63, 94));
+                    PortraitShadow.Color = Color.FromRgb(190, 18, 60);
+                    break;
+
+                case TutorAvatarState.Thinking:
+                    StateText.Text = "正在组织回复…";
+                    StatusDot.Fill = ThinkingDotBrush;
+                    PortraitRing.BorderBrush = ThinkingBorderBrush;
+                    OuterPulseRing.Stroke = ThinkingRingStroke;
+                    AudioRippleRing.Stroke = ThinkingRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(139, 92, 246));
+                    PortraitShadow.Color = Color.FromRgb(91, 33, 182);
+                    break;
+
+                case TutorAvatarState.Speaking:
+                    StateText.Text = "正在朗读…";
+                    StatusDot.Fill = SpeakingDotBrush;
+                    SetWaveBarBrush(SpeakingDotBrush);
+                    PortraitRing.BorderBrush = SpeakingBorderBrush;
+                    OuterPulseRing.Stroke = SpeakingRingStroke;
+                    AudioRippleRing.Stroke = SpeakingRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(34, 197, 94));
+                    PortraitShadow.Color = Color.FromRgb(21, 128, 61);
+                    break;
+
+                case TutorAvatarState.Celebrating:
+                    StateText.Text = "达标通过";
+                    StatusDot.Fill = CelebratingDotBrush;
+                    PortraitRing.BorderBrush = CelebratingBorderBrush;
+                    OuterPulseRing.Stroke = CelebratingRingStroke;
+                    AudioRippleRing.Stroke = CelebratingRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(251, 191, 36));
+                    PortraitShadow.Color = Color.FromRgb(180, 83, 9);
+                    break;
+
+                case TutorAvatarState.Encouraging:
+                    StateText.Text = "发现语法错误 · 请看红框纠正";
+                    StatusDot.Fill = EncouragingDotBrush;
+                    PortraitRing.BorderBrush = EncouragingBorderBrush;
+                    OuterPulseRing.Stroke = EncouragingRingStroke;
+                    AudioRippleRing.Stroke = EncouragingRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(239, 68, 68));
+                    PortraitShadow.Color = Color.FromRgb(185, 28, 28);
+                    break;
+
+                default:
+                    StateText.Text = "随时准备对话";
+                    StatusDot.Fill = IdleDotBrush;
+                    PortraitRing.BorderBrush = IdleBorderBrush;
+                    OuterPulseRing.Stroke = IdleRingStroke;
+                    AudioRippleRing.Stroke = IdleRingStroke;
+                    SetAuraGlowColor(Color.FromRgb(99, 102, 241));
+                    PortraitShadow.Color = Color.FromRgb(30, 58, 138);
+                    break;
+            }
+        }
+
+        private void OnCompositionTargetRendering(object sender, EventArgs e)
+        {
+            double now = _clock.Elapsed.TotalSeconds;
+            double dt = now - _lastTimestampSeconds;
+            _lastTimestampSeconds = now;
+            if (dt <= 0) return;
+            if (dt > 0.045) dt = 0.045;
+            _elapsedSeconds += dt;
+
+            if (_state == TutorAvatarState.Celebrating && _celebrationSecondsRemaining > 0)
+            {
+                _celebrationSecondsRemaining -= dt;
+                if (_celebrationSecondsRemaining <= 0)
+                    SetState(TutorAvatarState.Idle);
+            }
+
+            StepAnimation(dt);
+            ApplyVisualRig();
+        }
+
+        private void StepAnimation(double dt)
+        {
+            double t = _elapsedSeconds;
+
+            double targetScale;
+            double targetRotate;
+            double targetShiftX;
+            double targetShiftY;
+            double targetCelebrateAlpha = 0;
+            double targetThinkingAlpha = 0;
+            double targetAura;
+
+            switch (_state)
+            {
+                case TutorAvatarState.Listening:
+                    // Leans in a little and tilts an ear toward the student
+                    targetRotate = -2.8 + Math.Sin(t * 1.4) * 0.7;
+                    targetShiftX = -0.8 + Math.Sin(t * 0.9) * 0.5;
+                    targetShiftY = 0.9 - _targetListeningLevel * 1.4;
+                    targetScale = 1.012 + _targetListeningLevel * 0.012;
+                    targetAura = 0.25 + _targetListeningLevel * 0.75;
+                    break;
+
+                case TutorAvatarState.Thinking:
+                    // Gentle curious head tilt while pondering
+                    targetRotate = 3.2 + Math.Sin(t * 1.1) * 0.8;
+                    targetShiftX = 1.8 + Math.Sin(t * 0.8) * 0.4;
+                    targetShiftY = -1.2 + Math.Sin(t * 1.3) * 0.35;
+                    targetScale = 1.004;
+                    targetThinkingAlpha = 1.0;
+                    targetAura = 0.26 + 0.18 * (0.5 + 0.5 * Math.Sin(t * 2.8));
+                    break;
+
+                case TutorAvatarState.Speaking:
+                    // Rhythmic speech bob & voice-driven pulse
+                    double speechPulse = _targetSpeakingLevel;
+                    targetRotate = Math.Sin(t * 1.9) * (1.2 + speechPulse * 1.4);
+                    targetShiftX = Math.Sin(t * 1.25) * (1.0 + speechPulse * 0.7);
+                    targetShiftY = Math.Sin(t * 3.8) * (0.4 + speechPulse * 0.9) - speechPulse * 0.6;
+                    targetScale = 1.006 + speechPulse * 0.020;
+                    targetAura = 0.22 + speechPulse * 0.78;
+                    break;
+
+                case TutorAvatarState.Celebrating:
+                    // Joyful little hop + wiggle with sparkles
+                    double joyBounce = Math.Sin(t * 6.8);
+                    targetShiftY = -Math.Abs(joyBounce) * 5.0;
+                    targetShiftX = joyBounce * 1.2;
+                    targetRotate = joyBounce * 3.8;
+                    targetScale = 1.018 + Math.Abs(joyBounce) * 0.016;
+                    targetCelebrateAlpha = 1.0;
+                    targetAura = 0.55 + 0.35 * Math.Abs(joyBounce);
+                    break;
+
+                case TutorAvatarState.Encouraging:
+                    targetRotate = -2.2 + Math.Sin(t * 1.3) * 0.55;
+                    targetShiftX = -0.5;
+                    targetShiftY = 0.6 + Math.Sin(t * 1.6) * 0.3;
+                    targetScale = 1.004;
+                    targetAura = 0.24 + 0.14 * (0.5 + 0.5 * Math.Sin(t * 2.2));
+                    break;
+
+                default:
+                    // Calm idle breathing + slow sway
+                    targetRotate = Math.Sin(t * 0.85) * 1.5;
+                    targetShiftX = Math.Sin(t * 0.62) * 1.1;
+                    targetShiftY = Math.Sin(t * 1.75) * 1.0;
+                    targetScale = 1.006 + Math.Sin(t * 1.75) * 0.006;
+                    targetAura = 0.08 + 0.07 * (0.5 + 0.5 * Math.Sin(t * 1.75));
+                    break;
+            }
+
+            _portraitScale = LerpExp(_portraitScale, targetScale, 6.0, dt);
+            _portraitRotate = LerpExp(_portraitRotate, targetRotate, 8.0, dt);
+            _portraitShiftX = LerpExp(_portraitShiftX, targetShiftX, 7.0, dt);
+            _portraitShiftY = LerpExp(_portraitShiftY, targetShiftY, 8.5, dt);
+
+            _celebrateAlpha = LerpExp(_celebrateAlpha, targetCelebrateAlpha, 9.0, dt);
+            _thinkingAlpha = LerpExp(_thinkingAlpha, targetThinkingAlpha, 9.0, dt);
+
+            double auraRate = targetAura > _auraEnergy ? 18.0 : 9.0;
+            _auraEnergy = LerpExp(_auraEnergy, targetAura, auraRate, dt);
+
+            // Smooth expanding audio ripple wave during active voice states
+            bool rippleActive = _state == TutorAvatarState.Listening || _state == TutorAvatarState.Speaking || _state == TutorAvatarState.Celebrating;
+            if (rippleActive)
+            {
+                _ripplePhase = (_ripplePhase + dt * (0.65 + _auraEnergy * 0.45)) % 1.0;
+            }
+            else
+            {
+                _ripplePhase = 0;
+            }
+        }
+
+        private void SnapRigToCurrentState()
+        {
+            _ripplePhase = (_state == TutorAvatarState.Listening || _state == TutorAvatarState.Speaking) ? 0.35 : 0;
+            _celebrateAlpha = 0;
+            _thinkingAlpha = 0;
+
+            switch (_state)
+            {
+                case TutorAvatarState.Listening:
+                    _portraitScale = 1.012; _portraitRotate = -2.8; _portraitShiftX = -0.8; _portraitShiftY = 0.9;
+                    _auraEnergy = 0.45;
+                    break;
+                case TutorAvatarState.Thinking:
+                    _portraitScale = 1.004; _portraitRotate = 3.2; _portraitShiftX = 1.8; _portraitShiftY = -1.2;
+                    _thinkingAlpha = 1.0;
+                    _auraEnergy = 0.36;
+                    break;
+                case TutorAvatarState.Speaking:
+                    _portraitScale = 1.006 + Math.Max(0.22, _targetSpeakingLevel) * 0.020;
+                    _portraitRotate = 1.2; _portraitShiftX = 0.6; _portraitShiftY = -0.2;
+                    _auraEnergy = 0.55;
+                    break;
+                case TutorAvatarState.Celebrating:
+                    _portraitScale = 1.018; _portraitRotate = 3.2; _portraitShiftX = 0.5; _portraitShiftY = -1.5;
+                    _celebrateAlpha = 1.0;
+                    _auraEnergy = 0.75;
+                    break;
+                case TutorAvatarState.Encouraging:
+                    _portraitScale = 1.004; _portraitRotate = -2.2; _portraitShiftX = -0.5; _portraitShiftY = 0.6;
+                    _auraEnergy = 0.32;
+                    break;
+                default:
+                    _portraitScale = 1.006; _portraitRotate = 0; _portraitShiftX = 0; _portraitShiftY = 0;
+                    _auraEnergy = 0.12;
+                    break;
+            }
+            ApplyVisualRig();
+        }
+
+        private void ApplyVisualRig()
+        {
+            double t = _elapsedSeconds;
+
+            // 1. Whole-portrait motion (the artwork already carries the character's own lighting & backdrop)
+            double scale = _portraitBaseScale * _portraitScale;
+            PortraitScale.ScaleX = scale;
+            PortraitScale.ScaleY = scale;
+            PortraitRotate.Angle = _portraitRotate;
+            PortraitShift.X = _portraitShiftX;
+            PortraitShift.Y = _portraitShiftY;
+
+            // 2. Soft ambient glow + expanding soundwave ripple (modern Siri/OpenAI voice aesthetic)
+            double glowScale = 0.95 + _auraEnergy * 0.13 + Math.Sin(t * 2.4) * 0.012;
+            AmbientGlowScale.ScaleX = glowScale;
+            AmbientGlowScale.ScaleY = glowScale;
+            AmbientGlowHalo.Opacity = 0.34 + _auraEnergy * 0.46;
+
+            double outerScale = 0.97 + _auraEnergy * 0.06 + Math.Sin(t * 2.8) * 0.008;
             OuterRingScale.ScaleX = outerScale;
             OuterRingScale.ScaleY = outerScale;
-            InnerRingScale.ScaleX = innerScale;
-            InnerRingScale.ScaleY = innerScale;
-            OuterPulseRing.Opacity = opacity * 0.65;
-            InnerPulseRing.Opacity = opacity;
+            OuterPulseRing.Opacity = 0.16 + _auraEnergy * 0.32;
+
+            bool showRipple = _state == TutorAvatarState.Listening || _state == TutorAvatarState.Speaking || _state == TutorAvatarState.Celebrating;
+            if (showRipple && _auraEnergy > 0.08)
+            {
+                double rScale = 0.97 + _ripplePhase * (0.16 + _auraEnergy * 0.08);
+                AudioRippleScale.ScaleX = rScale;
+                AudioRippleScale.ScaleY = rScale;
+                AudioRippleRing.Opacity = (1.0 - _ripplePhase) * (0.25 + _auraEnergy * 0.55);
+            }
+            else
+            {
+                AudioRippleRing.Opacity = 0;
+            }
+
+            // 3. Micro 4-bar audio equalizer in status pill
+            if (WaveBarsPanel.Visibility == Visibility.Visible)
+            {
+                double eLevel = Math.Max(0.14, _auraEnergy);
+                WaveBar1.Height = 3.2 + eLevel * (4.2 + 3.4 * Math.Abs(Math.Sin(t * 9.0)));
+                WaveBar2.Height = 4.4 + eLevel * (5.6 + 3.4 * Math.Abs(Math.Sin(t * 11.4 + 1.0)));
+                WaveBar3.Height = 3.8 + eLevel * (5.0 + 3.4 * Math.Abs(Math.Sin(t * 9.8 + 2.1)));
+                WaveBar4.Height = 3.2 + eLevel * (4.0 + 3.2 * Math.Abs(Math.Sin(t * 8.2 + 3.0)));
+            }
+
+            // 4. Floating thinking cloud & wave dots
+            ThinkingBadge.Opacity = _thinkingAlpha;
+            if (_thinkingAlpha > 0.01)
+            {
+                ThinkDot1Shift.Y = -Math.Max(0, Math.Sin(t * 6.0)) * 3.2;
+                ThinkDot2Shift.Y = -Math.Max(0, Math.Sin(t * 6.0 - 1.0)) * 3.2;
+                ThinkDot3Shift.Y = -Math.Max(0, Math.Sin(t * 6.0 - 2.0)) * 3.2;
+            }
+
+            // 5. Floating celebration sparkles
+            CelebrationOverlay.Opacity = _celebrateAlpha;
+            if (_celebrateAlpha > 0.01)
+            {
+                Star1Shift.Y = -Math.Abs(Math.Sin(t * 3.6)) * 8.0;
+                Star2Shift.Y = -Math.Abs(Math.Cos(t * 4.0)) * 9.0;
+                Star3Shift.Y = -Math.Abs(Math.Sin(t * 3.2 + 1.0)) * 7.0;
+                Star4Shift.Y = -Math.Abs(Math.Cos(t * 3.8 + 0.7)) * 7.5;
+                Star1Rotate.Angle = Math.Sin(t * 3.0) * 14;
+                Star2Rotate.Angle = Math.Cos(t * 3.4) * 18;
+                Star3Rotate.Angle = Math.Sin(t * 2.8) * 16;
+                Star4Rotate.Angle = Math.Cos(t * 3.2) * 14;
+            }
         }
+
+        private void SetAuraGlowColor(Color color)
+        {
+            AuraGlowInnerStop.Color = Color.FromArgb(90, color.R, color.G, color.B);
+            AuraGlowMidStop.Color = Color.FromArgb(38, color.R, color.G, color.B);
+        }
+
+        private void SetWaveBarBrush(Brush brush)
+        {
+            WaveBar1.Background = brush;
+            WaveBar2.Background = brush;
+            WaveBar3.Background = brush;
+            WaveBar4.Background = brush;
+        }
+
+        private static double LerpExp(double current, double target, double rate, double dt)
+        {
+            double alpha = 1.0 - Math.Exp(-rate * dt);
+            return current + (target - current) * alpha;
+        }
+
+        private static double Clamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
 
         private static Brush Freeze(SolidColorBrush brush)
         {

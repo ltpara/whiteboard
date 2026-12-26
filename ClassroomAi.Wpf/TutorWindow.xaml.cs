@@ -4063,14 +4063,21 @@ namespace ClassroomAi.Wpf
             double width = ActualWidth;
             double height = ActualHeight;
 
+            // Left card inner width = column width - 2(BorderThickness) - 28(Padding 14x2).
+            // TutorAvatarControl's design canvas is 244x260 with the circular medallion only
+            // 178 wide, so a shrunken control (e.g. 148x160) renders a ~108 DIP medallion that
+            // looks tiny against the 20px bold name and full-width cards. In the compact
+            // breakpoints let the control fill the card's inner width (height keeps the
+            // 244:260 design aspect) so the medallion stays proportionate.
             if (width < 860)
             {
                 LeftStageColumn.Width = new GridLength(210);
                 if (StageGapColumn != null) StageGapColumn.Width = new GridLength(10);
                 if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(10, 8, 10, 10);
                 if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Collapsed;
-                TutorAvatar.Width = 148;
-                TutorAvatar.Height = 160;
+                // inner width 180 -> medallion ~131 DIP (was 108 at 148x160)
+                TutorAvatar.Width = 180;
+                TutorAvatar.Height = 192;
             }
             else if (width < 1040)
             {
@@ -4078,8 +4085,9 @@ namespace ClassroomAi.Wpf
                 if (StageGapColumn != null) StageGapColumn.Width = new GridLength(12);
                 if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(12, 10, 12, 12);
                 if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Visible;
-                TutorAvatar.Width = height < 680 ? 156 : 182;
-                TutorAvatar.Height = height < 680 ? 168 : 196;
+                // inner width 216 -> medallion ~158 DIP tall / ~143 DIP short (was 133 / 114)
+                TutorAvatar.Width = height < 680 ? 196 : 216;
+                TutorAvatar.Height = height < 680 ? 209 : 230;
             }
             else
             {
@@ -4087,8 +4095,9 @@ namespace ClassroomAi.Wpf
                 if (StageGapColumn != null) StageGapColumn.Width = new GridLength(14);
                 if (MainStageGrid != null) MainStageGrid.Margin = new Thickness(16, 12, 16, 14);
                 if (HeaderBrandTitle != null) HeaderBrandTitle.Visibility = Visibility.Visible;
-                TutorAvatar.Width = height < 680 ? 164 : 218;
-                TutorAvatar.Height = height < 680 ? 176 : 234;
+                // inner width 256 -> medallion ~159 DIP tall / ~146 DIP short (was 159 / 120)
+                TutorAvatar.Width = height < 680 ? 200 : 218;
+                TutorAvatar.Height = height < 680 ? 213 : 234;
             }
         }
 

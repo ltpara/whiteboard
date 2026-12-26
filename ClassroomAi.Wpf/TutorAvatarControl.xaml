@@ -3,287 +3,170 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              SnapsToDevicePixels="True" UseLayoutRounding="True">
     <Viewbox Stretch="Uniform">
-        <Grid Width="236" Height="254">
-            <!-- Soft Cartoon Halo Rings -->
-            <Ellipse x:Name="OuterPulseRing" Width="206" Height="206" HorizontalAlignment="Center"
-                     VerticalAlignment="Top" Margin="0,8,0,0" Fill="#1E3B82F6" Opacity="0.32"
+        <Grid Width="244" Height="260">
+            <!-- Modern Soft Ambient Aura Glow (Breathing & Audio-Reactive, No Bullseye Rings) -->
+            <Ellipse x:Name="AmbientGlowHalo" Width="226" Height="226" HorizontalAlignment="Center"
+                     VerticalAlignment="Top" Margin="0,0,0,0" Opacity="0.48" IsHitTestVisible="False"
                      RenderTransformOrigin="0.5,0.5">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop x:Name="AuraGlowInnerStop" Color="#556366F1" Offset="0.56" />
+                        <GradientStop x:Name="AuraGlowMidStop" Color="#2460A5FA" Offset="0.80" />
+                        <GradientStop Color="#0060A5FA" Offset="1.0" />
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
                 <Ellipse.RenderTransform>
-                    <ScaleTransform x:Name="OuterRingScale" ScaleX="0.94" ScaleY="0.94" />
-                </Ellipse.RenderTransform>
-            </Ellipse>
-            <Ellipse x:Name="InnerPulseRing" Width="178" Height="178" HorizontalAlignment="Center"
-                     VerticalAlignment="Top" Margin="0,22,0,0" Fill="#2A60A5FA" Opacity="0.42"
-                     RenderTransformOrigin="0.5,0.5">
-                <Ellipse.RenderTransform>
-                    <ScaleTransform x:Name="InnerRingScale" ScaleX="0.96" ScaleY="0.96" />
+                    <ScaleTransform x:Name="AmbientGlowScale" ScaleX="0.96" ScaleY="0.96" />
                 </Ellipse.RenderTransform>
             </Ellipse>
 
-            <!-- Floating Cartoon Celebration Stars (Crisp Vector Gold Stars & Sparkles) -->
-            <Canvas x:Name="CelebrationOverlay" Width="236" Height="215" VerticalAlignment="Top"
-                    Visibility="Collapsed" IsHitTestVisible="False">
-                <!-- Top-left 5-point gold star -->
-                <Path x:Name="StarBurst1" Canvas.Left="16" Canvas.Top="24"
-                      Data="M 11,0 L 14.2,7.2 L 22,8.1 L 16.2,13.4 L 17.8,21 L 11,17.2 L 4.2,21 L 5.8,13.4 L 0,8.1 L 7.8,7.2 Z"
-                      Fill="#FBBF24" Stroke="#D97706" StrokeThickness="1.2">
-                    <Path.RenderTransform><TranslateTransform x:Name="Star1Shift" /></Path.RenderTransform>
+            <!-- Organic Expanding Soundwave Ripple (Loops outward & fades during Listening / Speaking) -->
+            <Ellipse x:Name="AudioRippleRing" Width="184" Height="184" HorizontalAlignment="Center"
+                     VerticalAlignment="Top" Margin="0,21,0,0" Stroke="#803B82F6" StrokeThickness="2.0"
+                     Fill="Transparent" Opacity="0" IsHitTestVisible="False"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <ScaleTransform x:Name="AudioRippleScale" ScaleX="0.98" ScaleY="0.98" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+
+            <!-- Secondary Subtle Ambient Ring -->
+            <Ellipse x:Name="OuterPulseRing" Width="190" Height="190" HorizontalAlignment="Center"
+                     VerticalAlignment="Top" Margin="0,18,0,0" Stroke="#3360A5FA" StrokeThickness="1.2"
+                     Fill="Transparent" Opacity="0.22" IsHitTestVisible="False"
+                     RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform>
+                    <ScaleTransform x:Name="OuterRingScale" ScaleX="0.98" ScaleY="0.98" />
+                </Ellipse.RenderTransform>
+            </Ellipse>
+
+            <!-- Floating Celebration Sparkles (Smooth Fade, Drift & Rotation) -->
+            <Canvas x:Name="CelebrationOverlay" Width="244" Height="220" VerticalAlignment="Top"
+                    Opacity="0" IsHitTestVisible="False">
+                <Path x:Name="StarBurst1" Canvas.Left="15" Canvas.Top="24"
+                      Data="M 10,0 L 12.6,6.8 L 20,7.5 L 14.5,12.1 L 16.1,19.2 L 10,15.5 L 3.9,19.2 L 5.5,12.1 L 0,7.5 L 7.4,6.8 Z"
+                      Fill="#FBBF24" Stroke="#F59E0B" StrokeThickness="0.8" RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform x:Name="Star1Rotate" Angle="0" />
+                            <TranslateTransform x:Name="Star1Shift" />
+                        </TransformGroup>
+                    </Path.RenderTransform>
                 </Path>
-                <!-- Top-right 4-point golden sparkle -->
-                <Path x:Name="StarBurst2" Canvas.Left="190" Canvas.Top="18"
-                      Data="M 12,0 Q 12,12 24,12 Q 12,12 12,24 Q 12,12 0,12 Q 12,12 12,0 Z"
-                      Fill="#FCD34D" Stroke="#F59E0B" StrokeThickness="1.1">
-                    <Path.RenderTransform><TranslateTransform x:Name="Star2Shift" /></Path.RenderTransform>
+                <Path x:Name="StarBurst2" Canvas.Left="198" Canvas.Top="18"
+                      Data="M 11,0 Q 11,11 22,11 Q 11,11 11,22 Q 11,11 0,11 Q 11,11 11,0 Z"
+                      Fill="#FDE047" Stroke="#F59E0B" StrokeThickness="0.7" RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform x:Name="Star2Rotate" Angle="0" />
+                            <TranslateTransform x:Name="Star2Shift" />
+                        </TransformGroup>
+                    </Path.RenderTransform>
                 </Path>
-                <!-- Bottom-left coral-gold mini star -->
-                <Path x:Name="StarBurst3" Canvas.Left="12" Canvas.Top="138"
-                      Data="M 9,0 L 11.6,5.8 L 18,6.6 L 13.2,10.9 L 14.5,17 L 9,14 L 3.5,17 L 4.8,10.9 L 0,6.6 L 6.4,5.8 Z"
-                      Fill="#FB7185" Stroke="#E11D48" StrokeThickness="1">
-                    <Path.RenderTransform><TranslateTransform x:Name="Star3Shift" /></Path.RenderTransform>
+                <Path x:Name="StarBurst3" Canvas.Left="12" Canvas.Top="146"
+                      Data="M 8,0 Q 8,8 16,8 Q 8,8 8,16 Q 8,8 0,8 Q 8,8 8,0 Z"
+                      Fill="#FB7185" Stroke="#F43F5E" StrokeThickness="0.7" RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform x:Name="Star3Rotate" Angle="0" />
+                            <TranslateTransform x:Name="Star3Shift" />
+                        </TransformGroup>
+                    </Path.RenderTransform>
                 </Path>
-                <!-- Bottom-right sky-gold sparkle -->
-                <Path x:Name="StarBurst4" Canvas.Left="198" Canvas.Top="132"
-                      Data="M 9,0 Q 9,9 18,9 Q 9,9 9,18 Q 9,9 0,9 Q 9,9 9,0 Z"
-                      Fill="#38BDF8" Stroke="#0284C7" StrokeThickness="1">
-                    <Path.RenderTransform><TranslateTransform x:Name="Star4Shift" /></Path.RenderTransform>
+                <Path x:Name="StarBurst4" Canvas.Left="208" Canvas.Top="138"
+                      Data="M 8.5,0 L 10.8,5.6 L 17,6.2 L 12.3,10.1 L 13.6,16.1 L 8.5,13.0 L 3.4,16.1 L 4.7,10.1 L 0,6.2 L 6.2,5.6 Z"
+                      Fill="#38BDF8" Stroke="#0284C7" StrokeThickness="0.7" RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                        <TransformGroup>
+                            <RotateTransform x:Name="Star4Rotate" Angle="0" />
+                            <TranslateTransform x:Name="Star4Shift" />
+                        </TransformGroup>
+                    </Path.RenderTransform>
                 </Path>
+                <Ellipse Canvas.Left="40" Canvas.Top="180" Width="5.5" Height="5.5" Fill="#A78BFA" Opacity="0.85" />
+                <Ellipse Canvas.Left="194" Canvas.Top="176" Width="5.5" Height="5.5" Fill="#34D399" Opacity="0.85" />
             </Canvas>
 
-            <!-- Tactile Storybook Portrait Medallion -->
-            <Border x:Name="PortraitRing" Width="162" Height="162" CornerRadius="81" HorizontalAlignment="Center"
-                    VerticalAlignment="Top" Margin="0,30,0,0" BorderThickness="4,4,4,7" BorderBrush="#93C5FD">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#FFFDF4" Offset="0" />
-                        <GradientStop Color="#E0F2FE" Offset="0.65" />
-                        <GradientStop Color="#DBEAFE" Offset="1" />
-                    </LinearGradientBrush>
-                </Border.Background>
+            <!-- Modern Glassmorphic Studio Portrait Medallion -->
+            <Border x:Name="PortraitRing" Width="178" Height="178" CornerRadius="89" HorizontalAlignment="Center"
+                    VerticalAlignment="Top" Margin="0,24,0,0" BorderThickness="3.2" BorderBrush="#93C5FD"
+                    Background="#FFFFFF">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.14" Color="#1E3A8A" />
+                    <DropShadowEffect x:Name="PortraitShadow" BlurRadius="24" ShadowDepth="6" Direction="270"
+                                      Opacity="0.16" Color="#1E3A8A" />
                 </Border.Effect>
 
-                <Canvas Width="152" Height="152" ClipToBounds="True">
-                    <Canvas.Clip>
-                        <EllipseGeometry Center="76,76" RadiusX="76" RadiusY="76" />
-                    </Canvas.Clip>
+                <Grid>
+                    <!-- 3D Pixar-style portrait artwork (per character), gently animated as a whole -->
+                    <Canvas x:Name="PortraitStage" Width="172" Height="172" ClipToBounds="True">
+                        <Canvas.Clip>
+                            <EllipseGeometry Center="86,86" RadiusX="86" RadiusY="86" />
+                        </Canvas.Clip>
 
-                    <!-- Cute Background Storybook Clouds inside Portrait -->
-                    <Ellipse Canvas.Left="8" Canvas.Top="22" Width="34" Height="18" Fill="#88FFFFFF" />
-                    <Ellipse Canvas.Left="22" Canvas.Top="16" Width="26" Height="18" Fill="#88FFFFFF" />
-                    <Ellipse Canvas.Left="110" Canvas.Top="28" Width="32" Height="16" Fill="#77FFFFFF" />
-
-                    <!-- Animated Character Group (Head Tilt + Breathing Float) -->
-                    <Canvas x:Name="CharacterRig" Width="152" Height="152" RenderTransformOrigin="0.5,0.68">
-                        <Canvas.RenderTransform>
-                            <TransformGroup>
-                                <RotateTransform x:Name="HeadTiltTransform" Angle="0" />
-                                <TranslateTransform x:Name="CharacterFloatTransform" X="0" Y="0" />
-                            </TransformGroup>
-                        </Canvas.RenderTransform>
-
-                        <!-- ====== SKIN 1: Female Academy Back Hair (Emma / Heart / Bella / Sarah) ====== -->
-                        <Canvas x:Name="FemaleBackHair" Visibility="Visible">
-                            <Ellipse Canvas.Left="24" Canvas.Top="14" Width="104" Height="104" Fill="#5C3A2E" />
-                            <Ellipse Canvas.Left="19" Canvas.Top="54" Width="34" Height="56" Fill="#4E3026" />
-                            <Ellipse Canvas.Left="99" Canvas.Top="54" Width="34" Height="56" Fill="#4E3026" />
-                            <!-- Cute hair ribbon accent -->
-                            <Ellipse Canvas.Left="104" Canvas.Top="34" Width="14" Height="10" Fill="#FBBF24" Stroke="#D97706" StrokeThickness="1.2" />
-                        </Canvas>
-
-                        <!-- ====== SKIN 2: Male Sporty Back Hair (Michael) ====== -->
-                        <Canvas x:Name="MaleUsBackHair" Visibility="Collapsed">
-                            <Ellipse Canvas.Left="30" Canvas.Top="16" Width="92" Height="82" Fill="#3B2F2F" />
-                        </Canvas>
-
-                        <!-- ====== SKIN 3: Male British Back Hair (George) ====== -->
-                        <Canvas x:Name="MaleUkBackHair" Visibility="Collapsed">
-                            <Ellipse Canvas.Left="30" Canvas.Top="16" Width="92" Height="82" Fill="#5A4032" />
-                        </Canvas>
-
-                        <!-- ====== OUTFIT 1: Female Sky-Blue Academy Cardigan + Peter Pan Collar + Star Pin ====== -->
-                        <Canvas x:Name="FemaleOutfit" Visibility="Visible">
-                            <Path Fill="#3B82F6" Stroke="#2563EB" StrokeThickness="1.5"
-                                  Data="M 16,154 C 22,120 46,109 76,109 C 106,109 130,120 136,154 Z" />
-                            <!-- Peter Pan Rounded White Collar -->
-                            <Path Fill="#FFFFFF" Stroke="#CBD5E1" StrokeThickness="1.2"
-                                  Data="M 54,111 C 52,124 62,130 74,122 L 76,114 Z" />
-                            <Path Fill="#FFFFFF" Stroke="#CBD5E1" StrokeThickness="1.2"
-                                  Data="M 98,111 C 100,124 90,130 78,122 L 76,114 Z" />
-                            <!-- Cute Coral Ribbon Bow -->
-                            <Polygon Points="76,120 66,116 66,126" Fill="#FB7185" />
-                            <Polygon Points="76,120 86,116 86,126" Fill="#FB7185" />
-                            <Ellipse Canvas.Left="72.5" Canvas.Top="117" Width="7" Height="7" Fill="#F43F5E" />
-                            <!-- Golden Star Teacher Pin -->
-                            <Ellipse Canvas.Left="97" Canvas.Top="130" Width="11" Height="11" Fill="#FBBF24" Stroke="#D97706" StrokeThickness="1" />
-                        </Canvas>
-
-                        <!-- ====== OUTFIT 2: Male US Sunny Hoodie (Michael) ====== -->
-                        <Canvas x:Name="MaleUsOutfit" Visibility="Collapsed">
-                            <Path Fill="#0EA5E9" Stroke="#0284C7" StrokeThickness="1.5"
-                                  Data="M 16,154 C 22,120 46,109 76,109 C 106,109 130,120 136,154 Z" />
-                            <Path Fill="#FBBF24"
-                                  Data="M 50,111 C 62,124 90,124 102,111 C 94,108 58,108 50,111 Z" />
-                            <Line X1="64" Y1="120" X2="64" Y2="142" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            <Line X1="88" Y1="120" X2="88" Y2="142" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                        </Canvas>
-
-                        <!-- ====== OUTFIT 3: Male UK Cozy Sweater + British Scarf (George) ====== -->
-                        <Canvas x:Name="MaleUkOutfit" Visibility="Collapsed">
-                            <Path Fill="#15803D" Stroke="#166534" StrokeThickness="1.5"
-                                  Data="M 16,154 C 22,120 46,109 76,109 C 106,109 130,120 136,154 Z" />
-                            <!-- Red & Gold Scarf -->
-                            <Border Canvas.Left="46" Canvas.Top="107" Width="60" Height="17" CornerRadius="8"
-                                    Background="#DC2626" BorderBrush="#991B1B" BorderThickness="1.2" />
-                            <Border Canvas.Left="82" Canvas.Top="116" Width="16" Height="32" CornerRadius="6"
-                                    Background="#EF4444" BorderBrush="#991B1B" BorderThickness="1.2" />
-                            <Line X1="56" Y1="108" X2="56" Y2="123" Stroke="#FBBF24" StrokeThickness="2" />
-                            <Line X1="74" Y1="108" X2="74" Y2="123" Stroke="#FBBF24" StrokeThickness="2" />
-                            <Line X1="90" Y1="118" X2="90" Y2="146" Stroke="#FBBF24" StrokeThickness="2" />
-                        </Canvas>
-
-                        <!-- Neck -->
-                        <Border Canvas.Left="64" Canvas.Top="96" Width="24" Height="22" CornerRadius="9" Background="#F9CBA8" />
-                        <Ellipse Canvas.Left="65" Canvas.Top="95" Width="22" Height="10" Fill="#EAB690" Opacity="0.7" />
-
-                        <!-- Ears -->
-                        <Ellipse Canvas.Left="31" Canvas.Top="61" Width="15" Height="19" Fill="#FAD1B1" Stroke="#EBB896" StrokeThickness="1.2" />
-                        <Ellipse Canvas.Left="106" Canvas.Top="61" Width="15" Height="19" Fill="#FAD1B1" Stroke="#EBB896" StrokeThickness="1.2" />
-
-                        <!-- Cartoon Round Face -->
-                        <Ellipse x:Name="Face" Canvas.Left="37" Canvas.Top="25" Width="78" Height="82"
-                                 Fill="#FFE5CE" Stroke="#EBB896" StrokeThickness="1.5" />
-
-                        <!-- Rosy Storybook Cheeks -->
-                        <Ellipse x:Name="LeftCheek" Canvas.Left="44" Canvas.Top="72" Width="15" Height="9" Fill="#FB7185" Opacity="0.34" />
-                        <Ellipse x:Name="RightCheek" Canvas.Left="93" Canvas.Top="72" Width="15" Height="9" Fill="#FB7185" Opacity="0.34" />
-
-                        <!-- ====== FRONT HAIR VARIANTS ====== -->
-                        <!-- Female Bangs -->
-                        <Canvas x:Name="FemaleFrontHair" Visibility="Visible">
-                            <Path Fill="#6B4436"
-                                  Data="M 35,58 C 35,26 52,15 76,15 C 100,15 117,26 117,58 C 110,43 99,36 86,34 C 79,44 63,47 49,44 C 42,46 38,52 35,58 Z" />
-                            <Path Stroke="#8D6150" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.6"
-                                  Data="M 50,25 C 62,19 76,19 88,22" />
-                        </Canvas>
-
-                        <!-- Male US Sporty Spiky Hair -->
-                        <Canvas x:Name="MaleUsFrontHair" Visibility="Collapsed">
-                            <Path Fill="#3B2F2F"
-                                  Data="M 36,56 C 34,26 50,14 76,14 C 102,14 118,26 116,56 C 112,42 104,35 94,34 L 88,42 L 80,33 L 68,42 L 60,34 C 48,36 40,44 36,56 Z" />
-                            <Path Stroke="#5C4C4C" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.6"
-                                  Data="M 52,23 C 64,18 78,18 90,21" />
-                        </Canvas>
-
-                        <!-- Male UK Side-Parted Hair -->
-                        <Canvas x:Name="MaleUkFrontHair" Visibility="Collapsed">
-                            <Path Fill="#5A4032"
-                                  Data="M 36,56 C 35,26 52,14 76,14 C 100,14 117,26 116,56 C 110,41 98,34 84,33 C 70,35 55,38 45,44 C 40,47 38,51 36,56 Z" />
-                            <Path Stroke="#7D5C49" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.6"
-                                  Data="M 50,23 C 62,18 76,18 88,21" />
-                        </Canvas>
-
-                        <!-- Expressive Eyebrows -->
-                        <Canvas x:Name="BrowsGroup" Canvas.Left="0" Canvas.Top="0">
-                            <Canvas.RenderTransform>
-                                <TranslateTransform x:Name="BrowsShift" X="0" Y="0" />
-                            </Canvas.RenderTransform>
-                            <Path Stroke="#4B342D" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Data="M 49,53 Q 57,48.5 64,51.5" />
-                            <Path Stroke="#4B342D" StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Data="M 88,51.5 Q 95,48.5 103,53" />
-                        </Canvas>
-
-                        <!-- Big Sparkling Cartoon Eyes (Normal) -->
-                        <Grid x:Name="EyesGroup" Canvas.Left="48" Canvas.Top="57" Width="56" Height="16"
-                              RenderTransformOrigin="0.5,0.5">
-                            <Grid.RenderTransform>
-                                <ScaleTransform x:Name="EyeBlinkScale" ScaleX="1" ScaleY="1" />
-                            </Grid.RenderTransform>
-                            <!-- Left Eye -->
-                            <Grid HorizontalAlignment="Left" Width="15" Height="15">
-                                <Ellipse Width="13" Height="13.5" Fill="#1E293B" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Ellipse Width="4.4" Height="4.4" Fill="White" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2.2,2.4,0" />
-                                <Ellipse Width="2.1" Height="2.1" Fill="White" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="2.8,0,0,2.8" Opacity="0.85" />
-                            </Grid>
-                            <!-- Right Eye -->
-                            <Grid HorizontalAlignment="Right" Width="15" Height="15">
-                                <Ellipse Width="13" Height="13.5" Fill="#1E293B" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                <Ellipse Width="4.4" Height="4.4" Fill="White" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2.2,2.4,0" />
-                                <Ellipse Width="2.1" Height="2.1" Fill="White" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="2.8,0,0,2.8" Opacity="0.85" />
-                            </Grid>
-                        </Grid>
-
-                        <!-- Happy Crescent Eyes (Visible in Celebrating) -->
-                        <Canvas x:Name="HappyEyesGroup" Visibility="Collapsed">
-                            <Path Stroke="#1E293B" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Data="M 49,66 Q 56,57 63,66" />
-                            <Path Stroke="#1E293B" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Data="M 89,66 Q 96,57 103,66" />
-                        </Canvas>
-
-                        <!-- Round British Glasses (George only) -->
-                        <Canvas x:Name="BritishGlasses" Visibility="Collapsed">
-                            <Ellipse Canvas.Left="45" Canvas.Top="54" Width="22" Height="22" Stroke="#B45309" StrokeThickness="2" Fill="#14FFFFFF" />
-                            <Ellipse Canvas.Left="85" Canvas.Top="54" Width="22" Height="22" Stroke="#B45309" StrokeThickness="2" Fill="#14FFFFFF" />
-                            <Line X1="67" Y1="64" X2="85" Y2="64" Stroke="#B45309" StrokeThickness="2" />
-                        </Canvas>
-
-                        <!-- Cute Button Nose -->
-                        <Path Stroke="#DFA884" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Data="M 75,72 Q 77,75.5 74.5,77" />
-
-                        <!-- Idle / Smile Mouth -->
-                        <Path x:Name="SmileMouth" Stroke="#C85566" StrokeThickness="2.8"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Data="M 64,84 Q 76,93 88,84" />
-
-                        <!-- Big Joyful Open Grin (Celebrating) -->
-                        <Canvas x:Name="CelebrateMouth" Visibility="Collapsed">
-                            <Path Fill="#D9485F" Stroke="#A83246" StrokeThickness="1.6"
-                                  Data="M 63,82 Q 76,84 89,82 C 88,96 64,96 63,82 Z" />
-                            <Ellipse Canvas.Left="69" Canvas.Top="88" Width="14" Height="6" Fill="#FDA4AF" Opacity="0.85" />
-                        </Canvas>
-
-                        <!-- Dynamic 24kHz Lip-Sync Speaking Mouth -->
-                        <Border x:Name="SpeakingMouth" Canvas.Left="66" Canvas.Top="82" Width="20" Height="6"
-                                CornerRadius="6" Background="#C4455A" BorderBrush="#9F2F42" BorderThickness="1"
-                                Visibility="Collapsed">
-                            <Grid>
-                                <Border Height="2.6" Background="#FFF8F8" CornerRadius="1" VerticalAlignment="Top"
-                                        Margin="3,0.6,3,0" Opacity="0.9" />
-                                <Border Height="3" Background="#FDA4AF" CornerRadius="2" VerticalAlignment="Bottom"
-                                        Margin="4,0,4,0.8" Opacity="0.75" />
-                            </Grid>
-                        </Border>
+                        <Image x:Name="PortraitImage" Width="172" Height="172" Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               RenderTransformOrigin="0.5,0.5">
+                            <Image.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="PortraitScale" ScaleX="1.085" ScaleY="1.085" />
+                                    <RotateTransform x:Name="PortraitRotate" Angle="0" />
+                                    <TranslateTransform x:Name="PortraitShift" X="0" Y="0" />
+                                </TransformGroup>
+                            </Image.RenderTransform>
+                        </Image>
                     </Canvas>
-                </Canvas>
+
+                    <!-- Subtle Inner Studio Glass Rim Light -->
+                    <Ellipse Width="170" Height="170" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             StrokeThickness="2.2" IsHitTestVisible="False">
+                        <Ellipse.Stroke>
+                            <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.8,1">
+                                <GradientStop Color="#BBFFFFFF" Offset="0" />
+                                <GradientStop Color="#20FFFFFF" Offset="0.5" />
+                                <GradientStop Color="#50FFFFFF" Offset="1" />
+                            </LinearGradientBrush>
+                        </Ellipse.Stroke>
+                    </Ellipse>
+                </Grid>
             </Border>
 
-            <!-- Floating Cartoon Thinking Cloud (Visible in Thinking) -->
+            <!-- Floating Modern Frosted Thinking Cloud -->
             <Border x:Name="ThinkingBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
-                    Margin="0,24,14,0" Background="#FFFFFF" BorderBrush="#C4B5FD" BorderThickness="2,2,2,4"
-                    CornerRadius="16" Padding="9,5" Visibility="Collapsed">
+                    Margin="0,18,12,0" Background="#F5FFFFFF" BorderBrush="#C4B5FD" BorderThickness="1.5"
+                    CornerRadius="14" Padding="10,6" Opacity="0" IsHitTestVisible="False">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.12" Color="#6D28D9" />
+                    <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.14" Color="#6D28D9" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="ThinkDot1" Width="6" Height="6" Fill="#7C3AED" Margin="0,0,4,0" />
-                    <Ellipse x:Name="ThinkDot2" Width="6" Height="6" Fill="#8B5CF6" Margin="0,0,4,0" />
-                    <Ellipse x:Name="ThinkDot3" Width="6" Height="6" Fill="#A78BFA" />
+                    <Ellipse x:Name="ThinkDot1" Width="5.5" Height="5.5" Fill="#7C3AED" Margin="0,0,4,0">
+                        <Ellipse.RenderTransform><TranslateTransform x:Name="ThinkDot1Shift" /></Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Ellipse x:Name="ThinkDot2" Width="5.5" Height="5.5" Fill="#8B5CF6" Margin="0,0,4,0">
+                        <Ellipse.RenderTransform><TranslateTransform x:Name="ThinkDot2Shift" /></Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Ellipse x:Name="ThinkDot3" Width="5.5" Height="5.5" Fill="#A78BFA">
+                        <Ellipse.RenderTransform><TranslateTransform x:Name="ThinkDot3Shift" /></Ellipse.RenderTransform>
+                    </Ellipse>
                 </StackPanel>
             </Border>
 
-            <!-- Tactile Live State Pill below Portrait -->
+            <!-- Sleek Modern Live Status Pill with Real-Time Micro Audio Equalizer -->
             <Border x:Name="StatePill" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                    Margin="0,0,0,6" Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1.5,1.5,1.5,3.5"
-                    CornerRadius="15" Padding="13,5">
+                    Margin="0,0,0,5" Background="#FAFFFFFF" BorderBrush="#CBD5E1" BorderThickness="1.2"
+                    CornerRadius="15" Padding="12,5">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="8" ShadowDepth="2" Opacity="0.08" Color="#0F172A" />
+                    <DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.09" Color="#0F172A" />
                 </Border.Effect>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="#94A3B8" Margin="0,0,7,0" />
-                    <TextBlock x:Name="StateText" Text="随时准备对话" FontSize="12.5" FontWeight="SemiBold"
+                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#94A3B8" Margin="0,0,7,0" />
+                    <StackPanel x:Name="WaveBarsPanel" Orientation="Horizontal" VerticalAlignment="Center"
+                                Margin="0,0,6,0" Visibility="Collapsed" Height="12">
+                        <Border x:Name="WaveBar1" Width="2.5" Height="5" CornerRadius="1.25" Background="#22C55E" VerticalAlignment="Center" Margin="0,0,2,0" />
+                        <Border x:Name="WaveBar2" Width="2.5" Height="9" CornerRadius="1.25" Background="#22C55E" VerticalAlignment="Center" Margin="0,0,2,0" />
+                        <Border x:Name="WaveBar3" Width="2.5" Height="6" CornerRadius="1.25" Background="#22C55E" VerticalAlignment="Center" Margin="0,0,2,0" />
+                        <Border x:Name="WaveBar4" Width="2.5" Height="7" CornerRadius="1.25" Background="#22C55E" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="StateText" Text="随时准备对话" FontSize="12" FontWeight="SemiBold"
                                Foreground="#334155" />
                 </StackPanel>
             </Border>

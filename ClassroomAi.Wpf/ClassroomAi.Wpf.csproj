@@ -26,4 +26,7 @@
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.Security" />
   </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\Avatars\*.png" />
+  </ItemGroup>
 </Project>
